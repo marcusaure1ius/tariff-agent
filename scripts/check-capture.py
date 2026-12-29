@@ -11,7 +11,16 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from app import collector, desk, process_capture, recover_capture, store
+from app import (
+    collector,
+    desk,
+    process_capture,
+    profiles,
+    recover_capture,
+    scenarios,
+    snapshots,
+    store,
+)
 from app import db as database
 
 
@@ -166,6 +175,48 @@ def test_cycle():
         == "Загружен сборник"
     )
     assert store.load()["preserve"] == {"marker": "external"}
+    check_projections()
+
+
+def check_projections():
+    # The fast calculator may drop unconfirmed rows, never an explicit rejection.
+    base = dict(
+        id="book",
+        active=True,
+        hash=scenarios.EDITIONS["SP384"],
+        bank="alfa",
+        title="Версия 📝",
+        date="2025-01-01",
+        url="https://example.org/book",
+        rows=[
+            dict(status="candidate"),
+            dict(
+                status="rejected",
+                loc="Стр. 7",
+                plan=scenarios.DEFAULT,
+                service="monthly",
+            ),
+        ],
+    )
+    with store.LOCK:
+        s = store.load()
+        s["docs"].extend([base, dict(base, id="old", active=False)])
+        s["profile_days"] = {"test": [False, None, 1.5, "Казань"]}
+        s["check_history"].append({"key": "alfa", "attempts": [{"region": "Москва"}]})
+        store.commit(s)
+    full = store.load()
+    cal = snapshots.profiles()
+    assert cal["docs"] == [dict(base, rows=base["rows"][1:])]
+    assert cal["profile_days"] == full["profile_days"]
+    assert cal["queue"] == [] and full["queue"]
+    assert profiles.rejected_terms(cal) == profiles.rejected_terms(full)
+    q = scenarios.Scenario()
+    assert scenarios.calculate(cal, q, all_bases=True) == scenarios.calculate(
+        full, q, all_bases=True
+    )
+    assert snapshots.dashboard()["check_history"] == full["check_history"]
+    assert snapshots.read(*snapshots.TARIFFS)["docs"] == full["docs"]
+    assert store.load() == full
     print(
         "4 jobs, 2 editions, 1 retry after crash, 1 revision event and 1 notification OK"
     )
