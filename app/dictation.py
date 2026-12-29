@@ -14,7 +14,9 @@ RETRY = "Распознавание сейчас недоступно. Введ�
 BUSY = "Распознавание занято. Повторите через несколько секунд."
 MIN_BYTES = 8000
 MAX_BYTES = 2 * 16000 * 90
-_BUSY = False
+CAPACITY = 3
+_PENDING = 0
+_DECODER = asyncio.Lock()
 
 
 def settings():
@@ -22,15 +24,32 @@ def settings():
 
 
 @asynccontextmanager
-async def one():
-    global _BUSY
-    if _BUSY:
-        raise HTTPException(429, BUSY)
-    _BUSY = True
+async def reserve():
+    # The API is a single event loop. Count uploads too, before allocating a buffer.
+    global _PENDING
+    if _PENDING >= CAPACITY:
+        raise HTTPException(429, BUSY, headers={"Retry-After": "10"})
+    _PENDING += 1
     try:
         yield
     finally:
-        _BUSY = False
+        _PENDING -= 1
+
+
+@asynccontextmanager
+async def turn(request: Request):
+    # Keep the decoder single-flight. A queued request never writes audio to disk.
+    try:
+        async with asyncio.timeout(50):
+            await _DECODER.acquire()
+    except TimeoutError:
+        raise HTTPException(429, BUSY, headers={"Retry-After": "10"}) from None
+    try:
+        if await request.is_disconnected():
+            raise HTTPException(499, "Диктовка отменена.")
+        yield
+    finally:
+        _DECODER.release()
 
 
 @router.post(
@@ -66,7 +85,7 @@ async def transcribe(request: Request):
         raise HTTPException(413, "Запись может длиться до 90 секунд.")
     if int(length) < MIN_BYTES or int(length) % 2:
         raise HTTPException(422, "Запись слишком короткая или повреждена.")
-    async with one():
+    async with reserve():
         data = bytearray()
         try:
             async with asyncio.timeout(15):
@@ -76,9 +95,12 @@ async def transcribe(request: Request):
                     data.extend(part)
             if len(data) != int(length):
                 raise HTTPException(422, "Неполная запись.")
-            async with httpx.AsyncClient(
-                trust_env=False, timeout=httpx.Timeout(65, connect=3)
-            ) as client:
+            async with (
+                turn(request),
+                httpx.AsyncClient(
+                    trust_env=False, timeout=httpx.Timeout(65, connect=3)
+                ) as client,
+            ):
                 response = await client.post(
                     url + "/internal/v1/transcriptions",
                     headers={

@@ -628,3 +628,76 @@ def test_inbox_updates_daily_digest_and_publication_without_realert(users, monke
     refreshed = inbox.view()
     assert refreshed["unread"] == 0 and all(r["readAt"] for r in refreshed["items"])
     assert not next(x for x in refreshed["items"] if x["kind"] == "daily")["partial"]
+
+
+@pytest.mark.parametrize("clock_text", ["09:30 МСК", "9 часов 30 минут"])
+def test_weekday_group_overnight_draft_is_frozen_and_only_runs_at_edited_time(
+    users, monkeypatch, clock_text
+):
+    from app import task_runner
+
+    stamp = at("2027-01-04 09:00")
+    monkeypatch.setattr(identity, "now", lambda: stamp)
+    text = f"Каждый будний день в {clock_text} сравнивай овернайт на 50 млн ₽ у основных конкурентов. Сообщай, если Альфа выпадет из тройки."
+    task = tasks.draft(tasks.Prompt(text=text))
+    group = next(r for r in tasks.directory(team="")["groups"] if r["id"] == "key")
+    assert group["banks"] == ["alfa", "sber", "tbank", "tochka", "vtb", "psb"]
+    manual = Task(
+        title=text[:110],
+        goal=text,
+        products=["overnight"],
+        banks=group["banks"],
+        group=group["name"],
+        terms={"amount": 50000000},
+        when={"kind": "weekly", "clock": "09:30", "days": list(range(5))},
+        condition={"kind": "rank", "bank": "alfa", "threshold": 3},
+    )
+    assert task == manual
+    saved = tasks.update(tasks.Save(action="draft", task=task))
+    key = saved["id"]
+    assert not task_runner.dispatch()
+    task.when.clock = "10:00"
+    result = tasks.update(tasks.Save(action="confirm", task=task, id=key, version=1))
+    assert result["next"] == at("2027-01-04 10:00")
+    assert result["task"]["group"] == group["name"]
+    stamp = at("2027-01-04 09:30")
+    assert not task_runner.dispatch()
+    stamp = at("2027-01-04 10:00")
+    queries = []
+
+    def read(req):
+        queries.append(req)
+        return dict(summary="Нет подтверждения", items=[], count=0, measurements={})
+
+    monkeypatch.setattr(research, "read", read)
+    assert task_runner.dispatch()
+    drain()
+    assert not task_runner.dispatch()
+    assert len(queries) == 1
+    assert queries[0].banks == group["banks"] and queries[0].scenario.amount == 50000000
+    assert len(tasks.get(key)["history"]) == 1
+    assert tasks.get(key)["next"] == at("2027-01-05 10:00")
+
+
+def test_cohorts_dont_substitute_a_different_bank_for_the_target():
+    task = interpret(
+        "Следи за ставкой ВТБ по депозиту выше 10,5% у ключевых конкурентов",
+        at("2027-01-05 07:15"),
+    )
+    assert task.banks[0] == "alfa" and task.condition.bank == "vtb"
+    assert (
+        task.condition.threshold == Decimal("10.5")
+        and task.group == "Ключевые конкуренты"
+    )
+    for name, code in [
+        ("цифровых банков", "modul"),
+        ("банков маркетплейсов", "ozon"),
+        ("всех банков", "hlynov"),
+    ]:
+        task = interpret("Сравни овернайт у " + name, at("2027-01-05 07:15"))
+        assert code in task.banks and task.group
+    with pytest.raises(ValueError):
+        interpret(
+            "Отслеживай ставки ВТБ по депозиту выше 10% у банков маркетплейсов",
+            at("2027-01-05 07:15"),
+        )

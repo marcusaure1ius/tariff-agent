@@ -177,7 +177,7 @@ services:
 
   radar-test-speech:
     <<: *runtime
-    image: tariff-radar-test-speech:${TEST_ASR_BUILD:-6fb06ca7f4d8}
+    image: tariff-radar-test-speech:${TEST_ASR_BUILD:-0625985ae4fb}
     depends_on: {}
     networks: [speech]
     mem_limit: 300m

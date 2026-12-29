@@ -10,7 +10,7 @@ from pathlib import Path
 RATE = 16000
 MIN_BYTES = RATE // 2
 MAX_BYTES = RATE * 2 * 90
-HINTS = "Альфа-Банк ВТБ Сбербанк Т-Банк БСПБ РКО овернайт депозит накопительный счёт налоговая копилка"
+HINTS = "Альфа-Банк Сбербанк ВТБ Т-Банк Точка ПСБ БСПБ Сбер РКО овернайт депозит накопительный счёт налоговая копилка тройки пятёрки десятки"
 Ptr, Str, Len, UInt = ffi.c_void_p, ffi.c_char_p, ffi.c_size_t, ffi.c_uint32
 
 
@@ -70,7 +70,7 @@ class Decoder:
 
         try:
             if self.hints:
-                self.context(stream, self.hints, None, None, 1.5)
+                self.context(stream, self.hints, None, None, 1.8)
             offset = 2 * RATE
             for i in range(0, len(pcm), offset):
                 samples = array("h", pcm[i : i + offset])

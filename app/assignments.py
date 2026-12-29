@@ -8,6 +8,7 @@ from pydantic import Field
 
 from . import (
     book_skills,
+    comparison_groups,
     connectors,
     identity,
     model_settings,
@@ -299,6 +300,7 @@ def directory(team: str = Query(default="", max_length=64)):
         )
         return dict(
             items=[entry(r) for r in rows],
+            groups=comparison_groups.presets(),
             team=space,
             canEdit=not space or workspaces.editor(actor, space),
         )

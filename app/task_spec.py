@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 
-from . import regions, research_tools, sources
+from . import comparison_groups, regions, research_tools, sources
 from .model_gateway import Strict
 from .research_plan import Request
 from .savings import Amount, Clock, Currency, DayCount, Rate, Scenario
@@ -126,6 +126,7 @@ class Task(Strict):
     goal: str = Field(min_length=2, max_length=2400)
     products: list[Product] = Field(default_factory=list, max_length=5)
     banks: list[Bank] = Field(default_factory=list, max_length=20)
+    group: str = Field(default="", max_length=90)
     sources: list[Source] = Field(default_factory=list, max_length=6)
     query: str = Field(default="", max_length=150)
     area: str = Field(default="", max_length=90)
@@ -157,6 +158,10 @@ class Task(Strict):
         for items in (self.products, self.banks, self.sources):
             if len(items) != len(set(items)):
                 raise ValueError("Выберите каждый вариант только один раз")
+        if self.group and (
+            not self.banks or not self.group.strip() or not self.group.isprintable()
+        ):
+            raise ValueError("Выберите банки для группы сравнения")
         if self.browser and len(self.banks) != 1:
             raise ValueError("Для поиска в браузере выберите один банк")
         if self.requireConnector and not self.connector:
@@ -277,6 +282,7 @@ def interpret(text, now):
     ):
         products.insert(0, "rko")
     banks = research_tools.banks_for(q, sources.BANKS)
+    group, cohort = comparison_groups.match(q)
     terms = {}
     if m := re.search(
         r"(?<![\d,.])(\d{1,3}(?: \d{3})+|\d+)([.,]\d{1,2})?\s*(млн|миллион\w*|тыс\.?|тысяч\w*|млрд|миллиард\w*)?\s*(?:₽|руб\w*|доллар\w*|евро|юан\w*|cny|rub|usd|eur)(?!\w)",
@@ -331,6 +337,8 @@ def interpret(text, now):
         )
     if m := re.search(r"(?<![\d.])([01]?\d|2[0-3]):([0-5]\d)\b", q):
         when["clock"] = f"{int(m[1]):02d}:{m[2]}"
+    elif m := re.search(r"\bв ([01]?\d|2[0-3])\s*час\w*\s+([0-5]?\d)\s*мин\w*\b", q):
+        when["clock"] = f"{int(m[1]):02d}:{int(m[2]):02d}"
     elif m := re.search(
         r"\bв ([01]?\d|2[0-3])(?:\s*час\w*|\s+утра|\s+вечера|\s+мск)(?!\w)", q
     ):
@@ -381,12 +389,22 @@ def interpret(text, now):
             condition = {"kind": "page_minimum"}
         elif page and re.search(r"ставк|процент", q) and condition["kind"] == "changed":
             condition = {"kind": "page_rate"}
+    if cohort:
+        if condition and (
+            condition.get("bank")
+            and condition["bank"] not in cohort
+            or condition["kind"] == "rank"
+            and len(cohort) <= condition["threshold"]
+        ):
+            raise ValueError("Условие не подходит для выбранной группы")
+        banks = cohort
     quote = re.search(r'[«"]([^»"]{2,150})[»"]', text)
     return Task(
         title=text[:110],
         goal=text,
         products=products,
         banks=banks,
+        group=group,
         terms=terms,
         when=when,
         condition=condition,

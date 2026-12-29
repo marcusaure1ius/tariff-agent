@@ -89,6 +89,7 @@ export function initial(goal = "") {
     title: goal.trim().slice(0, 100),
     goal,
     products: [],
+    group: "",
     banks: [],
     sources: [],
     query: "",
@@ -169,7 +170,15 @@ function Checks({ label, items, selected, change }) {
   );
 }
 
-export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
+export default function TaskEditor({
+  seed,
+  team,
+  list,
+  groups,
+  busy,
+  save,
+  cancel,
+}) {
   const { db } = useApp();
   const [voice, talk] = useState(false);
   const [value, change] = useState(seed.task);
@@ -182,6 +191,11 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
   const bankNames = Object.fromEntries(
     Object.entries(db.banks).map(([b, [v]]) => [b, v]),
   );
+  const snapshot = groups.find(
+    (g) =>
+      g.name === value.group && g.banks.join(",") === value.banks.join(","),
+  );
+  const detached = value.group && !snapshot;
   const ownership = {
     "": personal,
     ...Object.fromEntries(
@@ -196,6 +210,12 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
     w = value.when,
     t = value.terms;
   const recurring = w.kind === "weekly";
+  const unclearCondition =
+    c?.kind === "changed" &&
+    /(?:выпадет из|выйдет из|входит в|перестанет входить|выше|ниже|превысит|топ[- ]?\d)/iu.test(
+      value.goal,
+    );
+
   const placement = value.products.some((p) => p !== "rko");
   const currency = value.products.includes("tax");
   const mandatory =
@@ -306,6 +326,13 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
         onBusy={talk}
         disabled={busy}
       />
+      {unclearCondition && (
+        <p className="rsNote" role="status">
+          Проверьте условие. Сейчас агент сообщит о любом изменении материалов.
+          Для проверки места или ставки укажите продукт накоплений, банк и
+          порог.
+        </p>
+      )}
       <fieldset className="taskBlock">
         <legend>
           <CalendarClock size={18} /> Когда запускать
@@ -483,6 +510,23 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
           selected={value.products}
           change={(products) => set({ products })}
         />
+        <Menu
+          label="Группа сравнения"
+          choices={{
+            "": "Выбрать вручную или из вопроса",
+            ...(detached
+              ? { saved: value.group + " · сохранённый состав" }
+              : {}),
+            ...Object.fromEntries(
+              groups.map((g) => [g.id, g.name + " · " + g.banks.length]),
+            ),
+          }}
+          value={snapshot?.id || (detached ? "saved" : "")}
+          onChange={(id) => {
+            const next = groups.find((g) => g.id === id);
+            set({ group: next?.name || "", banks: next?.banks || [] });
+          }}
+        />
         <details className="taskBankList">
           <summary>
             <span>
@@ -498,12 +542,12 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
             label="Банки для сравнения"
             items={bankNames}
             selected={value.banks}
-            change={(banks) => set({ banks })}
+            change={(banks) => set({ banks, group: "" })}
           />
           <button
             type="button"
             className="link"
-            onClick={() => set({ banks: [] })}
+            onClick={() => set({ banks: [], group: "" })}
           >
             Сбросить выбор
           </button>
@@ -666,7 +710,7 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
               const rule = list.skills.find((x) => x.id === key);
               set({
                 skill: key || null,
-                ...(rule ? { banks: [rule.bank] } : {}),
+                ...(rule ? { banks: [rule.bank], group: "" } : {}),
               });
             }}
           />

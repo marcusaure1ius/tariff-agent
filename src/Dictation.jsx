@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState } from "react";
 import { Mic, Square, X, Undo2 } from "lucide-react";
 import { api } from "./ui";
 import "./dictation.css";
+import { speechHints } from "./speechHints.js";
 
 function closeMic(state) {
   clearInterval(state.clock);
@@ -120,7 +121,11 @@ export default function Dictation({
         return;
       }
       latest.current.change(inserted);
-      remember({ previous, inserted });
+      remember({
+        previous,
+        inserted,
+        start: inserted.length - result.text.length,
+      });
       clear("Проверьте названия банков, суммы и даты перед отправкой.");
     } catch (e) {
       if (state !== recording.current) return;
@@ -268,6 +273,28 @@ export default function Dictation({
           <Undo2 size={15} /> Отменить вставку
         </button>
       )}
+      {!active &&
+        last &&
+        last.inserted === value &&
+        last.start !== undefined &&
+        speechHints(value.slice(last.start)).map((hint) => {
+          const inserted = value.slice(0, last.start) + hint.next;
+          return (
+            <button
+              className="voiceStart"
+              type="button"
+              key={hint.from}
+              disabled={disabled || inserted.length > max}
+              onClick={() => {
+                change(inserted);
+                remember({ ...last, inserted });
+                tell("Поправка внесена. Проверьте остальные слова.");
+              }}
+            >
+              Заменить «{hint.from}» на «{hint.to}»?
+            </button>
+          );
+        })}
       {rest && (
         <div className="voiceOverflow">
           <textarea

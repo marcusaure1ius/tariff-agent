@@ -591,7 +591,7 @@ def test_audio_single_private_recognition_preserves_no_session_or_filename(
     for code, expected in [(500, 503), (401, 503), (422, 422), (429, 429)]:
         response = ready.post(path, content=data, headers=headers)
         assert response.status_code == expected and key not in response.text
-    monkeypatch.setattr(dictation, "_BUSY", True)
+    monkeypatch.setattr(dictation, "_PENDING", dictation.CAPACITY)
     assert ready.post(path, content=data, headers=headers).status_code == 429
     assert len(requests) == 5
     assert not ready.get("/api/research").json()["items"]

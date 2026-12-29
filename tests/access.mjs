@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { speechHints } from "../src/speechHints.js";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 const url = process.env.RADAR_QA_URL;
@@ -307,6 +308,40 @@ try {
     if (r.url() === url + "/api/audio/transcriptions") audioCount++;
   });
   const prompt = guest.locator("#taskPrompt");
+  let voiceExample =
+    "Каждый будний день в 9 часов 30 минут, сравнивая вернейт на 50 миллионов рублей у основных конкурентов. Сообщай, если Альфа выпадет из стройки.";
+  assert.equal(
+    speechHints("Комиссия 0,2% или 2%? Удали значение из строки").length,
+    0,
+  );
+  assert.equal(speechHints(voiceExample).length, 2);
+  voiceExample = speechHints(speechHints(voiceExample)[0].next)[0].next;
+  assert.match(voiceExample, /овернайт на 50 миллионов/);
+  assert.match(voiceExample, /из тройки/);
+  await prompt.fill(voiceExample);
+  await taskAction("Заполнить из текста");
+  const group = guest.getByLabel("Группа сравнения", { exact: true });
+  assert.equal(await group.inputValue(), "key");
+  const field = guest.getByLabel("Время запуска");
+  assert.equal(await field.inputValue(), "09:30");
+  await field.fill("10:00");
+  assert.equal(await group.inputValue(), "key");
+  assert.equal(
+    await guest.getByLabel("Условие", { exact: true }).inputValue(),
+    "rank",
+  );
+  assert.equal(
+    Number(await guest.getByLabel("Сумма размещения").inputValue()),
+    50000000,
+  );
+  await guest
+    .getByLabel("Уведомлять в Радаре", { exact: true })
+    .selectOption("always");
+  assert.equal(await field.inputValue(), "10:00");
+  await guest
+    .locator(".taskEditor")
+    .getByRole("button", { name: "Отменить", exact: true })
+    .click();
   await prompt.fill("Исходный текст");
   await taskAction("Диктовать");
   await guest.locator(".voiceStop").waitFor();

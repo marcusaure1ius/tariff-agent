@@ -247,7 +247,7 @@ function Summary({ row, runId, busy, change, edit }) {
           </strong>
         </div>
         <div>
-          <small>Банки</small>
+          <small>{t.group || "Банки"}</small>
           <strong>
             {t.banks.map((k) => bankName(k)).join(", ") ||
               (t.condition?.kind === "rank"
@@ -568,6 +568,7 @@ export default function Tasks() {
         <TaskEditor
           seed={seed}
           list={tools}
+          groups={list?.groups || []}
           team={team}
           busy={busy}
           cancel={() => {
