@@ -209,7 +209,7 @@ def run(personal=False):
 
             from cryptography.fernet import Fernet
 
-            from app import access_transition, model_gateway
+            from app import access_transition, mcp_reader, model_gateway
 
             def synthetic(url, key, body):
                 if (
@@ -241,6 +241,13 @@ def run(personal=False):
                     )
                 return dict(choices=[dict(message=msg)], usage=dict(total_tokens=22))
 
+            def allowed_source(link):
+                assert link.endpoint == "https://mock.example.org/mcp"
+                assert link.key.get_secret_value() == "fixture-mcp-only"
+                assert link.target == "radar://test/forecast"
+                return ["Сводка команды для тестовой проверки доступа"]
+
+            mcp_reader.fetch = allowed_source
             model_gateway.post_json = synthetic
             os.environ["RADAR_VAULT_KEY"] = Fernet.generate_key().decode()
 

@@ -22,6 +22,8 @@ class Request(gateway.Strict):
     tokens: int = Field(default=18000, ge=1, le=100000, strict=True)
     model: bool = Field(default=False, strict=True)
     browser: bool = Field(default=False, strict=True)
+    connector: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
+    requireConnector: bool = Field(default=False, strict=True)
     # Optional request key is scoped to the account, never a global lookup.
     requestId: str = Field(default="", pattern=r"^[\w-]{0,64}$")
 
@@ -35,6 +37,10 @@ class Request(gateway.Strict):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.requireConnector and not self.connector:
+            raise ValueError("Нужен источник MCP")
+        if int(self.browser) + int(bool(self.connector)) > self.steps:
+            raise ValueError("Увеличьте число шагов")
         if self.browser and len(self.banks) != 1:
             raise ValueError("Для Browser Use выберите один банк")
         if self.scenario and self.product and self.product != self.scenario.product:
@@ -57,9 +63,10 @@ def prepare(req: Request, profile):
         else ["rates", "changes", "coverage", "news", "documents"]
     )
     order = list(dict.fromkeys(t for t in primary + candidates if t in candidates))
+    forced = (["mcp"] if req.connector else []) + (["browser"] if req.browser else [])
     return dict(
-        plan=(["browser"] if req.browser else []) + order,
-        forced=["browser"] if req.browser else [],
+        plan=forced + order,
+        forced=forced,
         product=product,
         steps=[],
         spent=0,
@@ -162,6 +169,7 @@ def compact(step, tool, output, active, now):
 
 
 ACTION = {
+    "mcp": "Сопоставьте наблюдение команды с официальной редакцией продукта.",
     "browser": "Проверьте найденную редакцию и добавьте новый адрес в реестр источников, если он относится к вашему продукту.",
     "rates": "Сопоставьте пакет, регион и лимиты с вашим портретом клиента в матрице.",
     "changes": "Сверьте дату вступления и пересчитайте расходы для затронутых портретов.",
@@ -181,9 +189,9 @@ def report(outputs):
         rows = res["items"]
         taken = 0
         for i, x in enumerate(rows):
-            if not x["url"]:
+            if not x["url"] and tool != "mcp":
                 continue
-            evidence.add(x["url"])
+            evidence.add(x["url"] or "mcp")
             key = (x["bank"], x["title"], x["text"])
             if key in seen or taken >= 2:
                 continue

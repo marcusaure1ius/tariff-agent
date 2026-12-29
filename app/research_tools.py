@@ -27,6 +27,7 @@ from .savings import Scenario
 from .source_map import TOPIC
 
 TOOLS = {
+    "mcp": "Чтение источника MCP",
     "browser": "Поиск сборника через Browser Use",
     "changes": "Изменения тарифов",
     "rates": "Подтверждённые ставки РКО",

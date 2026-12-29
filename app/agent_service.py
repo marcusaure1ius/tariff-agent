@@ -9,7 +9,15 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import agent, assistant, browser_grants, model_gateway, research_tools, snapshots
+from . import (
+    agent,
+    assistant,
+    browser_grants,
+    mcp_reader,
+    model_gateway,
+    research_tools,
+    snapshots,
+)
 from .public_http import RemoteFailure
 
 
@@ -97,6 +105,14 @@ def call(method, payload):
 @app.post("/internal/v1/research", dependencies=[Depends(authorize)])
 def read_for_research(payload: research_tools.Read):
     return research_tools.execute(payload)
+
+
+@app.post("/internal/v1/connector", dependencies=[Depends(authorize)])
+def read_connector(payload: mcp_reader.Link):
+    try:
+        return {"items": mcp_reader.fetch(payload)}
+    except RemoteFailure as exc:
+        return {"error": exc.code}
 
 
 @app.post("/internal/v1/model", dependencies=[Depends(authorize)])

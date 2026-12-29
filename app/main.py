@@ -27,6 +27,7 @@ from . import (
     cadence,
     catalog,
     config,
+    connectors,
     desk,
     extraction,
     feed,
@@ -104,6 +105,7 @@ app.add_middleware(snapshots.Capacity)
 app.add_exception_handler(identity.AccessError, access_api.problem)
 app.include_router(access_api.router)
 app.include_router(model_api.router)
+app.include_router(connectors.router)
 app.include_router(research_api.router)
 
 

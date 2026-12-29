@@ -21,6 +21,7 @@ const status = {
   failed: "Нужен повтор",
 };
 const category = {
+  mcp: "MCP · материал команды",
   relocated: "Сборник перемещён",
   discovered: "Найден файл",
   rate: "Условие РКО",
@@ -48,9 +49,10 @@ const active = (item) => item && ["queued", "running"].includes(item.status);
 const count = (n) => Number(n).toLocaleString("ru-RU");
 const when = (time) => date(time * 1000, true);
 
-export function ResearchForm({ model, browser, busy, start }) {
+export function ResearchForm({ model, browser, connectors = [], busy, start }) {
   const { db } = useApp();
   const [text, question] = useState("");
+  const [connection, setConnection] = useState("");
   const [browse, setBrowse] = useState(false);
   const [remote, choose] = useState(false);
   const [product, pick] = useState("");
@@ -71,6 +73,8 @@ export function ResearchForm({ model, browser, busy, start }) {
       steps: Number(p.steps),
       model: !!model && remote,
       browser: !!browser && browse,
+      connector: connection,
+      requireConnector: !!connection && !!p.requiredMcp,
       requestId: key.current,
     };
     if (input.model) input.tokens = Number(p.tokens);
@@ -162,6 +166,29 @@ export function ResearchForm({ model, browser, busy, start }) {
                 placeholder="Например, выдача"
               />
             </label>
+            {connectors.length > 0 && (
+              <label>
+                Источник MCP
+                <select
+                  aria-label="Источник MCP"
+                  value={connection}
+                  onChange={(e) => setConnection(e.target.value)}
+                >
+                  <option value="">Без подключения</option>
+                  {connectors.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.teamName} · {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {connection && (
+              <label className="rsTick">
+                <input name="requiredMcp" type="checkbox" />
+                Остановиться, если источник MCP недоступен
+              </label>
+            )}
             {browser && (
               <label className="rsTick">
                 <input
@@ -614,6 +641,7 @@ export default function Research() {
   return (
     <div className="rsDesk">
       <ResearchForm
+        connectors={list?.connectors}
         browser={list?.browser}
         model={list?.model}
         busy={busy}

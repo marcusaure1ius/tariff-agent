@@ -6,7 +6,15 @@ import os
 
 import httpx
 
-from . import agent_service, identity, model_gateway, model_settings, snapshots, sources
+from . import (
+    agent_service,
+    connectors,
+    identity,
+    model_gateway,
+    model_settings,
+    snapshots,
+    sources,
+)
 from . import identity_db as repo
 from . import research_plan as plan
 from . import research_tools as tools
@@ -63,7 +71,34 @@ def present(row, c=None):
             outputs=outputs(c, row["id"]),
             report=state.get("report"),
         )
+        if args.get("connector") and not connector_for(
+            c, row, args["connector"], viewer=True
+        ):
+            for step, output in zip(info["steps"], info["outputs"], strict=True):
+                if output["tool"] == "mcp":
+                    output.update(connectors.unavailable())
+                    step.update(count=0, sources=0, summary=output["summary"])
+                    info["note"] = output["summary"]
+            if info.get("report"):
+                info["report"] = plan.report(info["outputs"])
     return info
+
+
+def connector_for(c, row, connector, *, viewer=False):
+    if not row:
+        return None
+    actor = identity.lookup(c, row["owner"])
+    link = connectors.item(c, actor, connector, row["team"])
+    principal = identity.current.get()
+    if (
+        viewer
+        and principal
+        and not connectors.accessible(
+            identity.lookup(c, principal.id), link, row["team"]
+        )
+    ):
+        return None
+    return link
 
 
 def get_owned(c, key):
@@ -101,6 +136,7 @@ def recent():
         return dict(
             items=[present(r) for r in rows],
             browser=can_browse(actor),
+            connectors=connectors.options(c, actor),
             model=model["model"]
             if model and model["enabled"] and model["verified"]
             else "",
@@ -125,7 +161,7 @@ def enqueue(c, req, owner, *, origin=None, team=None):
         prior = c.one("SELECT * FROM research WHERE origin=?", (origin,))
         if prior:
             if (
-                prior["args"] != args
+                plan.Request.model_validate_json(prior["args"]) != req
                 or prior["owner"] != owner
                 or prior["team"] != team
             ):
@@ -133,6 +169,10 @@ def enqueue(c, req, owner, *, origin=None, team=None):
                     "Этот запрос уже использован с другими параметрами", 409
                 )
             return present(prior, c)
+    if req.connector and not connectors.item(
+        c, identity.lookup(c, owner), req.connector, team
+    ):
+        raise identity.AccessError("Нет доступа к источнику MCP")
     if req.browser and (
         not can_browse(identity.lookup(c, owner)) or req.banks[0] not in sources.BANKS
     ):
@@ -327,6 +367,18 @@ def read(request):
     return tools.execute(request)
 
 
+def external(key, lease, req):
+    with repo.connect() as c:
+        row = c.one(
+            "SELECT * FROM research WHERE id=? AND status='running' AND lease=?",
+            (key, lease),
+        )
+        link = connector_for(c, row, req.connector)
+    if not link:
+        return connectors.unavailable()
+    return connectors.read(link)
+
+
 def complete(key, lease, req, result):
     with repo.connect(write=True) as c:
         state = held(c, key, lease)
@@ -335,6 +387,19 @@ def complete(key, lease, req, result):
         active = state["active"]
         step = len(state["steps"]) + 1
         tool = active["tool"]
+        if tool == "mcp":
+            row = c.one("SELECT * FROM research WHERE id=?", (key,))
+            if not connector_for(c, row, req.connector):
+                result = connectors.unavailable()
+            if result.get("unavailable"):
+                state["note"] = result["summary"]
+                if req.requireConnector:
+                    state.update(
+                        active=None,
+                        operation="Требуется доступ к обязательному источнику MCP.",
+                    )
+                    save(c, key, state, "failed")
+                    return
         now = identity.now()
         c.run(
             "INSERT INTO research_outputs(run,step,tool,collected,evidence) VALUES(?,?,?,?,?)",
@@ -383,7 +448,10 @@ def once():
             state = route(*job)
             if not state:
                 return True
-        result = read(plan.read_request(req, state, state["active"]["tool"]))
+        if state["active"]["tool"] == "mcp":
+            result = external(key, lease, req)
+        else:
+            result = read(plan.read_request(req, state, state["active"]["tool"]))
         complete(key, lease, req, result)
     except Exception as exc:
         # Neither question text nor external payloads belong in a shared log.

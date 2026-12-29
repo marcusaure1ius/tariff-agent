@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS model_usage (
     charged BIGINT, result TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS model_usage_day ON model_usage(day);
+CREATE TABLE IF NOT EXISTS agent_links (
+    id TEXT PRIMARY KEY, team TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL,
+    kind TEXT NOT NULL, secret TEXT NOT NULL, creator TEXT NOT NULL REFERENCES accounts(id),
+    created BIGINT NOT NULL, revoked BIGINT
+);
 CREATE TABLE IF NOT EXISTS research (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id),
     team TEXT REFERENCES teams(id), origin TEXT UNIQUE, created BIGINT NOT NULL,

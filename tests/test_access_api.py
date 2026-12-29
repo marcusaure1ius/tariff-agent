@@ -500,3 +500,44 @@ def test_research_routes_separate_staff_even_from_administrators(ready):
             ).status_code
             == 422
         )
+
+
+def test_connector_setup_is_admin_only_and_does_not_echo_secrets(ready, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("RADAR_VAULT_KEY", Fernet.generate_key().decode())
+    signin(ready)
+    uri = "/api/access/connectors"
+    key = identity.uid()
+    data = dict(
+        action="add",
+        name="Сводка",
+        team="rko",
+        link=dict(
+            key=key,
+            kind="resource",
+            endpoint="https://example.org/mcp",
+            target="mcp://provider/terms",
+        ),
+    )
+    response = ready.post(uri, json=data)
+    assert (
+        response.status_code == 200
+        and key not in response.text
+        and "example.org" not in response.text
+    )
+    assert key not in ready.get(uri).text
+    for bad in ("https://user:abc@example.org/", "http://localhost"):
+        r = ready.post(uri, json={**data, "link": dict(data["link"], endpoint=bad)})
+        assert r.status_code == 422 and key not in r.text
+    _, token = invite(ready)
+    with TestClient(main.app, base_url=ROOT, headers=HEADERS) as guest:
+        assert activate(guest, token).status_code == 200
+        assert guest.get(uri).status_code == 403
+        assert guest.post(uri, json=data).status_code == 403
+        [item] = guest.get("/api/research").json()["connectors"]
+        assert item["team"] == "rko" and "target" not in item and key not in str(item)
+    assert (
+        ready.post(uri, json=dict(action="revoke", id=response.json()[0]["id"])).json()
+        == []
+    )

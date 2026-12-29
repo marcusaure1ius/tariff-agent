@@ -75,6 +75,19 @@ try {
   await admin.locator(".rsStep .rsSource").first().waitFor();
   await capture(admin, "research");
   await openProfile(admin);
+  const connector = admin.locator(".acConnector");
+  await connector.locator("summary").click();
+  await connector.locator("input[name=name]").fill("Сводка отдела");
+  await connector.locator("select[name=team]").selectOption("savings");
+  await connector
+    .locator("input[name=endpoint]")
+    .fill("https://mock.example.org/mcp");
+  await connector.locator("input[name=key]").fill("fixture-mcp-only");
+  await connector.locator("input[name=target]").fill("radar://test/forecast");
+  await connector.getByText("Дать доступ команде").click();
+  await connector.locator(".acRow").waitFor();
+  assert.ok(!(await admin.content()).includes("fixture-mcp-only"));
+  await connector.locator("summary").click();
   const model = admin.locator(".acModel");
   await model.locator("summary").click();
   await model.locator("[name=endpoint]").fill("https://mock.example.org/v1");
@@ -158,6 +171,9 @@ try {
   await guest.locator(".rsSettings summary").click();
   await guest.getByLabel("Продукт", { exact: true }).selectOption("overnight");
   await guest.getByLabel("Задать сумму и срок").check();
+  await guest
+    .getByLabel("Источник MCP", { exact: true })
+    .selectOption({ index: 1 });
   await guest.getByLabel("Новое исследование").fill("Овернайт в ВТБ");
   await guest.getByRole("button", { name: "Запустить в фоне" }).click();
   await guest.locator(".rsFocus .rsState.done").waitFor({ timeout: 18000 });
@@ -173,6 +189,25 @@ try {
     false,
   );
   await capture(guest, "research-mobile");
+  await guest
+    .locator(".rsResults")
+    .getByText("Сводка команды для тестовой проверки доступа")
+    .waitFor();
+  await connector.locator("summary").click();
+  admin.once("dialog", (dialog) => dialog.accept());
+  await connector.getByText("Отозвать", { exact: true }).click();
+  await connector.locator(".acRow").waitFor({ state: "detached" });
+  await guest.reload();
+  await guest
+    .locator(".rsFocus")
+    .getByText(/Доступ к источнику MCP отозван/)
+    .first()
+    .waitFor();
+  assert.ok(
+    !(await guest.content()).includes(
+      "Сводка команды для тестовой проверки доступа",
+    ),
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Доступ · приглашение, мобильная активация, повторный вход по ссылке и смена прав OK",
