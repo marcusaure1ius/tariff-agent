@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from . import catalog, observations, official_pages, roster, sources, store
 from .collect import trusted
+from .source_map import TOPIC
 
 PRODUCTS = {"rko": "РКО", **sources.DIRECTIONS}
 STATES = {
@@ -26,12 +27,6 @@ STATES = {
 }
 FINAL = {"verified", "individual", "private", "absent"}
 ISSUE = {"error", "parse_error"}
-TOPIC = {
-    "savings": r"накопительн\w*\s+сч[её]т\w*|сч[её]т-?копилк\w*",
-    "deposit": r"(?<!\w)(?:депозит(?:ы|а|ам|ами|ах|е|ом|у|ов)?|депозитн\w+\s+сч[её]т\w*|срочн\w+\s+вклад\w*)(?!\w)",
-    "overnight": r"овернайт\w*|overnight",
-    "tax": r"налогов\w*\s+копилк\w*|(?:резерв(?:ировани\w*)?|копилк\w*)\s+(?:для|на|под)\s+(?:уплату\s+)?налог\w*|автоматическ\w*\s+(?:откладыва\w+|резервир\w+)\s+(?:деньги\s+|средства\s+)?на\s+налог\w*",
-}
 RETAIL = re.compile(
     r"для\s+(?:физических лиц|физлиц|частных лиц)|розничн\w+ клиент", re.I
 )

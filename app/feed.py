@@ -175,6 +175,8 @@ def current_context(items, banks):
             reviewed = dict(item)
             annotate(reviewed, banks)
             yield reviewed
+        elif "directions" not in item:
+            yield dict(item, directions=market_watch.directions(item))
         else:
             yield item
 

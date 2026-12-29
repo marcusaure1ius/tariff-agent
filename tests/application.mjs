@@ -402,6 +402,15 @@ try {
           assert.ok(body.includes(field), field);
       }
       await choose(page, "Тематика", "Сигналы рынка");
+      await choose(page, "Направление новости", "Накопительные счета");
+      const selectedStories = page.locator(".newsPage .story");
+      assert.equal(await selectedStories.count(), 1);
+      assert.match(await selectedStories.innerText(), /подбор ставки/);
+      await choose(page, "Направление новости", "Все направления");
+      assert.ok((await selectedStories.count()) > 1);
+      await page
+        .locator(".newsFilters")
+        .screenshot({ path: ".local/reports/watch-products.png" });
     }
     if (section === "sources" && fixture) {
       const source = page.locator("#source-tbank");

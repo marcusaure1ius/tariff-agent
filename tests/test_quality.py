@@ -248,3 +248,115 @@ def test_review_draw_and_span_ambiguity():
     ]
     pick = review.select(rows, "fixed")
     assert pick == review.select(rows, "fixed") and len(pick) == 4 and rows[-1] in pick
+
+
+def test_clock_is_a_single_span_and_never_turns_into_a_rate():
+    assert spans.parse("A", "до 21:00 и с 08:30")["value"] == "21:00"
+    assert spans.parse("B", "до 21:00 и с 08:30")["value"] == "08:30"
+    assert spans.parse("21", "до 21:00") is None
+    assert spans.parse("A", "от 10 тысяч рублей")["value"] == "10 тысяч рублей"
+
+
+def test_news_is_not_relevant_to_all_products_or_a_tariff():
+    for p in q.PRODUCTS:
+        obs = make_obs(kind="news", product=p)
+        obs.materials[
+            0
+        ].text = (
+            "Банк запустил ИИ для подбора ставки по накопительному счету для физлиц"
+        )
+        result = candidate.infer(obs)
+        assert result.relevant == (p == "savings")
+        assert not result.facts and not result.changes
+
+
+def test_candidate_uses_tax_grid_without_rko_or_cross_product_leakage():
+    from app.source_map import PLACEMENTS
+
+    obs = make_obs(product="tax", kind="pair")
+    obs.bank = "bspb"
+    for index, s in enumerate(obs.materials):
+        s.url = PLACEMENTS["bspb"]["tax"]
+        s.text = f"Процентные ставки на минимальный остаток по счету\nдо 100 000 ₽ Не начисляется 100 000 – 500 000 ₽ 1% годовых 500 000 – 2 000 000 ₽ {4 + index}% годовых от 2 000 000 ₽ Не начисляется"
+    changes = candidate.infer(obs).changes
+    assert len(changes) == 1
+    assert changes[0].before.number == 4 and changes[0].after.number == 5
+    assert changes[0].effective is None and not changes[0].after.auto
+    obs.kind = "terms"
+    obs.materials = obs.materials[:1]
+    assert [f.number for f in candidate.infer(obs).facts] == [0, 1, 4, 0]
+    obs.product = "deposit"
+    assert not candidate.infer(obs).facts
+    obs.product = "tax"
+    obs.materials[0].text = "Ведение счёта 50 руб."
+    assert not candidate.infer(obs).facts
+    obs.materials[0].url = "https://example.org/news"
+    assert not candidate.infer(obs).facts
+
+
+def test_rehearsal_catches_cross_region_duplicate_and_premature_change():
+    from qa.rehearsal import REGIONS, rko_checks
+
+    jan = [
+        dict(
+            bank="bspb",
+            plan="Деловой.Мобильный",
+            segment="ЮЛ",
+            cell="F31",
+            service="person",
+            amount=1.9,
+            before=1.8,
+            unit="%",
+            region=r,
+            approved=True,
+            proof="ok",
+            start="2027-01-01",
+        )
+        for r in REGIONS
+    ]
+    dec = [dict(x, amount=1.8) for x in jan]
+    assert all(rko_checks(jan, dec, jan).values())
+    assert not all(rko_checks(jan, jan, jan).values())
+    assert not all(rko_checks(jan, dec, jan[:-1] + [jan[0]]).values())
+    assert not all(rko_checks(jan + [jan[0]], dec, jan).values())
+    assert not all(rko_checks(jan, dec, [dict(x, unit="₽") for x in jan]).values())
+
+
+def test_rehearsal_separates_sources_from_quotes_and_shared_stories_from_coverage():
+    from qa.rehearsal import coverage, render
+
+    rows = [
+        dict(
+            product=p,
+            bank=str(b),
+            status="failed",
+            sources=[dict(url="https://example.org", state="error")],
+            complete=False,
+            comparable=False,
+        )
+        for b in range(20)
+        for p in q.PRODUCTS
+    ]
+    public = dict(items=rows, asOf="2026-12-29")
+    data = coverage(
+        public,
+        [
+            dict(topic="market"),
+            dict(topic="market", duplicate=True),
+            dict(topic="product", directions=["rko", "savings"]),
+            dict(topic="ignore"),
+        ],
+        {},
+    )
+    assert data["news"] == 4 and data["selected"] == 2 and data["shared"] == 1
+    assert (
+        data["directions"]["rko"]["news"] == 1
+        and data["directions"]["deposit"]["news"] == 0
+    )
+    assert all(
+        v["sourced"] == 20 and v["comparable"] == 0 for v in data["directions"].values()
+    )
+    assert "заблокирован" in render(dict(data, build="test", revision=SHA, originals=0))
+    rows[-1] = rows[0]
+    with pytest.raises(ValueError):
+        coverage(public, [], {})

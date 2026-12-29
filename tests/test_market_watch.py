@@ -350,3 +350,34 @@ def test_bank_owned_media_does_not_imply_the_product_belongs_to_the_publisher():
         p["title"] for p in briefing.build(s)["highlights"] if p["kind"] == "launch"
     ]
     assert launches == [items["2"]["title"]]
+
+
+@pytest.mark.parametrize(
+    ("title", "directions"),
+    [
+        ("Банк обновил условия РКО и срочных вкладов для ИП", ["deposit", "rko"]),
+        (
+            "Сервис с ИИ подбирает ставку по накопительному счёту частным лицам",
+            ["savings"],
+        ),
+        ("Депозит «Овернайт» доступен предпринимателям", ["overnight"]),
+        ("Депозиты и овернайт для компаний", ["deposit", "overnight"]),
+        ("Банк добавил копилку на уплату налогов", ["tax"]),
+        (
+            "Клиенты могут открыть накопительный счёт и налоговую копилку",
+            ["savings", "tax"],
+        ),
+        ("Вклад в развитие регионов и новые депозитарные услуги", []),
+        ("Банк заключил соглашение по кредитованию", []),
+        ("Комиссии за снятие наличных", ["rko"]),
+    ],
+)
+def test_news_directions_are_independent_of_the_shared_market_feed(title, directions):
+    state = store.defaults({})
+    feed.merge(state, [dict(title=title, url=URL, bank="sber", date="2026-12-15")])
+    item = state["news"][0]
+    assert item["directions"] == directions
+    original = {k: v for k, v in item.items() if k != "directions"}
+    (recovered,) = feed.current_context([original], {})
+    assert recovered["directions"] == directions and "directions" not in original
+    assert not store.active_rows(state)

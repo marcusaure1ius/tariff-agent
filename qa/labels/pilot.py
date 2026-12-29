@@ -9,7 +9,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
-from fetch import MODELS, ROOT
+
+if __package__:
+    from .fetch import MODELS, ROOT
+else:
+    from fetch import MODELS, ROOT
 
 # Locate a section by its caption, never by the answer.
 QUESTIONS = [
@@ -161,7 +165,10 @@ def parse(raw, source):
 
 
 def run(model_name, rows, folder, anchored):
-    import spans
+    if __package__:
+        from . import spans
+    else:
+        import spans
 
     os.environ.update(
         HF_HUB_OFFLINE="1",

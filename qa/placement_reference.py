@@ -201,6 +201,25 @@ def validate(page, checks):
         "Изменение исходной суммы",
         Decimal(savings["alternative"]["income"]) == projected(1100000, 700, 1),
     )
+    for currency, points in (("RUB", 350), ("CNY", 15)):
+        code = "modul-" + currency.lower()
+        estimate = quote("deposit", code, currency=currency, days=14)
+        add(
+            "deposit",
+            currency + " · сетка на 14 дней",
+            Decimal(estimate["result"]["income"]) == projected(1000000, points, 14),
+        )
+        add(
+            "deposit",
+            currency + " · недатированное предложение вне рейтинга",
+            estimate["offer"]["status"] == "undated"
+            and not estimate["offer"]["comparable"]
+            and estimate["rank"] is None
+            and all(
+                e["url"].rstrip("/") == "https://sup.modulbank.ru/deposit"
+                for e in estimate["offer"]["proof"]
+            ),
+        )
     return len(seen)
 
 

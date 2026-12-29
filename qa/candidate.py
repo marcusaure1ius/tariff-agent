@@ -5,7 +5,7 @@ import subprocess
 import sys
 from decimal import Decimal
 
-from app import documents, feed, terms
+from app import documents, feed, placement_data, placement_terms, sources, terms
 from app.collect import SIGNAL_TOPICS
 from qa.quality import Change, Fact, Observation, Result, unique
 
@@ -35,6 +35,118 @@ def facts(bank, source):
         )
 
 
+def public_terms(obs, source):
+    """Read exactly one supplied page with the same parsers used on the server."""
+    topics = sources.placement_topics(obs.bank, source.url)
+    if obs.product not in topics:
+        return
+    is_book = source.url.split("?")[0].lower().endswith(".pdf")
+    kind = "book" if is_book else "page"
+    locator = "Стр. 1" if is_book else "На сайте банка"
+    stamp = source.observed.isoformat() + "T12:00:00+03:00"
+    item = dict(
+        id=source.digest,
+        hash=source.digest,
+        bank=obs.bank,
+        active=True,
+        date=stamp,
+        url=source.url,
+    )
+    m = placement_data.Material(
+        obs.bank, topics, kind, item, dict(state="ok", at=stamp)
+    )
+    m.__dict__["blocks"] = {locator: source.text}
+
+    def reading(amount, plan, condition, start=None, end=None, auto=False):
+        return Fact(
+            anchor=source.locator,
+            number=amount,
+            unit="% годовых",
+            service=obs.product,
+            plan=plan,
+            region=source.region,
+            segment=source.segment,
+            start=start,
+            end=end,
+            condition=condition,
+            auto=auto,
+        )
+
+    if obs.bank == "wb" and is_book:
+        sheet = placement_terms.wb_rate_sheet(m)
+        if not sheet:
+            return
+        start, end, rates, _ = sheet
+        if obs.product == "overnight":
+            for slot, rate in zip(
+                ("до 17:00", "с 17:00 до 19:00"), rates[:2], strict=True
+            ):
+                yield reading(rate, "Овернайт", slot, start, end, True)
+        elif obs.product == "deposit":
+            for day, rate in zip((7, 30, 60, 90, 180), rates[2:], strict=True):
+                yield reading(
+                    rate, "Классический", f"RUB · срок {day} дн.", start, end, True
+                )
+        return
+    if obs.bank == "bspb" and kind == "page" and obs.product == "tax":
+        _, grid = placement_terms.bspb_grid(m)
+        lower = 0
+        for tier in grid.tiers:
+            upper = tier.until if tier.until is not None else "∞"
+            yield reading(
+                tier.rate,
+                "Налоговая копилка",
+                f"Минимальный остаток · {lower}…{upper} ₽",
+            )
+            lower = upper
+        return
+    found, _ = placement_terms.extract([m])
+    for o in found:
+        if o.product != obs.product or o.example:
+            continue
+        if o.code == "sber-demand":
+            yield reading(
+                o.rules.base.tiers[0].rate,
+                o.title,
+                "Входящий остаток",
+                o.start,
+                o.end,
+                True,
+            )
+        elif o.product == "deposit":
+            for r in o.rules.terms:
+                yield reading(
+                    r.rate,
+                    o.title,
+                    f"{o.rules.currency} · срок {r.days} дн.",
+                    o.start,
+                    o.end,
+                )
+
+
+def placement_result(obs):
+    def inspect(src):
+        try:
+            return list(public_terms(obs, src))
+        except (ValueError, KeyError, ArithmeticError):
+            return []
+
+    current = inspect(obs.materials[-1])
+    if obs.kind == "terms":
+        return Result(facts=current)
+    previous = inspect(obs.materials[0])
+
+    def key(f):
+        return f.plan, f.service, f.unit, f.region, f.segment, f.condition
+
+    changes = []
+    for new in current:
+        matches = [other for other in previous if key(other) == key(new)]
+        if len(matches) == 1 and new.number != matches[0].number:
+            changes.append(Change(before=matches[0], after=new, effective=new.start))
+    return Result(changes=changes)
+
+
 def infer(obs):
     source = obs.materials[-1]
     if obs.kind == "news":
@@ -52,7 +164,14 @@ def infer(obs):
                 )
             ],
         )
-        return Result(relevant=any(n["topic"] in SIGNAL_TOPICS for n in state["news"]))
+        return Result(
+            relevant=any(
+                n["topic"] in SIGNAL_TOPICS and obs.product in n.get("directions", [])
+                for n in state["news"]
+            )
+        )
+    if obs.product != "rko":
+        return placement_result(obs)
     current = list(facts(obs.bank, source))
     if obs.kind == "terms":
         return Result(facts=[v for _, v in current])

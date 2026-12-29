@@ -302,10 +302,7 @@ def bspb(m):
     )
 
 
-def with_bspb_grid(offer, page):
-    """The terms refer to the public grid. Neither an old page nor an FAQ can supply a missing bracket."""
-    if page.attempt.get("state") != "ok" or page.attempt.get("deferredAt"):
-        return offer
+def bspb_grid(page):
     row = required(
         page,
         r"Процентные ставки на минимальный остаток по счету\s+до 100 000 ₽\s+Не начисляется\s+100 000 [–—-] 500 000 ₽\s+\d{1,2}(?:,\d{1,2})?% годовых\s+500 000 [–—-] 2 000 000 ₽\s+\d{1,2}(?:,\d{1,2})?% годовых\s+от 2 000 000 ₽\s+Не начисляется",
@@ -322,6 +319,14 @@ def with_bspb_grid(offer, page):
             )
         )
     )
+    return row, scale
+
+
+def with_bspb_grid(offer, page):
+    """The terms refer to the public grid. Neither an old page nor an FAQ can supply a missing bracket."""
+    if page.attempt.get("state") != "ok" or page.attempt.get("deferredAt"):
+        return offer
+    row, scale = bspb_grid(page)
     m = offer.sources[0]
     proof = (
         row,
