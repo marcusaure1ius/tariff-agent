@@ -5,11 +5,13 @@ from datetime import datetime
 from typing import Literal
 from urllib.parse import urlsplit
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import (
     agent,
     assistant,
+    browser_grants,
     feed,
     observations,
     placements,
@@ -25,6 +27,7 @@ from .savings import Scenario
 from .source_map import TOPIC
 
 TOOLS = {
+    "browser": "Поиск сборника через Browser Use",
     "changes": "Изменения тарифов",
     "rates": "Подтверждённые ставки РКО",
     "news": "События Market Watch",
@@ -48,7 +51,9 @@ ALIASES = {
 
 class Read(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    tool: Literal["changes", "rates", "news", "coverage", "documents", "placement"]
+    tool: Literal[
+        "browser", "changes", "rates", "news", "coverage", "documents", "placement"
+    ]
     question: str = Field(min_length=1, max_length=2400)
     banks: list[str] = Field(default_factory=list, max_length=20)
     product: Literal["rko", "savings", "deposit", "overnight", "tax", ""] = ""
@@ -137,6 +142,7 @@ def result(entries, caption, empty="По выбранным условиям д�
 def execute(request: Read):
     tool = request.tool
     keys = {
+        "browser": ("docs", "sources"),
         "changes": ("history", "sources"),
         "rates": snapshots.TARIFFS,
         "news": ("news", "sources"),
@@ -158,6 +164,50 @@ def execute(request: Read):
     query = request.question
     product = request.product or product_for(query)
     items = []
+    if tool == "browser":
+        if len(selected) != 1 or selected[0] not in sources.BANKS:
+            raise ValueError("Выберите один банк из реестра")
+        bank = selected[0]
+        try:
+            candidates, visited = browser_grants.recover(data, bank, product)
+        except (ValueError, KeyError, httpx.HTTPError):
+            return result(
+                [],
+                "",
+                "Браузер не смог открыть разрешённые страницы. Проверьте доступность раздела документов.",
+                unavailable=True,
+            )
+        for row in candidates:
+            text = (
+                "Содержимое совпало с предыдущей редакцией. Документ доступен по другому адресу."
+                if row["moved"]
+                else "Файл уже есть в реестре. Проверьте срок действия."
+                if row["known"]
+                else "Найден доступный файл. Содержимое и применимость должен проверить сборщик."
+            )
+            items.append(
+                cite(
+                    bank,
+                    row["title"],
+                    text,
+                    row["url"],
+                    "relocated" if row["moved"] else "discovered",
+                    store.now(),
+                    "Скачать файл",
+                    via=public_url(row["via"]),
+                    digest=row["digest"],
+                    known=row["known"],
+                    previous=public_url(row["previous"]),
+                )
+            )
+        return result(
+            items,
+            f"Проверено страниц · {visited}. Доступных файлов · {len(items)}.",
+            f"Проверено страниц · {visited}. Подходящий сборник не найден."
+            if visited
+            else "Раздел документов банка не открылся. Повторите проверку позднее.",
+            visited=visited,
+        )
     if tool == "coverage":
         missed = 0
         recent = 0
@@ -194,7 +244,7 @@ def execute(request: Read):
         items.sort(key=lambda x: (-x["errors"], x["recent"]))
         return result(
             items,
-            f"Банков в выборке · {len(selected)}. Проверено за сутки · {recent} адресов. С ошибкой · {missed}.",
+            f"Банков в выборке · {len(selected)}. Успешных проверок за сутки · {recent}. Ошибок · {missed}.",
             totalErrors=missed,
             totalRead=recent,
         )

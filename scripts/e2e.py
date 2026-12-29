@@ -281,6 +281,7 @@ def run(personal=False):
                 else [
                     ["node", "tests/application.mjs"],
                     ["qa/browser/.venv/bin/python", "qa/browser/scenario.py"],
+                    ["qa/browser/.venv/bin/python", "qa/browser/restore.py"],
                 ]
             ):
                 subprocess.run(cmd, env=env, check=True, timeout=120)

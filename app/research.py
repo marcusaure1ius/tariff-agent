@@ -4,6 +4,8 @@ import json
 import logging
 import os
 
+import httpx
+
 from . import agent_service, identity, model_gateway, model_settings, snapshots, sources
 from . import identity_db as repo
 from . import research_plan as plan
@@ -80,6 +82,12 @@ def details(key):
         return present(get_owned(c, key), c)
 
 
+def can_browse(actor):
+    return os.getenv("RADAR_BROWSER_ENABLED") == "1" and (
+        actor.admin or bool({"lead", "editor"} & set(actor.teams.values()))
+    )
+
+
 def recent():
     with repo.connect() as c:
         actor = identity.lookup(c, identity.user().id)
@@ -92,6 +100,7 @@ def recent():
         model = model_settings.current(c)
         return dict(
             items=[present(r) for r in rows],
+            browser=can_browse(actor),
             model=model["model"]
             if model and model["enabled"] and model["verified"]
             else "",
@@ -124,6 +133,10 @@ def enqueue(c, req, owner, *, origin=None, team=None):
                     "Этот запрос уже использован с другими параметрами", 409
                 )
             return present(prior, c)
+    if req.browser and (
+        not can_browse(identity.lookup(c, owner)) or req.banks[0] not in sources.BANKS
+    ):
+        raise identity.AccessError("Нет доступа к поиску в браузере для этого банка")
     check_capacity(c, owner)
     profile = model_settings.current(c) if req.model else None
     if req.model and not (profile and profile["enabled"] and profile["verified"]):
@@ -206,6 +219,8 @@ def change(key, *, resume):
 def allowed(c, row, state):
     try:
         actor = identity.lookup(c, row["owner"])
+        if "browser" in state["plan"] and not can_browse(actor):
+            raise identity.AccessError("Доступ к браузеру отозван")
         if row["team"] and row["team"] not in actor.teams:
             raise identity.AccessError()
         return True
@@ -219,7 +234,7 @@ def allowed(c, row, state):
 def claim():
     now = identity.now()
     # Cheap idle poll. Acquire the writer lock only if there may be work.
-    sql = """SELECT * FROM research WHERE status='queued' OR (status='running' AND expires<=?)
+    sql = """SELECT * FROM research WHERE status IN ('queued','running') AND coalesce(expires,0)<=?
            ORDER BY updated,created,id LIMIT 1"""
     with repo.connect() as c:
         if not c.one(sql, (now,)):
@@ -251,7 +266,7 @@ def claim():
             save(c, key, state, "failed")
             return None
         if not active.get("tool"):
-            if state["local"]:
+            if state["local"] or plan.available(state)[0] in state.get("forced", []):
                 active["tool"] = plan.available(state)[0]
             else:
                 active["modelRequest"] = identity.uid()
@@ -349,8 +364,13 @@ def failed(key, lease):
             )
             save(c, key, state, "failed")
         else:
-            state["operation"] = "Повторяем прерванный шаг"
+            delay = 5 if state["active"]["attempts"] < 2 else 20
+            state["operation"] = f"Чтение прервано. Повтор через {delay} с"
             save(c, key, state, "queued")
+            c.run(
+                "UPDATE research SET expires=? WHERE id=?",
+                (identity.now() + delay, key),
+            )
 
 
 def once():
@@ -374,7 +394,25 @@ def once():
     return True
 
 
+def ready():
+    address = os.environ.get("RADAR_AGENT_URL", "").rstrip("/")
+    if not address:
+        return True
+    try:
+        with httpx.Client(timeout=3, trust_env=False) as client:
+            health = client.get(address + "/health")
+            return health.status_code == 200 and health.json().get("ok") is True
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return False
+
+
 def loop(stop):
+    # The web process becomes available before the agent on cold starts.
+    # A readiness poll never claims a job or reserves model credits.
+    for _ in range(38):
+        if stop.is_set() or ready():
+            break
+        stop.wait(2)
     while not stop.is_set():
         try:
             delay = 0.15 if once() else 2

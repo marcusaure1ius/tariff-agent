@@ -4,7 +4,7 @@ import json
 import subprocess
 
 PROJECT = "tariff-radar-test"
-ROLES = ("web", "collector", "processor", "agent", "db")
+ROLES = ("web", "collector", "processor", "agent", "db", "browser")
 PREFIX = PROJECT + "-radar-test-"
 
 
@@ -30,6 +30,27 @@ def check():
             expected.add(PROJECT + "_outbound")
         if role == "agent":
             expected.add(PROJECT + "_agent-egress")
+            expected.add(PROJECT + "_browsing")
+        if role == "browser":
+            expected = {PROJECT + "_browsing"}
+            assert (
+                docker(
+                    "network",
+                    "inspect",
+                    "--format",
+                    "{{.Internal}}",
+                    PROJECT + "_browsing",
+                )
+                == "true"
+            )
+            assert not v["mounts"] or all(m["Type"] == "tmpfs" for m in v["mounts"])
+            docker(
+                "exec",
+                container,
+                "python",
+                "-c",
+                "import os;assert not any(os.getenv(k) for k in ('DATABASE_URL','RADAR_AGENT_TOKEN','RADAR_VAULT_KEY','RADAR_HASH'))",
+            )
         assert networks == expected
         mounts = {m["Name"] for m in v["mounts"] if m["Type"] == "volume"}
         assert not any(m["Type"] == "bind" for m in v["mounts"])

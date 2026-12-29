@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import agent, assistant, model_gateway, research_tools, snapshots
+from . import agent, assistant, browser_grants, model_gateway, research_tools, snapshots
 from .public_http import RemoteFailure
 
 
@@ -27,6 +27,7 @@ app = FastAPI(
 
 
 app.add_middleware(snapshots.Capacity)
+app.post("/internal/v1/browse/asset")(browser_grants.get_asset)
 
 
 @app.exception_handler(RequestValidationError)

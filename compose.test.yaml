@@ -76,6 +76,7 @@ services:
       RADAR_VAULT_KEY: ${TEST_VAULT_KEY:-}
       RADAR_SCHEDULER: ${TEST_SCHEDULER:-off}
       RADAR_HASH: ${TEST_LOGIN_HASH:?test account required}
+      RADAR_BROWSER_ENABLED: "1"
       RADAR_AGENT_URL: http://radar-test-agent:8732
       RADAR_AGENT_TOKEN: ${TEST_AGENT_TOKEN:?internal key required}
     healthcheck:
@@ -132,7 +133,7 @@ services:
 
   radar-test-agent:
     <<: *runtime
-    networks: [private, agent-egress]
+    networks: [private, agent-egress, browsing]
     command: [uvicorn, app.agent_service:app, --host, 0.0.0.0, --port, "8732"]
     mem_limit: 250m
     cpus: 0.25
@@ -141,6 +142,8 @@ services:
       <<: *core
       MALLOC_ARENA_MAX: "2"
       HOME: /tmp
+      RADAR_BROWSER_URL: http://radar-test-browser:8734
+      RADAR_BANK_TLS: "1"
       DATABASE_URL: postgresql://radar_reader:${TEST_AGENT_DB_PASSWORD:?agent password required}@radar-test-db:5432/radar_test
       RADAR_AGENT_TOKEN: ${TEST_AGENT_TOKEN:?internal key required}
     healthcheck:
@@ -148,6 +151,27 @@ services:
       interval: 20s
       timeout: 5s
       start_period: 20s
+
+  radar-test-browser:
+    <<: *runtime
+    networks: [browsing]
+    command: [uvicorn, app.browser_service:app, --host, 0.0.0.0, --port, "8734", --no-access-log]
+    mem_limit: 480m
+    cpus: 0.4
+    pids_limit: 180
+    shm_size: 96m
+    tmpfs:
+      - /tmp:size=110m,mode=1777
+    environment:
+      HOME: /tmp
+      RADAR_ENV: test
+      RADAR_ASSET_URL: http://radar-test-agent:8732/internal/v1/browse/asset
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request,json; assert json.load(urllib.request.urlopen('http://127.0.0.1:8734/health',timeout=4))['ok']"]
+      interval: 20s
+      timeout: 6s
+      retries: 4
+      start_period: 12s
 
 volumes:
   test-db:
@@ -158,3 +182,5 @@ networks:
   edge: {}
   outbound: {}
   agent-egress: {}
+  browsing:
+    internal: true

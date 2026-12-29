@@ -172,8 +172,12 @@ def test_failed_read_can_resume_without_replaying_previous_step(monkeypatch):
 
     with monkeypatch.context() as ctx:
         ctx.setattr(runs, "read", broken)
-        for _ in range(3):
+        clock = [identity.now()]
+        ctx.setattr(identity, "now", lambda: clock[0])
+        for delay in [5, 20, 0]:
             assert runs.once()
+            assert not runs.once()
+            clock[0] += delay
     failed = runs.details(key)
     assert (
         failed["status"] == "failed"
@@ -363,3 +367,20 @@ def test_no_question_data_in_unrelated_provider_metadata(provider, account):
             c.one("SELECT status FROM research WHERE id=?", (key,))["status"]
             == "cancelled"
         )
+
+
+def test_cold_start_preserves_attempts_and_queued_work_until_ready(monkeypatch):
+    key = runs.create(Request(question="Новости", steps=1))["id"]
+    seen = []
+
+    class Stop:
+        def is_set(self):
+            return len(seen) >= 4
+
+        def wait(self, n):
+            seen.append((n, runs.details(key)["done"]))
+
+    monkeypatch.setattr(runs, "ready", lambda: len(seen) == 3)
+    runs.loop(Stop())
+    assert seen == [(2, 0), (2, 0), (2, 0), (0.15, 1)]
+    assert runs.details(key)["steps"][0]["attempts"] == 1

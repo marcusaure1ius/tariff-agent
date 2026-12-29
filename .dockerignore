@@ -16,3 +16,10 @@
 scripts/*
 !scripts/init-test.py
 **/__pycache__/
+
+!qa/
+qa/*
+!qa/browser/
+qa/browser/*
+!qa/browser/pyproject.toml
+!qa/browser/uv.lock

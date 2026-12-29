@@ -415,3 +415,11 @@
     margin-left: 4px;
   }
 }
+
+.rsLinks {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}

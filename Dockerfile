@@ -15,6 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && p
 ENV RADAR_OCR_DATA=/radar/tessdata OMP_THREAD_LIMIT=1
 COPY app/ocr.py app/ocr.py
 RUN python app/ocr.py --install
+# Keep Browser Use and the API dependency graphs isolated. Only the
+# network-isolated browser service executes this interpreter.
+COPY qa/browser/pyproject.toml qa/browser/uv.lock /radar/agent-browser/
+RUN uv sync --project /radar/agent-browser --python /usr/local/bin/python --frozen --no-dev --no-install-project && uv cache clean
 COPY --from=build /radar/dist dist
 COPY app/*.py app/bank-root.crt app/
 COPY scripts/init-test.py scripts/

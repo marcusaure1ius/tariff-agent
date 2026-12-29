@@ -10,7 +10,7 @@ import {
   RotateCw,
   SlidersHorizontal,
 } from "lucide-react";
-import { api, Btn, date, useApp } from "./ui";
+import { api, Btn, date, dayLabel, useApp } from "./ui";
 import "./research.css";
 
 const status = {
@@ -21,6 +21,8 @@ const status = {
   failed: "Нужен повтор",
 };
 const category = {
+  relocated: "Сборник перемещён",
+  discovered: "Найден файл",
   rate: "Условие РКО",
   change: "Изменение РКО",
   scheduled: "Вступит в силу",
@@ -46,9 +48,10 @@ const active = (item) => item && ["queued", "running"].includes(item.status);
 const count = (n) => Number(n).toLocaleString("ru-RU");
 const when = (time) => date(time * 1000, true);
 
-export function ResearchForm({ model, busy, start }) {
+export function ResearchForm({ model, browser, busy, start }) {
   const { db } = useApp();
   const [text, question] = useState("");
+  const [browse, setBrowse] = useState(false);
   const [remote, choose] = useState(false);
   const [product, pick] = useState("");
   const [explicit, configure] = useState(false);
@@ -67,6 +70,7 @@ export function ResearchForm({ model, busy, start }) {
       query: p.query.trim(),
       steps: Number(p.steps),
       model: !!model && remote,
+      browser: !!browser && browse,
       requestId: key.current,
     };
     if (input.model) input.tokens = Number(p.tokens);
@@ -127,7 +131,11 @@ export function ResearchForm({ model, busy, start }) {
             </label>
             <label>
               Банк
-              <select aria-label="Банк" name="bank">
+              <select
+                aria-label="Банк"
+                name="bank"
+                required={browser && browse}
+              >
                 <option value="">Из вопроса или все</option>
                 {Object.entries(db.banks).map(([k, [name]]) => (
                   <option key={k} value={k}>
@@ -154,6 +162,17 @@ export function ResearchForm({ model, busy, start }) {
                 placeholder="Например, выдача"
               />
             </label>
+            {browser && (
+              <label className="rsTick">
+                <input
+                  name="browser"
+                  type="checkbox"
+                  checked={browse}
+                  onChange={(e) => setBrowse(e.target.checked)}
+                />
+                Найти сборник на сайте через Browser Use. Выберите один банк.
+              </label>
+            )}
             {product && product !== "rko" && (
               <>
                 <label className="rsTick">
@@ -305,7 +324,8 @@ export function ResearchForm({ model, busy, start }) {
 }
 
 function Evidence({ item: x }) {
-  const { db } = useApp();
+  const { db, submit, busy } = useApp();
+  const [added, setAdded] = useState(false);
   const bank = db.banks[x.bank]?.[0] || "";
   return (
     <div className="rsSource">
@@ -313,13 +333,55 @@ function Evidence({ item: x }) {
         {[
           category[x.kind] || x.kind,
           bank !== x.title && bank,
-          x.date && date(x.date + "T12:00:00+03:00", false),
+          x.date && dayLabel(x.date + "T12:00:00+03:00"),
         ]
           .filter(Boolean)
           .join(" · ")}
       </div>
       <strong>{x.title}</strong>
       <p>{x.text}</p>
+      {x.via && (
+        <div className="rsLinks">
+          <a href={x.via} target="_blank" rel="noreferrer">
+            Страница банка
+            <ArrowUpRight size={14} />
+          </a>
+          {x.previous && (
+            <a href={x.previous} target="_blank" rel="noreferrer">
+              Прежний адрес
+              <ArrowUpRight size={14} />
+            </a>
+          )}
+          {x.digest && <small>SHA-256 · {x.digest.slice(0, 12)}</small>}
+          {db.account?.admin && !x.known && x.digest && (
+            <Btn
+              view="outlined"
+              disabled={busy || added}
+              onClick={async () => {
+                if (
+                  window.confirm(
+                    "Добавить найденный файл в реестр " +
+                      bank +
+                      "? Сборщик проверит его при следующем обновлении.",
+                  )
+                ) {
+                  if (
+                    await submit("sources", {
+                      name: bank,
+                      bank: x.bank,
+                      url: x.url,
+                      kind: "file",
+                    })
+                  )
+                    setAdded(true);
+                }
+              }}
+            >
+              {added ? "В реестре" : "Добавить в реестр"}
+            </Btn>
+          )}
+        </div>
+      )}
       {x.warning && (
         <p className="rsNote">
           Последняя проверка содержит ошибки. Сверьте актуальность по документу.
@@ -552,6 +614,7 @@ export default function Research() {
   return (
     <div className="rsDesk">
       <ResearchForm
+        browser={list?.browser}
         model={list?.model}
         busy={busy}
         start={(params) => request("research", params)}

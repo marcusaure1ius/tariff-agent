@@ -21,6 +21,7 @@ class Request(gateway.Strict):
     steps: int = Field(default=3, ge=1, le=6, strict=True)
     tokens: int = Field(default=18000, ge=1, le=100000, strict=True)
     model: bool = Field(default=False, strict=True)
+    browser: bool = Field(default=False, strict=True)
     # Optional request key is scoped to the account, never a global lookup.
     requestId: str = Field(default="", pattern=r"^[\w-]{0,64}$")
 
@@ -34,6 +35,8 @@ class Request(gateway.Strict):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.browser and len(self.banks) != 1:
+            raise ValueError("Для Browser Use выберите один банк")
         if self.scenario and self.product and self.product != self.scenario.product:
             raise ValueError("Параметры расчёта относятся к другому продукту")
         if len(set(self.banks)) != len(self.banks) or any(
@@ -55,7 +58,8 @@ def prepare(req: Request, profile):
     )
     order = list(dict.fromkeys(t for t in primary + candidates if t in candidates))
     return dict(
-        plan=order,
+        plan=(["browser"] if req.browser else []) + order,
+        forced=["browser"] if req.browser else [],
         product=product,
         steps=[],
         spent=0,
@@ -158,6 +162,7 @@ def compact(step, tool, output, active, now):
 
 
 ACTION = {
+    "browser": "Проверьте найденную редакцию и добавьте новый адрес в реестр источников, если он относится к вашему продукту.",
     "rates": "Сопоставьте пакет, регион и лимиты с вашим портретом клиента в матрице.",
     "changes": "Сверьте дату вступления и пересчитайте расходы для затронутых портретов.",
     "documents": "Откройте отмеченный фрагмент. Проверьте дату, регион, исключения и сноски в сборнике.",
