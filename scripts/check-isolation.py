@@ -28,6 +28,8 @@ def check():
             assert "api" not in (v["networks"][PROJECT + "_edge"].get("Aliases") or [])
         if role in ("collector", "processor"):
             expected.add(PROJECT + "_outbound")
+        if role == "agent":
+            expected.add(PROJECT + "_agent-egress")
         assert networks == expected
         mounts = {m["Name"] for m in v["mounts"] if m["Type"] == "volume"}
         assert not any(m["Type"] == "bind" for m in v["mounts"])
@@ -65,6 +67,21 @@ def check():
             "-c",
             "import os; assert not (os.getenv('POLZA_API_KEY') or os.getenv('POLZA_AI_API_KEY')); assert os.getenv('RADAR_ENV')=='test'",
         )
+    for role in ("agent", "collector", "processor"):
+        docker(
+            "exec",
+            PREFIX + role + "-1",
+            "python",
+            "-c",
+            "import os; assert not os.getenv('RADAR_VAULT_KEY')",
+        )
+    docker(
+        "exec",
+        PREFIX + "web-1",
+        "python",
+        "-c",
+        "import os; from cryptography.fernet import Fernet; Fernet(os.environ['RADAR_VAULT_KEY'].encode())",
+    )
     print(json.dumps(entries, sort_keys=True))
 
 

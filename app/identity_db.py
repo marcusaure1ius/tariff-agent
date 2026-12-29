@@ -43,6 +43,18 @@ CREATE TABLE IF NOT EXISTS trail (
     id TEXT PRIMARY KEY, at BIGINT NOT NULL, actor TEXT NOT NULL REFERENCES accounts(id),
     event TEXT NOT NULL, subject TEXT NOT NULL, team TEXT, detail TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS model_runtime (
+    id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL, endpoint TEXT NOT NULL,
+    model TEXT NOT NULL, secret TEXT NOT NULL, daily BIGINT NOT NULL,
+    enabled INTEGER NOT NULL, verified INTEGER NOT NULL,
+    updated BIGINT NOT NULL, changed_by TEXT NOT NULL REFERENCES accounts(id)
+);
+CREATE TABLE IF NOT EXISTS model_usage (
+    id TEXT PRIMARY KEY, day TEXT NOT NULL, revision TEXT NOT NULL,
+    scope TEXT NOT NULL, created BIGINT NOT NULL, reserved BIGINT NOT NULL,
+    charged BIGINT, result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS model_usage_day ON model_usage(day);
 CREATE TABLE IF NOT EXISTS migration_archive (
     id TEXT PRIMARY KEY, at BIGINT NOT NULL, payload TEXT NOT NULL
 );

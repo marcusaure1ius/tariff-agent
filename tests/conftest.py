@@ -13,6 +13,9 @@ def isolation(tmp_path, monkeypatch):
         "AGENT_MODEL",
         "CF_ACCOUNT_ID",
         "RADAR_LOCAL_DB",
+        "RADAR_VAULT_KEY",
+        "RADAR_AGENT_URL",
+        "RADAR_AGENT_TOKEN",
         "RADAR_OTLP_ENDPOINT",
         "POLZA_DAILY_LIMIT",
     ]:

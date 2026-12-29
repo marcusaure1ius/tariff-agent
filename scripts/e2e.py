@@ -196,7 +196,7 @@ def run(personal=False):
     os.environ.update(
         RADAR_ENV="test",
         RADAR_BUILD="browser-ci",
-        RADAR_VERSION="0.7.0-dev",
+        RADAR_VERSION="0.8.0-dev",
         RADAR_WORKER="external",
         RADAR_HASH=bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
         POLZA_DAILY_LIMIT="0",
@@ -204,7 +204,45 @@ def run(personal=False):
     with tempfile.TemporaryDirectory() as directory, socket.socket() as sock:
         store.ROOT = Path(directory)
         if personal:
-            from app import access_transition
+            import json
+            import re
+
+            from cryptography.fernet import Fernet
+
+            from app import access_transition, model_gateway
+
+            def synthetic(url, key, body):
+                if (
+                    url != "https://mock.example.org/v1/chat/completions"
+                    or key != "fixture-model-key"
+                ):
+                    raise AssertionError("Неизвестное подключение")
+                messages = body["messages"]
+                if "tools" in body:
+                    value = re.search(r"code ([a-f0-9]+)", messages[0]["content"])[1]
+                    msg = dict(
+                        role="assistant",
+                        tool_calls=[
+                            dict(
+                                type="function",
+                                id="demo",
+                                function=dict(
+                                    name="check_signal",
+                                    arguments=json.dumps(dict(code=value)),
+                                ),
+                            )
+                        ],
+                    )
+                else:
+                    reply = json.loads(messages[-1]["content"])
+                    msg = dict(
+                        role="assistant",
+                        content=json.dumps(dict(result="ok", marker=reply["marker"])),
+                    )
+                return dict(choices=[dict(message=msg)], usage=dict(total_tokens=22))
+
+            model_gateway.post_json = synthetic
+            os.environ["RADAR_VAULT_KEY"] = Fernet.generate_key().decode()
 
             os.environ.update(RADAR_ACCESS="personal", RADAR_BUILD="personal-ci")
             access_transition.migrate("owner", "Администратор", password)

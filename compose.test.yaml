@@ -73,6 +73,7 @@ services:
       MALLOC_ARENA_MAX: "2"
       RADAR_HOST: radar-test.aimolniya.ru
       RADAR_ACCESS: ${TEST_ACCESS:-legacy}
+      RADAR_VAULT_KEY: ${TEST_VAULT_KEY:-}
       RADAR_SCHEDULER: ${TEST_SCHEDULER:-off}
       RADAR_HASH: ${TEST_LOGIN_HASH:?test account required}
       RADAR_AGENT_URL: http://radar-test-agent:8732
@@ -131,6 +132,7 @@ services:
 
   radar-test-agent:
     <<: *runtime
+    networks: [private, agent-egress]
     command: [uvicorn, app.agent_service:app, --host, 0.0.0.0, --port, "8732"]
     mem_limit: 250m
     cpus: 0.25
@@ -155,3 +157,4 @@ networks:
     internal: true
   edge: {}
   outbound: {}
+  agent-egress: {}

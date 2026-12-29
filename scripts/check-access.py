@@ -36,6 +36,34 @@ def check_accounts():
     session = identity.authenticate("owner", password)
     owner = identity.verify_session(session)
     identity.current.set(owner)
+    from cryptography.fernet import Fernet
+
+    from app import model_settings
+
+    os.environ["RADAR_VAULT_KEY"] = Fernet.generate_key().decode()
+    sample = uuid4().hex
+    model_settings.update(
+        model_settings.Setup(
+            action="save",
+            revision="",
+            endpoint="https://test.example.org/v1",
+            model="demo/local",
+            key=sample,
+            daily=15000,
+        )
+    )
+    with identity_db.connect() as c:
+        row = model_settings.current(c)
+        assert (
+            sample not in str(row)
+            and model_settings.decode(row).key.get_secret_value() == sample
+        )
+    assert sample not in str(model_settings.describe())
+    identity_db.initialize()
+    assert model_settings.describe()["configured"]
+    model_settings.update(
+        model_settings.Setup(action="delete", revision=row["revision"])
+    )
     secret = identity.invitation("rko", "lead")["path"].split("=")[-1]
 
     def claim(i):

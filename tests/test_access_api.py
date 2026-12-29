@@ -316,3 +316,156 @@ def test_research_invitations_require_exact_team_and_lead_cannot_invite_lead(rea
             == 422
         )
         assert "accounts" not in lead.get("/api/access").json()
+
+
+def test_model_admin_key_rotation_limits_and_strict_probe(ready, monkeypatch):
+    import re
+
+    from cryptography.fernet import Fernet
+
+    from app import model_gateway, model_settings
+    from app.public_http import RemoteFailure
+
+    monkeypatch.setenv("RADAR_VAULT_KEY", Fernet.generate_key().decode())
+    signin(ready)
+    api = "/api/access/model"
+    state = ready.get(api).json()
+    assert state["available"] and not state["configured"]
+    secret = "private-" + identity.uid()
+    profile = dict(
+        endpoint="https://models.example.org/v1/chat/completions",
+        model="local/test",
+        daily=12000,
+        key=secret,
+    )
+
+    def apply(action, **args):
+        res = ready.post(
+            api, json=dict(action=action, revision=state["revision"], **args)
+        )
+        assert secret not in res.text
+        if res.status_code == 200:
+            state.update(res.json())
+        return res
+
+    assert apply("save", **profile).is_success
+    assert (
+        state["configured"]
+        and state["endpoint"] == "https://models.example.org/v1"
+        and not state["enabled"]
+    )
+    assert apply("activate").status_code == 422
+    assert (
+        apply(
+            "save", **(profile | dict(key="", endpoint="https://others.example.org/v1"))
+        ).status_code
+        == 422
+    )
+    assert (
+        apply(
+            "save", **(profile | dict(endpoint="http://127.0.0.1", unexpected=secret))
+        ).status_code
+        == 422
+    )
+    assert (
+        ready.post(api, json=dict(action="disable", revision="stale")).status_code
+        == 409
+    )
+    with identity_db.connect() as c:
+        assert secret not in str(c.one("SELECT * FROM model_runtime"))
+        assert secret not in str(c.all("SELECT * FROM trail"))
+    called = []
+
+    def respond(url, token, body):
+        called.append(url)
+        assert (
+            url.endswith("/v1/chat/completions")
+            and token == secret
+            and body["model"] == "local/test"
+        )
+        msgs = body["messages"]
+        assert "private-" not in str(msgs)
+        if "tools" in body:
+            assert (
+                body["tools"][0]["function"]["strict"]
+                and body["parallel_tool_calls"] is False
+            )
+            code = re.search(r"code ([a-f0-9]+)", msgs[0]["content"])[1]
+            msg = dict(
+                role="assistant",
+                tool_calls=[
+                    dict(
+                        type="function",
+                        id="probe1",
+                        function=dict(
+                            name="check_signal", arguments=json.dumps(dict(code=code))
+                        ),
+                    )
+                ],
+            )
+        else:
+            assert (
+                body["response_format"]["json_schema"]["strict"]
+                and msgs[-1]["tool_call_id"] == "probe1"
+            )
+            marker = json.loads(msgs[-1]["content"])["marker"]
+            msg = dict(
+                role="assistant", content=json.dumps(dict(result="ok", marker=marker))
+            )
+        return dict(choices=[dict(message=msg)], usage=dict(total_tokens=82))
+
+    monkeypatch.setattr(model_gateway, "post_json", respond)
+    assert apply("check").is_success and state["test"]["ok"] and state["spent"] == 164
+    assert state["verified"] and not state["enabled"] and len(called) == 2
+    assert apply("activate").is_success and state["enabled"]
+    assert ready.get("/api/state?view=desk").json()["model"]
+
+    def answer(url, token, body):
+        assert token == secret and body["model"] == "local/test"
+        assert body["response_format"]["json_schema"]["name"] == "radar_intent"
+        return dict(
+            choices=[
+                dict(
+                    message=dict(
+                        role="assistant",
+                        content=json.dumps(
+                            dict(section="news", service=None, order="all")
+                        ),
+                    )
+                )
+            ],
+            usage=dict(total_tokens=51),
+        )
+
+    monkeypatch.setattr(model_gateway, "post_json", answer)
+    asked = ready.post("/api/ask", json=dict(text="Дай сводку по рынку")).json()
+    assert asked["model"] == "local/test" and asked["tokens"] == 51 and "news" in asked
+    monkeypatch.setattr(model_gateway, "post_json", lambda *args: {"choices": []})
+    offline = ready.post("/api/ask", json=dict(text="Новости")).json()
+    assert "локальный поиск" in offline["warning"] and "news" in offline
+    assert apply("disable").is_success and not state["enabled"]
+    assert apply("save", **(profile | dict(key="", daily=180))).is_success
+    assert apply("check").json()["test"]["code"] == "budget" and len(called) == 2
+    assert apply("save", **profile).is_success
+
+    def fail(*args):
+        raise RemoteFailure("quota")
+
+    monkeypatch.setattr(model_gateway, "post_json", fail)
+    assert apply("check").json()["test"]["code"] == "quota"
+    assert not state["verified"] and not state["enabled"]
+    assert apply("delete").is_success and not state["configured"]
+    assert model_settings.active() is None
+    assert state["spent"] >= 164
+
+
+def test_model_profile_remains_private_for_team_roles(ready):
+    signin(ready)
+    _, token = invite(ready, "lead")
+    with TestClient(main.app, base_url=ROOT, headers=HEADERS) as other:
+        assert activate(other, token).is_success
+        assert other.get("/api/access/model").status_code == 403
+        assert (
+            other.post("/api/access/model", json={"action": "delete"}).status_code
+            == 403
+        )

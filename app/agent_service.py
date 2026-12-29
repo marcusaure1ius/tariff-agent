@@ -5,9 +5,12 @@ import secrets
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import agent, assistant, snapshots
+from . import agent, assistant, model_gateway, snapshots
+from .public_http import RemoteFailure
 
 
 def authorize(authorization: str = Header(default="")):
@@ -26,8 +29,20 @@ app = FastAPI(
 app.add_middleware(snapshots.Capacity)
 
 
+@app.exception_handler(RequestValidationError)
+async def reject_invalid_input(_, exc):
+    # This service accepts secret-bearing messages. Never return their fields.
+    return JSONResponse(
+        {"detail": "Не удалось прочитать запрос к сервису агента"}, status_code=422
+    )
+
+
 class Question(BaseModel):
     text: str = Field(min_length=1, max_length=800)
+
+
+class Routed(Question):
+    intent: agent.Intent
 
 
 class Fragment(BaseModel):
@@ -44,6 +59,13 @@ def ask(payload: Question):
     return assistant.ask(payload.text, snapshots.dashboard())
 
 
+@app.post("/internal/v1/lookup", dependencies=[Depends(authorize)])
+def lookup(payload: Routed):
+    return assistant.fallback(
+        payload.text, snapshots.dashboard(), intent=payload.intent
+    )
+
+
 @app.post("/internal/v1/suggest", dependencies=[Depends(authorize)])
 def suggest(payload: Fragment):
     return agent.suggest(payload.quote)
@@ -52,7 +74,7 @@ def suggest(payload: Fragment):
 def call(method, payload):
     url = os.environ["RADAR_AGENT_URL"].rstrip("/")
     token = os.environ.get("RADAR_AGENT_TOKEN")
-    if not token or method not in ("ask", "suggest"):
+    if not token or method not in ("ask", "suggest", "lookup"):
         raise HTTPException(503, "Агент не настроен")
     try:
         with httpx.Client(
@@ -69,3 +91,40 @@ def call(method, payload):
         raise HTTPException(
             503, "Агент временно недоступен. Тарифы и история остаются доступны."
         ) from None
+
+
+@app.post("/internal/v1/model", dependencies=[Depends(authorize)])
+def infer(payload: model_gateway.Completion):
+    try:
+        return model_gateway.infer(payload)
+    except RemoteFailure as exc:
+        return {"error": exc.code}
+
+
+def complete(request):
+    root = os.getenv("RADAR_AGENT_URL", "").rstrip("/")
+    if not root:
+        return model_gateway.infer(request)
+    token = os.getenv("RADAR_AGENT_TOKEN")
+    if not token:
+        raise RemoteFailure("provider")
+    try:
+        with httpx.Client(
+            trust_env=False, timeout=httpx.Timeout(45, connect=4)
+        ) as client:
+            r = client.post(
+                root + "/internal/v1/model",
+                json=dict(
+                    connection=request.connection.wire(), payload=request.payload
+                ),
+                headers={"Authorization": "Bearer " + token},
+            )
+            r.raise_for_status()
+            body = r.json()
+            if isinstance(body, dict) and body.get("error") in model_gateway.ERRORS:
+                raise RemoteFailure(body["error"])
+            return model_gateway.Answer.model_validate(body)
+    except RemoteFailure:
+        raise
+    except (httpx.HTTPError, ValueError, TypeError):
+        raise RemoteFailure("provider") from None

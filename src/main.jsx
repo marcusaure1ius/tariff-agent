@@ -166,6 +166,12 @@ function Ask({ question = "" }) {
               </div>
             )}
             {result.warning && <small>{result.warning}</small>}
+            {result.model && (
+              <small>
+                {result.model}
+                {result.tokens ? " · учтено токенов " + result.tokens : ""}
+              </small>
+            )}
             {result.refs?.map((r) => (
               <p className="citation" key={r.n}>
                 <External href={r.url}>

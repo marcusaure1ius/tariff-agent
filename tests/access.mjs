@@ -64,6 +64,24 @@ try {
   await admin.locator("[name=password]").fill(password);
   await admin.locator("form button[type=submit]").click();
   await openProfile(admin);
+  const model = admin.locator(".acModel");
+  await model.locator("summary").click();
+  await model.locator("[name=endpoint]").fill("https://mock.example.org/v1");
+  await model.locator("[name=model]").fill("test-model");
+  await model.locator("[name=key]").fill("fixture-model-key");
+  await model.locator("[name=daily]").fill("5000");
+  await model.getByText("Сохранить", { exact: true }).click();
+  await model.getByText("Проверить подключение", { exact: true }).click();
+  await model.getByText("Инструмент вызван.", { exact: false }).waitFor();
+  await model.getByText("Включить модель", { exact: true }).click();
+  await model.getByText("Выключить модель", { exact: true }).waitFor();
+  assert.equal(await model.locator("[name=key]").inputValue(), "");
+  assert.ok(!(await admin.content()).includes("fixture-model-key"));
+  await capture(admin, "model");
+  admin.once("dialog", (dialog) => dialog.accept());
+  await model.getByText("Удалить ключ", { exact: true }).click();
+  await model.getByText("Ключ и настройки удалены.", { exact: true }).waitFor();
+  await model.locator("summary").click();
   await admin
     .getByLabel("Рабочее пространство", { exact: true })
     .selectOption("savings");
@@ -88,6 +106,7 @@ try {
     await guest.getByText("Создать ссылку", { exact: true }).count(),
     0,
   );
+  assert.equal(await guest.locator(".acModel").count(), 0);
   await capture(guest, "mobile");
   assert.equal(
     await guest.evaluate(

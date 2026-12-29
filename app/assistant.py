@@ -584,7 +584,7 @@ def product_answer(q, s):
     return dict(text=" ".join(lines), refs=refs)
 
 
-def fallback(q, s):
+def fallback(q, s, *, intent=None):
     from . import agent
 
     if answer := product_answer(q, s):
@@ -614,7 +614,7 @@ def fallback(q, s):
     ]
     if re.search("дешев|дороже|ниже|выше", q, re.I):
         rows = [r for r in terms.compare(rows) if r["delta"] is not None]
-    answer = agent.answer(q, dict(s, rows=rows))
+    answer = agent.answer(q, dict(s, rows=rows), intent=intent)
     if answer.get("rows"):
         selected = [r for r in answer["rows"] if r["plan"].lower() in q.lower()]
         if selected:

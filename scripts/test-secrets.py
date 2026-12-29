@@ -20,6 +20,7 @@ def generate(folder):
         "TEST_DB_PASSWORD": secrets.token_hex(32),
         "TEST_CAPTURE_PASSWORD": secrets.token_hex(32),
         "TEST_AGENT_DB_PASSWORD": secrets.token_hex(32),
+        "TEST_VAULT_KEY": secrets.token_urlsafe(32) + "=",
         "TEST_AGENT_TOKEN": secrets.token_hex(32),
         "TEST_LOGIN_HASH": bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
     }
