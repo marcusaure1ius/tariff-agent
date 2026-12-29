@@ -282,3 +282,61 @@ def test_explore_only_changes_one_parameter_and_never_saves_the_case():
         "дня",
         "дней",
     ]
+
+
+def help_page():
+    # Synthetic values differ on purpose, including the unusual extra premium row.
+    text = (
+        "В рублях: 3 дня (OverWeekend) — 12% (Доступно клиентам с премиальным пакетом Modulblack.)\n"
+        "7 дней — 9 %\n14 дней — 7,25%\n30 дней — 6%\n90 дней — 2%\n"
+        "В юанях :\n14 дней — 0,55%\n30 дней — 0,35 %.\nКакую сумму можно внести?\n"
+        "На срок от 7 до 90 дней:\nМинимальная сумма — 50 000 рублей.\nМаксимальная сумма — без ограничений.\n"
+        "Для депозитов в юанях:\nМинимальная сумма — без ограничений.\nМаксимальная сумма — без ограничений.\n"
+        "Открывайте депозит в любой день. В день закрытия депозита. Праздники и выходные на закрытие депозита не влияют.\n"
+        "Можно досрочно закрыть депозит? Можно. Но тогда потеряете проценты. Ставка по депозиту станет 0,1%"
+    )
+    m = replace(book("modul", "deposit", text), kind="page")
+    m.item["url"] = "https://sup.modulbank.ru/deposit"
+    m.__dict__["blocks"] = {"На сайте банка": text}
+    return m
+
+
+def test_modul_select_currency_without_premium_terms_or_unverified_rank(monkeypatch):
+    m = help_page()
+    s = dataset("modul")
+    assert sources.placement_topics("modul", m.url) == ("deposit",)
+    assert m.url in {v["url"] for v in sources.inventory(s, "modul")}
+    offers, issues = reader.extract([m])
+    assert len(offers) == 2 and not issues
+    assert [k.days for k in offers[0].rules.terms] == [7, 14, 30, 90]
+    monkeypatch.setattr(service, "identify", lambda s: (offers, issues))
+
+    def row(currency, **args):
+        query = request(product="deposit", days=14, currency=currency, **args)
+        result = service.comparison(s, query, NOW)
+        assert result["compared"] == 0
+        return result["rows"]
+
+    (rub,) = row("RUB")
+    assert rub["result"]["income"] == Decimal("1015.00")
+    assert not rub["rank"] and rub["offer"]["status"] == "undated"
+    assert {q["url"] for q in rub["offer"]["proof"]} == {m.url}
+    assert not row("RUB", amount=49000)[0]["result"]["availableForPlacement"]
+    assert row("RUB", early=NOW.date() + timedelta(days=5))[0]["result"][
+        "income"
+    ] == Decimal("5.00")
+    assert row("CNY", amount=36500)[0]["result"]["income"] == Decimal("7.70")
+    usd = row("USD")
+    assert len(usd) == 2 and all(not r["result"]["availableForPlacement"] for r in usd)
+
+
+@pytest.mark.parametrize(
+    "missing", ["14 дней — 7,25%", "0,55%", "50 000", "0,1%", "В день закрытия"]
+)
+def test_incomplete_or_ambiguous_help_table_is_not_used(missing):
+    m = help_page()
+    m.blocks["На сайте банка"] = m.blocks["На сайте банка"].replace(missing, "")
+    assert reader.extract([m]) == ([], [m])
+    m = help_page()
+    m.blocks["На сайте банка"] *= 2
+    assert reader.extract([m]) == ([], [m])

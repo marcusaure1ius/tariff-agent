@@ -410,6 +410,75 @@ def vtb_example(m):
     )
 
 
+# A help page has no valid-from date. It is a useful scenario, never a dated quote.
+MODUL_NUMBER = r"\d{1,2}(?:[,.]\d{1,4})?"
+MODUL_ROW = rf"(\d{{1,3}}) дней [—–-] ({MODUL_NUMBER}) *%"
+MODUL_GRID = re.compile(
+    rf"В рублях:\s*3 дня \(OverWeekend\) [—–-] {MODUL_NUMBER} *% "
+    r"\(Доступно клиентам с премиальным пакетом Modulblack\.\)\s*"
+    rf"(?P<rub>(?:{MODUL_ROW}\s+){{4}})В юанях *:\s*"
+    rf"(?P<cny>{MODUL_ROW}\s+{MODUL_ROW})\.?\s*Какую сумму можно внести\?",
+    re.I,
+)
+
+
+def modul(m):
+    label = "На сайте банка"
+    (grid,) = MODUL_GRID.finditer(m.blocks.get(label, ""))
+    proof = (
+        m.evidence(label, grid[0]),
+        required(
+            m,
+            r"На срок от 7 до 90 дней:\s*Минимальная сумма — 50 000 рублей\.\s*Максимальная сумма — без ограничений\.",
+        ),
+        required(
+            m,
+            r"Для депозитов в юанях:\s*Минимальная сумма — без ограничений\.\s*Максимальная сумма — без ограничений\.",
+        ),
+        required(m, r"Открывайте депозит в любой день"),
+        required(
+            m,
+            r"В день закрытия депозита\. Праздники и выходные на закрытие депозита не влияют\.",
+        ),
+        required(
+            m,
+            r"Можно досрочно закрыть депозит\?\s*Можно\. Но тогда потеряете проценты\. Ставка по депозиту станет 0,1%",
+        ),
+    )
+    records = []
+    for currency, name, days, minimum in [
+        ("RUB", "рублях", [7, 14, 30, 90], 50000),
+        ("CNY", "юанях", [14, 30], 0),
+    ]:
+        rows = re.findall(MODUL_ROW, grid[currency.lower()], re.I)
+        if [int(n) for n, _ in rows] != days:
+            raise ValueError("Изменились сроки депозита")
+        rules = Rules(
+            product="deposit",
+            currency=currency,
+            minimum=minimum,
+            early_rate=Decimal("0.1"),
+            terms=tuple(
+                dict(days=int(n), rate=Decimal(v.replace(",", "."))) for n, v in rows
+            ),
+        )
+        records.append(
+            Offer(
+                "modul-" + currency.lower(),
+                m.bank,
+                "Депозит в " + name,
+                rules,
+                None,
+                None,
+                proof,
+                "Выплата в конце срока без переноса на рабочий день. Досрочный возврат под 0,1% годовых.",
+                (m,),
+                caution="По справочному центру банка. Предложение OverWeekend для премиального пакета исключено. Для расчёта принята фактическая длина года.",
+            )
+        )
+    return records
+
+
 def extract(materials):
     """An unrecognized or partially readable edition leaves this product incomplete."""
     offers = []
@@ -438,6 +507,13 @@ def extract(materials):
                 and m.item["active"]
             ):
                 tax_pages.append(m)
+            elif (
+                m.kind == "page"
+                and m.bank == "modul"
+                and m.url.rstrip("/") == "https://sup.modulbank.ru/deposit"
+                and "deposit" in m.topics
+            ):
+                offers.extend(modul(m))
             elif m.kind == "page" and m.bank == "vtb" and "savings" in m.topics:
                 offers.append(vtb_example(m))
         except (ValueError, KeyError, ArithmeticError):

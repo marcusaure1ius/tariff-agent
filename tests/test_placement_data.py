@@ -208,3 +208,31 @@ def test_postponing_a_document_does_not_replace_last_attempt_or_resolve_error():
     s["checks"]["alfa"]["attempts"].append(source())
     row = find(s)
     assert not row["sources"][0]["deferredAt"] and row["checkedAt"] == NOW.isoformat()
+
+
+def test_business_product_hints_exclude_custody_machines_and_duplicate_campaigns():
+    b = "https://www.tbank.ru/business/"
+    state = store.defaults(
+        dict(
+            products=[
+                dict(bank="tbank", url=b + path, title=name)
+                for name, path in (
+                    ("Депозитарные услуги", "custody"),
+                    ("Депозитарий", "depository"),
+                    ("Автоматизированная депозитная машина", "atm"),
+                    ("Депозит с пополнением", "classic"),
+                    ("Депозиты для бизнеса", "classic?internal_source=menu"),
+                    ("Депозиты для бизнеса", "classic?region=16"),
+                    ("Депозит для физических лиц", "personal"),
+                    ("Автоматически откладывать средства на налоги", "savetax"),
+                )
+            ]
+        )
+    )
+    assert {x["url"] for x in find(state, bank="tbank")["candidates"]} == {
+        b + "classic",
+        b + "classic?region=16",
+    }
+    assert [
+        x["url"] for x in find(state, bank="tbank", product="tax")["candidates"]
+    ] == [b + "savetax"]

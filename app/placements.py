@@ -322,10 +322,18 @@ def comparison(s, query: Comparison, now=None):
     }
     rows = []
     missing = {}
+    matching = {
+        o.bank
+        for o in offers
+        if o.applies(scenario.start) and o.rules.currency == scenario.currency
+    }
     for versions in terms.group_offers(offers).values():
         offer, conflict = terms.choose(versions, scenario.start)
         if not offer:
             missing[versions[0].bank] = "На выбранную дату нет применимой редакции."
+            continue
+        # Show currency alternatives as unavailable only when the bank has no match.
+        if offer.bank in matching and offer.rules.currency != scenario.currency:
             continue
         pair = pairs[offer.bank]
         item = evaluate(offer, versions, conflict, issues, query, now, pair["status"])

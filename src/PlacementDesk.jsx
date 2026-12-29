@@ -727,7 +727,16 @@ function History({ rows, unit, observations }) {
                 i === xy.length - 1 ||
                 (x - xy[i - 1][0] > 85 && xy[i + 1][0] - x > 85)) && (
                 <>
-                  <text x={x} y={y - 11} textAnchor="middle" fill="#234e9c">
+                  <text
+                    x={x}
+                    y={y - 11}
+                    textAnchor="middle"
+                    fill="#234e9c"
+                    stroke="white"
+                    strokeWidth={4}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                  >
                     {rate(rows[i].rate)}
                   </text>
                   <text x={x} y="115" textAnchor="middle" fill="#606b80">

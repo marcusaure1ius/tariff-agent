@@ -98,6 +98,26 @@ PLACEMENTS = {
     },
 }
 
+# Product help and individual product pages complement (never replace) the catalogue.
+PLACEMENT_PAGES = {
+    "tbank": {
+        "https://www.tbank.ru/business/deposit/rates/": ["deposit"],
+        "https://www.tbank.ru/business/deposites/": ["deposit"],
+    },
+    "sber": {
+        "https://www.sberbank.ru/ru/s_m_business/assetsandinvestment/assets": [
+            "deposit"
+        ]
+    },
+    "modul": {"https://sup.modulbank.ru/deposit": ["deposit"]},
+    "bspb": {
+        "https://www.bspb.ru/business/deposits/classic": ["deposit"],
+        "https://www.bspb.ru/business/deposits/classic-p": ["deposit"],
+        "https://www.bspb.ru/business/deposits/universal": ["deposit"],
+        "https://www.bspb.ru/business/deposits/individual": ["deposit"],
+    },
+}
+
 # Several products may share an edition. Download it just once per scope.
 PLACEMENT_FILES = {
     "sber": {

@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from . import catalog, observations, official_pages, roster, sources, store
 from .collect import trusted
@@ -28,9 +28,9 @@ FINAL = {"verified", "individual", "private", "absent"}
 ISSUE = {"error", "parse_error"}
 TOPIC = {
     "savings": r"накопительн\w*\s+сч[её]т\w*|сч[её]т-?копилк\w*",
-    "deposit": r"депозит(?:ы|а|ам|у|ов)?|срочн\w+\s+вклад\w*",
+    "deposit": r"(?<!\w)(?:депозит(?:ы|а|ам|ами|ах|е|ом|у|ов)?|депозитн\w+\s+сч[её]т\w*|срочн\w+\s+вклад\w*)(?!\w)",
     "overnight": r"овернайт\w*|overnight",
-    "tax": r"налогов\w*\s+копилк\w*|(?:резерв|копилк\w*)\s+(?:для|на|под)\s+(?:уплату\s+)?налог\w*",
+    "tax": r"налогов\w*\s+копилк\w*|(?:резерв(?:ировани\w*)?|копилк\w*)\s+(?:для|на|под)\s+(?:уплату\s+)?налог\w*|автоматическ\w*\s+(?:откладыва\w+|резервир\w+)\s+(?:деньги\s+|средства\s+)?на\s+налог\w*",
 }
 RETAIL = re.compile(
     r"для\s+(?:физических лиц|физлиц|частных лиц)|розничн\w+ клиент", re.I
@@ -233,6 +233,18 @@ def source_list(s, bank, product, index):
     return result
 
 
+def discovery_key(url):
+    """Fold menu campaign markers on unverified hints only. Never fold terms, plan or geography."""
+    host, path, query = sources.canonical(url)
+    params = [
+        (k, v)
+        for k, v in parse_qsl(query, keep_blank_values=True)
+        if k not in {"internal_source", "from_medium"}
+        and not (k == "from" and v in {"pred-footer", "footer", "menu"})
+    ]
+    return host, path, urlencode(params)
+
+
 def catalog_findings(s, bank, product, links):
     """A clue is only a target for investigation, never an approved source or a price."""
     if product == "rko":
@@ -240,7 +252,7 @@ def catalog_findings(s, bank, product, links):
     domains = [
         urlsplit(u).hostname.removeprefix("www.") for u in sources.registry(s)[bank][1]
     ] + sources.EXTRA.get(bank, [])
-    known = {sources.canonical(link["url"]) for link in links}
+    known = {discovery_key(link["url"]) for link in links}
     found = []
     for page in s.get("products", []):
         url = page.get("url", "")
@@ -254,10 +266,10 @@ def catalog_findings(s, bank, product, links):
             or not catalog.listing(page)
             or RETAIL.search(title)
             or not re.search(TOPIC[product], title, re.I)
-            or sources.canonical(url) in known
+            or discovery_key(url) in known
         ):
             continue
-        known.add(sources.canonical(url))
+        known.add(discovery_key(url))
         found.append(dict(title=title[:200], url=url, at=page.get("seen")))
     return sorted(found, key=lambda x: x["at"] or "", reverse=True)[:8]
 
