@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Input } from "@alfalab/core-components-input";
-import { RefreshCw, MessageSquare, ArrowUp, Menu, X, LogOut } from "lucide-react";
+import {
+  RefreshCw,
+  MessageSquare,
+  ArrowUp,
+  Menu,
+  X,
+  LogOut,
+} from "lucide-react";
 import "@alfalab/core-components-vars/colors-bluetint.css";
 import "@alfalab/core-components-vars/colors-addons.css";
 import "@alfalab/core-components-vars/shadows-bluetint.css";
@@ -21,25 +28,13 @@ import {
   money,
 } from "./ui";
 import { Changes, News, Rate } from "./Overview";
-import {
-  Documents,
-  UploadPanel,
-  DocumentPanel,
-  Mapping,
-  Sources,
-} from "./Documents";
-import {
-  Dashboard,
-  Matrix,
-  Manage,
-  Archive,
-  SourceForm,
-} from "./Workspace";
+import { Documents, UploadPanel, DocumentPanel, Mapping } from "./Documents";
+import { Dashboard, Matrix, Manage, Archive, SourceForm } from "./Workspace";
 import { Review, ExtractionPanel } from "./Review";
 import "./styles.css";
 import "./workspace.css";
 import { Knowledge } from "./Insights";
-import {Profiles} from "./Portraits";
+import { Profiles } from "./Portraits";
 import { Products, ProductPanel } from "./Products";
 import "./radar.css";
 import "./products.css";
@@ -325,9 +320,12 @@ function Navigation({ page }) {
           );
         })}
         {db.canLogout && (
-          <button className="logout" onClick={async () => {
-            if (await submit("logout", {})) window.location.replace("/");
-          }}>
+          <button
+            className="logout"
+            onClick={async () => {
+              if (await submit("logout", {})) window.location.replace("/");
+            }}
+          >
             <LogOut size={20} /> Выйти
           </button>
         )}

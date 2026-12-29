@@ -95,7 +95,12 @@ body {
   color: var(--ink);
 }
 @media (max-width: 1100px) {
-  .sidebar .logout { margin: 0; gap: 8px; padding: 0 6px; font-size: 14px; }
+  .sidebar .logout {
+    margin: 0;
+    gap: 8px;
+    padding: 0 6px;
+    font-size: 14px;
+  }
 }
 .sidebar nav a:is([href="#history"], [href="#review"]) {
   margin-top: 24px;

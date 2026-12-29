@@ -141,7 +141,9 @@ export function Scenario() {
           update(value);
           try {
             localStorage.setItem(storageKey, JSON.stringify(q));
-          } catch {}
+          } catch {
+            // Расчёт доступен и при отключённом локальном хранилище.
+          }
         })
         .catch((e) => {
           if (!stale) fail(e.message);

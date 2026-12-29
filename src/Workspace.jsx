@@ -1,29 +1,19 @@
 import { Alerts, MonthlyCosts, usePortraits } from "./Insights";
 import { Scenario } from "./Scenario";
 import React, { useEffect, useState } from "react";
-import {
-  ArrowRight,
-  Plus,
-  FileText,
-  Database,
-  RefreshCw,
-  CheckCircle2,
-  Clock3,
-  ArrowUpRight,
-} from "lucide-react";
+import { ArrowRight, Plus, RefreshCw } from "lucide-react";
 import {
   api,
   Btn,
   useApp,
   Logo,
-  money,
   date,
   Select,
   Panel,
   Empty,
   External,
 } from "./ui";
-import { Changes, News } from "./Overview";
+import { News } from "./Overview";
 import { Sources, openSource } from "./Documents";
 import { ComparisonCoverage } from "./ComparisonCoverage";
 
@@ -518,7 +508,7 @@ function BankBooks() {
 }
 
 export function Manage() {
-  const { db, show, run } = useApp(),
+  const { db, show } = useApp(),
     b = db.budget,
     j = db.job;
   return (

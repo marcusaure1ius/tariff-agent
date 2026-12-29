@@ -80,9 +80,13 @@ async def local(request, call_next):
         )
         if path == "/" and request.method in {"GET", "HEAD"}:
             response = FileResponse("dist/login/index.html")
-        elif private_health or path in {"/api/login", "/api/logout"} or (
-            request.method in {"GET", "HEAD"}
-            and path.startswith(("/login/", "/fonts/"))
+        elif (
+            private_health
+            or path in {"/api/login", "/api/logout"}
+            or (
+                request.method in {"GET", "HEAD"}
+                and path.startswith(("/login/", "/fonts/"))
+            )
         ):
             response = await call_next(request)
         else:
