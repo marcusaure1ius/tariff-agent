@@ -136,6 +136,11 @@ export function CoveragePanel({ row }) {
                   {visits[s.state] || s.state}
                   {s.at ? " · " + clock(s.at) : ""}
                 </p>
+                {s.deferredAt && (
+                  <p className="savMeta">
+                    В следующем обходе отложили · {clock(s.deferredAt)}
+                  </p>
+                )}
                 {(s.region || s.segment) && (
                   <p>{[s.region, s.segment].filter(Boolean).join(" · ")}</p>
                 )}

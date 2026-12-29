@@ -430,6 +430,11 @@ a:hover {
   white-space: nowrap;
   width: fit-content;
 }
+.subhead .pill {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .pill .dot {
   width: 6px;
   height: 6px;

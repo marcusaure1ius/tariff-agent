@@ -187,3 +187,24 @@ def test_catalog_can_also_be_a_business_page_without_impersonating_a_product_che
     }
     assert row["checkedAt"] is None and row["bankCheckedAt"] == NOW.isoformat()
     assert row["status"] == "unknown"
+
+
+def test_postponing_a_document_does_not_replace_last_attempt_or_resolve_error():
+    before = NOW - timedelta(hours=4)
+    s = store.defaults(
+        dict(
+            checks={"alfa": {"attempts": [source(state="deferred")]}},
+            check_history=[
+                dict(key="alfa", attempts=[source(state="error", timestamp=before)])
+            ],
+        )
+    )
+    row = find(s)
+    assert row["checkedAt"] == before.isoformat() and row["status"] == "failed"
+    assert row["sources"][0]["deferredAt"] == NOW.isoformat()
+    s["check_history"][0]["attempts"] = [source(timestamp=before)]
+    row = find(s)
+    assert row["checkedAt"] == before.isoformat() and row["status"] == "waiting"
+    s["checks"]["alfa"]["attempts"].append(source())
+    row = find(s)
+    assert not row["sources"][0]["deferredAt"] and row["checkedAt"] == NOW.isoformat()

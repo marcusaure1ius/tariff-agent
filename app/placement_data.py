@@ -70,7 +70,11 @@ def status_sentence(line, product):
 def attempts(s):
     """Collapse transports for the same timestamp but keep exact geography and failed parses."""
     index = {}
-    for bank, check in s.get("checks", {}).items():
+    latest_slot = {}
+    history = [
+        (row["key"], row) for row in s.get("check_history", []) if row.get("key")
+    ]
+    for bank, check in [*history, *s.get("checks", {}).items()]:
         for item in check.get("attempts", []):
             if not item.get("url") or item.get("channel") in {"news", "catalog"}:
                 continue
@@ -79,13 +83,23 @@ def attempts(s):
             when = item.get("at") or check.get("date")
             if not when:
                 continue
-            priority = {"parse_error": 4, "ok": 3, "error": 2, "deferred": 1}
+            if item.get("state") == "deferred":
+                latest_slot[key] = observations.latest(latest_slot.get(key), when)
+                continue
+            priority = {"parse_error": 4, "ok": 3, "error": 2}
             if previous and (
                 stamp(previous["at"]),
                 priority.get(previous["state"], 0),
             ) >= (stamp(when), priority.get(item.get("state"), 0)):
                 continue
             index[key] = dict(item, at=when)
+    for key, at in latest_slot.items():
+        if key not in index:
+            index[key] = dict(
+                state="deferred", at=at, reason="Ссылка ожидает следующего обхода"
+            )
+        elif stamp(index[key]["at"]) < stamp(at):
+            index[key]["deferredAt"] = at
     return index
 
 
@@ -212,6 +226,7 @@ def source_list(s, bank, product, index):
                 **spec,
                 state=visit.get("state", "unknown"),
                 at=visit.get("at"),
+                deferredAt=visit.get("deferredAt"),
                 reason=visit.get("reason", ""),
             )
         )
@@ -292,7 +307,7 @@ def decision(links, signals, terms, available, stale):
             f"Не удалось проверить {len(failed)} из {len(links)} источников. "
             + (failed[0]["reason"] or "Нужен повторный запрос."),
         )
-    if not all(x["state"] == "ok" for x in links):
+    if not all(x["state"] == "ok" and not x.get("deferredAt") for x in links):
         return "waiting", "Остались адреса без результата последней проверки."
     if stale:
         return "stale", "Последний успешный запрос был больше суток назад."
