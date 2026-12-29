@@ -74,7 +74,16 @@ def save_check(key, result):
             else None,
         )
     with store.LOCK:
-        s = store.load()
+        s = store.load(
+            "sources",
+            "products",
+            "events",
+            "news",
+            "check_history",
+            "checks",
+            "references",
+            "official_pages",
+        )
         capture = result.get("captureId")
         if capture and any(
             row.get("captureId") == capture for row in s["check_history"]

@@ -5,6 +5,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from app import roster
 from app.observations import instant
 from app.sources import canonical, feeds
 
@@ -40,6 +41,15 @@ def export(s, day):
             observations.append(
                 dict(
                     key=key,
+                    attempts=[
+                        {
+                            k: r[k]
+                            for k in ("url", "region", "segment", "state")
+                            if k in r
+                        }
+                        for r in c.get("attempts", [])
+                    ],
+                    measured=c.get("roster"),
                     date=c["date"],
                     count=c["count"],
                     urls=[entry[0] for entry in c.get("logs", [])],
@@ -134,17 +144,43 @@ def compare(base, runs):
     )
 
 
+def coverage(runs, manifests):
+    # Historical evidence is tied to the deployed build. Never substitute today's registry.
+    report = []
+    for index, rows in enumerate(runs):
+        items = grouped(rows)
+        manifest = manifests[index] if index < len(manifests) else None
+        if manifest is not None and set(items) != set(manifest["profiles"]):
+            raise ValueError("Реестр не совпадает со списком источников")
+        counts = []
+        for k, row in items.items():
+            live = row.get("measured")
+            if manifest:
+                planned = roster.measure(manifest["profiles"][k], row)
+                if live and planned != live:
+                    raise ValueError("Реестр при запуске отличался от указанного")
+                live = planned
+            if not live:
+                raise ValueError("Нужен реестр того периода")
+            counts.append(live)
+        report.append(
+            dict(
+                build=manifest["build"] if manifest else None, **roster.combined(counts)
+            )
+        )
+    return report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("current", type=Path)
+    parser.add_argument("--rosters", nargs="+", type=Path)
     p = parser.parse_args()
-    print(
-        json.dumps(
-            compare(
-                json.loads(p.baseline.read_text()), json.loads(p.current.read_text())
-            ),
-            ensure_ascii=False,
-            indent=2,
+    current = json.loads(p.current.read_text())
+    report = compare(json.loads(p.baseline.read_text()), current)
+    if p.rosters:
+        report["registry"] = coverage(
+            current, [json.loads(path.read_text()) for path in p.rosters]
         )
-    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -33,7 +33,12 @@ logger = logging.getLogger(__name__)
 
 def enqueue(target, scheduled=None, *, planned=None, created=None):
     with store.LOCK:
-        s = store.load()
+        s = store.load(
+            "jobs",
+            "schedule",
+            "sources",
+            *(["queue"] if target in ("extract", "drain") else []),
+        )
         if scheduled:
             previous = next(
                 (x for x in s["jobs"] if x.get("scheduled") == scheduled), None
@@ -95,7 +100,7 @@ def update(jid, **fields):
 
 
 def run_one(key):
-    s = store.load()
+    s = store.load("sources", "news", "checks")
     try:
         if key in feeds(s):
             url = feeds(s)[key]
@@ -158,7 +163,8 @@ def _execute(jid):
         update(
             jid,
             current=key,
-            stage="Проверка источников · " + registry(store.load()).get(key, [key])[0],
+            stage="Проверка источников · "
+            + registry(store.load("sources")).get(key, [key])[0],
         )
         with telemetry.span("source") as span:
             span.set_attribute("bank", key)
@@ -173,7 +179,7 @@ def _execute(jid):
                 err = type(e).__name__
                 logger.exception("Bank job failed %s", key)
         with store.LOCK:
-            state = store.load()
+            state = store.load("checks", "sources", "jobs")
             j = next(j for j in state["jobs"] if j["id"] == jid)
             check = state["checks"].get(key, {})
             if os.getenv("RADAR_COLLECTOR") == "external":
@@ -214,15 +220,17 @@ def _execute(jid):
     ):
         update(jid, stage="Проверка дат публикаций")
         publications.fill_missing(
-            bank=job["target"] if job["target"] in registry(store.load()) else None
+            bank=job["target"]
+            if job["target"] in registry(store.load("sources"))
+            else None
         )
         update(jid, datesChecked=True)
-    if job["target"] in ["all", "news", *feeds(store.load())] and not job.get(
+    if job["target"] in ["all", "news", *feeds(store.load("sources"))] and not job.get(
         "classified"
     ):
         update(jid, stage="Классификация новостей")
         feed.enrich(int(os.getenv("NEWS_BATCH", "200")))
-        fresh = store.load()
+        fresh = store.load("news", "sources")
         for key in {
             n.get("bank")
             for n in fresh["news"]
@@ -249,7 +257,7 @@ def _execute(jid):
         update(jid, prioritized=True)
     if not job.get("extracted") and (
         job["target"] in {"all", "extract", "drain", "portraits"}
-        or any(k in registry(store.load()) for k in job.get("done", []))
+        or any(k in registry(store.load("sources")) for k in job.get("done", []))
     ):
         update(jid, stage="Разбор тарифных условий")
         with store.LOCK:
@@ -285,12 +293,12 @@ def _execute(jid):
     if (
         not job["scheduled"]
         or job["scheduled"][:10] < store.now()[:10]
-        or store.now()[11:16] >= store.load()["schedule"]["publish"]
+        or store.now()[11:16] >= store.load("schedule")["schedule"]["publish"]
     ):
-        market.publish(partial=bool(final["errors"] or store.load()["queue"]))
+        market.publish(partial=bool(final["errors"] or store.load("queue")["queue"]))
     partial = bool(
         final["errors"]
-        or store.load()["queue"]
+        or store.load("queue")["queue"]
         or any(r["pending"] for r in final.get("results", {}).values())
     )
     if job["target"] == "portraits":

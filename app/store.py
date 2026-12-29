@@ -67,8 +67,12 @@ def defaults(s):
     return s
 
 
-def load():
-    return defaults(LOCK.read())
+def load(*collections):
+    """Read/update the named PG collections only. The file fallback always commits a whole snapshot."""
+    data = defaults(LOCK.read(*collections))
+    if db.url() and collections:
+        return {key: data[key] for key in collections if key in data}
+    return data
 
 
 def commit(s):
@@ -244,9 +248,21 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         return True
 
     with LOCK:
-        s = load()
+        if db.url():
+            for digest, stored, variant, fields in db.edition_headers(bank, series):
+                if fp.audience(variant, fields) != audience:
+                    continue
+                if (
+                    digest == sha
+                    and fp.context(variant, fields) == scope
+                    and stored == (url if url.startswith("https://") else "")
+                ):
+                    return "Без изменений"
+                break
+        s = load("docs")
         if already_known(s, previous(s)):
             return "Без изменений"
+    del s
     kind, content = ("txt", text) if text is not None else read_file(blob)
     content = {k: v.replace("\x00", "") for k, v in content.items()}
     scans = ocr.recognize(blob, content) if kind == "pdf" else {}
@@ -266,8 +282,22 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         key = save_text(sha, content)
     index = fp.manifest(ROOT, dict(hash=sha, kind=kind, textKey=key), content, blob)
     with LOCK:
-        s = load()
+        names = [
+            "docs",
+            "sources",
+            "audit",
+            "history",
+            "aliases",
+            "rulings",
+            "notifications",
+            "document_events",
+            "custom_services",
+        ]
+        # An existing revision may have in-flight work to transfer.
+        s = load(*names)
         prev = previous(s)
+        if prev and "queue" not in s:
+            s.update(load("queue"))
         if already_known(s, prev):
             return "Без изменений"
         d = dict(

@@ -137,6 +137,35 @@ def test_cycle():
         assert c.execute(
             "SELECT count(*) FROM capture_attempts WHERE error IS NOT NULL"
         ).fetchone() == (1,)
+    # A partial write must not erase the queue, credentials, audit or old events.
+    with store.LOCK:
+        s = store.load()
+        s["preserve"] = {"marker": "external"}
+        s["queue"] = [dict(doc="ignored", attempts=3)]
+        store.commit(s)
+    assert set(store.load("jobs")) == {"jobs"}
+    jid = jobs.enqueue("all")
+    assert jobs.enqueue("all") == jid
+    jobs.update(jid, status="done")
+    assert store.load()["queue"] == [dict(doc="ignored", attempts=3)]
+    assert jobs.enqueue("extract")
+    assert store.load()["queue"] == [dict(doc="ignored", attempts=0)]
+    assert store.load()["preserve"] == {"marker": "external"}
+    # The fast path distinguishes equal bytes with different regional scope.
+    path = "https://example.org/rates/table.xlsx"
+    assert (
+        store.ingest("alfa", path, second, "sample", profile={"region": "Москва"})
+        == "Загружен сборник"
+    )
+    assert (
+        store.ingest("alfa", path, second, "sample", profile={"region": "Москва"})
+        == "Без изменений"
+    )
+    assert (
+        store.ingest("alfa", path, second, "sample", profile={"region": "Казань"})
+        == "Загружен сборник"
+    )
+    assert store.load()["preserve"] == {"marker": "external"}
     print(
         "4 jobs, 2 editions, 1 retry after crash, 1 revision event and 1 notification OK"
     )

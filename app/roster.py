@@ -19,6 +19,10 @@ def coverage(state, bank, check):
         if bank in wires
         else inventory(state, bank)
     )
+    return measure(planned, check)
+
+
+def measure(planned, check):
     records = defaultdict(set)
     for item in check.get("attempts", []):
         if item.get("url"):

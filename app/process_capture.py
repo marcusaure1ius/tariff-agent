@@ -43,7 +43,7 @@ def project(check, read):
     previous = next(
         (
             r
-            for r in reversed(store.load()["check_history"])
+            for r in reversed(store.load("check_history")["check_history"])
             if r.get("captureId") == check.request_id
         ),
         None,
@@ -145,7 +145,7 @@ def process_ready(conn, req):
 
 
 def run(job, key):
-    req = request_for(job, key, store.load())
+    req = request_for(job, key, store.load("sources", "checks", "news"))
     until = time.monotonic() + float(os.getenv("CAPTURE_TIMEOUT_SECONDS", "3600"))
     with db.connect() as conn:
         conn.autocommit = True

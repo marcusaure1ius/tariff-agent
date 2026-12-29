@@ -4,7 +4,7 @@ import fcntl
 import json
 import os
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import psycopg
 
@@ -142,14 +142,36 @@ class Transaction:
 LOCK = Transaction()
 
 
+def edition_headers(bank, series):
+    """Read just the fields needed for a fast positive match under the write lock."""
+    local = LOCK._local
+    if not url() or not getattr(local, "depth", 0):
+        raise RuntimeError("Header lookup requires an active transaction")
+    return local.conn.execute(
+        """SELECT d->>'hash',d->>'url',d->>'plan',d->'profile'
+           FROM jsonb_array_elements((SELECT payload FROM radar WHERE collection='docs')) WITH ORDINALITY AS doc(d,pos)
+           WHERE d->>'bank'=%s AND d->>'key'=%s AND d->'active'='true'::jsonb
+           ORDER BY pos""",
+        (bank, series),
+    ).fetchall()
+
+
 def index(doc, pages):
     if not url():
         return
-    with connect() as c, c.cursor() as cur:
-        cur.executemany(
-            "insert into fragments(doc,loc,content) values(%s,%s,%s) on conflict do nothing",
-            [(doc, k, v.replace("\0", "")) for k, v in pages.items()],
-        )
+    local = LOCK._local
+    # Store fragments and the document pointer together, without leaking an
+    # index on a rejected write. Idempotent for a repeated migration.
+    with nullcontext(local.conn) if getattr(local, "depth", 0) else connect() as c:
+        keys = list(pages)
+        for i in range(0, len(keys), 300):
+            group = keys[i : i + 300]
+            c.execute(
+                """INSERT INTO fragments(doc,loc,content)
+                   SELECT %s,loc,content FROM unnest(%s::text[], %s::text[]) AS rows(loc,content)
+                   ON CONFLICT DO NOTHING""",
+                (doc, group, [pages[k].replace("\0", "") for k in group]),
+            )
 
 
 def replace_fragments(doc, pages):

@@ -56,3 +56,21 @@ def test_refuse_incomplete_or_double_run():
             ),
             "2026-12-01",
         )
+
+
+def test_reconstruct_known_addresses_only_against_deployed_roster():
+    before = {"a": [dict(url="https://one.ru", kind="terms")]}
+    after = {"a": [*before["a"], dict(url="https://two.ru", kind="page")]}
+    record = dict(key="a", attempts=[dict(url="https://one.ru", state="ok")])
+    manifests = [dict(build="old", profiles=before), dict(build="new", profiles=after)]
+    results = ops.coverage([[record], [record]], manifests)
+    assert [(r["total"], r["read"], r["missing"]) for r in results] == [
+        (1, 1, 0),
+        (2, 1, 1),
+    ]
+    with pytest.raises(ValueError):
+        ops.coverage([[record]], [])
+    record["measured"] = ops.roster.measure(after["a"], record)
+    with pytest.raises(ValueError):
+        ops.coverage([[record]], manifests)
+    assert ops.coverage([[record]], [])[0]["total"] == 2

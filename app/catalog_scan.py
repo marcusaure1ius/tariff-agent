@@ -173,7 +173,7 @@ def save_catalog(bank, result):
     for item in items:
         item["collector"] = "catalog"
     with store.LOCK:
-        s = store.load()
+        s = store.load("catalog_scans", "products", "events")
         previous = s.setdefault("catalog_scans", {}).get(bank, {})
         if result.get("captureId") and result["captureId"] == previous.get("captureId"):
             return previous
