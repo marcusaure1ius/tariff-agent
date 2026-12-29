@@ -166,7 +166,7 @@ export function NewsFilters({ topic, banks, days, dates, update, reset }) {
           label="Тематика"
           value={topic}
           onChange={(topic) => update({ topic })}
-          options={{ main: "По теме ММБ", ...db.topics, all: "Вся лента" }}
+          options={{ main: "Сигналы рынка", ...db.topics, all: "Вся лента" }}
         />
       </div>
       <div className="newsQuick">

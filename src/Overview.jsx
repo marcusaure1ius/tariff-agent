@@ -137,7 +137,7 @@ export function News({ compact = false }) {
       {!compact && <NewsFilters {...controls} />}
       <section className={compact ? "card" : "card newsPage"}>
         <div className="spread">
-          <h2>{compact ? "Новости ММБ" : "Лента новостей"}</h2>
+          <h2>{compact ? "Market Watch" : "Лента Market Watch"}</h2>
           {compact ? (
             <button
               aria-label="Все новости"
@@ -192,6 +192,22 @@ export function News({ compact = false }) {
               <External href={n.url}>{n.title}</External>
             ) : (
               <b>{n.title}</b>
+            )}
+            {!compact && n.reason && (
+              <details className="method storyReason">
+                <summary>Почему в ленте</summary>
+                <p>
+                  {n.reason} {n.meaning}
+                </p>
+                {n.discoveredAt && (
+                  <External href={n.discoveredAt}>
+                    Страница, где агент нашёл публикацию
+                  </External>
+                )}
+                {n.observed && (
+                  <small>Найдено · {date(n.observed, true)} МСК</small>
+                )}
+              </details>
             )}
             {!compact && n.summary && n.summary !== n.title && (
               <p>{n.summary}</p>

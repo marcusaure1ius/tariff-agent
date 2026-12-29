@@ -4,7 +4,7 @@ import re
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
-from . import config, polza, publications, store
+from . import config, market_watch, polza, publications, store
 from .catalog import CATEGORIES, category
 from .collect import rules
 from .sources import registry
@@ -79,7 +79,7 @@ def classify(item, banks):
         model=item.get("model", "Правила"),
     )
     if not config.key():
-        return out
+        return market_watch.explain(item, banks, contextual(item, out))
 
     def choice(question, options):
         return dict(
@@ -149,17 +149,27 @@ def classify(item, banks):
         out["topic"] = "review"
     out["model"] = "Jev"
     out["rawTopic"] = out["topic"]
-    return contextual(item, out)
+    return market_watch.explain(item, banks, contextual(item, out))
+
+
+def annotate(n, banks):
+    local = n.get("topic") or rules(n["title"] + " " + n.get("summary", ""))
+    out = market_watch.explain(
+        n, banks, contextual(n, dict(topic=local, bank=n.get("bank", "")))
+    )
+    n.update(out)
 
 
 def merge(s, items):
-    seen = {n["url"]: n for n in s["news"]}
+    banks = registry(s)
+    seen = {market_watch.identifier(n): n for n in s["news"]}
     titles = [(re.sub(r"\W", "", n["title"].casefold()), n) for n in s["news"][:500]]
     for n in items:
         if n.get("bank") and not n.get("rss") and not n.get("dateSource"):
             n.update(publications.headline(n["title"]))
         n.setdefault("undated", not n.get("date"))
-        existing = seen.get(n["url"])
+        identity = market_watch.identifier(n)
+        existing = seen.get(identity)
         if existing:
             if not n["undated"] and (
                 existing.get("undated")
@@ -175,6 +185,8 @@ def merge(s, items):
                 ):
                     if n.get(k) is not None:
                         existing[k] = n[k]
+            if not existing.get("rule") or existing.get("topic") == "ignore":
+                annotate(existing, banks)
             continue
         n.setdefault("date", store.now())
         text = n["title"] + " " + n.get("summary", "")
@@ -183,17 +195,22 @@ def merge(s, items):
         n.setdefault("observed", store.now())
         n.setdefault("category", category(text))
         n.setdefault("summary", "")
+        annotate(n, banks)
         title = re.sub(r"\W", "", n["title"].casefold())
         candidate = next(
             (
                 x
                 for t, x in titles
-                if t == title
-                or (
-                    len(title) > 28
-                    and abs(len(t) - len(title)) < 9
-                    and re.findall(r"\d+", t) == re.findall(r"\d+", title)
-                    and SequenceMatcher(None, t, title).ratio() > 0.92
+                if (not n.get("bank") or not x.get("bank") or n["bank"] == x["bank"])
+                and (not n.get("dayOnly") or x["date"][:10] == n["date"][:10])
+                and (
+                    t == title
+                    or (
+                        len(title) > 28
+                        and abs(len(t) - len(title)) < 9
+                        and re.findall(r"\d+", t) == re.findall(r"\d+", title)
+                        and SequenceMatcher(None, t, title).ratio() > 0.92
+                    )
                 )
             ),
             None,
@@ -209,7 +226,7 @@ def merge(s, items):
         ):
             n["novelty"] = "update"
         n["id"] = store.uid()
-        seen[n["url"]] = n
+        seen[identity] = n
         s["news"].append(n)
         titles.append((title, n))
     publications.sort_news(s["news"])

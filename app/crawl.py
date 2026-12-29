@@ -39,6 +39,10 @@ PRODUCT = re.compile(
 
 
 def banking_links(html, base, domains, press=False, cards=None):
+    # HTMLParser otherwise decodes the "&reg" prefix in raw "&regionID=" as ®.
+    if isinstance(html, bytes):
+        html = html.decode("utf-8", "replace")
+    html = re.sub(r"&(?=[a-zA-Z0-9_-]{1,80}=)", "&amp;", html)
     soup = BeautifulSoup(html, "html.parser")
     if tag := soup.select_one("base[href]"):
         proposed = urljoin(base, tag["href"])
@@ -223,6 +227,8 @@ def collect(bank, state, save, progress=lambda *a: None):
                     link, dict(url=link, title=title, source=label, bank=bank)
                 )
                 entry.update(cards[link])
+                if kind == "press" or not entry.get("discoveredAt"):
+                    entry["discoveredAt"] = u
             elif typ == "file":
                 files.setdefault(link, title)
             elif typ in ("product", "terms"):

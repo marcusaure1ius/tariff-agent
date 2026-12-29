@@ -29,6 +29,23 @@ def seed():
     )
     doc = store.load()["docs"][0]
     store.approve(doc["id"], doc["rows"][0]["id"], {})
+    market.save_check(
+        "sber",
+        dict(
+            date="2026-12-18T06:04:00+03:00",
+            count=0,
+            logs=[],
+            press=[
+                dict(
+                    bank="sber",
+                    source="Сбер",
+                    url="https://www.sberbank.ru/ru/s_m_business/news/article?newsID=qa",
+                    title="15 декабря 2026 Изменения в тарифах",
+                    discoveredAt="https://www.sberbank.ru/ru/s_m_business/news",
+                )
+            ],
+        ),
+    )
     address = "https://example.org/qa/terms.pdf"
     market.save_check(
         "tochka",

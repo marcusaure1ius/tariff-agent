@@ -116,6 +116,18 @@ try {
   ]) {
     await page.locator(`a[href="#${section}"]`).click();
     await page.waitForURL(url + "/#" + section);
+    if (section === "news" && fixture) {
+      const article = page
+        .locator(".newsPage .story")
+        .filter({ hasText: "Изменения в тарифах" });
+      await article.getByText("Почему в ленте").click();
+      assert.match(await article.innerText(), /изменении условий для бизнеса/);
+      assert.match(await article.innerText(), /15 декабря 2026/);
+      assert.match(
+        await article.locator("a").first().getAttribute("href"),
+        /newsID=qa/,
+      );
+    }
     if (section === "sources" && fixture) {
       const timeline = page.getByRole("region", { name: "План на сегодня" });
       await timeline.locator(".runSlot strong").nth(2).waitFor();
