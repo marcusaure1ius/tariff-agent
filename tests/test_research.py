@@ -310,6 +310,11 @@ def test_readers_keep_news_fragments_and_official_prices_separate():
     results = {o["tool"]: o["items"] for o in r["outputs"]}
     assert len(results["rates"]) == len(results["changes"]) == 1
     assert "→" in results["changes"][0]["text"]
+    note = results["changes"][0]["analysis"]
+    assert note["before"]["amount"] == 3 and note["after"]["amount"] == 2
+    assert "1 п. п." in note["impact"]
+    assert note["before"]["doc"] != note["after"]["doc"]
+    assert note["action"]
     assert results["changes"][0]["url"].endswith("2025-01-01.pdf")
     assert (
         results["documents"][0]["url"].startswith("/api/file/")

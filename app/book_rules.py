@@ -12,6 +12,7 @@ from . import browser, snapshots, store
 from .model_gateway import Strict
 
 BANK_LIMIT = 24
+READ_LIMIT = 120
 CHAR_LIMIT = 9_000_000
 Fragment = Annotated[str, Field(min_length=2, max_length=150)]
 
@@ -77,12 +78,17 @@ def corpus(state, query):
             or not browser.valid_url(doc.get("url") or "")
         ):
             continue
-        if doc.get("referenceOnly") or doc.get("channel") in {
-            "news",
-            "press",
-            "rss",
-            "catalog",
-        }:
+        if (
+            doc.get("referenceOnly")
+            or doc.get("duplicateOf")
+            or doc.get("channel")
+            in {
+                "news",
+                "press",
+                "rss",
+                "catalog",
+            }
+        ):
             continue
         if not re.fullmatch("[a-f0-9]{32}", doc.get("id", "")):
             continue
@@ -134,6 +140,8 @@ def extract(doc, pages, rule, hint=""):
                         title=doc.get("title") or "Сборник тарифов",
                         phrase=phrase,
                         reference=doc["url"],
+                        columns=text.count("|") >= 2,
+                        filename=doc["url"].split("?")[0].split("/")[-1][:200],
                     ), inspected
                 start = normalized.find(phrase, start + len(phrase))
     return None, inspected
@@ -162,13 +170,19 @@ def check_one(doc, pages, rule, expected, hint=""):
     begin = time.perf_counter()
     match, inspected = extract(doc, pages, rule, hint)
     elapsed = (time.perf_counter() - begin) * 1000
-    yes = bool(expected and any(expected in norm(v) for v in pages.values()))
+    location = (
+        next((loc for loc, v in pages.items() if expected in norm(v)), None)
+        if expected
+        else None
+    )
+    yes = location is not None
     valid = bool(match and expected in norm(match["text"])) if yes else not match
     stats = dict(
         doc=doc["id"],
         title=(doc.get("title") or "Документ")[:160],
         location=match["location"] if match else "",
         expected=yes,
+        targetLocation=location or "",
         found=bool(match),
         correct=valid,
         pages=inspected,
@@ -177,9 +191,31 @@ def check_one(doc, pages, rule, expected, hint=""):
     return match, stats
 
 
+def improvement(cases, rule):
+    """Point to a counterexample and explain which scope removed it. Never publish a repair."""
+    advice = []
+    for case in cases:
+        if case["correct"]:
+            continue
+        target = case["targetLocation"]
+        if target and norm(rule.section) not in norm(target):
+            message = f"В разделе «{target}» есть контрольная фраза. Проверьте ограничение «{rule.section}»."
+        elif case["expected"] and not case["found"] and rule.file and not case["pages"]:
+            message = "Проверьте ограничение по имени файла. В этом документе есть контрольная фраза."
+        elif case["expected"] and not case["found"]:
+            message = f"Сверьте формулировку в разделе «{target}» и обязательные слова рядом с ней."
+        elif target:
+            message = f"Первое совпадение относится к другим условиям. Уточните контекст по разделу «{target}»."
+        else:
+            message = "В этой редакции нет контрольной фразы. Проверьте, какие слова отличают её от нужной услуги."
+        if message not in advice:
+            advice.append(message)
+    return advice[:3]
+
+
 def execute(q: Check):
     started = time.monotonic()
-    docs = corpus(snapshots.read("docs"), q)
+    docs = corpus(snapshots.book_index(q.bank), q)
     if q.sample and len(docs) != len(q.sample):
         return dict(
             problem="Изменился текст или состав контрольной выборки. Создайте отдельный навык для новой выборки."
@@ -194,7 +230,7 @@ def execute(q: Check):
     items = []
     missing = 0
     scan_count = 0
-    for d in docs[:BANK_LIMIT]:
+    for d in docs[: (BANK_LIMIT if trial else READ_LIMIT)]:
         if time.monotonic() - started > 32:
             break
         fingerprint = key(d)
@@ -242,9 +278,12 @@ def execute(q: Check):
             sample=sample,
             omitted=max(0, len(docs) - scan_count),
             proof=items[:3],
+            advice=improvement(primary, q.rule),
         )
     skipped = max(0, len(docs) - scan_count)
     summary = f"Обработано редакций · {len(marks)}. Найдено фрагментов · {len(items)}."
+    if len(items) > 12:
+        summary += " Показаны первые 12 фрагментов."
     if skipped or missing:
         summary += f" За пределами выборки · {skipped}. Недоступно · {missing}."
     return dict(

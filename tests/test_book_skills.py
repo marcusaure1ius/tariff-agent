@@ -231,3 +231,68 @@ def test_viewer_losing_team_cannot_read_past_evidence_or_team_memory(team):
     assert HIT not in str(hidden) and a["skill"] not in str(hidden)
     assert "measured" not in hidden["outputs"][0]
     assert not skills.directory()["items"] and not research.recent()["skills"]
+
+
+def test_compare_new_failure_on_same_corpus_show_location_restore_then_measure(team):
+    initial = define()
+    accept(initial)
+    key = initial["skill"]
+    fast = define(
+        dict(phrases=["физическим лицам"], section="Стр. 3", require=["в Москве"]), key
+    )
+    assert fast["trial"]["score"]["errors"] == 0
+    assert fast["trial"]["score"]["pages"] < fast["trial"]["baseline"]["pages"]
+    accept(fast)
+    doc = edition("https://alfabank.ru/new-layout.pdf", "Общие положения")
+    with store.LOCK:
+        state = store.load()
+        current = next(d for d in state["docs"] if d["id"] == doc["id"])
+        current["textKey"] = store.save_text(
+            doc["hash"], {"Стр. 1": "Важно", "Стр. 2": HIT, "Стр. 3": "Архив"}
+        )
+        store.commit(state)
+    assert read(key)["count"] == 1
+    request = skills.Pick(skill=key, edition=1, expectedActive=2)
+    identity.current.set(team["observer"])
+    with pytest.raises(identity.AccessError):
+        skills.replay(request)
+    identity.current.set(team["editor"])
+    replay = skills.replay(request)
+    assert replay["fresh"] == 1 and replay["regressed"]
+    assert replay["score"]["coverage"] == 0.5 and replay["baseline"]["coverage"] == 1
+    assert replay["score"]["tokens"] == 0 and "Стр. 2" in replay["advice"][0]
+    item = skills.directory()["items"][0]
+    assert item["active"] == 2 and item["versions"][1]["replay"] == replay
+    assert item["versions"][0]["trial"]["score"]["errors"] == 0
+    with pytest.raises(identity.AccessError):
+        skills.activate(request)
+    identity.current.set(team["lead"])
+    skills.activate(request)
+    with pytest.raises(identity.AccessError, match="изменилась"):
+        skills.activate(request)
+    fixed = read(key)
+    assert fixed["count"] == 2 and fixed["edition"] == 1
+    assert skills.replay(skills.Pick(skill=key, edition=2))["score"]["errors"] == 0
+
+
+def test_failed_first_draft_can_be_replayed_without_becoming_active(team):
+    wrong = define(dict(phrases=["Перевод"]))
+    result = define(skill=wrong["skill"])
+    assert result["trial"]["comparedWith"] == 1
+    assert result["trial"]["baseline"]["errors"] == 1
+    assert result["trial"]["score"]["errors"] == 0
+    accept(result)
+    with pytest.raises(identity.AccessError, match="принятую версию"):
+        skills.replay(skills.Pick(skill=wrong["skill"], edition=1))
+
+
+def test_operational_read_covers_more_than_frozen_training_sample(team):
+    for i in range(26):
+        edition(f"https://alfabank.ru/other{i}.pdf", HIT)
+    draft = define()
+    assert draft["trial"]["score"]["documents"] == 24 and draft["trial"]["omitted"] == 4
+    accept(draft)
+    row = read(draft["skill"])
+    assert row["measured"]["documents"] == 28
+    assert not row["unavailable"] and row["count"] == 27 and len(row["items"]) == 12
+    assert "Показаны первые 12" in row["summary"]

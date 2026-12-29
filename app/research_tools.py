@@ -12,6 +12,7 @@ from . import (
     agent,
     assistant,
     browser_grants,
+    change_notes,
     feed,
     observations,
     placements,
@@ -145,7 +146,7 @@ def execute(request: Read):
     tool = request.tool
     keys = {
         "browser": ("docs", "sources"),
-        "changes": ("history", "sources"),
+        "changes": ("history", "sources", "docs", "checks", "check_history"),
         "rates": snapshots.TARIFFS,
         "news": ("news", "sources"),
         "coverage": ("checks", "sources"),
@@ -401,7 +402,15 @@ def execute(request: Read):
         else ""
     )
     if tool == "changes":
-        rows = data["history"]
+        scoped = [
+            r
+            for r in data["history"]
+            if r.get("bank") in selected
+            and (not service or service == r.get("service"))
+            and (not segment or r.get("segment") in (segment, "Все"))
+            and (not area or r.get("region") in (area, "Россия"))
+        ]
+        rows = change_notes.annotate(data, regions.group_events(scoped))
     else:
         rows = store.active_rows(data, region=area, segment=segment)
     for r in rows:
@@ -415,10 +424,7 @@ def execute(request: Read):
             continue
         if service and service != r.get("service"):
             continue
-        if tool == "changes" and (
-            (segment and r.get("segment") != segment)
-            or (area and r.get("region") not in (area, "Россия"))
-        ):
+        if tool == "changes" and not r.get("analysis"):
             continue
         ref = public_url(r.get("source")) or public_url(
             "/api/file/" + str(r.get("doc", ""))
@@ -426,8 +432,16 @@ def execute(request: Read):
         if not ref:
             continue
         title = SERVICES.get(r.get("service"), [r.get("service", "Услуга")])[0]
+        places = ", ".join(a["region"] for a in r.get("areas", []))
         dimension = " · ".join(
-            x for x in (r.get("plan"), r.get("segment"), r.get("region")) if x
+            x
+            for x in (
+                r.get("plan"),
+                r.get("segment"),
+                r.get("variant") if r.get("variant") != "Стандарт" else "",
+                places or r.get("region"),
+            )
+            if x
         )
         value = f"{r['amount']} {r.get('unit', '')}"
         if tool == "changes" and r.get("before") is not None:
@@ -444,7 +458,10 @@ def execute(request: Read):
                 r.get("cell") or r.get("loc"),
                 effective=r.get("start") or "",
                 end=r.get("end") or "",
-                warning=bool(r.get("warning")),
+                warning=bool(
+                    r.get("warning") or (r.get("analysis") or {}).get("warning")
+                ),
+                **({"analysis": r["analysis"]} if r.get("analysis") else {}),
             )
         )
     items.sort(key=lambda x: x["date"], reverse=True)

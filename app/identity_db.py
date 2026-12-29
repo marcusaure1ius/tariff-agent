@@ -66,6 +66,13 @@ CREATE TABLE IF NOT EXISTS skill_editions (
     rule TEXT NOT NULL, trial TEXT NOT NULL, base INTEGER, actor TEXT NOT NULL REFERENCES accounts(id),
     created BIGINT NOT NULL, accepted BIGINT, PRIMARY KEY(skill,edition)
 );
+CREATE TABLE IF NOT EXISTS skill_replays (
+    skill TEXT NOT NULL, edition INTEGER NOT NULL, reference INTEGER NOT NULL,
+    replay TEXT NOT NULL, checked BIGINT NOT NULL, actor TEXT NOT NULL REFERENCES accounts(id),
+    PRIMARY KEY(skill,edition,reference),
+    FOREIGN KEY(skill,edition) REFERENCES skill_editions(skill,edition),
+    FOREIGN KEY(skill,reference) REFERENCES skill_editions(skill,edition)
+);
 CREATE TABLE IF NOT EXISTS skill_memory (
     skill TEXT NOT NULL, edition INTEGER NOT NULL, stamp TEXT NOT NULL, location TEXT NOT NULL,
     readings INTEGER NOT NULL, at BIGINT NOT NULL, PRIMARY KEY(skill,edition,stamp),

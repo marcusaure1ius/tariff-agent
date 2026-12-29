@@ -27,6 +27,7 @@ class Trial(Strict):
 class Pick(Strict):
     skill: Key
     edition: int = Field(strict=True, ge=1)
+    expectedActive: int | None = Field(default=None, strict=True, ge=0)
 
 
 class Disable(Strict):
@@ -110,8 +111,20 @@ def directory():
                             FROM skill_memory WHERE skill=? AND edition=?""",
                     (s["id"], item["edition"]),
                 )
+                evaluated = c.one(
+                    "SELECT checked,replay FROM skill_replays WHERE skill=? AND edition=? AND reference=?",
+                    (s["id"], s["active"], item["edition"]),
+                )
                 rows.append(
                     dict(
+                        replay=(
+                            dict(
+                                json.loads(evaluated["replay"]),
+                                checked=evaluated["checked"],
+                            )
+                            if evaluated
+                            else None
+                        ),
                         edition=item["edition"],
                         base=item["base"],
                         created=item["created"],
@@ -171,7 +184,16 @@ def trial(request: Trial):
         actor = identity.lookup(c, identity.user().id)
         skill = validate_scope(c, request, actor)
         base = skill and skill["active"]
-        previous = version(c, skill["id"], base) if base else None
+        previous = (
+            version(c, skill["id"], base)
+            if base
+            else c.one(
+                "SELECT * FROM skill_editions WHERE skill=? ORDER BY edition DESC LIMIT 1",
+                (request.skill,),
+            )
+            if skill
+            else None
+        )
     result = execute(
         book_rules.Check(
             action="trial",
@@ -187,6 +209,7 @@ def trial(request: Trial):
     if "problem" in result:
         raise identity.AccessError(result["problem"], 422)
     sample = result.pop("sample")
+    result["comparedWith"] = previous["edition"] if previous else None
     key = request.skill or identity.uid()
     now = identity.now()
     with repo.connect(write=True) as c:
@@ -233,12 +256,87 @@ def trial(request: Trial):
     return dict(skill=key, edition=edition, trial=result)
 
 
+def check_active(skill, request):
+    if request.expectedActive is not None and request.expectedActive != (
+        skill["active"] or 0
+    ):
+        raise identity.AccessError("Активная версия изменилась. Обновите список.", 409)
+
+
+@router.post("/replay")
+def replay(request: Pick):
+    """Compare two accepted rules on the same current material, retaining the original trial."""
+    with repo.connect() as c:
+        actor = identity.lookup(c, identity.user().id)
+        skill = active(c, actor, request.skill)
+        check_active(skill, request)
+        if not edit(actor, skill["team"]):
+            raise identity.AccessError()
+        current = version(c, request.skill, skill["active"])
+        prior = version(c, request.skill, request.edition)
+        if not prior or not prior["accepted"] or request.edition == skill["active"]:
+            raise identity.AccessError(
+                "Выберите другую принятую версию для сравнения.", 422
+            )
+    result = execute(
+        book_rules.Check(
+            action="trial",
+            bank=skill["bank"],
+            expected=skill["expected"],
+            rule=book_rules.Rule.model_validate_json(current["rule"]),
+            prior=book_rules.Rule.model_validate_json(prior["rule"]),
+        )
+    )
+    if "problem" in result:
+        raise identity.AccessError(result["problem"], 422)
+    sample = result.pop("sample")
+    fixed = json.loads(skill["sample"])
+    result.update(
+        edition=skill["active"],
+        comparedWith=request.edition,
+        fresh=sum(fixed.get(k) != stamp for k, stamp in sample.items()),
+        regressed=result["score"]["errors"] > result["baseline"]["errors"],
+    )
+    now = identity.now()
+    with repo.connect(write=True) as c:
+        actor = identity.lookup(c, identity.user().id)
+        latest = active(c, actor, request.skill)
+        if not edit(actor, latest["team"]):
+            raise identity.AccessError()
+        if latest["active"] != skill["active"]:
+            raise identity.AccessError(
+                "Активная версия изменилась. Повторите сравнение.", 409
+            )
+        c.run(
+            """INSERT INTO skill_replays(skill,edition,reference,replay,checked,actor) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(skill,edition,reference) DO UPDATE SET replay=excluded.replay, checked=excluded.checked, actor=excluded.actor""",
+            (
+                request.skill,
+                skill["active"],
+                request.edition,
+                json.dumps(result, ensure_ascii=False),
+                now,
+                actor.id,
+            ),
+        )
+        identity.trail(
+            c,
+            actor.id,
+            "skill.replay",
+            request.skill,
+            skill["team"],
+            str(request.edition),
+        )
+    return dict(result, checked=now)
+
+
 @router.post("/activate")
 def activate(request: Pick):
     with repo.connect(write=True) as c:
         actor = identity.lookup(c, identity.user().id)
         key = request.skill
         skill = fetch(c, actor, key)
+        check_active(skill, request)
         if not manage(actor, skill["team"]):
             raise identity.AccessError()
         selected = version(c, key, request.edition)

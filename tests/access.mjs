@@ -86,6 +86,20 @@ try {
   await capture(admin, "skill");
   await skills.getByRole("button", { name: "Принять версию 1" }).click();
   await skills.getByText("Действует версия 1.").waitFor();
+  await skills.getByRole("button", { name: "Изменить правило" }).click();
+  await skills.locator("[name=phrases]").fill("физическим лицам сверх лимита");
+  await skills.getByText("Проверить версию").click();
+  await skills.getByRole("button", { name: "Принять версию 2" }).click();
+  await skills.getByText("Действует версия 2.").waitFor();
+  await skills.locator(".bkExpand").filter({ hasText: "v1" }).click();
+  await skills
+    .getByRole("button", { name: "Сравнить с v2 на текущих документах" })
+    .click();
+  await skills
+    .getByText("Сравнение на текущих документах", { exact: true })
+    .waitFor();
+  await skills.getByRole("button", { name: "Вернуть версию 1" }).click();
+  await skills.getByText("Действует версия 1.").waitFor();
   await skills.locator("summary").click();
   await admin.locator(".rsSettings summary").click();
   await admin

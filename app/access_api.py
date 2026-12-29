@@ -31,6 +31,7 @@ PERSONAL_POSTS = {
     "/api/research/resume",
     "/api/skills/trial",
     "/api/skills/activate",
+    "/api/skills/replay",
     "/api/skills/disable",
 }
 LEAD_POSTS = {

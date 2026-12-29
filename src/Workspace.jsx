@@ -18,6 +18,7 @@ import {
 } from "./ui";
 import { RunSchedule } from "./RunSchedule";
 import { News } from "./Overview";
+import { DailyFindings, focusRows } from "./ChangeNotes";
 import { Sources, openSource } from "./Documents";
 import { ComparisonCoverage } from "./ComparisonCoverage";
 
@@ -45,6 +46,7 @@ export function Dashboard() {
   const { db, go, show, bankName } = useApp();
   const { digest: d, coverage: c } = db;
   const [portraits, error] = usePortraits();
+  const findings = focusRows(db);
   const updates = [
     ...d.history,
     ...d.future.filter((x) => !d.history.some((y) => y.id === x.id)),
@@ -87,9 +89,10 @@ export function Dashboard() {
   return (
     <>
       <Monitor />
-      <Alerts />
+      <Alerts featured={findings} />
       <div className="dashboard">
         <div className="dailyColumn">
+          <DailyFindings items={findings} />
           <section className="card daily digest">
             <div className="spread">
               <h2>За последние сутки</h2>
@@ -107,30 +110,32 @@ export function Dashboard() {
               <p>Подтверждённых изменений тарифов за сутки нет.</p>
             )}
             {!!updates.length &&
-              updates.map((r, i) => (
-                <button
-                  className="line flex"
-                  key={i}
-                  onClick={() => show({ type: "rate", row: r })}
-                >
-                  <Logo bank={r.bank} />
-                  <span>
-                    {bankName(r.bank)} · {r.plan} ·{" "}
-                    {db.services[r.service]?.[0] || r.service}
-                    <small>
-                      {money(r.before, r.service, r.unit)} → {amount(r)} ·{" "}
-                      {r.start
-                        ? "с " + dayLabel(r.start)
-                        : "дата действия уточняется"}
-                      {r.areas?.length > 1
-                        ? " · " + r.areas.map((x) => x.region).join(", ")
-                        : r.region
-                          ? " · " + r.region
-                          : ""}
-                    </small>
-                  </span>
-                </button>
-              ))}
+              updates
+                .filter((r) => !findings.some((f) => f.eventKey === r.eventKey))
+                .map((r, i) => (
+                  <button
+                    className="line flex"
+                    key={i}
+                    onClick={() => show({ type: "rate", row: r })}
+                  >
+                    <Logo bank={r.bank} />
+                    <span>
+                      {bankName(r.bank)} · {r.plan} ·{" "}
+                      {db.services[r.service]?.[0] || r.service}
+                      <small>
+                        {money(r.before, r.service, r.unit)} → {amount(r)} ·{" "}
+                        {r.start
+                          ? "с " + dayLabel(r.start)
+                          : "дата действия уточняется"}
+                        {r.areas?.length > 1
+                          ? " · " + r.areas.map((x) => x.region).join(", ")
+                          : r.region
+                            ? " · " + r.region
+                            : ""}
+                      </small>
+                    </span>
+                  </button>
+                ))}
             {d.comparisons?.map((r, i) => (
               <button
                 className="line"

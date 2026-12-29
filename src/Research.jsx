@@ -1,3 +1,4 @@
+import { ChangeEvidence } from "./ChangeNotes";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -400,12 +401,21 @@ function Evidence({ item: x }) {
           .join(" · ")}
       </div>
       <strong>{x.title}</strong>
-      {x.digest && (
+      {(x.digest || x.filename) && (
         <p className="rsMeta">
           {x.filename || x.url.split("/").at(-1).split("?")[0]}
         </p>
       )}
       <p>{x.text}</p>
+      {x.columns && (
+        <small>
+          Строка содержит несколько ячеек. Сверьте заголовок нужного пакета в
+          оригинале.
+        </small>
+      )}
+      {x.analysis && (
+        <ChangeEvidence note={x.analysis} showAction={x.analysis.warning} />
+      )}
       {x.via && (
         <div className="rsLinks">
           <a href={x.via} target="_blank" rel="noreferrer">
@@ -448,7 +458,7 @@ function Evidence({ item: x }) {
           )}
         </div>
       )}
-      {x.warning && (
+      {x.warning && !x.analysis && (
         <p className="rsNote">
           Последняя проверка содержит ошибки. Сверьте актуальность по документу.
         </p>

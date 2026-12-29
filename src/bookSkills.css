@@ -133,3 +133,19 @@
     grid-template-columns: 1.5fr 0.8fr 1fr;
   }
 }
+.bkReplay {
+  display: grid;
+  gap: 8px;
+  margin-top: 15px;
+  border-top: 1px solid var(--rule);
+  padding-top: 16px;
+}
+.bkDetail .bkReplay small {
+  line-height: 1.45;
+}
+.bkDetail button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  line-height: 1.35;
+}

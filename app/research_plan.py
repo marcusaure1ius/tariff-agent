@@ -200,7 +200,13 @@ def report(outputs):
         for i, x in enumerate(rows):
             if not x["url"] and tool != "mcp":
                 continue
-            evidence.add(x["url"] or "mcp")
+            if tool == "changes" and x.get("analysis"):
+                evidence.update(
+                    "/api/file/" + x["analysis"][period]["doc"]
+                    for period in ("before", "after")
+                )
+            else:
+                evidence.add(x["url"] or "mcp")
             key = (x["bank"], x["title"], x["text"])
             if key in seen or taken >= 2:
                 continue
@@ -230,6 +236,8 @@ def report(outputs):
                 and not lead.get("totalErrors")
                 else "Сверьте список адресов в разделе «Источники» и проверьте полноту охвата."
                 if lead["tool"] == "coverage" and not lead.get("totalErrors")
+                else lead["items"][0]["analysis"]["action"]
+                if lead["tool"] == "changes" and lead["items"][0].get("analysis")
                 else ACTION[lead["tool"]]
             ),
             sources=len(evidence),

@@ -21,7 +21,7 @@ function Evaluation({ trial }) {
     ["Ошибки", "errors"],
     ["Полнота", "coverage", percent],
     ["Точность", "precision", percent],
-    ["Просмотрено страниц", "pages"],
+    ["Страниц или строк", "pages"],
     ["Время поиска, мс", "elapsedMs"],
     ["Токены", "tokens"],
   ];
@@ -29,8 +29,8 @@ function Evaluation({ trial }) {
     <section className="bkMetrics">
       <div>
         <span>Сверка на выборке</span>
-        <span>Было</span>
-        <span>Проверка</span>
+        <span>{trial.comparedWith ? "v" + trial.comparedWith : "Было"}</span>
+        <span>{trial.edition ? "v" + trial.edition : "Проверка"}</span>
       </div>
       {metrics.map(([title, k, render = (v) => v]) => (
         <div key={k}>
@@ -43,6 +43,11 @@ function Evaluation({ trial }) {
         Совпадения с контрольной фразой в сохранённых документах. Время измерено
         без загрузки файлов. За пределами выборки · {trial.omitted}.
       </small>
+      {trial.advice?.map((hint) => (
+        <p key={hint} className="rsNote">
+          {hint}
+        </p>
+      ))}
       {score.cases
         .filter((x) => !x.correct)
         .map((x) => (
@@ -234,6 +239,13 @@ export default function BookSkills({ onChange }) {
               ? "Версия сохранена с ошибками. Измените правило и проверьте снова."
               : "Контрольные фрагменты найдены. Версию можно принять.",
           );
+        } else if (path === "replay") {
+          expand(params.skill + "-" + params.edition);
+          tell(
+            change.regressed
+              ? "У действующего правила больше ошибок. Проверьте различия перед возвратом версии."
+              : "Сравнение на текущих документах готово.",
+          );
         } else
           tell(
             path === "disable"
@@ -363,6 +375,54 @@ export default function BookSkills({ onChange }) {
                           {v.memory.readings}.
                         </p>
                         <Evaluation trial={v.trial} />
+                        {!!s.active &&
+                          !s.disabled &&
+                          !current &&
+                          v.accepted && (
+                            <>
+                              {v.replay && (
+                                <section className="bkReplay">
+                                  <b>Сравнение на текущих документах</b>
+                                  <small>
+                                    {new Date(
+                                      v.replay.checked * 1000,
+                                    ).toLocaleString("ru-RU", {
+                                      timeZone: "Europe/Moscow",
+                                    })}{" "}
+                                    МСК · Новых или изменившихся редакций{" "}
+                                    {v.replay.fresh}
+                                  </small>
+                                  {v.replay.regressed && (
+                                    <p className="rsNote">
+                                      В v{s.active} больше ошибок, чем в v
+                                      {v.edition}.{" "}
+                                      {v.replay.baseline.errors
+                                        ? "В обеих версиях есть ошибки. Проверьте правило перед принятием решения."
+                                        : "Вернитесь к v" +
+                                          v.edition +
+                                          " или измените правило."}
+                                    </p>
+                                  )}
+                                  <Evaluation trial={v.replay} />
+                                </section>
+                              )}
+                              {team?.edit && (
+                                <Btn
+                                  view="outlined"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    reload("replay", {
+                                      skill: s.id,
+                                      edition: v.edition,
+                                      expectedActive: s.active,
+                                    })
+                                  }
+                                >
+                                  Сравнить с v{s.active} на текущих документах
+                                </Btn>
+                              )}
+                            </>
+                          )}
                         {!current &&
                           !outdated &&
                           !tested.errors &&
@@ -376,6 +436,7 @@ export default function BookSkills({ onChange }) {
                                   reload("activate", {
                                     skill: s.id,
                                     edition: v.edition,
+                                    expectedActive: s.active || 0,
                                   })
                                 }
                               >

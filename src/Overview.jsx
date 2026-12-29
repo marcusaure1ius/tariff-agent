@@ -258,6 +258,15 @@ export function Rate({ row: r }) {
           {r.loc} {r.clause && "· п. " + r.clause}{" "}
           {r.revision && "· редакция " + r.revision}
         </small>
+        {r.analysis && (
+          <div className="changeEvidence">
+            <p>{r.analysis.scope}</p>
+            <p>{r.analysis.impact}</p>
+            <p className={r.analysis.warning ? "checkWarning" : "checkNext"}>
+              {r.analysis.action}
+            </p>
+          </div>
+        )}
         {r.attention && (
           <div className="alert evidenceWarning">
             <b>Резкое изменение тарифа</b>

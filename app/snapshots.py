@@ -130,3 +130,18 @@ def profiles():
 
 def dashboard():
     return read(*DASHBOARD)
+
+
+def book_index(bank):
+    """Scan metadata for one bank only. The reader loads saved text by content hash."""
+    if not db.url():
+        return read("docs")
+    with db.connect() as connection, connection.cursor() as cursor:
+        set_json_loads(decode, cursor)
+        rows = cursor.stream(
+            """SELECT d - 'rows' - 'changed'
+            FROM radar r CROSS JOIN LATERAL jsonb_array_elements(r.payload) d
+            WHERE collection = 'docs' AND d->>'bank'=%s""",
+            (bank,),
+        )
+        return {"docs": [r[0] for r in rows]}
