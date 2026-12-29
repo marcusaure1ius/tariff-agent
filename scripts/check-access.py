@@ -135,11 +135,30 @@ def check_accounts():
     cookie = next(x for x in values if x != 410)
     user = identity.verify_session(cookie)
     assert user.teams == {"rko": "lead"}
+    from app import workspaces
+
+    share = workspaces.publish(
+        workspaces.Publication(run=task["id"], team="rko", title="Условия переводов")
+    )
+    token = identity.current.set(user)
+    try:
+        assert workspaces.report(share["id"])["evidence"][0]["text"] == target
+        queued = research.create(
+            Request(question="Проверка команды", skill=key, steps=1), team="rko"
+        )
+    finally:
+        identity.current.reset(token)
     identity.membership("rko", user.id, None)
     assert identity.verify_session(cookie).teams == {}
     identity.set_active(user.id, False)
     assert not identity.verify_session(cookie)
     assert identity.verify_session(session) == owner
+    identity_db.initialize()
+    assert research.once()
+    assert research.details(queued["id"])["status"] == "done"
+    assert research.recent("rko", "ПРОВЕРКА КОМАНДЫ")["items"][0]["id"] == queued["id"]
+    workspaces.withdraw(workspaces.Removal(id=share["id"]))
+    assert not research.recent("rko")["publications"]
 
 
 def check():

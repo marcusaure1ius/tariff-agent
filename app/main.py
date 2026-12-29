@@ -58,6 +58,7 @@ from . import (
     store,
     terms,
     triage,
+    workspaces,
 )
 from .collect import TOPICS, error_text, trusted
 from .documents import MAX_BYTES, SERVICES
@@ -109,6 +110,7 @@ app.include_router(access_api.router)
 app.include_router(model_api.router)
 app.include_router(connectors.router)
 app.include_router(book_skills.router)
+app.include_router(workspaces.router)
 app.include_router(research_api.router)
 
 

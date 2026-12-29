@@ -74,6 +74,15 @@ try {
   await admin.locator(".rsStep").first().locator("summary").click();
   await admin.locator(".rsStep .rsSource").first().waitFor();
   await capture(admin, "research");
+  const sharing = admin.locator(".spaceSharing");
+  await sharing.locator("summary").click();
+  await sharing.locator("select").selectOption("savings");
+  await sharing.locator("[name=title]").fill("Источники для планёрки");
+  await sharing.getByRole("button", { name: "Передать команде" }).click();
+  const sharedLink = await sharing.locator("a").getAttribute("href");
+  assert(sharedLink.includes("team=savings&share="));
+  const sharedId = sharedLink.split("share=")[1];
+  await sharing.locator("summary").click();
   const skills = admin.locator(".bkBox");
   await skills.locator("summary").click();
   await skills.getByText("Создать навык").click();
@@ -186,6 +195,27 @@ try {
     ).status(),
     403,
   );
+  await guest.goto(url + "/" + sharedLink);
+  await guest
+    .locator(".spaceReport")
+    .getByText("Источники для планёрки")
+    .waitFor();
+  assert(!(await guest.content()).includes("Какие источники у Сбера?"));
+  assert.equal(await guest.locator(".spaceReport .rsLog").count(), 0);
+  await guest.getByLabel("Новое исследование").fill("Обзор сводки для команды");
+  await guest.getByRole("button", { name: "Запустить в фоне" }).click();
+  await guest.locator(".rsFocus .rsState.done").waitFor({ timeout: 18000 });
+  const teamId = new URL(guest.url()).hash.split("study=")[1];
+  assert(teamId);
+  await guest.getByLabel("Поиск в исследованиях").fill("планёрки");
+  await guest.locator(".spaceReport").waitFor();
+  await capture(guest, "workspace");
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
   await signup(replay, link, "replay");
   await replay
     .getByRole("alert")
@@ -200,6 +230,23 @@ try {
   await admin.getByText("Изменения сохранены").waitFor();
   const result = await (await guest.request.get(url + "/api/access")).json();
   assert.deepEqual(result.user.teams, { savings: "observer" });
+  await guest.goto(url + "/#research?team=savings&study=" + teamId);
+  await guest.reload();
+  await guest
+    .locator(".rsFocus")
+    .getByText("Обзор сводки для команды", { exact: true })
+    .waitFor();
+  assert.equal(await guest.getByLabel("Новое исследование").count(), 0);
+  assert.equal(
+    (
+      await guest.request.post(url + "/api/research?team=savings", {
+        headers: { "x-tariff": "local" },
+        data: { question: "Открой сборник" },
+      })
+    ).status(),
+    403,
+  );
+  await capture(guest, "observer");
   await guest.goto(url + "/#research");
   await guest.reload();
   await guest.getByLabel("Новое исследование").waitFor();
@@ -248,6 +295,25 @@ try {
       "Сводка команды для тестовой проверки доступа",
     ),
   );
+  const remove = await admin.request.post(url + "/api/access/membership", {
+    headers: { "x-tariff": "local" },
+    data: { team: "savings", account: result.user.id, role: null },
+  });
+  assert.equal(remove.status(), 200);
+  for (const path of [
+    "research/shared/" + sharedId,
+    "research/" + teamId,
+    "research?team=savings&q=test",
+  ]) {
+    assert.equal((await guest.request.get(url + "/api/" + path)).status(), 404);
+  }
+  await guest.goto(url + "/" + sharedLink);
+  await guest
+    .getByRole("alert")
+    .filter({ hasText: "недоступен" })
+    .first()
+    .waitFor();
+  assert(!(await guest.content()).includes("Источники для планёрки"));
   assert.deepEqual(errors, []);
   console.log(
     "Доступ · приглашение, мобильная активация, повторный вход по ссылке и смена прав OK",

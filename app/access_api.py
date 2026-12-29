@@ -29,6 +29,8 @@ PERSONAL_POSTS = {
     "/api/research",
     "/api/research/cancel",
     "/api/research/resume",
+    "/api/research/share",
+    "/api/research/withdraw",
     "/api/skills/trial",
     "/api/skills/activate",
     "/api/skills/replay",

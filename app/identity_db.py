@@ -91,6 +91,19 @@ CREATE TABLE IF NOT EXISTS research (
 );
 CREATE INDEX IF NOT EXISTS research_ready ON research(status,expires,updated);
 CREATE INDEX IF NOT EXISTS research_owner ON research(owner,created);
+CREATE TABLE IF NOT EXISTS team_capabilities (
+    team TEXT PRIMARY KEY REFERENCES teams(id),
+    browser INTEGER NOT NULL, model INTEGER NOT NULL,
+    changed BIGINT NOT NULL, revision TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS team_research_created ON research(team,created);
+CREATE TABLE IF NOT EXISTS shared_reports (
+    id TEXT PRIMARY KEY, team TEXT NOT NULL REFERENCES teams(id),
+    run TEXT NOT NULL REFERENCES research(id), title TEXT NOT NULL,
+    author TEXT NOT NULL REFERENCES accounts(id), created BIGINT NOT NULL, revoked BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS shared_reports_active ON shared_reports(run,team) WHERE revoked IS NULL;
+CREATE INDEX IF NOT EXISTS team_reports ON shared_reports(team,created);
 CREATE TABLE IF NOT EXISTS research_outputs (
     run TEXT NOT NULL REFERENCES research(id), step INTEGER NOT NULL, tool TEXT NOT NULL,
     collected BIGINT NOT NULL, evidence TEXT NOT NULL,
