@@ -23,6 +23,7 @@ from . import (
     cadence,
     catalog,
     config,
+    desk,
     extraction,
     jobs,
     knowledge,
@@ -165,6 +166,11 @@ def health():
     return {"ok": True}
 
 
+@app.get("/api/overview/activity")
+def activity():
+    return desk.activity()
+
+
 @app.get("/api/build", include_in_schema=False)
 def build_info():
     if os.getenv("RADAR_ENV") != "test":
@@ -194,6 +200,7 @@ def state():
         history=history(s),
         rows=rows,
         conflicts=conflicts,
+        desk=desk.summary(s, rows),
         review=triage.summarize(s, store.now()[:10]),
         tariffZones=regions.zones(rows),
         services=SERVICES,
@@ -403,7 +410,8 @@ def compare(q: Compare):
             s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan
             store.commit(s)
     day = q.as_of.isoformat() if q.as_of else store.now()[:10]
-    candidates, issues = resolution.view(store.load(), day, q.region, q.segment)
+    s = store.load()
+    candidates, issues = resolution.view(s, day, q.region, q.segment)
     rates = [
         r
         for r in candidates
@@ -418,7 +426,13 @@ def compare(q: Compare):
         if (not q.service or g["service"] == q.service)
         and (not q.category or g.get("category") == q.category)
     ]
-    return dict(asOf=day, rows=rows, issues=gaps, zones=regions.zones(rows))
+    return dict(
+        asOf=day,
+        rows=rows,
+        issues=gaps,
+        zones=regions.zones(rows),
+        missing=desk.missing(s, day, q, gaps),
+    )
 
 
 @app.post("/api/run/{key}")

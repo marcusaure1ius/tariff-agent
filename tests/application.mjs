@@ -51,6 +51,20 @@ try {
   await page.locator("h1").filter({ hasText: "Обзор рынка" }).waitFor();
   if (screenshots)
     await page.screenshot({ path: ".local/reports/overview.png" });
+  if (fixture) {
+    const monitor = page.locator(".monitor");
+    await monitor.getByText("Тарифные материалы", { exact: true }).click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.getByText(/При ошибке запрос/).waitFor();
+    const tochka = dialog.locator(".channelLine").filter({ hasText: "Точка" });
+    assert.match(await tochka.innerText(), /14 дек/);
+    assert.match(await tochka.innerText(), /18 дек/);
+    await page.keyboard.press("Escape");
+    await monitor.getByRole("button", { name: "Работа агента" }).click();
+    await dialog.getByText("Фоновые проверки").waitFor();
+    await dialog.getByText("Агент в приложении").waitFor();
+    await page.keyboard.press("Escape");
+  }
   await page.locator('a[href="#matrix"]').click();
   await page.locator(".matrix").waitFor();
   if (fixture) {
@@ -99,6 +113,19 @@ try {
     assert.equal(original.status(), 200);
     assert.match(await original.text(), /Ведение счёта 791 руб/);
     await page.keyboard.press("Escape");
+    assert.equal(await page.locator("table.matrix thead th").count(), 6);
+    await page
+      .locator("table.matrix .gapButton")
+      .filter({ hasText: "Сбой загрузки" })
+      .first()
+      .click();
+    await detail.getByText("Почему нет ставки").waitFor();
+    await detail.getByText(/Последняя попытка/).waitFor();
+    await page.keyboard.press("Escape");
+    await choose(page, "Банки в матрице", "Все банки");
+    assert.equal(await page.locator("table.matrix thead th").count(), 21);
+    await page.screenshot({ path: ".local/reports/matrix-all.png" });
+    await choose(page, "Банки в матрице", "Альфа и 4 банка");
     const asOf = page.locator("#rates input[type=date]");
     const regional = page
       .locator("table.matrix tbody button")
@@ -264,6 +291,15 @@ try {
     }
   }
   await page.setViewportSize({ width: 390, height: 840 });
+  if (fixture) {
+    await page.locator(".monitor").waitFor();
+    await page.screenshot({ path: ".local/reports/mobile-monitor.png" });
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  }
   await page.getByRole("button", { name: "Разделы", exact: true }).click();
   await page.locator('a[href="#matrix"]').click();
   await page.locator("table.matrix").waitFor();

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import TestBuild from "./TestBuild";
+import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
 import { Input } from "@alfalab/core-components-input";
 import {
   RefreshCw,
@@ -324,6 +325,9 @@ function Navigation({ page }) {
   );
 }
 const panels = {
+  gap: GapPanel,
+  channel: ChannelPanel,
+  runtime: RuntimePanel,
   schedule: Schedule,
   source: SourceForm,
   archive: Archive,
@@ -336,6 +340,8 @@ const panels = {
   extraction: ExtractionPanel,
 };
 function App() {
+  const [activity, setActivity] = useState(null);
+  const refreshId = React.useRef(0);
   const [db, update] = useState(null),
     [notice, notify] = useState(""),
     [route, setRoute] = useState(location.hash),
@@ -347,10 +353,12 @@ function App() {
     window.scrollTo(0, 0);
   }
   async function refresh() {
+    const request = ++refreshId.current;
     try {
-      update(await api("state"));
+      const data = await api("state");
+      if (request === refreshId.current) update(data);
     } catch {
-      notify("Нет связи с сервером");
+      if (request === refreshId.current) notify("Нет связи с сервером");
     }
   }
   useEffect(() => {
@@ -364,9 +372,38 @@ function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   useEffect(() => {
-    const timer = setInterval(refresh, db?.running ? 1800 : 30000);
-    return () => clearInterval(timer);
-  }, [db?.running]);
+    let disposed = false,
+      timer,
+      checkpoint,
+      fullAt = Date.now();
+    async function poll() {
+      let wait = 10000;
+      try {
+        const state = await api("overview/activity");
+        if (disposed) return;
+        setActivity(state);
+        const key = JSON.stringify(state.checkpoint);
+        if (
+          (checkpoint !== undefined && checkpoint !== key) ||
+          Date.now() - fullAt > 29000
+        ) {
+          await refresh();
+          fullAt = Date.now();
+        }
+        checkpoint = key;
+        wait = state.running ? 4000 : 10000;
+      } catch {
+        if (!disposed) setActivity({ error: true });
+      } finally {
+        if (!disposed) timer = setTimeout(poll, wait);
+      }
+    }
+    poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [db?.job?.id, db?.running]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => notify(""), 4500);
@@ -403,8 +440,13 @@ function App() {
     Dialog = panels[panel?.type];
   const ctx = {
     db,
+    activity,
     data: db,
-    initialBank: Object.hasOwn(db.banks, bank) ? bank : "",
+    initialBank:
+      Object.hasOwn(db.banks, bank) ||
+      (page === "sources" && Object.hasOwn(db.feeds, bank))
+        ? bank
+        : "",
     go,
     show,
     close,

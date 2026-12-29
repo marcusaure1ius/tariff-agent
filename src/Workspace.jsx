@@ -1,7 +1,8 @@
 import { Alerts, MonthlyCosts, usePortraits } from "./Insights";
+import { Gap, Monitor } from "./Monitoring";
 import { Scenario } from "./Scenario";
 import React, { useEffect, useState } from "react";
-import { ArrowRight, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, Plus } from "lucide-react";
 import {
   api,
   Btn,
@@ -67,6 +68,7 @@ export function Dashboard() {
     );
   return (
     <>
+      <Monitor />
       <Alerts />
       <div className="dashboard">
         <div className="dailyColumn">
@@ -84,26 +86,6 @@ export function Dashboard() {
               {date(current, true)} МСК{d.partial ? " · Неполные данные" : ""}
             </small>
             {!d.history.length && <p>Подтверждённых изменений тарифов нет.</p>}
-            {db.job && db.running && (
-              <div className="progress">
-                <RefreshCw size={15} />
-                {["drain", "portraits"].includes(db.job.target)
-                  ? "Разбор документов · обработано задач " +
-                    (db.job.processed || 0) +
-                    " · в очереди " +
-                    db.pending +
-                    " · " +
-                    fmt(db.budget.spent) +
-                    " ₽ из " +
-                    fmt(db.budget.limit) +
-                    " ₽"
-                  : db.job.stage +
-                    " · " +
-                    db.job.done.length +
-                    " из " +
-                    db.job.keys.length}
-              </div>
-            )}
             {!!updates.length &&
               updates.map((r, i) => (
                 <button
@@ -251,13 +233,18 @@ export function Dashboard() {
 export function Matrix() {
   return (
     <>
-      <Scenario />
       <RatesMatrix />
+      <Scenario />
     </>
   );
 }
 function RatesMatrix() {
-  const { db, bankName, show } = useApp();
+  const { db, bankName, show, go, initialBank } = useApp();
+  const [peer, setPeer] = useState(
+    initialBank && initialBank !== "alfa" ? initialBank : "auto",
+  );
+  const [missing, setMissing] = useState({});
+  const [loading, setLoading] = useState(true);
   const [filters, set] = useState({
     segment: "",
     region: "Москва",
@@ -275,6 +262,7 @@ function RatesMatrix() {
   const selection = { ...plans, alfa: plan };
   useEffect(() => {
     let stale = false;
+    setLoading(true);
     update([]);
     setIssues([]);
     setZones([]);
@@ -283,15 +271,21 @@ function RatesMatrix() {
       .then((r) => {
         if (!stale) {
           update(r.rows);
+          setMissing(r.missing);
           setIssues(r.issues);
           setZones(r.zones.filter((z) => z.regions.length > 1));
         }
       })
-      .catch((e) => fail(e.message));
+      .catch((e) => {
+        if (!stale) fail(e.message);
+      })
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
     return () => {
       stale = true;
     };
-  }, [key, filters.as_of, plan, db.rows.length]);
+  }, [key, filters.as_of, plan, db.desk.asOf]);
   const filter = (id, label, opts) => (
     <Select
       label={label}
@@ -301,31 +295,54 @@ function RatesMatrix() {
     />
   );
   const [preview, toggle] = useState(false);
+  const expertIds = new Set(
+    db.review.questions.filter((q) => q.kind === "exception").map((q) => q.row),
+  );
   const proposed = db.docs
-    .filter((d) => d.active && !d.referenceOnly && !d.duplicateOf)
+    .filter((d) => d.active && !d.referenceOnly)
     .flatMap((d) =>
       d.rows
         .filter(
           (r) =>
-            !r.approved &&
-            r.status !== "rejected" &&
-            r.plan &&
-            !/^\d+(?:\.\d+)+\.?$/.test(r.plan.trim()) &&
-            (r.amount != null || r.individual || r.tiers?.length) &&
+            expertIds.has(r.id) &&
             (!filters.category || filters.category === r.category) &&
             (!filters.segment ||
               [filters.segment, "Все"].includes(r.segment)) &&
             (!filters.region ||
               [filters.region, "Россия"].includes(r.region)) &&
-            (r.start || d.date.slice(0, 10)) <= filters.as_of &&
+            r.start <= filters.as_of &&
             (!r.end || r.end >= filters.as_of),
         )
         .map((r) => ({ ...r, bank: d.bank, doc: d.id, candidate: true })),
     );
   const rows = preview ? [...confirmed, ...proposed] : confirmed;
-  const ids = Object.keys(db.banks);
-  const services = Object.keys(db.services).filter((k) =>
-    rows.some((r) => r.service === k),
+  const peers = Object.keys(db.banks).filter((b) => b !== "alfa");
+  const covered = new Set(confirmed.map((r) => r.bank));
+  const ids = [
+    "alfa",
+    ...(peer === "all"
+      ? peers
+      : peer === "auto"
+        ? peers
+            .toSorted((a, b) => Number(covered.has(b)) - Number(covered.has(a)))
+            .slice(0, 4)
+        : [peer]),
+  ];
+  const services = Object.keys(db.services).filter(
+    (k) =>
+      rows.some((r) => r.service === k) ||
+      issues.some((i) => i.service === k) ||
+      (filters.category
+        ? Object.values(missing).some((v) => v[k])
+        : [
+            "monthly",
+            "payment",
+            "person",
+            "own",
+            "withdraw",
+            "cash",
+            "subscription",
+          ].includes(k)),
   );
   async function pick(bank, v) {
     if (bank === "alfa") {
@@ -361,6 +378,18 @@ function RatesMatrix() {
           ]),
         )}
         {filter("category", "Все направления", db.categories)}
+        <Select
+          label="Банки в матрице"
+          options={{
+            auto: "Альфа и 4 банка",
+            all: "Все банки",
+            ...Object.fromEntries(
+              peers.map((k) => [k, "Альфа и " + bankName(k)]),
+            ),
+          }}
+          value={peer}
+          onChange={setPeer}
+        />
         <input
           type="date"
           aria-label="На дату"
@@ -372,20 +401,37 @@ function RatesMatrix() {
         />
       </div>
       <p className="hint">
-        Для сравнения выберите пакет Альфы. Прочерк означает, что данных нет.
+        {loading ? (
+          "Загружаю ставки…"
+        ) : (
+          <>
+            Сверенные ставки есть у {covered.size} из {peers.length + 1}{" "}
+            банков.{" "}
+          </>
+        )}
+        Выберите пакет Альфы для расчёта разницы. Нажмите ячейку, чтобы увидеть
+        источник или причину пропуска.
       </p>
-      <label className="pendingChoice">
-        <input
-          type="checkbox"
-          checked={preview}
-          onChange={(e) => toggle(e.target.checked)}
-        />{" "}
-        Показать условия на проверке · {proposed.length}
-      </label>
-      <p className="hint">
-        {preview &&
-          "Предварительные значения отмечены цветом и не участвуют в расчёте разницы."}
-      </p>
+      <div className="flex matrixChoices">
+        {proposed.length > 0 && (
+          <label className="pendingChoice">
+            <input
+              type="checkbox"
+              checked={preview}
+              onChange={(e) => toggle(e.target.checked)}
+            />
+            Показать спорные условия · {proposed.length}
+          </label>
+        )}
+        <button className="link" onClick={() => go("review")}>
+          Разбор условий · вопросов {db.review.total} <ArrowRight size={14} />
+        </button>
+      </div>
+      {preview && (
+        <p className="hint">
+          Спорные условия выделены цветом и не участвуют в расчёте разницы.
+        </p>
+      )}
       {error && <p>{error}</p>}
       {issues.length > 0 && (
         <details className="sourceContext">
@@ -443,8 +489,8 @@ function RatesMatrix() {
           ))}
         </details>
       )}
-      <div className="scroll">
-        <table className="matrix">
+      <div className="scroll ratesGrid">
+        <table className="matrix" aria-busy={loading}>
           <thead>
             <tr>
               <th>Услуга</th>
@@ -470,21 +516,42 @@ function RatesMatrix() {
             </tr>
           </thead>
           <tbody>
-            {services.map((k) => (
-              <tr key={k}>
-                <th>{db.services[k][0]}</th>
-                {ids.map((b) => {
-                  const values = rows.filter(
-                    (r) =>
-                      r.service === k &&
-                      r.bank === b &&
-                      (!selection[b] || selection[b] === r.plan),
-                  );
-                  return (
-                    <td key={b}>
-                      {!values.length
-                        ? "—"
-                        : values.map((r) => (
+            {!loading &&
+              !error &&
+              services.map((k) => (
+                <tr key={k}>
+                  <th>{db.services[k][0]}</th>
+                  {ids.map((b) => {
+                    const values = rows.filter(
+                      (r) =>
+                        r.service === k &&
+                        r.bank === b &&
+                        (!selection[b] || selection[b] === r.plan),
+                    );
+                    return (
+                      <td key={b}>
+                        {!values.length ? (
+                          <Gap
+                            bank={b}
+                            service={k}
+                            filters={filters}
+                            plan={selection[b]}
+                            counts={missing[b]?.[k]}
+                            issue={issues.find(
+                              (i) =>
+                                i.bank === b &&
+                                i.service === k &&
+                                (!selection[b] || selection[b] === i.plan),
+                            )}
+                            other={
+                              !!selection[b] &&
+                              confirmed.some(
+                                (r) => r.bank === b && r.service === k,
+                              )
+                            }
+                          />
+                        ) : (
+                          values.map((r) => (
                             <button
                               key={r.id}
                               onClick={() =>
@@ -523,16 +590,17 @@ function RatesMatrix() {
                                 </span>
                               )}
                             </button>
-                          ))}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+                          ))
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>
-      {!services.length && (
+      {!loading && !services.length && (
         <Empty>Для этого профиля нет сверенных ставок.</Empty>
       )}
     </section>

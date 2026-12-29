@@ -11,7 +11,7 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from app import collector, process_capture, store
+from app import collector, desk, process_capture, store
 from app import db as database
 
 
@@ -39,6 +39,19 @@ def test_cycle():
             process_capture.submit(processor, request)
             process_capture.submit(processor, request)
             assert process_capture.process_ready(processor, request) is None
+        with store.LOCK:
+            state = store.load()
+            state["jobs"] = [
+                dict(
+                    id=str(i),
+                    stage="Проверяю",
+                    status="running",
+                    done=[],
+                    keys=["alfa"],
+                )
+            ]
+            store.commit(state)
+        assert desk.activity()["pending"][0]["phase"] == "waiting"
         with database.connect() as worker:
             worker.autocommit = True
             if i == 0:
@@ -66,10 +79,12 @@ def test_cycle():
             restarted.autocommit = True
             assert collector.serve_one(restarted)
             assert not collector.serve_one(restarted)
+        assert desk.activity()["pending"][0]["phase"] == "processing"
         with database.connect() as processor:
             processor.autocommit = True
             assert process_capture.process_ready(processor, request) == 0
             assert process_capture.process_ready(processor, request) == 0
+        assert not desk.activity()["pending"]
     state = store.load()
     assert len(state["docs"]) == 2
     assert len(state["check_history"]) == 4

@@ -1,0 +1,218 @@
+"""Small projections for the analyst's daily view and explicit matrix gaps."""
+
+import os
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+
+import httpx
+
+from . import cadence, db, observations, regions, resolution, store, triage
+from .sources import feeds, registry
+
+
+def channel(s, keys, name, at):
+    stats = Counter()
+    rows = []
+    for key in keys:
+        check = s.get("checks", {}).get(key, {})
+        entry = check.get("freshness", {}).get(name, {})
+        t = entry.get("lastSuccess")
+        attempted = entry.get("attemptedAt")
+        status = entry.get("status", "never")
+        fresh = bool(
+            status in ("checked", "partial")
+            and t
+            and at - timedelta(days=1) < observations.instant(t) <= at
+        )
+        unresolved = entry.get("errors", 0)
+        waiting = entry.get("deferred", 0)
+        stats["fresh"] += int(fresh)
+        stats["partial"] += int(fresh and status == "partial")
+        stats["errors"] += unresolved
+        stats["deferred"] += waiting
+        stats["unknown"] += int(not attempted)
+        stats["failed"] += int(status == "failed")
+        stats["old"] += int(bool(t) and observations.age(t, at))
+        rows.append(
+            dict(
+                key=key,
+                status=status,
+                fresh=fresh,
+                lastSuccess=t,
+                attemptedAt=attempted,
+                received=entry.get("lastReceived"),
+                errors=unresolved,
+                deferred=waiting,
+            )
+        )
+    return dict(
+        total=len(rows),
+        fresh=stats["fresh"],
+        partial=stats["partial"],
+        failed=stats["failed"],
+        errors=stats["errors"],
+        deferred=stats["deferred"],
+        old=stats["old"],
+        unknown=stats["unknown"],
+        rows=sorted(rows, key=lambda r: (r["fresh"], -r["errors"], -r["deferred"])),
+    )
+
+
+def summary(s, rows, at=None):
+    at = at or observations.instant(store.now())
+    banks = registry(s)
+    return dict(
+        asOf=at.isoformat(),
+        tariffs=channel(s, banks, "tariffs", at),
+        news=channel(s, banks, "news", at),
+        feeds=channel(s, feeds(s), "news", at),
+        confirmed=len(rows),
+        banks=len({r["bank"] for r in rows}),
+        warnings=sum(bool(r.get("warning")) for r in rows),
+        revisions=len(
+            [
+                r
+                for r in s.get("document_events", [])
+                if at - timedelta(days=1) < observations.instant(r["date"]) <= at
+            ]
+        ),
+        newArticles=sum(
+            not n.get("duplicate")
+            and bool(n.get("date"))
+            and at - timedelta(days=1) < observations.instant(n["date"]) <= at
+            for n in s.get("news", [])
+        ),
+    )
+
+
+def missing(s, day, filters, issues):
+    """Explain a missing comparison, without converting a candidate into a rate."""
+    areas = regions.canonical(filters.region)
+    grouped = defaultdict(Counter)
+    for d in s["docs"]:
+        if not resolution.source_type(d) or d.get("duplicateOf"):
+            continue
+        for r in d["rows"]:
+            service = r.get("service")
+            if (
+                not service
+                or (filters.service and service != filters.service)
+                or (filters.category and r.get("category") != filters.category)
+            ):
+                continue
+            if (not d.get("active") and not r["approved"]) or r.get("status") in (
+                "rejected",
+                "superseded",
+            ):
+                continue
+            key = (d["bank"], service)
+            if r.get("start") and day < r["start"]:
+                grouped[key]["future"] += 1
+            elif r.get("end") and day > r["end"]:
+                grouped[key]["expired"] += 1
+            elif (areas and not r.get("region")) or (
+                filters.segment and not r.get("segment")
+            ):
+                grouped[key]["scope"] += 1
+            elif not regions.same_area(r, areas, filters.segment):
+                grouped[key]["elsewhere"] += 1
+            elif not r["approved"]:
+                grouped[key]["research" if triage.gap(r) else "unverified"] += 1
+    result = defaultdict(dict)
+    for (bank, k), counts in grouped.items():
+        result[bank][k] = dict(counts)
+    for issue in issues:
+        if issue.get("bank") and issue.get("service"):
+            result[issue["bank"]].setdefault(issue["service"], {})[issue["kind"]] = 1
+    return dict(result)
+
+
+def heartbeat(at):
+    path = store.ROOT / ".heartbeat"
+    try:
+        seen = datetime.fromtimestamp(path.stat().st_mtime, tz=store.TZ)
+    except OSError:
+        return dict(state="unknown", at=None)
+    return dict(
+        state="current"
+        if timedelta(0) <= at - seen < timedelta(seconds=150)
+        else "late",
+        at=seen.isoformat(timespec="seconds"),
+    )
+
+
+def agent_state():
+    url = os.getenv("RADAR_AGENT_URL", "").rstrip("/")
+    if not url:
+        return "local"
+    if not os.getenv("RADAR_AGENT_TOKEN"):
+        return "unconfigured"
+    try:
+        response = httpx.get(
+            url + "/health", trust_env=False, timeout=1.2, follow_redirects=False
+        )
+        if response.status_code == 200 and response.json().get("ok") is True:
+            return "ready"
+    except (ValueError, httpx.HTTPError, AttributeError):
+        pass
+    return "unavailable"
+
+
+def activity():
+    """Poll just the job and collector phase. Never read the document corpus for a heartbeat."""
+    at = observations.instant(store.now())
+    pending = []
+    if db.url():
+        with db.connect() as c:
+            row = c.execute(
+                "SELECT payload FROM radar WHERE collection='jobs'"
+            ).fetchone()
+            jobs = row[0] if row else []
+            job = cadence.choose(jobs)
+            if job:
+                pending = [
+                    dict(
+                        key=source,
+                        phase="processing"
+                        if received
+                        else "collecting"
+                        if started
+                        else "waiting",
+                        since=(received or started or queued)
+                        .astimezone(store.TZ)
+                        .isoformat(timespec="seconds"),
+                    )
+                    for source, queued, started, received in c.execute(
+                        """
+                    SELECT q.payload->>'source',q.created_at,a.started_at,r.received_at
+                    FROM capture_requests q LEFT JOIN capture_results r ON r.request_id=q.id
+                    LEFT JOIN capture_receipts p ON p.request_id=q.id
+                    LEFT JOIN LATERAL (
+                      SELECT started_at FROM capture_attempts a WHERE a.request_id=q.id
+                        AND a.finished_at IS NULL ORDER BY a.id DESC LIMIT 1
+                    ) a ON true
+                    WHERE q.payload->>'job'=%s AND p.request_id IS NULL
+                    ORDER BY q.created_at LIMIT 20""",
+                        (job["id"],),
+                    )
+                ]
+    else:
+        jobs = store.load()["jobs"]
+        job = cadence.choose(jobs)
+    latest = job or (jobs or [None])[0]
+    return dict(
+        time=at.isoformat(),
+        processor=heartbeat(at),
+        agent=agent_state(),
+        pending=pending,
+        running=bool(job),
+        stage=latest.get("stage") if latest else None,
+        checkpoint=[
+            latest["id"],
+            latest["status"],
+            len(latest.get("done", [])),
+            latest.get("processed", 0),
+        ]
+        if latest
+        else None,
+    )
