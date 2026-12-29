@@ -1,0 +1,130 @@
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+const url = process.env.RADAR_QA_URL;
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
+  throw Error("Только одноразовый локальный стенд");
+const password = process.env.RADAR_QA_PASSWORD;
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM || undefined,
+});
+const errors = [];
+async function tab(width) {
+  const page = await browser.newPage({
+    viewport: { width, height: width < 700 ? 844 : 920 },
+  });
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("response", (r) => {
+    if (r.status() >= 500)
+      errors.push(new URL(r.url()).pathname + " " + r.status());
+  });
+  page.on("request", (req) => {
+    if (req.url().includes("join=")) errors.push("Токен в запросе");
+  });
+  return page;
+}
+const admin = await tab(1360);
+const guest = await tab(390);
+const replay = await tab(680);
+mkdirSync(".local/reports", { recursive: true });
+async function capture(page, name) {
+  await page.screenshot({
+    path: ".local/reports/access-" + name + ".png",
+    animations: "disabled",
+    maskColor: "#c7ccd3",
+    mask: [
+      page.locator('input[readonly]:visible,input[type="password"]:visible'),
+    ],
+  });
+}
+async function openProfile(page) {
+  await page.locator("#content").waitFor();
+  if (await page.locator(".navTrigger").isVisible())
+    await page.locator(".navTrigger").click();
+  await page.locator(".accountNav").click();
+  await page.getByLabel("Рабочее пространство", { exact: true }).waitFor();
+}
+async function signup(page, link, name) {
+  await page.goto(link);
+  await page.locator("[name=name]").waitFor();
+  assert.equal(new URL(page.url()).hash, "");
+  await page.locator("[name=name]").fill("Участник команды");
+  await page.locator("[name=username]").fill(name);
+  await page.locator("[name=password]").fill(password);
+  await page.locator("form button[type=submit]").click();
+}
+try {
+  const info = await (
+    await admin.request.get(url + "/api/build", { maxRedirects: 0 })
+  ).json();
+  assert.equal(info.commit, "personal-ci");
+  await admin.goto(url);
+  await admin.locator("[name=username]").fill("owner");
+  await admin.locator("[name=password]").fill(password);
+  await admin.locator("form button[type=submit]").click();
+  await openProfile(admin);
+  await admin
+    .getByLabel("Рабочее пространство", { exact: true })
+    .selectOption("savings");
+  await admin.getByLabel("Роль сотрудника").selectOption("editor");
+  await admin.getByText("Создать ссылку", { exact: true }).click();
+  const link = await admin.getByLabel("Одноразовая ссылка").inputValue();
+  assert.equal(new URL(link).origin, url);
+  await capture(admin, "team");
+  await signup(guest, link, "colleague");
+  await openProfile(guest);
+  await guest
+    .getByText("Можно управлять заданиями команды", { exact: false })
+    .waitFor();
+  assert.equal(
+    await guest
+      .getByLabel("Рабочее пространство", { exact: true })
+      .locator("option")
+      .count(),
+    1,
+  );
+  assert.equal(
+    await guest.getByText("Создать ссылку", { exact: true }).count(),
+    0,
+  );
+  await capture(guest, "mobile");
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  assert.equal(
+    (
+      await guest.request.post(url + "/api/run/all", {
+        headers: { "x-tariff": "local" },
+      })
+    ).status(),
+    403,
+  );
+  await signup(replay, link, "replay");
+  await replay
+    .getByRole("alert")
+    .filter({ hasText: "недействительна" })
+    .waitFor();
+  await admin.reload();
+  await openProfile(admin);
+  await admin
+    .getByLabel("Рабочее пространство", { exact: true })
+    .selectOption("savings");
+  await admin.getByLabel("Роль colleague").selectOption("observer");
+  await admin.getByText("Изменения сохранены").waitFor();
+  const result = await (await guest.request.get(url + "/api/access")).json();
+  assert.deepEqual(result.user.teams, { savings: "observer" });
+  assert.deepEqual(errors, []);
+  console.log(
+    "Доступ · приглашение, мобильная активация, повторный вход по ссылке и смена прав OK",
+  );
+} catch (error) {
+  await capture(admin, "failed-admin");
+  await capture(guest, "failed-guest");
+  throw error;
+} finally {
+  await browser.close();
+}

@@ -4,9 +4,10 @@ import re
 from urllib.parse import parse_qsl, urlsplit
 
 from .collect import trusted
+from .source_map import TOPIC
 from .sources import EXTRA
 
-REVISION = "market-2"
+REVISION = "market-3"
 BUSINESS = re.compile(
     r"/(?:b2b|s_m_business|sme|malyj-biznes|business|small-business|dlya-biznesa|msb)/",
     re.I,
@@ -96,6 +97,41 @@ def official(item, banks):
     return trusted(item["url"], [*domains, *EXTRA.get(key, [])])
 
 
+ACCOUNT = re.compile(
+    r"\bрко\b|расч[её]тн\w* сч[её]т|расч[её]тно[- ]кассов|комисси\w* за (?:перевод|снятие|плат[её]ж|обслуживание)|"
+    r"сняти\w+ наличн|перевод\w* физлиц|плат[её]жн\w* поручени|пакет\w* услуг для бизнес",
+    re.I,
+)
+TERM_DEPOSIT = re.compile(
+    r"\bвклад(?:ы|ов|а|ах|ам|у|е|ами|ом)?\b(?!\s+в\s+(?:экономик|развити|формировани))|\bдепозитн\w+\s+(?:продукт|ставк|предложени)",
+    re.I,
+)
+PRODUCT_TAGS = {k: re.compile(v, re.I) for k, v in TOPIC.items()}
+
+
+def directions(item):
+    """Explicit subjects only. A generic adjacent signal stays in the shared feed."""
+    text = (item["title"] + " " + item.get("summary", "")).casefold().replace("ё", "е")
+    matches = {k for k, pattern in PRODUCT_TAGS.items() if pattern.search(text)}
+    if TERM_DEPOSIT.search(text):
+        matches.add("deposit")
+    # A single overnight is often called a one-night deposit. Do not infer a second product.
+    if "overnight" in matches and not re.search(
+        r"срочн\w+ (?:депозит|вклад)|депозит\w* (?:и|или) (?:авто)?овернайт|\bвклад\w* и ",
+        text,
+    ):
+        matches.discard("deposit")
+    if "tax" in matches and not re.search(r"накопительн\w+ сч[её]т", text):
+        matches.discard("savings")
+    if ACCOUNT.search(text) or (
+        not matches
+        and item.get("topic") == "tariff"
+        and not re.search("кредит|ипотек|эквайр|брокер", text)
+    ):
+        matches.add("rko")
+    return sorted(matches)
+
+
 def explain(item, banks, decision):
     """Return a topic and an auditable reason even with the model disabled."""
     data = dict(decision)
@@ -120,6 +156,7 @@ def explain(item, banks, decision):
             official=real,
             importance="high" if topic == "tariff" else "medium",
         )
+        data["directions"] = directions(dict(item, topic=topic))
         if bank:
             data["bank"] = bank
         return data

@@ -2,6 +2,13 @@
 
 from urllib.parse import quote
 
+TOPIC = {
+    "savings": r"накопительн\w*\s+сч[её]т\w*|сч[её]т-?копилк\w*",
+    "deposit": r"(?<!\w)(?:депозит(?:ы|а|ам|ами|ах|е|ом|у|ов)?|депозитн\w+\s+сч[её]т\w*|срочн\w+\s+вклад\w*)(?!\w)",
+    "overnight": r"овернайт\w*|overnight",
+    "tax": r"налогов\w*\s+копилк\w*|(?:резерв(?:ировани\w*)?|копилк\w*)\s+(?:для|на|под)\s+(?:уплату\s+)?налог\w*|автоматическ\w*\s+(?:откладыва\w+|резервир\w+)\s+(?:деньги\s+|средства\s+)?на\s+налог\w*",
+}
+
 EXPANSION = {
     "sovcom": (
         "Совкомбанк",
@@ -34,6 +41,7 @@ PLACEMENTS = {
     },
     "sber": {
         "deposit": "https://www.sberbank.ru/ru/s_m_business/deposits",
+        "overnight": "https://www.sberbank.ru/ru/s_m_business/deposits",
         "tax": "https://www.sberbank.ru/ru/s_m_business/deposits/moneybox",
         "savings": "https://www.sberbank.ru/ru/s_m_business/deposits/moneybox",
     },
@@ -48,6 +56,7 @@ PLACEMENTS = {
         "tax": "https://tochka.com/questions/chto-takoe-kopilka-na-nalogi-i-kak-eyo-podklyuchit/",
     },
     "vtb": {
+        "deposit": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/",
         "savings": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/nakopitelnyj-schet/",
         "overnight": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/overnayt/",
     },
@@ -92,7 +101,27 @@ PLACEMENTS = {
     "fora": {"deposit": "https://www.forabank.ru/business/deposits/"},
     "hlynov": {
         "deposit": "https://www.bank-hlynov.ru/business/deposits/",
-        "overnight": "https://www.bank-hlynov.ru/business/deposits/",
+        "overnight": "https://www.bank-hlynov.ru/business/deposits/biznes-overnayt/",
+    },
+}
+
+# Product help and individual product pages complement (never replace) the catalogue.
+PLACEMENT_PAGES = {
+    "tbank": {
+        "https://www.tbank.ru/business/deposit/rates/": ["deposit"],
+        "https://www.tbank.ru/business/deposites/": ["deposit"],
+    },
+    "sber": {
+        "https://www.sberbank.ru/ru/s_m_business/assetsandinvestment/assets": [
+            "deposit"
+        ]
+    },
+    "modul": {"https://sup.modulbank.ru/deposit": ["deposit"]},
+    "bspb": {
+        "https://www.bspb.ru/business/deposits/classic": ["deposit"],
+        "https://www.bspb.ru/business/deposits/classic-p": ["deposit"],
+        "https://www.bspb.ru/business/deposits/universal": ["deposit"],
+        "https://www.bspb.ru/business/deposits/individual": ["deposit"],
     },
 }
 

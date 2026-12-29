@@ -1,3 +1,4 @@
+import { settingsStore } from "./ui";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ArrowDown } from "lucide-react";
 import { useApp, api, Select, Logo, money, External } from "./ui";
@@ -17,7 +18,7 @@ function defaults() {
 function initial() {
   const profile = defaults();
   try {
-    return { ...profile, ...JSON.parse(localStorage.getItem(storageKey)) };
+    return { ...profile, ...JSON.parse(settingsStore.getItem(storageKey)) };
   } catch {
     return profile;
   }
@@ -140,7 +141,7 @@ export function Scenario() {
           if (stale) return;
           update(value);
           try {
-            localStorage.setItem(storageKey, JSON.stringify(q));
+            settingsStore.setItem(storageKey, JSON.stringify(q));
           } catch {
             // Расчёт доступен и при отключённом локальном хранилище.
           }

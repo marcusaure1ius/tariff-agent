@@ -17,7 +17,13 @@ export const adjacentEvents = {
   partnership: "Партнёрства",
   promo: "Акции",
 };
-const defaults = { topic: "main", banks: [], days: 0, range: emptyRange };
+const defaults = {
+  topic: "main",
+  product: "any",
+  banks: [],
+  days: 0,
+  range: emptyRange,
+};
 const moscowDay = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Moscow",
 });
@@ -33,7 +39,7 @@ function lastDays(today, days) {
 
 export function useNewsFilters(news, today) {
   const [filters, set] = useState(defaults);
-  const { topic, banks, days, range } = filters;
+  const { topic, product, banks, days, range } = filters;
   const dates = useMemo(
     () => (days ? lastDays(today, days) : range),
     [days, today, range],
@@ -50,6 +56,7 @@ export function useNewsFilters(news, today) {
           : topic !== "all" && topic !== n.topic
       )
         return false;
+      if (product !== "any" && !n.directions?.includes(product)) return false;
       if (banks.length && !banks.includes(n.bank)) return false;
       if (!start) return true;
       if (n.undated || !n.date) return false;
@@ -58,7 +65,7 @@ export function useNewsFilters(news, today) {
       const day = moscowDay.format(stamp);
       return day >= start && day <= end;
     });
-  }, [news, topic, banks, dates]);
+  }, [news, topic, product, banks, dates]);
   const update = (patch) => set((old) => ({ ...old, ...patch }));
   const reset = () => set(defaults);
   const showAll = () => set({ ...defaults, topic: "all" });
@@ -80,7 +87,15 @@ function bankSelection({ selectedMultiple }) {
   );
 }
 
-export function NewsFilters({ topic, banks, days, dates, update, reset }) {
+export function NewsFilters({
+  topic,
+  product,
+  banks,
+  days,
+  dates,
+  update,
+  reset,
+}) {
   const { db } = useApp();
   const desktop = useIsDesktop(720);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -95,7 +110,8 @@ export function NewsFilters({ topic, banks, days, dates, update, reset }) {
   );
   const maxDate = new Date(db.today + "T23:59:59").getTime();
   const clearDates = () => update({ days: 0, range: emptyRange });
-  const active = topic !== "main" || banks.length || dates.dateFrom;
+  const active =
+    topic !== "main" || product !== "any" || banks.length || dates.dateFrom;
   return (
     <div
       className="card newsFilters"
@@ -178,6 +194,22 @@ export function NewsFilters({ topic, banks, days, dates, update, reset }) {
             ...db.topics,
             ...adjacentEvents,
             all: "Вся лента",
+          }}
+        />
+      </div>
+      <div className="newsProduct">
+        <span>Направление</span>
+        <Select
+          label="Направление новости"
+          value={product}
+          onChange={(product) => update({ product })}
+          options={{
+            any: "Все направления",
+            rko: "РКО",
+            savings: "Накопительные счета",
+            deposit: "Срочные депозиты",
+            overnight: "Овернайт",
+            tax: "Налоговая копилка",
           }}
         />
       </div>

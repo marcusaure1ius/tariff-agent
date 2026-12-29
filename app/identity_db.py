@@ -1,0 +1,124 @@
+"""Private application tables. Never serialize principals into a shared Radar snapshot."""
+
+import json
+import sqlite3
+from contextlib import contextmanager
+
+from psycopg import sql
+from psycopg.rows import dict_row
+
+from . import db
+
+PRIVATE_SCHEMA = "radar_access"
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    id TEXT PRIMARY KEY, login TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+    created BIGINT NOT NULL, settings TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS credentials (
+    account TEXT NOT NULL REFERENCES accounts(id), provider TEXT NOT NULL,
+    subject TEXT NOT NULL, verifier TEXT, PRIMARY KEY(provider,subject),
+    UNIQUE(account,provider)
+);
+CREATE TABLE IF NOT EXISTS teams (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS membership (
+    team TEXT NOT NULL REFERENCES teams(id), account TEXT NOT NULL REFERENCES accounts(id),
+    role TEXT NOT NULL CHECK(role IN ('lead','editor','observer')), PRIMARY KEY(team,account)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    digest TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id),
+    created BIGINT NOT NULL, expires BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_account ON sessions(account);
+CREATE TABLE IF NOT EXISTS invitations (
+    id TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE,
+    team TEXT NOT NULL REFERENCES teams(id), role TEXT NOT NULL CHECK(role IN ('lead','editor','observer')),
+    issuer TEXT NOT NULL REFERENCES accounts(id), created BIGINT NOT NULL, expires BIGINT NOT NULL,
+    claimed_by TEXT REFERENCES accounts(id), revoked BIGINT
+);
+CREATE TABLE IF NOT EXISTS trail (
+    id TEXT PRIMARY KEY, at BIGINT NOT NULL, actor TEXT NOT NULL REFERENCES accounts(id),
+    event TEXT NOT NULL, subject TEXT NOT NULL, team TEXT, detail TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS migration_archive (
+    id TEXT PRIMARY KEY, at BIGINT NOT NULL, payload TEXT NOT NULL
+);
+"""
+
+
+class Query:
+    def __init__(self, connection, pg):
+        self.connection = connection
+        self.pg = pg
+
+    def run(self, statement, values=()):
+        sql = statement.replace("?", "%s") if self.pg else statement
+        return self.connection.execute(sql, values)
+
+    def one(self, statement, values=()):
+        row = self.run(statement, values).fetchone()
+        return dict(row) if row is not None else None
+
+    def all(self, statement, values=()):
+        return [dict(r) for r in self.run(statement, values)]
+
+
+@contextmanager
+def connect(*, write=False, create=False):
+    if db.url():
+        with db.connect() as pg:
+            pg.row_factory = dict_row
+            if write or create:
+                pg.execute("SELECT pg_advisory_xact_lock(80361858)")
+            schema = sql.Identifier(PRIVATE_SCHEMA)
+            if create:
+                pg.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(schema))
+                pg.execute(
+                    sql.SQL("REVOKE ALL ON SCHEMA {} FROM PUBLIC").format(schema)
+                )
+            pg.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
+            yield Query(pg, True)
+        return
+    directory = db.path() / "private"
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = directory / "access.sqlite3"
+    local = sqlite3.connect(path, timeout=8)
+    try:
+        path.chmod(0o600)
+        local.row_factory = sqlite3.Row
+        local.execute("PRAGMA foreign_keys=ON")
+        with local:
+            local.execute("BEGIN IMMEDIATE" if write or create else "BEGIN")
+            yield Query(local, False)
+    finally:
+        local.close()
+
+
+def initialize():
+    with connect(write=True, create=True) as c:
+        for statement in SCHEMA.split(";"):
+            if statement.strip():
+                c.run(statement)
+        for key, name in (("rko", "РКО"), ("savings", "Накопления для бизнеса")):
+            c.run(
+                "INSERT INTO teams(id,name,name_key) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",
+                (key, name, name.casefold()),
+            )
+
+
+def settings(user, update=None):
+    with connect(write=update is not None) as c:
+        row = c.one("SELECT settings FROM accounts WHERE id=? AND active=1", (user,))
+        if not row:
+            raise PermissionError("Учётная запись отключена")
+        data = json.loads(row["settings"])
+        if update:
+            update(data)
+            c.run(
+                "UPDATE accounts SET settings=? WHERE id=?",
+                (json.dumps(data, ensure_ascii=False, allow_nan=False), user),
+            )
+        return data

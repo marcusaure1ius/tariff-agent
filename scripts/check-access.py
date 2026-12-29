@@ -1,0 +1,112 @@
+"""Run a personal migration and two simultaneous invitation claims on disposable PostgreSQL."""
+
+import os
+import secrets
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from app import access_transition, db, identity, identity_db, store
+
+
+def check_accounts():
+    db.initialize()
+    shared = {
+        "docs": [{"url": "https://example.org/prices.pdf", "id": "tariff"}],
+        "history": [{"amount": 125}],
+        "custom_profiles": [{"id": "user-one", "name": "До перехода"}],
+    }
+    with store.LOCK:
+        store.commit(shared)
+    password = secrets.token_urlsafe(32)
+    result = access_transition.migrate("owner", "Владелец", password)
+    assert result["publicDocuments"] == 1 and result["profiles"] == 1
+    state = store.load()
+    assert state["history"] == shared["history"] and state["docs"] == shared["docs"]
+    assert state["custom_profiles"] == [] and "До перехода" not in str(state)
+    with identity_db.connect() as c:
+        assert (
+            "До перехода" in c.one("SELECT payload FROM migration_archive")["payload"]
+        )
+    session = identity.authenticate("owner", password)
+    owner = identity.verify_session(session)
+    identity.current.set(owner)
+    secret = identity.invitation("rko", "lead")["path"].split("=")[-1]
+
+    def claim(i):
+        try:
+            return identity.activate(secret, f"candidate{i}", "Коллега", password)
+        except identity.AccessError as exc:
+            return exc.status
+
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        values = list(worker.map(claim, [1, 2]))
+    assert values.count(410) == 1
+    cookie = next(x for x in values if x != 410)
+    user = identity.verify_session(cookie)
+    assert user.teams == {"rko": "lead"}
+    identity.membership("rko", user.id, None)
+    assert identity.verify_session(cookie).teams == {}
+    identity.set_active(user.id, False)
+    assert not identity.verify_session(cookie)
+    assert identity.verify_session(session) == owner
+
+
+def check():
+    url = os.environ["TEST_DATABASE_URL"]
+    params = conninfo_to_dict(url)
+    if params.get("dbname") != "radar_ci" or params.get("host") not in (
+        "127.0.0.1",
+        "localhost",
+    ):
+        raise RuntimeError("Only the local radar_ci test database is allowed")
+    namespace = "access_" + uuid4().hex
+    identity_db.PRIVATE_SCHEMA = namespace + "_private"
+    reader = sql.Identifier(namespace + "_reader")
+    private = sql.Identifier(identity_db.PRIVATE_SCHEMA)
+    public = sql.Identifier(namespace)
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
+        admin.execute(sql.SQL("CREATE SCHEMA {}").format(public))
+        try:
+            os.environ["DATABASE_URL"] = make_conninfo(
+                url, options=f"-c search_path={namespace},public"
+            )
+            with tempfile.TemporaryDirectory() as temp:
+                store.ROOT = Path(temp)
+                check_accounts()
+            admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(reader))
+            admin.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(public, reader)
+            )
+            admin.execute(
+                sql.SQL("GRANT SELECT ON {}.radar TO {}").format(public, reader)
+            )
+            admin.execute(sql.SQL("SET ROLE {}").format(reader))
+            assert admin.execute(
+                sql.SQL("SELECT COUNT(*) FROM {}.radar").format(public)
+            ).fetchone()[0]
+            try:
+                admin.execute(sql.SQL("SELECT 1 FROM {}.accounts").format(private))
+                raise AssertionError("Shared reader reached the account directory")
+            except psycopg.errors.InsufficientPrivilege:
+                pass
+            print(
+                "Access transition, one-time claim, membership, revocation and SQL separation OK"
+            )
+        finally:
+            admin.execute("RESET ROLE")
+            for schema in (private, public):
+                admin.execute(
+                    sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(schema)
+                )
+            admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(reader))
+
+
+if __name__ == "__main__":
+    check()

@@ -72,6 +72,7 @@ services:
       <<: *core
       MALLOC_ARENA_MAX: "2"
       RADAR_HOST: radar-test.aimolniya.ru
+      RADAR_ACCESS: ${TEST_ACCESS:-legacy}
       RADAR_SCHEDULER: ${TEST_SCHEDULER:-off}
       RADAR_HASH: ${TEST_LOGIN_HASH:?test account required}
       RADAR_AGENT_URL: http://radar-test-agent:8732

@@ -26,7 +26,7 @@ try {
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
-        view,
+        view + " " + width,
       );
       if (view === "map") {
         assert.equal(await page.locator(".road details").count(), 7);
@@ -55,8 +55,19 @@ try {
         await page.getByRole("button", { name: "Закрыть" }).click();
         await page.locator("[data-clear]").click();
       }
-      if (view === "releases")
+      if (view === "releases") {
         assert.equal(await page.locator("section.panel").count(), 7);
+        await page
+          .locator(".subhead .pill")
+          .first()
+          .evaluate((el) => el.append(" · " + "f".repeat(80)));
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+          "Длинная версия " + width,
+        );
+      }
     }
     console.log(width, "OK");
   }

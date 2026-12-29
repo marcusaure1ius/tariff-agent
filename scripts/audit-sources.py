@@ -20,6 +20,7 @@ from app.source_map import (
     BOOK_INDEX,
     BUSINESS_NEWS,
     PLACEMENT_FILES,
+    PLACEMENT_PAGES,
     PLACEMENTS,
 )
 from app.sources import BANKS, DIRECT, EXTRA, PRESS
@@ -48,6 +49,10 @@ def candidates():
     for bank, urls in PLACEMENTS.items():
         for name, url in urls.items():
             yield bank, name, url
+    for bank, urls in PLACEMENT_PAGES.items():
+        for url, directions in urls.items():
+            for name in directions:
+                yield bank, name, url
     for bank, urls in PLACEMENT_FILES.items():
         for url, (_, directions) in urls.items():
             for name in directions:

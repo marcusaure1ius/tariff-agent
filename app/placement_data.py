@@ -1,0 +1,422 @@
+"""Public business product evidence. An attempted URL is not a quote."""
+
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from functools import cached_property
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from . import catalog, observations, official_pages, roster, sources, store
+from .collect import trusted
+from .source_map import TOPIC
+
+PRODUCTS = {"rko": "РКО", **sources.DIRECTIONS}
+STATES = {
+    "verified": "Условия подтверждены",
+    "individual": "Индивидуальная ставка",
+    "private": "Нет публичных условий",
+    "absent": "Продукта нет",
+    "partial": "Часть источников недоступна",
+    "failed": "Ошибка проверки",
+    "review": "Нужна сверка",
+    "candidate": "Ссылка из каталога",
+    "stale": "Данные устарели",
+    "waiting": "Ещё не проверено",
+    "unknown": "Источник не найден",
+}
+FINAL = {"verified", "individual", "private", "absent"}
+ISSUE = {"error", "parse_error"}
+RETAIL = re.compile(
+    r"для\s+(?:физических лиц|физлиц|частных лиц)|розничн\w+ клиент", re.I
+)
+LINK_KINDS = {"terms", "page", "file"}
+
+
+def stamp(value):
+    return observations.instant(value)
+
+
+def status_sentence(line, product):
+    """Closed patterns only. A nearby maximum, missing paragraph or empty result proves nothing."""
+    line = " ".join(line.split()).lower().strip(" .")
+    if len(line) > 240 or RETAIL.search(line):
+        return None
+    name = rf"(?:{TOPIC[product]})"
+    actor = r"(?:для (?:ип и юридических лиц|юридических лиц и ип|бизнеса|компаний))"
+    if re.fullmatch(
+        rf"(?:банк )?не (?:предлагает|предоставляет|открывает) {name} {actor}|{name} {actor} (?:не предоставляется|не предлагается|не открывается|не предоставляются|не предлагаются|не открываются)",
+        line,
+    ):
+        return "absent"
+    if re.fullmatch(
+        rf"(?:процентная )?ставка по {name}(?: {actor})? (?:определяется|устанавливается|рассчитывается|согласовывается) индивидуально(?: для каждого клиента)?",
+        line,
+    ):
+        return "individual"
+    if re.fullmatch(
+        rf"(?:условия|ставки) по {name}(?: {actor})? (?:не публикуются|доступны только (?:в личном кабинете|после авторизации|в интернет-банке))",
+        line,
+    ):
+        return "private"
+    return None
+
+
+def attempts(s):
+    """Collapse transports for the same timestamp but keep exact geography and failed parses."""
+    index = {}
+    latest_slot = {}
+    history = [
+        (row["key"], row) for row in s.get("check_history", []) if row.get("key")
+    ]
+    for bank, check in [*history, *s.get("checks", {}).items()]:
+        for item in check.get("attempts", []):
+            if not item.get("url") or item.get("channel") in {"news", "catalog"}:
+                continue
+            key = bank, roster.key(item)
+            previous = index.get(key)
+            when = item.get("at") or check.get("date")
+            if not when:
+                continue
+            if item.get("state") == "deferred":
+                latest_slot[key] = observations.latest(latest_slot.get(key), when)
+                continue
+            priority = {"parse_error": 4, "ok": 3, "error": 2}
+            if previous and (
+                stamp(previous["at"]),
+                priority.get(previous["state"], 0),
+            ) >= (stamp(when), priority.get(item.get("state"), 0)):
+                continue
+            index[key] = dict(item, at=when)
+    for key, at in latest_slot.items():
+        if key not in index:
+            index[key] = dict(
+                state="deferred", at=at, reason="Ссылка ожидает следующего обхода"
+            )
+        elif stamp(index[key]["at"]) < stamp(at):
+            index[key]["deferredAt"] = at
+    return index
+
+
+@dataclass
+class Material:
+    bank: str
+    topics: tuple
+    kind: str
+    item: dict
+    attempt: dict
+
+    @property
+    def url(self):
+        return self.item.get("source") or self.item["url"]
+
+    @property
+    def first(self):
+        return self.item.get("first") or self.item["date"]
+
+    @property
+    def last(self):
+        observed = self.item.get("last") or self.first
+        if (
+            self.kind == "book"
+            and self.attempt.get("state") == "ok"
+            and self.item.get("active")
+        ):
+            return observations.latest(observed, self.attempt.get("at"))
+        return observed
+
+    def link(self):
+        i = self.item
+        return dict(
+            id=i["id"],
+            kind=self.kind,
+            url=self.url,
+            finalUrl=i["url"],
+            bank=self.bank,
+            title=i.get("title") or self.url,
+            hash=i["hash"],
+            first=self.first,
+            last=self.last,
+            active=i["active"],
+            clipped=bool(i.get("clipped")),
+            previous=i.get("previous"),
+        )
+
+    @cached_property
+    def blocks(self):
+        try:
+            if self.kind == "page":
+                return {"На сайте банка": official_pages.read_text(self.item)}
+            return store.pages(self.item)
+        except (OSError, ValueError, KeyError):
+            return {}
+
+    def evidence(self, location, phrase):
+        raw = self.blocks.get(location, "")
+        if not phrase or phrase not in raw:
+            raise ValueError("Фрагмент отсутствует в указанной редакции")
+        return dict(self.link(), loc=location, quote=phrase)
+
+
+def materials(s, index):
+    for kind, key in [("book", "docs"), ("page", "official_pages")]:
+        for item in s.get(key, []):
+            url = item.get("source") or item.get("url", "")
+            bank = item["bank"]
+            topics = sources.placement_topics(bank, url)
+            if (
+                not topics
+                or item.get("duplicateOf")
+                or item.get("channel") in {"news", "press", "rss"}
+                or not url.startswith("https://")
+                or official_pages.EXCLUDED.search(urlsplit(item["url"]).path)
+                or kind == "book"
+                and item.get("kind") not in {"pdf", "xlsx", "xls", "docx"}
+            ):
+                continue
+            profile = item.get("profile") or item
+            scope = roster.key(
+                dict(
+                    url=url,
+                    region=profile.get("region", ""),
+                    segment=profile.get("segment", ""),
+                )
+            )
+            yield Material(bank, topics, kind, item, index.get((bank, scope), {}))
+
+
+def declarations(materials, product):
+    signals = []
+    for m in materials:
+        if (
+            not m.item["active"]
+            or product not in m.topics
+            or RETAIL.search(m.item.get("title", ""))
+        ):
+            continue
+        for loc, text in m.blocks.items():
+            for line in text.splitlines():
+                if code := status_sentence(line, product):
+                    signals.append(dict(code=code, proof=m.evidence(loc, line.strip())))
+    books = [x for x in signals if x["proof"]["kind"] == "book"]
+    return books or signals
+
+
+def source_list(s, bank, product, index):
+    result = []
+    for spec in sources.inventory(s, bank):
+        if spec["kind"] not in LINK_KINDS:
+            continue
+        topics = spec.get("directions", ())
+        if product == "rko":
+            if topics and sources.canonical(spec["url"]) != sources.canonical(
+                sources.BOOK_INDEX.get(bank, "")
+            ):
+                continue
+        elif product not in topics:
+            continue
+        visit = index.get((bank, roster.key(spec)), {})
+        result.append(
+            dict(
+                **spec,
+                state=visit.get("state", "unknown"),
+                at=visit.get("at"),
+                deferredAt=visit.get("deferredAt"),
+                reason=visit.get("reason", ""),
+            )
+        )
+    return result
+
+
+def discovery_key(url):
+    """Fold menu campaign markers on unverified hints only. Never fold terms, plan or geography."""
+    host, path, query = sources.canonical(url)
+    params = [
+        (k, v)
+        for k, v in parse_qsl(query, keep_blank_values=True)
+        if k not in {"internal_source", "from_medium"}
+        and not (k == "from" and v in {"pred-footer", "footer", "menu"})
+    ]
+    return host, path, urlencode(params)
+
+
+def catalog_findings(s, bank, product, links):
+    """A clue is only a target for investigation, never an approved source or a price."""
+    if product == "rko":
+        return []
+    domains = [
+        urlsplit(u).hostname.removeprefix("www.") for u in sources.registry(s)[bank][1]
+    ] + sources.EXTRA.get(bank, [])
+    known = {discovery_key(link["url"]) for link in links}
+    found = []
+    for page in s.get("products", []):
+        url = page.get("url", "")
+        title = page.get("title", "").strip()
+        if (
+            page.get("bank") != bank
+            or page.get("archived")
+            or not url.startswith("https://")
+            or not trusted(url, domains)
+            or official_pages.EXCLUDED.search(urlsplit(url).path)
+            or not catalog.listing(page)
+            or RETAIL.search(title)
+            or not re.search(TOPIC[product], title, re.I)
+            or discovery_key(url) in known
+        ):
+            continue
+        known.add(discovery_key(url))
+        found.append(dict(title=title[:200], url=url, at=page.get("seen")))
+    return sorted(found, key=lambda x: x["at"] or "", reverse=True)[:8]
+
+
+def catalog_check(s, bank):
+    """Keep the scan date apart from an actual request for product terms."""
+    record = s.get("catalog_scans", {}).get(bank, {})
+    candidates = [
+        r
+        for r in s.get("checks", {}).get(bank, {}).get("attempts", [])
+        if r.get("state") in {"ok", "error", "parse_error"}
+        and r.get("url")
+        and (
+            r.get("kind") == "catalog"
+            or (
+                bank in sources.CATALOGS
+                and sources.canonical(r["url"])
+                == sources.canonical(sources.CATALOGS[bank])
+            )
+        )
+        and r.get("at")
+    ]
+    if candidates:
+        latest = max(candidates, key=lambda r: stamp(r["at"]))
+        if not record.get("date") or stamp(latest["at"]) >= stamp(record["date"]):
+            return dict(at=latest["at"], url=latest["url"], status=latest["state"])
+    if record.get("date"):
+        return dict(
+            at=record["date"],
+            url=sources.CATALOGS.get(bank),
+            status="ok" if record.get("found") else "error",
+        )
+    return None
+
+
+def decision(links, signals, terms, available, stale):
+    failed = [x for x in links if x["state"] in ISSUE]
+    if not links:
+        return (
+            "unknown",
+            "В реестре пока нет отдельного источника. Наличие продукта не установлено.",
+        )
+    if failed:
+        code = "failed" if len(failed) == len(links) else "partial"
+        return (
+            code,
+            f"Не удалось проверить {len(failed)} из {len(links)} источников. "
+            + (failed[0]["reason"] or "Нужен повторный запрос."),
+        )
+    if not all(x["state"] == "ok" and not x.get("deferredAt") for x in links):
+        return "waiting", "Остались адреса без результата последней проверки."
+    if stale:
+        return "stale", "Последний успешный запрос был больше суток назад."
+    codes = {x["code"] for x in signals}
+    if terms and "absent" in codes or len(codes) > 1:
+        return (
+            "review",
+            "В источниках есть расхождение. Проверьте область действия и даты.",
+        )
+    if terms:
+        return "verified", f"Подтверждено условий на дату · {len(terms)}"
+    if codes:
+        return signals[0]["code"], signals[0]["proof"]["quote"]
+    if available:
+        return (
+            "review",
+            "Материалы сохранены. Для сравнения требуется сверка условий, сроков и области действия.",
+        )
+    return "review", "Адрес открылся, но подтверждённых условий для бизнеса пока нет."
+
+
+def coverage(s, *, at=None, offers=()):
+    now = at or datetime.now(store.TZ)
+    today = now.date().isoformat()
+    index = attempts(s)
+    by_bank = defaultdict(list)
+    for item in materials(s, index):
+        by_bank[item.bank].append(item)
+    rates = defaultdict(list)
+    for r in store.active_rows(s, today):
+        if not r.get("warning") and r["sourceType"] in ("book", "page"):
+            rates[r["bank"], "rko"].append(r)
+    for fact in offers:
+        if fact["verified"]:
+            rates[fact["bank"], fact["product"]].append(fact)
+    results = []
+    for bank, (name, _) in sources.registry(s).items():
+        check = s.get("checks", {}).get(bank, {})
+        discovery = catalog_check(s, bank)
+        for product in PRODUCTS:
+            links = source_list(s, bank, product, index)
+            signals = declarations(by_bank[bank], product) if product != "rko" else []
+            terms = rates[bank, product]
+            available = [
+                item.link()
+                for item in by_bank[bank]
+                if item.item["active"] and product in item.topics
+            ]
+            stale = any(observations.age(x["at"], now) for x in links)
+            status, reason = decision(links, signals, terms, available, stale)
+            clues = catalog_findings(s, bank, product, links)
+            if not links and clues:
+                status, reason = (
+                    "candidate",
+                    "В каталоге есть похожее предложение. Условия и доступность для бизнеса ещё не подтверждены.",
+                )
+            elif not links and discovery and discovery["status"] in ISSUE:
+                status, reason = (
+                    "failed",
+                    "Отдельного адреса нет. Последняя попытка прочитать каталог банка завершилась ошибкой.",
+                )
+            comparable = status == "verified" and any(
+                (
+                    not t.get("individual")
+                    and (t.get("amount") is not None or t.get("tiers"))
+                )
+                if product == "rko"
+                else t["comparable"]
+                for t in terms
+            )
+            results.append(
+                dict(
+                    bank=bank,
+                    bankName=name,
+                    product=product,
+                    status=status,
+                    reason=reason,
+                    asOf=today,
+                    checkedAt=observations.latest(
+                        *(x["at"] for x in links if x["state"] != "deferred")
+                    ),
+                    bankCheckedAt=check.get("date"),
+                    complete=status in FINAL,
+                    comparable=comparable,
+                    terms=len(terms),
+                    sources=links,
+                    catalog=discovery,
+                    candidates=clues,
+                    proof=[x["proof"] for x in signals],
+                    materials=available,
+                )
+            )
+    cohort = [r for r in results if r["bank"] in sources.BANKS]
+    return dict(
+        asOf=now.isoformat(timespec="seconds"),
+        products=PRODUCTS,
+        states=STATES,
+        items=results,
+        totals=dict(
+            pairs=len(cohort),
+            complete=sum(x["complete"] for x in cohort),
+            comparable=sum(x["comparable"] for x in cohort),
+            byStatus=dict(Counter(x["status"] for x in cohort)),
+        ),
+    )

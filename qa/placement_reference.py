@@ -1,0 +1,270 @@
+"""Black-box regression on the isolated stand with previously inspected editions.
+
+Only dates, document IDs, counts and results belong in local evidence. Each reference
+comes from a captured original. A missing or replaced edition requires a new review.
+This is a regression, not the independently sampled accuracy assessment.
+"""
+
+import argparse
+import hashlib
+import json
+import re
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+import httpx
+
+from qa.parallel import STAGE
+
+SBER_DOC = "36d2fccf489655a5ef297ec1f526cb5618e53a2ff206f7fb5ff29736e4867f0d"
+BSPB_DOC = "22be90d32d86892b4202526516b65d973d767cc8349ab16d500354b1bd8a70f0"
+OVERNIGHT_DOC = "ca0d1ed39be0d66ca0ecb48b163c0e2459cf0ada65eb55d3cdb088fa2a3691a6"
+CLASSIC_DOC = "e1a317d7ed92cf5cc5a81baa53ede35530f4535a51327e22d93b2b179b610d9e"
+DAILY = "55ddc5ff9668e58308e34233badbc489b12bd3e7cac19a8e1d4bcfa997d8ee33"
+SPECIAL = "49aa2c93bdfc3e69103466b896f9763a51fda04d60bad2355e36454ccb9023f3"
+
+
+def projected(rubles, basis_points, days):
+    cents = Fraction(rubles * basis_points * days, 36500)
+    return Decimal(int(cents + Fraction(1, 2))) / 100
+
+
+def validate(page, checks):
+    def add(product, case, test):
+        checks.setdefault(product, []).append(
+            dict(case=case, outcome="pass" if test else "fail")
+        )
+        if not test:
+            raise AssertionError(f"{product} · {case}")
+
+    seen = set()
+
+    def quote(product, code, *books, **scenario):
+        query = dict(product=product, start="2026-12-29", amount="1000000", days=1)
+        query.update(scenario)
+        response = page.post(
+            "/api/placements/compare", json=dict(scenario=query)
+        ).raise_for_status()
+        d = response.json()
+        matching = [x for x in d["rows"] if x["offer"]["code"] == code]
+        add(
+            product,
+            code + " · предложение с однозначным источником",
+            len(matching) == 1,
+        )
+        item = matching[0]
+        evidence = item["offer"]["proof"]
+        add(
+            product,
+            "Доказательства и ссылки",
+            bool(item["insight"]["action"])
+            and bool(evidence)
+            and all(
+                x["loc"] and x["quote"].strip() and x["url"].startswith("https://")
+                for x in evidence
+            ),
+        )
+        for key in books:
+            proof = next(
+                (x for x in evidence if x["hash"] == key and x["kind"] == "book"), None
+            )
+            add(product, "Редакция " + key[:12], proof is not None)
+            if key not in seen:
+                if not re.fullmatch("[a-f0-9]{32}", proof["id"]):
+                    raise ValueError("Некорректный идентификатор документа")
+                with page.stream("GET", "/api/file/" + proof["id"]) as stream:
+                    stream.raise_for_status()
+                    digest = hashlib.sha256()
+                    for chunk in stream.iter_bytes():
+                        digest.update(chunk)
+                add(product, "Сохранённый файл " + key[:12], digest.hexdigest() == key)
+                seen.add(key)
+        return item
+
+    savings = quote("savings", "sber-demand", SBER_DOC)
+    add(
+        "savings",
+        "Один входящий остаток",
+        Decimal(savings["result"]["income"]) == projected(1000000, 700, 1),
+    )
+    example = quote("savings", "vtb-illustration")
+    add(
+        "savings",
+        "Пример прогрессивной шкалы",
+        Decimal(example["result"]["income"]) == Decimal("51.37")
+        and not example["offer"]["comparable"],
+    )
+    deposit = quote("deposit", "wb-deposit", CLASSIC_DOC, DAILY, days=7)
+    add(
+        "deposit",
+        "Срок и перенос",
+        deposit["result"]["days"] == 13
+        and deposit["result"]["returned"] == "2027-01-11"
+        and Decimal(deposit["result"]["income"]) == projected(1000000, 1341, 13),
+    )
+    early = quote(
+        "deposit", "wb-deposit", CLASSIC_DOC, DAILY, days=30, early="2027-01-12"
+    )
+    add(
+        "deposit",
+        "Досрочное расторжение по согласованию",
+        early["result"]["conditional"]
+        and not early["offer"]["comparable"]
+        and Decimal(early["result"]["income"]) == projected(1000000, 1, 14),
+    )
+    overnight = quote("overnight", "wb-overnight", OVERNIGHT_DOC, DAILY, time="16:59")
+    path = [(x["on"], Decimal(x["rate"])) for x in overnight["history"]]
+    add(
+        "overnight",
+        "Период временной ставки",
+        path
+        == [
+            ("2026-11-16", Decimal("13.27")),
+            ("2026-12-30", Decimal("12.50")),
+            ("2027-01-11", Decimal("13.27")),
+        ],
+    )
+    late = quote("overnight", "wb-overnight", OVERNIGHT_DOC, DAILY, time="17:00")
+    add(
+        "overnight",
+        "Граница интервала",
+        Decimal(late["result"]["income"]) == projected(1000000, 1184, 1),
+    )
+    holiday = quote(
+        "overnight", "wb-overnight", OVERNIGHT_DOC, SPECIAL, start="2026-12-30"
+    )
+    add(
+        "overnight",
+        "Через Новый год",
+        holiday["result"]["days"] == 12
+        and Decimal(holiday["result"]["income"]) == projected(1000000, 1250, 12),
+    )
+    expired = quote("overnight", "wb-overnight", OVERNIGHT_DOC, DAILY, time="19:01")
+    add(
+        "overnight",
+        "Вне интервала",
+        expired["result"]["income"] is None
+        and expired["rank"] is None
+        and not expired["offer"]["comparable"],
+    )
+    saved = quote(
+        "tax",
+        "bspb-tax",
+        BSPB_DOC,
+        amount=0,
+        days=33,
+        share=6,
+        flows=[
+            dict(day="2026-12-29", kind="sales", amount=2000000),
+            dict(day="2026-12-29", kind="credit", amount=12000),
+        ],
+    )
+    add(
+        "tax",
+        "Отчисления и доступные средства",
+        Decimal(saved["result"]["transferred"]) == 120000
+        and Decimal(saved["result"]["available"]) == 1892000,
+    )
+    add(
+        "tax",
+        "Доля не заменяет ставку",
+        Decimal(saved["result"]["income"]) == projected(120000, 200, 31)
+        and not saved["offer"]["comparable"],
+    )
+    add(
+        "tax",
+        "Проверка шкалы сайта",
+        any(
+            p["kind"] == "page" and "2%" in p["quote"] for p in saved["offer"]["proof"]
+        ),
+    )
+    add(
+        "overnight",
+        "Смена интервала при той же сумме",
+        Decimal(overnight["alternative"]["incomeDelta"])
+        == projected(1000000, 1184, 1) - projected(1000000, 1327, 1),
+    )
+    add(
+        "tax",
+        "Разница при увеличении доли отчислений",
+        Decimal(saved["alternative"]["reserveDelta"]) == 20000
+        and Decimal(saved["alternative"]["availableDelta"]) == -20000,
+    )
+    add(
+        "deposit",
+        "Лента редакций",
+        len({x["hash"] for x in deposit["observations"]}) >= 3,
+    )
+    add(
+        "savings",
+        "Изменение исходной суммы",
+        Decimal(savings["alternative"]["income"]) == projected(1100000, 700, 1),
+    )
+    for currency, points in (("RUB", 350), ("CNY", 15)):
+        code = "modul-" + currency.lower()
+        estimate = quote("deposit", code, currency=currency, days=14)
+        add(
+            "deposit",
+            currency + " · сетка на 14 дней",
+            Decimal(estimate["result"]["income"]) == projected(1000000, points, 14)
+            and len([p for p in estimate["result"]["periods"] if p["paid"] is not None])
+            == 1
+            and estimate["result"]["periods"][-1]["paid"]
+            == estimate["result"]["income"],
+        )
+        add(
+            "deposit",
+            currency + " · недатированное предложение вне рейтинга",
+            estimate["offer"]["status"] == "undated"
+            and not estimate["offer"]["comparable"]
+            and estimate["rank"] is None
+            and all(
+                e["url"].rstrip("/") == "https://sup.modulbank.ru/deposit"
+                for e in estimate["offer"]["proof"]
+            ),
+        )
+    return len(seen)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("revision")
+    args = parser.parse_args()
+    if not __debug__ or not re.fullmatch("[a-f0-9]{40}", args.revision):
+        raise ValueError("Укажите полный SHA сборки")
+    base = Path(".local/reports", args.revision, "checks")
+    base.mkdir(parents=True, exist_ok=True)
+    checks = {}
+
+    def check_build():
+        build = client.get("/api/build").raise_for_status().json()
+        if not build["test"] or build["commit"] != args.revision[:12]:
+            raise ValueError("Версия на тестовом контуре изменилась")
+
+    with httpx.Client(
+        base_url=STAGE, headers={"x-tariff": "local"}, timeout=65, trust_env=False
+    ) as client:
+        check_build()
+        u, p = Path(".local/test-stage/access.txt").read_text().splitlines()[:2]
+        client.post("/api/login", json=dict(username=u, password=p)).raise_for_status()
+        try:
+            n = validate(client, checks)
+            check_build()
+        finally:
+            client.post("/api/logout").raise_for_status()
+    for name, items in checks.items():
+        suite = name + ".calculations"
+        (base / (suite + ".json")).write_text(
+            json.dumps(
+                dict(name=suite, revision=args.revision, checks=items),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        print(name, len(items), "OK")
+    print("Проверено оригиналов", n)
+
+
+if __name__ == "__main__":
+    main()

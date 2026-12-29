@@ -13,7 +13,10 @@ if (fixture && !/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || undefined,
 });
-const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
+const page = await browser.newPage({
+  viewport: { width: 1440, height: 920 },
+  locale: "ru-RU",
+});
 page.setDefaultTimeout(9500);
 const errors = [];
 const screenshots = process.env.PREVIEW || fixture;
@@ -239,6 +242,7 @@ try {
     "history",
     "docs",
     "products",
+    "savings",
     "news",
     "sources",
     "overview",
@@ -258,6 +262,110 @@ try {
       await page.keyboard.press("Escape");
     }
     if (section === "products") await page.locator(".rawCatalog").waitFor();
+    if (section === "savings") {
+      const map = page.locator(".savTable");
+      await map.waitFor();
+      assert.ok((await map.locator("tbody td button").count()) >= 100);
+      if (screenshots)
+        await page.screenshot({ path: ".local/reports/savings.png" });
+      await page.getByRole("searchbox", { name: "Поиск банка" }).fill("альфа");
+      await choose(page, "Продукт", "Депозит");
+      assert.equal(await map.locator("tbody td button").count(), 1);
+      await map.locator('button[aria-label^="Альфа-Банк · Депозит ·"]').click();
+      await page
+        .locator('.savPanel a[href="https://alfabank.ru/sme/deposits/"]')
+        .waitFor();
+      if (screenshots)
+        await page.screenshot({ path: ".local/reports/savings-detail.png" });
+      await page
+        .getByRole("button", { name: "Рассчитать условия", exact: true })
+        .click();
+      await page.locator(".savPanel").waitFor({ state: "hidden" });
+      await page.locator(".plResult").waitFor({ timeout: 20000 });
+      assert.match(await page.locator(".plResult").innerText(), /из 1\b/);
+      const tab = (name) =>
+        page
+          .locator(".plTabs")
+          .getByRole("button", { name, exact: true })
+          .click();
+      const calculate = async () => {
+        await page
+          .getByRole("button", { name: "Сравнить условия", exact: true })
+          .click();
+        await page.locator(".plResult").waitFor({ timeout: 20000 });
+      };
+      const input = (label) => page.getByLabel(label, { exact: true });
+      await tab("Накопительный счёт");
+      await page.locator(".plResult").waitFor({ timeout: 20000 });
+      await choose(page, "Портрет клиента", "ИП · 0–10 млн · 80%");
+      assert.equal(await input("Сумма размещения").inputValue(), "242000");
+      await input("Сумма размещения").fill("365000");
+      await input("Начало периода").fill("2026-12-29");
+      await input("Срок").fill("10");
+      await input("Добавить свой расчёт").check();
+      await input("Своя ставка годовых").fill("7,00");
+      await calculate();
+      assert.match(await page.locator(".plOwn").innerText(), /700,00/);
+      if (screenshots)
+        await page.screenshot({ path: ".local/reports/savings-own.png" });
+      for (const [name, key] of [
+        ["Депозит", "deposit"],
+        ["Овернайт", "overnight"],
+        ["Налоговая копилка", "tax"],
+      ]) {
+        await tab(name);
+        await page.locator(".plResult").waitFor({ timeout: 20000 });
+        await input(key === "tax" ? "Начало периода" : "Дата размещения").fill(
+          "2026-12-29",
+        );
+        if (key === "tax") {
+          await input("Сумма операции 1").fill("2000000");
+          await input("Срок").fill("33");
+          await input("Добавить свой расчёт").check();
+        }
+        if (key === "deposit") await input("Срок").fill("7");
+        await calculate();
+        if (key === "tax")
+          assert.match(
+            (await page.locator(".plOwn").innerText()).replace(/\s/g, ""),
+            /120000,00/,
+          );
+        if (screenshots) {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.screenshot({ path: ".local/reports/" + key + ".png" });
+        }
+        const details = page.locator(".plDetail");
+        if (await details.count()) {
+          if (
+            key === "overnight" &&
+            (await details.locator(".plThesis").count()) &&
+            (await details.locator(".plVariant").count())
+          ) {
+            assert.match(
+              await details.locator(".plVariant").innerText(),
+              /МСК/,
+            );
+          }
+          for (const [section, control] of [
+            ["Расчёт", ".plStatement"],
+            ["История", ".plHistory"],
+            ["Источники", ".plProof"],
+          ]) {
+            await details
+              .getByRole("button", { name: section, exact: true })
+              .click();
+            await details.locator(control).first().waitFor();
+            if (screenshots && control === ".plHistory" && key === "overnight")
+              await details.screenshot({
+                path: ".local/reports/overnight-history.png",
+              });
+          }
+          assert.ok(
+            (await details.locator('.plProof a[href^="https://"]').count()) > 0,
+          );
+        }
+      }
+    }
     if (section === "sources") await page.locator(".sourcesLayout").waitFor();
     if (section === "news" && fixture) {
       const article = page
@@ -294,6 +402,15 @@ try {
           assert.ok(body.includes(field), field);
       }
       await choose(page, "Тематика", "Сигналы рынка");
+      await choose(page, "Направление новости", "Накопительные счета");
+      const selectedStories = page.locator(".newsPage .story");
+      assert.equal(await selectedStories.count(), 1);
+      assert.match(await selectedStories.innerText(), /подбор ставки/);
+      await choose(page, "Направление новости", "Все направления");
+      assert.ok((await selectedStories.count()) > 1);
+      await page
+        .locator(".newsFilters")
+        .screenshot({ path: ".local/reports/watch-products.png" });
     }
     if (section === "sources" && fixture) {
       const source = page.locator("#source-tbank");
@@ -389,6 +506,39 @@ try {
   );
   if (screenshots)
     await page.screenshot({ path: ".local/reports/mobile-matrix.png" });
+  await page.getByRole("button", { name: "Разделы", exact: true }).click();
+  await page.locator('a[href="#savings"]').click();
+  await page.locator(".savTable").waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  if (screenshots)
+    await page.screenshot({ path: ".local/reports/mobile-savings.png" });
+  await page
+    .locator('.savTable button[aria-label^="Альфа-Банк · Овернайт ·"]')
+    .click();
+  await page.locator(".savPanel").waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.keyboard.press("Escape");
+  await page
+    .locator(".plTabs")
+    .getByRole("button", { name: "Налоговая копилка", exact: true })
+    .click();
+  await page.locator(".plResult").waitFor({ timeout: 20000 });
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    "Ширина налоговой копилки",
+  );
+  if (screenshots)
+    await page.screenshot({ path: ".local/reports/mobile-tax.png" });
   const logout = await page.request.post(url + "/api/logout", {
     headers: { "X-Tariff": "local" },
   });
@@ -401,7 +551,7 @@ try {
     "OK",
   );
 } catch (error) {
-  if (fixture)
+  if (screenshots)
     await page.screenshot({
       path: ".local/reports/app-failed.png",
       mask: [page.locator("input")],

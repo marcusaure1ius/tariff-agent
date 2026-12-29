@@ -7,6 +7,7 @@ from .source_map import (
     EXPANSION,
     NEWSROOMS,
     PLACEMENT_FILES,
+    PLACEMENT_PAGES,
     PLACEMENTS,
     PRODUCT_PAGES,
 )
@@ -223,6 +224,8 @@ def _placement_map(bank):
     result = {}
     for product, url in PLACEMENTS.get(bank, {}).items():
         result.setdefault(canonical(url), []).append(product)
+    for url, products in PLACEMENT_PAGES.get(bank, {}).items():
+        result.setdefault(canonical(url), []).extend(products)
     for url, (_, products) in PLACEMENT_FILES.get(bank, {}).items():
         result.setdefault(canonical(url), []).extend(products)
     return {key: tuple(dict.fromkeys(value)) for key, value in result.items()}
@@ -273,7 +276,7 @@ def inventory(state, bank):
         add(DIRECT.get(bank), "file", "Сборник тарифов")
         for url, title in COLLECTIONS.get(bank, {}).items():
             add(url, "file", title)
-        for url in PLACEMENTS.get(bank, {}).values():
+        for url in (*PLACEMENTS.get(bank, {}).values(), *PLACEMENT_PAGES.get(bank, {})):
             labels = [DIRECTIONS[p] for p in placement_topics(bank, url)]
             add(url, "page", " · ".join(labels))
         for url, (title, _) in PLACEMENT_FILES.get(bank, {}).items():

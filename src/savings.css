@@ -1,0 +1,406 @@
+.coverageMap.card {
+  padding: 22px 24px 16px;
+  max-width: 100%;
+  min-width: 0;
+}
+.savHead,
+.savBank,
+.savFoot,
+.savFilters,
+.savStatus,
+.savSearch {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.savHead {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.savHead h2,
+.savPanel h3 {
+  margin: 0;
+}
+.savLead,
+.savMeta,
+.savFoot,
+.savPanel small {
+  color: #565f70;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.savLead {
+  max-width: 780px;
+  margin: 6px 0 18px;
+}
+.savCounts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid #e5e8ee;
+  padding-block: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.savCounts > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-left: 1px solid #e5e8ee;
+}
+.savCounts > div:first-child {
+  padding-left: 0;
+  border: none;
+}
+.savCounts span {
+  font-size: 13px;
+  font-weight: 500;
+}
+.savCounts strong {
+  font-size: 26px;
+  letter-spacing: -0.7px;
+  font-weight: 600;
+}
+.savCounts small {
+  font-size: 14px;
+  letter-spacing: 0;
+  font-weight: 400;
+  color: #586276;
+}
+.savFilters {
+  flex-wrap: wrap;
+  margin: 20px 0 15px;
+}
+.savFilters > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.savSearch {
+  height: 40px;
+  min-width: 0;
+  width: 208px;
+  border-radius: 8px;
+  background: #f1f2f5;
+  padding: 0 12px;
+  color: #5d6674;
+}
+.savSearch:focus-within {
+  outline: 2px solid #164df2;
+}
+.savSearch input[type="search"] {
+  width: 100%;
+  height: 100%;
+  color: var(--ink);
+  min-width: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  font-size: 14px;
+  border-radius: 0;
+}
+.savGrid {
+  max-width: 100%;
+  max-height: min(68vh, 790px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 54px 0 0 164px;
+  isolation: isolate;
+  border: 1px solid #e5e8ee;
+  border-radius: 12px;
+}
+.savTable {
+  width: 100%;
+  min-width: 954px;
+  text-align: left;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  white-space: normal;
+  background: white;
+  color: var(--ink);
+}
+.savTable.narrow {
+  width: 100%;
+  min-width: 0;
+}
+.savTable th,
+.savTable td {
+  padding: 0;
+  text-align: left;
+  border: 0;
+  vertical-align: middle;
+  border-bottom: 1px solid #e8ebef;
+}
+.savTable th {
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.savTable th:first-child {
+  width: 171px;
+  position: sticky;
+  left: 0;
+  background: #fff;
+  z-index: 2;
+  border-right: 1px solid #e8ebef;
+}
+.savTable thead th,
+.savTable thead th:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #f5f6f9;
+  color: #353b45;
+}
+.savTable thead th:first-child {
+  z-index: 4;
+}
+.savTable thead span {
+  color: var(--muted);
+  padding-left: 4px;
+}
+.savTable tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.savTable tbody tr:hover,
+.savTable tbody tr:hover th {
+  background: #fafbfc;
+}
+.savTable td button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 3px;
+  border-radius: 7px;
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  padding: 10px 12px;
+  min-height: 59px;
+}
+.savTable td button:hover,
+.savTable td button:focus-visible {
+  background: #eff4ff;
+  outline: 2px solid #3d68e0;
+  outline-offset: -2px;
+}
+.savTable small {
+  font-size: 12px;
+  color: #68707d;
+  padding-left: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.savBank {
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.savBank .logo {
+  flex-shrink: 0;
+}
+.savStatus {
+  gap: 7px;
+  font-weight: 500;
+  font-size: 13px;
+  color: #525b6c;
+  line-height: 1.25;
+  text-align: left;
+}
+.savStatus i {
+  display: inline-block;
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  background: #adb4be;
+  flex: none;
+}
+.savStatus.failed,
+.savStatus.partial {
+  color: #ae3b27;
+}
+.savStatus.failed i,
+.savStatus.partial i {
+  background: #da543b;
+}
+.savStatus.verified {
+  color: #08694e;
+}
+.savStatus.verified i {
+  background: #059772;
+}
+.savStatus.candidate i,
+.savStatus.review i,
+.savStatus.stale i {
+  background: #d57b00;
+}
+.savStatus.individual i,
+.savStatus.private i {
+  background: #3473d9;
+}
+.savTable .mutedCell .savStatus,
+.savTable .mutedCell small {
+  color: #6a7383;
+}
+.savTable .mutedCell i {
+  background: #c3c8d0;
+}
+.savBlank {
+  padding: 18px 12px;
+  text-align: center;
+}
+.savFoot {
+  align-items: flex-start;
+  margin: 13px 0 0;
+  font-size: 12px;
+}
+.savFoot svg,
+.savDoc svg {
+  flex-shrink: 0;
+}
+.savPanel {
+  display: grid;
+  gap: 24px;
+  line-height: 1.44;
+  overflow-wrap: anywhere;
+  padding-top: 3px;
+}
+.savPanel > section {
+  min-width: 0;
+}
+.savPanel h3 {
+  font-size: 17px;
+}
+.savPanel p {
+  margin: 6px 0;
+}
+.savPanel .savWhy {
+  background: #f4f5f8;
+  border-radius: 12px;
+  padding: 17px;
+}
+.savWhy .savStatus {
+  font-size: 16px;
+  font-weight: 600;
+}
+.savWhy > div {
+  color: #545f70;
+  font-size: 13px;
+  margin-top: 14px;
+}
+.savWhy strong {
+  font-weight: 500;
+}
+.savPanel .link {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #154bd7;
+  text-align: left;
+}
+.savDoc,
+.savPanel article {
+  width: 100%;
+  display: block;
+  padding: 13px 0;
+  border-bottom: 1px solid #e5e8ee;
+  background: none;
+  text-align: left;
+}
+.savPanel article p {
+  font-size: 13px;
+}
+.savDoc {
+  display: flex;
+  gap: 10px;
+  color: inherit;
+  align-items: center;
+}
+.savDoc svg {
+  width: 18px;
+  height: 18px;
+  color: #505a6a;
+}
+.savDoc span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.savDoc small {
+  display: block;
+  margin-top: 4px;
+}
+.savDoc:hover {
+  color: #144bd4;
+}
+.savPanel blockquote {
+  margin: 0;
+  border-left: 3px solid #2978d4;
+  padding: 6px 12px;
+}
+.savPanel blockquote div {
+  font-size: 13px;
+  margin-top: 7px;
+}
+@media (max-width: 1040px) {
+  .savCounts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 15px;
+  }
+  .savCounts > div:nth-child(3) {
+    border: 0;
+    padding-left: 0;
+  }
+}
+@media (max-width: 620px) {
+  .coverageMap.card {
+    padding: 17px 13px;
+  }
+  .savCounts > div {
+    padding-inline: 10px;
+  }
+  .savCounts > div:nth-child(even) {
+    padding-right: 0;
+  }
+  .savCounts strong {
+    font-size: 23px;
+  }
+  .savSearch {
+    width: 100%;
+  }
+  .savFilters {
+    gap: 7px;
+    margin: 13px 0;
+  }
+  .savGrid {
+    scroll-padding-left: 119px;
+  }
+  .savTable th:first-child {
+    width: 116px;
+  }
+  .savTable th {
+    padding-inline: 8px;
+  }
+  .savBank {
+    gap: 6px;
+    font-size: 12px;
+  }
+  .savTable .logo {
+    width: 17px;
+    height: 17px;
+  }
+  .savTable td button {
+    padding-inline: 8px;
+  }
+  .savTable .savStatus {
+    font-size: 12px;
+  }
+  .savPanel {
+    gap: 18px;
+  }
+}
