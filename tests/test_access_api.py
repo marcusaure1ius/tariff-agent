@@ -469,3 +469,34 @@ def test_model_profile_remains_private_for_team_roles(ready):
             other.post("/api/access/model", json={"action": "delete"}).status_code
             == 403
         )
+
+
+def test_research_routes_separate_staff_even_from_administrators(ready):
+    signin(ready)
+    _, token = invite(ready)
+    path = "/api/research"
+    with TestClient(main.app, base_url=ROOT, headers=HEADERS) as guest:
+        assert activate(guest, token).status_code == 200
+        r = guest.post(path, json={"question": "Кто менял условия овернайта?"})
+        assert r.status_code == 202
+        key = r.json()["id"]
+        assert guest.get(path).json()["items"][0]["id"] == key
+        assert ready.get(path).json()["items"] == []
+        assert ready.get(path + "/" + key).status_code == 404
+        assert ready.post(path + "/cancel", json={"id": key}).status_code == 404
+        assert guest.get(path + "/" + key).json()["status"] == "queued"
+        assert (
+            guest.post(path + "/cancel", json={"id": key}).json()["status"]
+            == "cancelled"
+        )
+        assert guest.post(path + "/resume", json={"id": key}).status_code == 409
+        assert (
+            guest.post(path, json={"question": "Поиск", "owner": "team"}).status_code
+            == 422
+        )
+        assert (
+            guest.post(
+                path, json={"question": "Поиск", "banks": ["nonexistent"]}
+            ).status_code
+            == 422
+        )

@@ -63,6 +63,17 @@ try {
   await admin.locator("[name=username]").fill("owner");
   await admin.locator("[name=password]").fill(password);
   await admin.locator("form button[type=submit]").click();
+  await admin.locator("#content").waitFor();
+  await admin.getByRole("link", { name: "Исследования", exact: true }).click();
+  await admin.getByLabel("Новое исследование").fill("Какие источники у Сбера?");
+  await admin.getByRole("button", { name: "Запустить в фоне" }).click();
+  await admin.locator(".rsFocus").waitFor();
+  await admin.reload();
+  await admin.locator(".rsFocus .rsState.done").waitFor({ timeout: 18000 });
+  assert.equal(await admin.locator(".rsStep").count(), 3);
+  await admin.locator(".rsStep").first().locator("summary").click();
+  await admin.locator(".rsStep .rsSource").first().waitFor();
+  await capture(admin, "research");
   await openProfile(admin);
   const model = admin.locator(".acModel");
   await model.locator("summary").click();
@@ -136,6 +147,32 @@ try {
   await admin.getByText("Изменения сохранены").waitFor();
   const result = await (await guest.request.get(url + "/api/access")).json();
   assert.deepEqual(result.user.teams, { savings: "observer" });
+  await guest.goto(url + "/#research");
+  await guest.reload();
+  await guest.getByLabel("Новое исследование").waitFor();
+  assert.equal(
+    (await (await guest.request.get(url + "/api/research")).json()).items
+      .length,
+    0,
+  );
+  await guest.locator(".rsSettings summary").click();
+  await guest.getByLabel("Продукт", { exact: true }).selectOption("overnight");
+  await guest.getByLabel("Задать сумму и срок").check();
+  await guest.getByLabel("Новое исследование").fill("Овернайт в ВТБ");
+  await guest.getByRole("button", { name: "Запустить в фоне" }).click();
+  await guest.locator(".rsFocus .rsState.done").waitFor({ timeout: 18000 });
+  await guest
+    .locator(".rsResults .rsNote")
+    .filter({ hasText: "Сценарий" })
+    .waitFor();
+  await guest.locator(".rsSettings summary").click();
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await capture(guest, "research-mobile");
   assert.deepEqual(errors, []);
   console.log(
     "Доступ · приглашение, мобильная активация, повторный вход по ссылке и смена прав OK",

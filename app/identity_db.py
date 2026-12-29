@@ -55,6 +55,19 @@ CREATE TABLE IF NOT EXISTS model_usage (
     charged BIGINT, result TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS model_usage_day ON model_usage(day);
+CREATE TABLE IF NOT EXISTS research (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id),
+    team TEXT REFERENCES teams(id), origin TEXT UNIQUE, created BIGINT NOT NULL,
+    updated BIGINT NOT NULL, status TEXT NOT NULL, lease TEXT, expires BIGINT,
+    args TEXT NOT NULL, progress TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS research_ready ON research(status,expires,updated);
+CREATE INDEX IF NOT EXISTS research_owner ON research(owner,created);
+CREATE TABLE IF NOT EXISTS research_outputs (
+    run TEXT NOT NULL REFERENCES research(id), step INTEGER NOT NULL, tool TEXT NOT NULL,
+    collected BIGINT NOT NULL, evidence TEXT NOT NULL,
+    PRIMARY KEY(run,step), UNIQUE(run,tool)
+);
 CREATE TABLE IF NOT EXISTS migration_archive (
     id TEXT PRIMARY KEY, at BIGINT NOT NULL, payload TEXT NOT NULL
 );

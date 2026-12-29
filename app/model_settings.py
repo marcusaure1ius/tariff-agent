@@ -208,13 +208,15 @@ def allowance(payload):
     )
 
 
-def complete(revision, payload, scope, *, limit=None):
+def complete(revision, payload, scope, *, limit=None, operation=None, permitted=None):
     from . import agent_service
 
     reserve = allowance(payload)
     with identity_db.connect(write=True) as c:
         if scope == "probe":
             identity.require_admin(c)
+        if scope == "research" and (not permitted or not permitted(c)):
+            raise RemoteFailure("disabled")
         row = current(c)
         assert_revision(row, revision)
         if not row or (scope != "probe" and not (row["enabled"] and row["verified"])):
@@ -226,7 +228,7 @@ def complete(revision, payload, scope, *, limit=None):
         target = decode(row)
         if target.endpoint != row["endpoint"] or target.model != row["model"]:
             raise RemoteFailure("vault")
-        request = identity.uid()
+        request = operation or identity.uid()
         c.run(
             "INSERT INTO model_usage(id,day,revision,scope,created,reserved,result) VALUES(?,?,?,?,?,?,?)",
             (request, day(), revision, scope, identity.now(), reserve, "pending"),

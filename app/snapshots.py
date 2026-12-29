@@ -49,6 +49,7 @@ FAST = frozenset(
         "/api/overview/activity",
         "/api/login",
         "/api/logout",
+        "/api/research",
         "/api/watch",
         "/api/schedule",
         "/api/suggest",
@@ -69,9 +70,13 @@ class Capacity:
         path = scope.get("path", "").rstrip("/")
         if (
             scope["type"] == "http"
-            and (path.startswith("/api/") or path == "/internal/v1/ask")
+            and (
+                path.startswith("/api/")
+                or path
+                in ("/internal/v1/ask", "/internal/v1/lookup", "/internal/v1/research")
+            )
             and path not in FAST
-            and not path.startswith(("/api/jobs/", "/api/access/"))
+            and not path.startswith(("/api/jobs/", "/api/access/", "/api/research/"))
             and not (path == "/api/ask" and os.getenv("RADAR_AGENT_URL"))
         ):
             async with self.slot:

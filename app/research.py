@@ -1,0 +1,384 @@
+"""Durable, leased agent loop. No network operations inside a database transaction."""
+
+import json
+import logging
+import os
+
+from . import agent_service, identity, model_gateway, model_settings, snapshots, sources
+from . import identity_db as repo
+from . import research_plan as plan
+from . import research_tools as tools
+from .public_http import RemoteFailure
+
+logger = logging.getLogger(__name__)
+LEASE = 180
+ACTIVE = ("queued", "running")
+MAX_OPEN = 5
+MAX_ATTEMPTS = 3
+NOT_FOUND = "Исследование недоступно"
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def outputs(c, key):
+    return [
+        dict(json.loads(r["evidence"]), tool=r["tool"], at=r["collected"])
+        for r in c.all(
+            "SELECT * FROM research_outputs WHERE run=? ORDER BY step", (key,)
+        )
+    ]
+
+
+def present(row, c=None):
+    args = json.loads(row["args"])
+    state = json.loads(row["progress"])
+    active = state["active"] or {}
+    info = dict(
+        id=row["id"],
+        question=args["question"],
+        status=row["status"],
+        team=row["team"],
+        created=row["created"],
+        updated=row["updated"],
+        operation=state["operation"],
+        spent=state["spent"],
+        reserved=state["reserved"],
+        tokens=args["tokens"],
+        model=state["model"],
+        local=state["local"],
+        note=state["note"],
+        recoveries=state["recoveries"],
+        done=len(state["steps"]),
+        limit=min(args["steps"], len(state["plan"])),
+        attempts=active.get("attempts", 0),
+    )
+    if c is not None:
+        info.update(
+            parameters={k: v for k, v in args.items() if k != "requestId"},
+            steps=[{k: v for k, v in s.items() if k != "call"} for s in state["steps"]],
+            outputs=outputs(c, row["id"]),
+            report=state.get("report"),
+        )
+    return info
+
+
+def get_owned(c, key):
+    actor = identity.lookup(c, identity.user().id)
+    row = c.one(
+        "SELECT * FROM research WHERE id=? AND owner=? AND team IS NULL",
+        (key, actor.id),
+    )
+    if not row:
+        raise identity.AccessError(NOT_FOUND, 404)
+    return row
+
+
+def details(key):
+    with repo.connect() as c:
+        return present(get_owned(c, key), c)
+
+
+def recent():
+    with repo.connect() as c:
+        actor = identity.lookup(c, identity.user().id)
+        rows = c.all(
+            """SELECT * FROM research WHERE owner=? AND team IS NULL
+                   ORDER BY CASE WHEN status IN ('queued','running') THEN 0 ELSE 1 END,
+                   created DESC, id DESC LIMIT 50""",
+            (actor.id,),
+        )
+        model = model_settings.current(c)
+        return dict(
+            items=[present(r) for r in rows],
+            model=model["model"]
+            if model and model["enabled"] and model["verified"]
+            else "",
+        )
+
+
+def check_capacity(c, owner):
+    count = c.one(
+        "SELECT count(*) AS n FROM research WHERE owner=? AND status IN ('queued','running')",
+        (owner,),
+    )["n"]
+    if count >= MAX_OPEN:
+        raise identity.AccessError(
+            "Уже выполняется пять исследований. Дождитесь завершения или остановите одно.",
+            429,
+        )
+
+
+def enqueue(c, req, owner, *, origin=None, team=None):
+    args = encode(req.model_dump(mode="json"))
+    if origin:
+        prior = c.one("SELECT * FROM research WHERE origin=?", (origin,))
+        if prior:
+            if (
+                prior["args"] != args
+                or prior["owner"] != owner
+                or prior["team"] != team
+            ):
+                raise identity.AccessError(
+                    "Этот запрос уже использован с другими параметрами", 409
+                )
+            return present(prior, c)
+    check_capacity(c, owner)
+    profile = model_settings.current(c) if req.model else None
+    if req.model and not (profile and profile["enabled"] and profile["verified"]):
+        raise identity.AccessError("Модель отключена. Выберите локальный поиск.", 409)
+    state = plan.prepare(req, profile)
+    key = identity.uid()
+    now = identity.now()
+    c.run(
+        """INSERT INTO research(id,owner,team,origin,created,updated,status,args,progress)
+             VALUES(?,?,?,?,?,?,'queued',?,?)""",
+        (key, owner, team, origin, now, now, args, encode(state)),
+    )
+    identity.trail(c, owner, "research.start", key, team)
+    return present(c.one("SELECT * FROM research WHERE id=?", (key,)), c)
+
+
+def create(req):
+    if (
+        req.banks
+        and set(req.banks) - sources.registry(snapshots.read("sources")).keys()
+    ):
+        raise identity.AccessError("Выберите банки из реестра", 422)
+    with repo.connect(write=True) as c:
+        actor = identity.lookup(c, identity.user().id)
+        origin = f"personal:{actor.id}:{req.requestId}" if req.requestId else None
+        return enqueue(c, req, actor.id, origin=origin)
+
+
+def save(c, key, state, status, lease=None):
+    now = identity.now()
+    c.run(
+        "UPDATE research SET progress=?,status=?,updated=?,lease=?,expires=? WHERE id=?",
+        (encode(state), status, now, lease, now + LEASE if lease else None, key),
+    )
+
+
+def settle(c, state):
+    """Charge once from the provider ledger. An uncertain call is never reissued."""
+    active = state.get("active") or {}
+    op = active.pop("modelRequest", None)
+    if not op:
+        return
+    usage = c.one(
+        "SELECT reserved,charged,result FROM model_usage WHERE id=? AND scope='research'",
+        (op,),
+    )
+    if not usage:
+        return
+    active["cost"] = usage["charged"] or usage["reserved"]
+    state["spent"] += active["cost"]
+    if usage["result"] != "actual":
+        state["reserved"] += active["cost"]
+
+
+def change(key, *, resume):
+    with repo.connect(write=True) as c:
+        row = get_owned(c, key)
+        state = json.loads(row["progress"])
+        if resume:
+            if row["status"] != "failed":
+                raise identity.AccessError("Повтор доступен после ошибки чтения", 409)
+            check_capacity(c, row["owner"])
+            state.update(
+                active=None,
+                operation="Повтор в очереди",
+                recoveries=state["recoveries"] + 1,
+            )
+            status = "queued"
+        else:
+            if row["status"] not in ACTIVE:
+                return present(row, c)
+            settle(c, state)
+            state.update(operation="Остановлено сотрудником", active=None)
+            status = "cancelled"
+        save(c, key, state, status)
+        identity.trail(c, identity.user().id, "research." + status, key, row["team"])
+        return present(get_owned(c, key), c)
+
+
+def allowed(c, row, state):
+    try:
+        actor = identity.lookup(c, row["owner"])
+        if row["team"] and row["team"] not in actor.teams:
+            raise identity.AccessError()
+        return True
+    except identity.AccessError:
+        settle(c, state)
+        state.update(operation="Доступ отозван", active=None)
+        save(c, row["id"], state, "cancelled")
+        return False
+
+
+def claim():
+    now = identity.now()
+    # Cheap idle poll. Acquire the writer lock only if there may be work.
+    sql = """SELECT * FROM research WHERE status='queued' OR (status='running' AND expires<=?)
+           ORDER BY updated,created,id LIMIT 1"""
+    with repo.connect() as c:
+        if not c.one(sql, (now,)):
+            return None
+    with repo.connect(write=True) as c:
+        row = c.one(sql, (now,))
+        if not row:
+            return None
+        key = row["id"]
+        state = json.loads(row["progress"])
+        if not allowed(c, row, state):
+            return None
+        req = plan.Request.model_validate_json(row["args"])
+        if row["status"] == "running":
+            state["recoveries"] += 1
+        active = state["active"]
+        if active and active.get("modelRequest"):
+            settle(c, state)
+            state.update(
+                local=True,
+                note="Ответ модели прерван. Продолжили локально без повтора запроса.",
+            )
+        if not active:
+            active = state["active"] = dict(started=now, attempts=0)
+        if active["attempts"] >= MAX_ATTEMPTS:
+            state.update(
+                operation="Чтение было прервано. Можно продолжить с этого шага."
+            )
+            save(c, key, state, "failed")
+            return None
+        if not active.get("tool"):
+            if state["local"]:
+                active["tool"] = plan.available(state)[0]
+            else:
+                active["modelRequest"] = identity.uid()
+        if "tool" in active:
+            state["operation"] = tools.TOOLS[active["tool"]]
+            active["attempts"] += 1
+        else:
+            state["operation"] = "Модель выбирает следующий источник"
+        lease = identity.uid()
+        save(c, key, state, "running", lease)
+        return key, lease, req, state
+
+
+def held(c, key, lease):
+    row = c.one(
+        "SELECT * FROM research WHERE id=? AND status='running' AND lease=?",
+        (key, lease),
+    )
+    if not row:
+        return None
+    state = json.loads(row["progress"])
+    if not allowed(c, row, state):
+        return None
+    return state
+
+
+def route(key, lease, req, prior):
+    problem = None
+    try:
+        output = model_settings.complete(
+            prior["revision"],
+            plan.instruction(req, prior),
+            "research",
+            limit=req.tokens - prior["spent"],
+            operation=prior["active"]["modelRequest"],
+            permitted=lambda c: held(c, key, lease) is not None,
+        )
+        choice, call = plan.choose(output.message, prior)
+    except RemoteFailure as exc:
+        problem = model_gateway.ERRORS.get(exc.code, model_gateway.ERRORS["provider"])
+        choice, call = plan.available(prior)[0], ""
+    with repo.connect(write=True) as c:
+        state = held(c, key, lease)
+        if not state:
+            return None
+        settle(c, state)
+        if problem:
+            state.update(local=True, note=problem + " Продолжили локально.")
+        state["active"].update(tool=choice, call=call, attempts=1)
+        state["operation"] = tools.TOOLS[choice]
+        save(c, key, state, "running", lease)
+        return state
+
+
+def read(request):
+    if os.getenv("RADAR_AGENT_URL"):
+        return agent_service.call("research", request)
+    return tools.execute(request)
+
+
+def complete(key, lease, req, result):
+    with repo.connect(write=True) as c:
+        state = held(c, key, lease)
+        if not state:
+            return
+        active = state["active"]
+        step = len(state["steps"]) + 1
+        tool = active["tool"]
+        now = identity.now()
+        c.run(
+            "INSERT INTO research_outputs(run,step,tool,collected,evidence) VALUES(?,?,?,?,?)",
+            (key, step, tool, now, encode(result)),
+        )
+        state["steps"].append(plan.compact(step, tool, result, active, now))
+        state["active"] = None
+        if step >= req.steps or not plan.available(state):
+            state.update(report=plan.report(outputs(c, key)), operation="Отчёт готов")
+            save(c, key, state, "done")
+        else:
+            state["operation"] = "Выбор следующего шага"
+            save(c, key, state, "queued")
+
+
+def failed(key, lease):
+    with repo.connect(write=True) as c:
+        state = held(c, key, lease)
+        if not state:
+            return
+        if state["active"].get("modelRequest"):
+            settle(c, state)
+            state.update(local=True, note="Модель недоступна. Продолжили локально.")
+        if state["active"]["attempts"] >= MAX_ATTEMPTS:
+            state["operation"] = (
+                "Не удалось прочитать данные. Выполненные шаги сохранены."
+            )
+            save(c, key, state, "failed")
+        else:
+            state["operation"] = "Повторяем прерванный шаг"
+            save(c, key, state, "queued")
+
+
+def once():
+    job = claim()
+    if not job:
+        return False
+    key, lease, req, state = job
+    try:
+        if state["active"].get("modelRequest"):
+            state = route(*job)
+            if not state:
+                return True
+        result = read(plan.read_request(req, state, state["active"]["tool"]))
+        complete(key, lease, req, result)
+    except Exception as exc:
+        # Neither question text nor external payloads belong in a shared log.
+        logger.warning(
+            "Research %s stopped at a checkpoint (%s)", key, type(exc).__name__
+        )
+        failed(key, lease)
+    return True
+
+
+def loop(stop):
+    while not stop.is_set():
+        try:
+            delay = 0.15 if once() else 2
+        except Exception as exc:
+            logger.error("Research queue unavailable (%s)", type(exc).__name__)
+            delay = 6
+        stop.wait(delay)

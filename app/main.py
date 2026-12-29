@@ -46,6 +46,8 @@ from . import (
     profiles,
     reading,
     regions,
+    research,
+    research_api,
     resolution,
     reviewed,
     scenarios,
@@ -71,6 +73,10 @@ async def lifespan(app):
     elif store.LOCK.read("personal_access").get("personal_access"):
         raise RuntimeError("Общий вход закрыт. Установите персональный режим.")
     stop = threading.Event()
+    if identity.enabled() and not os.getenv("PYTEST_CURRENT_TEST"):
+        threading.Thread(
+            target=research.loop, args=(stop,), daemon=True, name="research"
+        ).start()
     if (
         not os.getenv("PYTEST_CURRENT_TEST")
         and os.getenv("RADAR_WORKER", "embedded") == "embedded"
@@ -98,6 +104,7 @@ app.add_middleware(snapshots.Capacity)
 app.add_exception_handler(identity.AccessError, access_api.problem)
 app.include_router(access_api.router)
 app.include_router(model_api.router)
+app.include_router(research_api.router)
 
 
 @app.middleware("http")
@@ -115,7 +122,9 @@ async def local(request, call_next):
     expected = request.headers.get("x-radar-account")
     if expected and (not actor or expected != actor.id):
         response = auth.denied()
-    elif not personal and (path.startswith("/api/access") or path == "/api/activate"):
+    elif not personal and (
+        path.startswith(("/api/access", "/api/research")) or path == "/api/activate"
+    ):
         response = JSONResponse({"detail": "Личный вход не подключён"}, 404)
     elif auth.required() and not signed:
         private_health = (

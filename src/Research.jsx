@@ -1,0 +1,623 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ClipboardList,
+  FileSearch,
+  Play,
+  Square,
+  RotateCw,
+  SlidersHorizontal,
+} from "lucide-react";
+import { api, Btn, date, useApp } from "./ui";
+import "./research.css";
+
+const status = {
+  queued: "В очереди",
+  running: "В работе",
+  done: "Готово",
+  cancelled: "Остановлено",
+  failed: "Нужен повтор",
+};
+const category = {
+  rate: "Условие РКО",
+  change: "Изменение РКО",
+  scheduled: "Вступит в силу",
+  monitoring: "Проверка источника",
+  news: "Market Watch",
+  fragment: "Фрагмент",
+  quote: "Расчёт",
+  estimate: "Вне сравнения",
+};
+const products = {
+  rko: "РКО",
+  savings: "Накопительный счёт",
+  deposit: "Депозит",
+  overnight: "Овернайт",
+  tax: "Налоговая копилка",
+};
+const samples = [
+  "Сравни тарифы на снятие наличных для ИП в Москве",
+  "Что изменилось у Т-Банка и Сбера?",
+  "Проверь источники и новости по депозитам",
+];
+const active = (item) => item && ["queued", "running"].includes(item.status);
+const count = (n) => Number(n).toLocaleString("ru-RU");
+const when = (time) => date(time * 1000, true);
+
+export function ResearchForm({ model, busy, start }) {
+  const { db } = useApp();
+  const [text, question] = useState("");
+  const [remote, choose] = useState(false);
+  const [product, pick] = useState("");
+  const [explicit, configure] = useState(false);
+  const prompt = useRef();
+  const key = useRef("");
+  async function submit(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    if (busy || text.trim().length < 2) return;
+    const p = Object.fromEntries(new FormData(form));
+    if (!key.current) key.current = crypto.randomUUID();
+    const input = {
+      question: text.trim(),
+      banks: p.bank ? [p.bank] : [],
+      product,
+      query: p.query.trim(),
+      steps: Number(p.steps),
+      model: !!model && remote,
+      requestId: key.current,
+    };
+    if (input.model) input.tokens = Number(p.tokens);
+    if (p.amount)
+      input.scenario = {
+        product,
+        start: p.start,
+        amount: p.amount,
+        currency: p.currency,
+        days: product === "overnight" ? 1 : Number(p.days),
+        share: product === "tax" ? p.share : null,
+        eligible: p.eligible,
+      };
+    if (await start(input)) {
+      key.current = "";
+      question("");
+    }
+  }
+  return (
+    <form
+      onSubmit={submit}
+      onChange={() => {
+        key.current = "";
+      }}
+      className="rsAsk"
+    >
+      <label htmlFor="research-question">Новое исследование</label>
+      <textarea
+        ref={prompt}
+        id="research-question"
+        value={text}
+        onChange={(e) => question(e.target.value)}
+        rows={2}
+        required
+        maxLength={2400}
+        placeholder="Какие тарифы и источники нужно проверить?"
+      />
+      <div className="rsToolbar">
+        <details className="rsSettings">
+          <summary>
+            <SlidersHorizontal size={17} /> Параметры <ChevronDown size={14} />
+          </summary>
+          <div className="rsFields">
+            <label>
+              Продукт
+              <select
+                aria-label="Продукт"
+                value={product}
+                onChange={(e) => pick(e.target.value)}
+              >
+                <option value="">Из вопроса</option>
+                {Object.entries(products).map(([k, name]) => (
+                  <option key={k} value={k}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Банк
+              <select aria-label="Банк" name="bank">
+                <option value="">Из вопроса или все</option>
+                {Object.entries(db.banks).map(([k, [name]]) => (
+                  <option key={k} value={k}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Лимит шагов
+              <select aria-label="Лимит шагов" name="steps" defaultValue="3">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option value={n} key={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Фраза в сборнике
+              <input
+                name="query"
+                maxLength={150}
+                placeholder="Например, выдача"
+              />
+            </label>
+            {product && product !== "rko" && (
+              <>
+                <label className="rsTick">
+                  <input
+                    type="checkbox"
+                    checked={explicit}
+                    onChange={(e) => configure(e.target.checked)}
+                  />
+                  Задать сумму и срок
+                </label>
+                {explicit && (
+                  <>
+                    <label>
+                      Сумма
+                      <input
+                        type="number"
+                        min={1}
+                        step="0.01"
+                        name="amount"
+                        required
+                        defaultValue="1000000"
+                      />
+                    </label>
+                    <label>
+                      Валюта
+                      <select name="currency">
+                        <option>RUB</option>
+                        <option>CNY</option>
+                        <option>USD</option>
+                        <option>EUR</option>
+                      </select>
+                    </label>
+                    <label>
+                      Начало
+                      <input
+                        type="date"
+                        name="start"
+                        required
+                        defaultValue={new Date(Date.now() + 10800000)
+                          .toISOString()
+                          .slice(0, 10)}
+                      />
+                    </label>
+                    {product !== "overnight" && (
+                      <label>
+                        Срок в днях
+                        <input
+                          type="number"
+                          defaultValue="30"
+                          min="1"
+                          max="366"
+                          required
+                          name="days"
+                        />
+                      </label>
+                    )}
+                    {product === "tax" && (
+                      <label>
+                        Доля отчислений, %
+                        <input
+                          name="share"
+                          type="number"
+                          min="0.01"
+                          max="100"
+                          step="0.01"
+                          defaultValue="6"
+                          required
+                        />
+                      </label>
+                    )}
+                    <label>
+                      Тип клиента
+                      <select name="eligible">
+                        <option value="ip">ИП</option>
+                        <option value="company">ЮЛ</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+              </>
+            )}
+            {model && (
+              <label>
+                Лимит токенов
+                <input
+                  name="tokens"
+                  type="number"
+                  min="1"
+                  max="100000"
+                  required
+                  defaultValue="18000"
+                />
+              </label>
+            )}
+          </div>
+          <small>
+            Доступны проверенные ставки РКО, изменения, сборники, накопления,
+            новости и журнал источников. Для расчёта на своих условиях выберите
+            продукт и задайте параметры здесь.
+          </small>
+        </details>
+        {model ? (
+          <label className="rsTick">
+            <input
+              type="checkbox"
+              checked={remote}
+              onChange={(e) => choose(e.target.checked)}
+            />
+            {model}
+          </label>
+        ) : (
+          <span>Локальный поиск</span>
+        )}
+        <Btn
+          type="submit"
+          icon={Play}
+          view="primary"
+          loading={busy}
+          disabled={busy || text.trim().length < 2}
+        >
+          Запустить в фоне
+        </Btn>
+      </div>
+      {model && remote && (
+        <small>
+          Поставщик модели получит вопрос и количество находок. Используйте
+          только открытые данные.
+        </small>
+      )}
+      {!text && (
+        <div className="rsExamples">
+          {samples.map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                key.current = "";
+                question(t);
+                prompt.current.focus();
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
+    </form>
+  );
+}
+
+function Evidence({ item: x }) {
+  const { db } = useApp();
+  const bank = db.banks[x.bank]?.[0] || "";
+  return (
+    <div className="rsSource">
+      <div className="rsMeta">
+        {[
+          category[x.kind] || x.kind,
+          bank !== x.title && bank,
+          x.date && date(x.date + "T12:00:00+03:00", false),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </div>
+      <strong>{x.title}</strong>
+      <p>{x.text}</p>
+      {x.warning && (
+        <p className="rsNote">
+          Последняя проверка содержит ошибки. Сверьте актуальность по документу.
+        </p>
+      )}
+      {x.url && (
+        <a href={x.url} target="_blank" rel="noreferrer">
+          {x.location || "Открыть источник"}
+          <ArrowUpRight size={14} />
+        </a>
+      )}
+    </div>
+  );
+}
+
+function Scenario({ data }) {
+  if (!data.scenario) return null;
+  const s = data.scenario;
+  return (
+    <p className="rsNote">
+      {data.example ? "Пример расчёта" : "Сценарий"} · {count(s.amount)}{" "}
+      {s.currency} · {s.days} дн. с {s.start}
+      {s.share ? " · " + s.share + "% поступлений" : ""}
+    </p>
+  );
+}
+
+function Timeline({ row }) {
+  return (
+    <section className="rsLog">
+      <h3>Ход исследования</h3>
+      {row.steps.map((s, i) => {
+        const data = row.outputs[i];
+        if (!data) return null;
+        return (
+          <details key={s.tool} className="rsStep">
+            <summary>
+              <Check size={17} />
+              <div>
+                <strong>{s.name}</strong>
+                <small>{s.summary}</small>
+                <span className="rsMeta">
+                  {when(s.at)} МСК ·{" "}
+                  {s.tokens ? count(s.tokens) + " токенов" : "локально"}
+                  {s.attempts > 1 ? " · попыток " + s.attempts : ""}
+                </span>
+              </div>
+              <ChevronDown size={18} />
+            </summary>
+            <Scenario data={data} />
+            {data.items.map((x, j) => (
+              <Evidence key={j} item={x} />
+            ))}
+            {data.count > data.items.length && (
+              <p>
+                Показаны первые {data.items.length} из {count(data.count)}. Для
+                более точной выборки укажите банк и продукт.
+              </p>
+            )}
+            {!data.items.length && (
+              <p>У подходящих условий пока нет источника.</p>
+            )}
+          </details>
+        );
+      })}
+      {active(row) && (
+        <div className="rsPending">
+          <span />
+          {row.operation}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ResearchDetail({ row, change, busy }) {
+  const report = row.report;
+  return (
+    <article
+      className="rsFocus"
+      key={row.id}
+      aria-label="Результат исследования"
+    >
+      <header className="rsHeader">
+        <div className="rsMeta" role="status">
+          <span className={"rsState " + row.status}>{status[row.status]}</span>{" "}
+          · {when(row.created)} МСК
+        </div>
+        {active(row) && (
+          <Btn
+            icon={Square}
+            view="outlined"
+            disabled={busy}
+            onClick={() => change("cancel")}
+          >
+            Остановить
+          </Btn>
+        )}
+        {row.status === "failed" && (
+          <Btn
+            icon={RotateCw}
+            view="outlined"
+            disabled={busy}
+            onClick={() => change("resume")}
+          >
+            Продолжить
+          </Btn>
+        )}
+      </header>
+      <h2>{row.question}</h2>
+      <div className="rsProgress">
+        <div style={{ width: (100 * row.done) / row.limit + "%" }} />
+      </div>
+      <div className="rsMetrics">
+        <span>
+          Шаги{" "}
+          <b>
+            {row.done} из {row.limit}
+          </b>
+        </span>
+        <span>
+          {row.model || "Локальный поиск"}
+          {row.model && row.local ? " · перешли на локальный поиск" : ""}
+        </span>
+        <span>
+          Токены{" "}
+          <b>
+            {count(row.spent)}
+            {row.model ? " из " + count(row.tokens) : ""}
+          </b>
+        </span>
+        {row.recoveries > 0 && (
+          <span>
+            Возобновлений <b>{row.recoveries}</b>
+          </span>
+        )}
+      </div>
+      {row.reserved > 0 && (
+        <p className="rsNote">
+          Включён резерв {count(row.reserved)} токенов. Точный расход для части
+          запросов не получен.
+        </p>
+      )}
+      {row.note && <p className="rsNote">{row.note}</p>}
+      {["failed", "cancelled"].includes(row.status) && (
+        <p className="rsNote">{row.operation}</p>
+      )}
+      {report && (
+        <section className="rsResults">
+          <h3>Что удалось установить</h3>
+          <p>{report.title}</p>
+          {row.outputs
+            .filter((o) => o.scenario)
+            .map((o) => (
+              <Scenario data={o} key={o.tool} />
+            ))}
+          {report.highlights.map((h) => (
+            <Evidence
+              key={h.step + "." + h.item}
+              item={row.outputs[h.step - 1].items[h.item]}
+            />
+          ))}
+          <p className="rsNext">
+            <b>Следующий шаг</b>
+            {report.action}
+          </p>
+        </section>
+      )}
+      <Timeline row={row} />
+    </article>
+  );
+}
+
+export default function Research() {
+  const [list, setList] = useState(null);
+  const [selected, select] = useState(
+    () => new URLSearchParams(location.hash.split("?")[1]).get("study") || "",
+  );
+  const [row, setRow] = useState(null);
+  const [error, fail] = useState("");
+  const [warning, alertUser] = useState("");
+  const [busy, toggle] = useState(false);
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    let timer,
+      disposed = false;
+    async function update() {
+      let wait = 15000;
+      try {
+        const latest = await api("research");
+        if (disposed) return;
+        setList(latest);
+        const key = selected || latest.items[0]?.id;
+        const data =
+          key && /^[a-f0-9]{32}$/.test(key)
+            ? await api("research/" + key)
+            : null;
+        if (disposed) return;
+        setRow(data);
+        fail("");
+        if (latest.items.some(active) || active(data)) wait = 1200;
+      } catch (e) {
+        if (!disposed) fail(e.message);
+      } finally {
+        if (!disposed) timer = setTimeout(update, wait);
+      }
+    }
+    if (!busy) update();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [revision, selected, busy]);
+  async function request(path, params) {
+    if (busy) return false;
+    toggle(true);
+    alertUser("");
+    try {
+      const r = await api(path, params);
+      setRow(r);
+      select(r.id);
+      return true;
+    } catch (e) {
+      alertUser(e.message);
+      return false;
+    } finally {
+      toggle(false);
+    }
+  }
+  return (
+    <div className="rsDesk">
+      <ResearchForm
+        model={list?.model}
+        busy={busy}
+        start={(params) => request("research", params)}
+      />
+      {warning && (
+        <p role="alert" className="rsError">
+          {warning}
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="rsError">
+          {error}
+          <button onClick={() => refresh((r) => r + 1)}>Обновить</button>
+        </div>
+      )}
+      <div className="rsGrid">
+        <aside className="rsList">
+          <h2>
+            <ClipboardList size={19} />
+            Мои исследования
+          </h2>
+          <div>
+            {list?.items.map((x) => (
+              <button
+                key={x.id}
+                aria-current={row?.id === x.id ? "true" : undefined}
+                onClick={() => {
+                  select(x.id);
+                  setRow(null);
+                  refresh((r) => r + 1);
+                }}
+                disabled={busy}
+              >
+                <b>{x.question}</b>
+                <small className={"rsState " + x.status}>
+                  {status[x.status]} · {x.done} из {x.limit}
+                </small>
+                <span className="rsMeta">{when(x.created)}</span>
+              </button>
+            ))}
+          </div>
+          {!list?.items.length && (
+            <p>{list ? "Здесь будут последние 50 заданий." : "Загружаем…"}</p>
+          )}
+        </aside>
+        {row ? (
+          <ResearchDetail
+            row={row}
+            busy={busy}
+            change={(action) => request("research/" + action, { id: row.id })}
+          />
+        ) : (
+          <div className="rsBlank">
+            <FileSearch size={34} />
+            <h2>
+              {list?.items.length
+                ? "Открываем исследование…"
+                : "Начните с вопроса о рынке"}
+            </h2>
+            <p>
+              Агент сохранит ход работы и ссылки на документы. Вкладку можно
+              закрыть и вернуться к результату позже.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import agent, assistant, model_gateway, snapshots
+from . import agent, assistant, model_gateway, research_tools, snapshots
 from .public_http import RemoteFailure
 
 
@@ -74,7 +74,7 @@ def suggest(payload: Fragment):
 def call(method, payload):
     url = os.environ["RADAR_AGENT_URL"].rstrip("/")
     token = os.environ.get("RADAR_AGENT_TOKEN")
-    if not token or method not in ("ask", "suggest", "lookup"):
+    if not token or method not in ("ask", "suggest", "lookup", "research"):
         raise HTTPException(503, "Агент не настроен")
     try:
         with httpx.Client(
@@ -91,6 +91,11 @@ def call(method, payload):
         raise HTTPException(
             503, "Агент временно недоступен. Тарифы и история остаются доступны."
         ) from None
+
+
+@app.post("/internal/v1/research", dependencies=[Depends(authorize)])
+def read_for_research(payload: research_tools.Read):
+    return research_tools.execute(payload)
 
 
 @app.post("/internal/v1/model", dependencies=[Depends(authorize)])

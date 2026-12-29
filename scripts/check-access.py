@@ -64,6 +64,20 @@ def check_accounts():
     model_settings.update(
         model_settings.Setup(action="delete", revision=row["revision"])
     )
+    from app import research
+    from app.research_plan import Request
+
+    task = research.create(Request(question="Новости и источники Т-Банка", steps=2))
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        assert sum(
+            bool(claim) for claim in workers.map(lambda _: research.once(), range(3))
+        ) in (1, 2)
+    identity_db.initialize()
+    while research.once():
+        pass
+    finished = research.details(task["id"])
+    assert finished["status"] == "done" and len(finished["outputs"]) == 2
+    assert {r["tool"] for r in finished["outputs"]} == {"news", "coverage"}
     secret = identity.invitation("rko", "lead")["path"].split("=")[-1]
 
     def claim(i):
