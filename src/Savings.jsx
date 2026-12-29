@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { api, Btn, date, External, Logo, Panel, Select, useApp } from "./ui";
 import "./savings.css";
+import { PlacementDesk } from "./PlacementDesk";
+import { titles } from "./placementModel";
 
 const labels = {
   verified: "Подтверждено",
@@ -50,8 +52,8 @@ function Status({ row, full = false }) {
   );
 }
 
-export function CoveragePanel({ row }) {
-  const { go, show } = useApp();
+export function CoveragePanel({ row, onCompare }) {
+  const { go, show, close } = useApp();
   return (
     <Panel title={productNames[row.product]}>
       <div className="savPanel">
@@ -87,6 +89,17 @@ export function CoveragePanel({ row }) {
             </p>
           )}
         </section>
+        {onCompare && row.product !== "rko" && (
+          <Btn
+            view="primary"
+            onClick={() => {
+              close();
+              onCompare(row.product, row.bank);
+            }}
+          >
+            Рассчитать условия
+          </Btn>
+        )}
         {row.terms > 0 && row.product === "rko" && (
           <button className="link" onClick={() => go("matrix", row.bank)}>
             Перейти в матрицу РКО <ArrowRight size={16} />
@@ -174,7 +187,7 @@ export function CoveragePanel({ row }) {
   );
 }
 
-function CoverageMap({ data }) {
+function CoverageMap({ data, onCompare }) {
   const { show, initialBank } = useApp();
   const [bank, selectBank] = useState(initialBank);
   const [product, selectProduct] = useState("");
@@ -325,6 +338,7 @@ function CoverageMap({ data }) {
                             type: "coverage",
                             id: x.bank + "-" + x.product,
                             row: x,
+                            onCompare,
                           })
                         }
                       >
@@ -366,6 +380,8 @@ function CoverageMap({ data }) {
 
 export function Savings() {
   const { db } = useApp();
+  const [tab, pick] = useState("map"),
+    [filter, limit] = useState("");
   const [data, set] = useState(null),
     [error, fail] = useState(""),
     [retry, again] = useState(0);
@@ -397,5 +413,40 @@ export function Savings() {
         Сверяю источники и условия по банкам…
       </div>
     );
-  return <CoverageMap data={data} />;
+  return (
+    <div className="plPage">
+      <div className="plTabs" role="group" aria-label="Направление накоплений">
+        {Object.entries({ map: "Карта условий", ...titles }).map(
+          ([key, label]) => (
+            <button
+              key={key}
+              aria-pressed={tab === key}
+              onClick={() => {
+                pick(key);
+                limit("");
+              }}
+            >
+              {label}
+            </button>
+          ),
+        )}
+      </div>
+      {tab === "map" ? (
+        <CoverageMap
+          data={data}
+          onCompare={(key, b) => {
+            pick(key);
+            limit(b);
+          }}
+        />
+      ) : (
+        <PlacementDesk
+          data={data}
+          key={tab + filter}
+          product={tab}
+          bank={filter}
+        />
+      )}
+    </div>
+  );
 }

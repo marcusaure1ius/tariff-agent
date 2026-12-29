@@ -1,0 +1,513 @@
+"""Evidence-backed business offers. An illustration never becomes a current quote."""
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
+
+from . import observations, placement_data
+from .operating_days import DAY
+from .savings import Rules, Scale, Tier, flat
+
+# Reviewed editions of the contract clauses. New clauses require revalidation;
+# interest-only publications with the same strict WB table structure parse independently.
+SBER = "36d2fccf489655a5ef297ec1f526cb5618e53a2ff206f7fb5ff29736e4867f0d"
+BSPB = "22be90d32d86892b4202526516b65d973d767cc8349ab16d500354b1bd8a70f0"
+OVERNIGHT = "ca0d1ed39be0d66ca0ecb48b163c0e2459cf0ada65eb55d3cdb088fa2a3691a6"
+CLASSIC = "e1a317d7ed92cf5cc5a81baa53ede35530f4535a51327e22d93b2b179b610d9e"
+WB_RATE = re.compile(
+    r"Процентные ставки по депозитам юридических лиц и индивидуальных предпринимателей "
+    r"в ООО «ВБ Банк» (?:на период )?с (?P<start>\d\d\.\d\d\.20\d\d)"
+    r"(?: по (?P<end>\d\d\.\d\d\.20\d\d) \(вкл\.\))? "
+    r"1 Для расчета ставок на промежуточные срочности \(явно не указанные в таблице\) используется метод линейной интерполяции\. "
+    r"Валюта Сумма депозита, руб\. Срок размещения/проценты годовых1 Периодичность выплаты процентов "
+    r"Овернайт 1 день \(до 17:00\) Овернайт 1 день \(с 17:00 до 19:00\) "
+    r"7 дней 30 дней 60 дней 90 дней 180 дней Рубли РФ свыше 50 000(?:, ?00)? до 5 млрд вкл\. "
+    r"(?P<rates>(?:\d{1,2}(?:,\d{1,4})?% ){7})В конце срока"
+)
+
+
+def local_date(value):
+    return datetime.strptime(value, "%d.%m.%Y").date()
+
+
+def normalized(text):
+    return " ".join(text.split())
+
+
+def required(m, pattern, page=1):
+    label = "Стр. " + str(page) if m.kind == "book" else "На сайте банка"
+    hit = re.search(pattern, m.blocks.get(label, ""), re.I)
+    if not hit:
+        raise ValueError("В редакции нет необходимого фрагмента")
+    return m.evidence(label, hit[0])
+
+
+@dataclass(frozen=True)
+class Offer:
+    code: str
+    bank: str
+    title: str
+    rules: Rules
+    start: date | None
+    end: date | None
+    proof: tuple
+    description: str
+    sources: tuple
+    caution: str = ""
+    example: bool = False
+    conditional: bool = False
+
+    @property
+    def product(self):
+        return self.rules.product
+
+    @property
+    def key(self):
+        return self.code + "-" + "-".join(m.item["hash"][:12] for m in self.sources)
+
+    def applies(self, dt):
+        return (not self.start or self.start <= dt) and (not self.end or dt <= self.end)
+
+    def quality(self, now):
+        if self.example:
+            return (
+                "example",
+                "Пример из описания продукта. Актуальная тарифная шкала не подтверждена.",
+            )
+        if not self.start:
+            return (
+                "undated",
+                "В документе нет даты начала действия. Нужна сверка редакции.",
+            )
+        if any(not m.item["active"] for m in self.sources):
+            return (
+                "archive",
+                "Сохранённая редакция. Для текущего сравнения нужна действующая версия.",
+            )
+        for m in self.sources:
+            visit = m.attempt
+            if visit.get("state") in placement_data.ISSUE:
+                return (
+                    "failed",
+                    "При последней проверке источник не удалось прочитать. Сохранён предыдущий документ.",
+                )
+            if visit.get("state") != "ok" or visit.get("deferredAt"):
+                return (
+                    "waiting",
+                    "Проверка источника не завершена. Доступен расчёт по сохранённым условиям.",
+                )
+            if not visit.get("at") or observations.age(visit["at"], now):
+                return "stale", "Документ проверяли больше суток назад."
+        if self.conditional:
+            return (
+                "estimate",
+                "Для точного расчёта нужна дополнительная проверка условий выплаты.",
+            )
+        return "verified", "Расчёт опирается на проверенные редакции документов."
+
+    def as_dict(self, now):
+        state, reason = self.quality(now)
+        return dict(
+            id=self.key,
+            code=self.code,
+            bank=self.bank,
+            title=self.title,
+            product=self.product,
+            validFrom=self.start,
+            validTo=self.end,
+            proof=self.proof,
+            description=self.description,
+            caution=self.caution,
+            status=state,
+            reason=reason,
+            rules=self.rules.model_dump(mode="json"),
+            verified=state == "verified",
+            comparable=state == "verified",
+        )
+
+
+def wb_rate_sheet(m):
+    if m.bank != "wb" or m.kind != "book" or len(m.blocks) != 1:
+        return None
+    if not PurePosixPath(urlsplit(m.url).path).name.startswith(
+        "product-percent-rates-for-business-deposits"
+    ):
+        return None
+    match = WB_RATE.fullmatch(normalized(m.blocks.get("Стр. 1", "")))
+    if not match:
+        return None
+    start = local_date(match["start"])
+    end = local_date(match["end"]) if match["end"] else None
+    if end and end < start:
+        return None
+    rates = tuple(Decimal(x[:-1].replace(",", ".")) for x in match["rates"].split())
+    return (
+        start,
+        end,
+        rates,
+        (
+            required(m, r"в ООО «ВБ Банк» [^\n]+"),
+            required(m, r"Рубли РФ\s+свыше\s+50\s+000[\s\S]{1,220}?В конце срока"),
+            required(m, r"7 дней\s+30 дней\s+60 дней\s+90 дней\s+180 дней"),
+        ),
+    )
+
+
+def wb_offer(m, sheet):
+    rates_doc, valid = sheet
+    start, end, values, evidence = valid
+    fixed = required(m, r"Действует с \d\d\.\d\d\.20\d\d года")
+    begin = max(start, local_date(fixed["quote"].split()[2]))
+    if end and end < begin:
+        return None
+    overnight = m.item["hash"] == OVERNIGHT
+    name = "Овернайт" if overnight else "Классический"
+    info = (
+        required(m, r"Наименование продукта Депозит «" + name + "»"),
+        fixed,
+        required(m, r"фактическое количество календарных дней в году \(365 или\s+366"),
+        required(
+            m, r"окончания\s+срока депозита считается ближайший за ним рабочий день\."
+        ),
+    )
+    common = dict(
+        currency="RUB",
+        minimum=50000,
+        exclusive=True,
+        maximum=5000000000,
+        payment="end",
+        placement_workday=True,
+        shift=True,
+    )
+    if overnight:
+        params = Rules(
+            product="overnight",
+            windows=[
+                dict(start="09:00", end="16:59", rate=values[0]),
+                dict(start="17:00", end="19:00", rate=values[1]),
+            ],
+            **common,
+        )
+        info += (
+            required(
+                m, r"рабочие дни с 09:00 до 16:59 вкл\.[\s\S]{1,92}?до 19:00 вкл\.", 2
+            ),
+        )
+        desc = "Приём по времени регистрации в ДБО. Деньги возвращаются в ближайший рабочий день. Доход начисляется за все календарные дни."
+        note = "Вне интервала ставка станет известна при регистрации в следующий рабочий день."
+    else:
+        exit_proof = required(m, r"ставке 0,01% годовых\.")
+        info += (
+            required(m, r"при условии согласия Банка\."),
+            exit_proof,
+            required(m, r"с 9:00 до 21:00", 2),
+            required(rates_doc, r"используется метод линейной\s+интерполяции\."),
+        )
+        params = Rules(
+            product="deposit",
+            terms=[
+                dict(days=d, rate=v)
+                for d, v in zip([7, 30, 60, 90, 180], values[2:], strict=True)
+            ],
+            interpolate=True,
+            opening="09:00",
+            closing="21:00",
+            early_rate="0.01",
+            consent=True,
+            **common,
+        )
+        desc = "Фиксированный срок. Ставка для промежуточного срока рассчитана линейно. В конце срока банк выплачивает доход за фактические дни."
+        note = "Открытие в ДБО. Доступный срок уточняется при заключении договора. Для досрочного возврата нужно согласие банка."
+    return Offer(
+        "wb-" + params.product,
+        "wb",
+        f"Депозит «{name}»",
+        params,
+        begin,
+        end,
+        (*evidence, *info),
+        desc,
+        (rates_doc, m),
+        note,
+    )
+
+
+def sber(m):
+    proof = (
+        required(m, r"Действуют с \d\d\.\d\d\.20\d\d"),
+        required(m, r"Процентная ставка \d{1,2} \([а-яё]+\) % годовых"),
+        required(m, r"ежедневный\s+входящий остаток на счете по вкладу"),
+        required(
+            m,
+            r"выплачиваются ежемесячно путем\s+зачисления на Счет \(капитализируются\)",
+        ),
+        required(
+            m,
+            r"фактическое количество календарных\s+дней\s+в году \(365 или 366 дней\)",
+        ),
+    )
+    begin = local_date(proof[0]["quote"].split()[-1])
+    apr = proof[1]["quote"].split()[2]
+    return Offer(
+        "sber-demand",
+        "sber",
+        "«Копилка» до востребования",
+        Rules(product="savings", base=flat(apr), compound=True, payment="monthly"),
+        begin,
+        None,
+        proof,
+        "Входящий остаток со следующего дня. Ежемесячная капитализация и выплата при закрытии.",
+        (m,),
+        "Юридическая форма — депозит до востребования. Сценарий предполагает выплату в конце месяца и закрытие в последний день периода. Не для кредитных организаций.",
+    )
+
+
+def bspb(m):
+    proof = (
+        required(m, r"ежедневно по рабочим дням \(в\s*9:00 местного времени [^\n]+", 2),
+        required(m, r"за предыдущий рабочий\s+день, за исключением", 2),
+        required(
+            m,
+            r"2\.4\.2\. При недостаточности на начало Операционного дня[\s\S]+?не осуществляется\.",
+            2,
+        ),
+        required(
+            m,
+            r"перечисление денежных средств в валюте Российской Федерации на Счета Клиента,\s+открытые в Банке",
+            2,
+        ),
+        required(m, r"по ставке, размещенной на Сайте Банка", 3),
+    )
+    return Offer(
+        "bspb-tax",
+        "bspb",
+        "Налоговая копилка",
+        Rules(
+            product="tax",
+            transfer="next_workday",
+            transfer_at="09:00",
+            exclude=("interest", "own", "refund", "credit", "cash"),
+            method="minimum",
+        ),
+        None,
+        None,
+        proof,
+        "В 09:00 по местному времени в рабочий день банк резервирует долю допустимых поступлений предыдущего рабочего дня. При нехватке средств на начало дня перевод пропускается.",
+        (m,),
+        "Сумму можно вернуть на свой счёт в банке. Исключены собственные переводы, возвраты, наличные, кредитные средства и проценты. Для дохода на минимальный остаток нужна отдельная ставка.",
+    )
+
+
+def with_bspb_grid(offer, page):
+    """The terms refer to the public grid. Neither an old page nor an FAQ can supply a missing bracket."""
+    if page.attempt.get("state") != "ok" or page.attempt.get("deferredAt"):
+        return offer
+    row = required(
+        page,
+        r"Процентные ставки на минимальный остаток по счету\s+до 100 000 ₽\s+Не начисляется\s+100 000 [–—-] 500 000 ₽\s+\d{1,2}(?:,\d{1,2})?% годовых\s+500 000 [–—-] 2 000 000 ₽\s+\d{1,2}(?:,\d{1,2})?% годовых\s+от 2 000 000 ₽\s+Не начисляется",
+    )
+    low, high = re.findall(r"(\d{1,2}(?:,\d{1,2})?)% годовых", row["quote"])
+    scale = Scale(
+        tiers=tuple(
+            Tier(until=u, rate=v)
+            for u, v in (
+                (100000, 0),
+                (500000, low.replace(",", ".")),
+                (2000000, high.replace(",", ".")),
+                (None, 0),
+            )
+        )
+    )
+    m = offer.sources[0]
+    proof = (
+        row,
+        required(m, r"фактический минимальный входящий\s+ежедневный остаток", 2),
+        required(
+            m,
+            r"не позднее третьего рабочего дня после окончания Расчетного\s+периода",
+            3,
+        ),
+        required(
+            m,
+            r"проценты за неполный календарный месяц не начисляются и не выплачиваются",
+            3,
+        ),
+    )
+    rules = Rules(
+        **(
+            offer.rules.model_dump()
+            | dict(
+                base=scale,
+                compound=True,
+                uncertain_bounds=(100000, 500000, 2000000),
+                include_opening=True,
+                forfeit_partial=True,
+                delay_business_days=3,
+            )
+        )
+    )
+    return replace(
+        offer,
+        rules=rules,
+        sources=(m, page),
+        proof=offer.proof + proof,
+        caution=offer.caution.split(" Для дохода")[0]
+        + " По минимальному входящему остатку за месяц применяем шкалу сайта. Для сценария считаем выплату на третий рабочий день, а окончание периода — закрытием счёта. За неполный последний месяц при закрытии дохода нет.",
+    )
+
+
+def vtb_example(m):
+    # This is a worked example, not a tariff schedule. In particular, never
+    # reclassify the rate as a verified offer after a successful download.
+    proof = (
+        required(
+            m,
+            r"сумму ежедневного входящего остатка денежных средств на счете исходя из прогрессивной шкалы",
+        ),
+        required(
+            m,
+            r"Рассмотрим пример с остатком 1 млн ₽[\s\S]{1,420}свыше 1 млн ₽ — проценты не начисляются",
+        ),
+    )
+    line = normalized(proof[1]["quote"])
+    for clause in (
+        "первые 50 тыс. ₽ — проценты не начисляются",
+        "от 50 тыс. до 100 тыс.) по ставке 0,5%",
+        "от 100 тыс. до 500 тыс.) по ставке 1,5%",
+        "от 500 тыс. до 1 млн) по ставке 2,5%",
+    ):
+        if clause not in line:
+            raise ValueError("Изменились условия иллюстрации")
+    bands = Scale(
+        progressive=True,
+        tiers=tuple(
+            Tier(until=limit, rate=interest)
+            for limit, interest in [
+                (50000, 0),
+                (100000, "0.5"),
+                (500000, "1.5"),
+                (1000000, "2.5"),
+                (None, 0),
+            ]
+        ),
+    )
+    return Offer(
+        "vtb-illustration",
+        "vtb",
+        "«Копилка для бизнеса»",
+        Rules(product="savings", base=bands, payment="end", basis=365),
+        None,
+        None,
+        proof,
+        "Пример со страницы банка. Каждая часть входящего остатка приносит свой процент. Сверх 1 млн ₽ доход в примере не начисляется.",
+        (m,),
+        "Для иллюстрации используем базу 365 дней, один платёж в конце периода и обычные условия без промо.",
+        example=True,
+    )
+
+
+def extract(materials):
+    """An unrecognized or partially readable edition leaves this product incomplete."""
+    offers = []
+    wb_docs = []
+    tax_pages = []
+    wb_rates = []
+    issues = []
+    for m in materials:
+        key = m.item["hash"]
+        try:
+            if m.kind == "book" and m.bank == "wb":
+                if key in {OVERNIGHT, CLASSIC}:
+                    wb_docs.append(m)
+                elif data := wb_rate_sheet(m):
+                    wb_rates.append((m, data))
+                elif "product-percent-rates-for-business-deposits" in m.url:
+                    issues.append(m)
+            elif m.kind == "book" and m.bank == "sber" and key == SBER:
+                offers.append(sber(m))
+            elif m.kind == "book" and m.bank == "bspb" and key == BSPB:
+                offers.append(bspb(m))
+            elif (
+                m.kind == "page"
+                and m.bank == "bspb"
+                and "tax" in m.topics
+                and m.item["active"]
+            ):
+                tax_pages.append(m)
+            elif m.kind == "page" and m.bank == "vtb" and "savings" in m.topics:
+                offers.append(vtb_example(m))
+        except (ValueError, KeyError, ArithmeticError):
+            issues.append(m)
+    for doc in wb_docs:
+        for rate in wb_rates:
+            try:
+                if offer := wb_offer(doc, rate):
+                    offers.append(offer)
+            except (ValueError, KeyError, ArithmeticError):
+                issues.append(doc)
+    if len(tax_pages) == 1:
+        for i, o in enumerate(offers):
+            if o.code == "bspb-tax" and o.sources[0].item["active"]:
+                try:
+                    offers[i] = with_bspb_grid(o, tax_pages[0])
+                except (ValueError, KeyError, ArithmeticError):
+                    issues.append(tax_pages[0])
+    return offers, issues
+
+
+def group_offers(offers):
+    grouped = defaultdict(list)
+    for offer in offers:
+        grouped[offer.code].append(offer)
+    return grouped
+
+
+def choose(versions, dt):
+    # A special rate publication overrides a general table only inside its window.
+    pool = [o for o in versions if o.applies(dt)]
+    if not pool:
+        return None, False
+    current = [o for o in pool if all(m.item["active"] for m in o.sources)]
+    pool = current or pool
+    priority = max((bool(o.end), o.start or date.min) for o in pool)
+    matches = {o.key: o for o in pool if (bool(o.end), o.start or date.min) == priority}
+    return next(iter(matches.values())), len(matches) > 1
+
+
+def points(versions):
+    dates = {v.start for v in versions if v.start}
+    dates.update(v.end + DAY for v in versions if v.end)
+    for dt in sorted(dates):
+        val, conflict = choose(versions, dt)
+        if val:
+            yield dt, val, conflict
+
+
+def conflicts(offer, issues):
+    return any(
+        m.bank == offer.bank
+        and m.kind == "book"
+        and m.item["active"]
+        and offer.product in m.topics
+        for m in issues
+    )
+
+
+def current_facts(offers, issues, now):
+    for versions in group_offers(offers).values():
+        offer, conflict = choose(versions, now.date())
+        if not offer or conflict or conflicts(offer, issues):
+            continue
+        if offer.quality(now)[0] == "verified":
+            yield dict(
+                bank=offer.bank,
+                product=offer.product,
+                verified=True,
+                comparable=True,
+                title=offer.title,
+                proof=offer.proof,
+            )

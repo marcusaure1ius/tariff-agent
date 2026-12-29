@@ -105,6 +105,25 @@ def test_personal_settings_do_not_leak_to_another_team_or_admin(ready):
         assert info["teams"] == [{"id": "rko", "name": "РКО", "role": "observer"}]
         assert "accounts" not in info
         assert guest.get("/api/state?view=desk").json()["account"] == info["user"]
+        assert guest.get("/api/placements").json()["totals"]["pairs"] == 100
+        financial = guest.post(
+            "/api/placements/compare",
+            json={
+                "scenario": dict(
+                    product="savings", start="2026-12-29", days=10, amount="365000.00"
+                ),
+                "hypothesis": dict(product="savings", base=dict(tiers=[dict(rate=7)])),
+            },
+        )
+        assert financial.status_code == 200
+        assert financial.json()["hypothesis"]["income"] == "700.00"
+        assert "no-store" in financial.headers["cache-control"]
+        assert (
+            guest.post(
+                "/api/placements/compare", json={"scenario": {"product": "unknown"}}
+            ).status_code
+            == 422
+        )
         for endpoint in (
             "run/all",
             "schedule",

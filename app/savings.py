@@ -59,6 +59,7 @@ class Scenario(Model):
     time: Clock = "12:00"
     early: Date | None = None
     share: Rate | None = None
+    reserve: Amount = ZERO
     flows: tuple[Flow, ...] = Field(default=(), max_length=366)
     promo: bool = False
     eligible: Literal["ip", "company"] = "ip"
@@ -77,6 +78,10 @@ class Scenario(Model):
             self.product != "deposit" or not self.start < self.early < self.end
         ):
             raise ValueError("Досрочный возврат возможен только внутри срока депозита")
+        if self.reserve and (self.product != "tax" or self.start.day != 1):
+            raise ValueError(
+                "Начальный резерв можно задать для налоговой копилки с первого числа месяца"
+            )
         if self.product == "tax":
             if self.share is None or not self.share:
                 raise ValueError("Укажите ненулевой процент отчислений")
@@ -176,6 +181,10 @@ class Rules(Model):
     share_max: Rate = HUNDRED
     transfer_at: Clock | None = None
     locked: bool = False
+    include_opening: bool = False
+    forfeit_partial: bool = False
+    uncertain_bounds: tuple[Amount, ...] = Field(default=(), max_length=25)
+    delay_business_days: int = Field(default=0, ge=0, le=10)
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -201,6 +210,12 @@ class Rules(Model):
             raise ValueError("Для депозита нужна шкала сроков")
         if self.product == "savings" and not self.base:
             raise ValueError("Нужна основная ставка")
+        if self.delay_business_days and (
+            not self.compound or self.payment != "monthly" or self.product != "tax"
+        ):
+            raise ValueError(
+                "Отложенная выплата требует ежемесячной капитализации на счёт резерва"
+            )
         if self.product == "tax" and not self.transfer:
             raise ValueError("Не задан порядок отчислений")
         if (
@@ -407,13 +422,18 @@ def variable(s, r, cal):
     periods = []
     bucket = []
     available = s.amount if tax else ZERO
-    balance = ZERO if tax else s.amount
+    balance = s.reserve if tax else s.amount
+    credits = defaultdict(lambda: ZERO)
+    income_issue = None
+    forfeited = []
     income = ZERO if r.base is not None else None
     moves = released = unfunded = ZERO
     accrual = ZERO
     current = s.start
     while current <= s.end:
         opening = low = balance
+        credited = credits.pop(current, ZERO)
+        balance += credited
         transfer = excluded = receipts = spending = skipped = withdrawn = ZERO
         scheduled = pending.pop(current, ZERO)
         if scheduled:
@@ -469,25 +489,49 @@ def variable(s, r, cal):
             raise Unavailable("Остаток выше максимума по условиям размещения")
         moves += transfer
         paid = None
-        if current > s.start and r.base is not None:
+        if (
+            (current > s.start or r.include_opening)
+            and r.base is not None
+            and not income_issue
+        ):
             bucket.append(
                 dict(day=current, balance=low if r.method == "daily_min" else opening)
             )
             closing = current == s.end or current.month != (current + DAY).month
             if r.payment == "daily" or closing:
-                # Monthly balance is evaluated before changes to the next month's principal.
-                accrual += settle(periods, bucket, r, promo_end)
-                if r.payment != "end" or current == s.end:
-                    paid = money(accrual)
-                    periods[-1]["paid"] = paid
-                    income += paid
-                    if r.compound:
-                        balance += paid
-                    accrual = ZERO
+                if (
+                    r.forfeit_partial
+                    and current == s.end
+                    and current.month == (current + DAY).month
+                ):
+                    forfeited.append(dict(start=bucket[0]["day"], end=current))
+                elif (
+                    r.uncertain_bounds
+                    and min(x["balance"] for x in bucket) in r.uncertain_bounds
+                ):
+                    income_issue = "Минимум совпал с границей диапазонов. Уточните у банка, к какой ступени относится эта сумма."
+                    income = None
+                else:
+                    accrual += settle(periods, bucket, r, promo_end)
+                    if r.payment != "end" or current == s.end:
+                        paid = money(accrual)
+                        periods[-1]["paid"] = paid
+                        income += paid
+                        if r.compound and paid:
+                            if r.delay_business_days:
+                                when = current
+                                for _ in range(r.delay_business_days):
+                                    when = cal.next(when)
+                                credits[when] += paid
+                                periods[-1]["creditBy"] = when
+                            else:
+                                balance += paid
+                        accrual = ZERO
                 bucket = []
         if (
             current in by_day
             or scheduled
+            or credited
             or paid is not None
             or current in (s.start, s.end)
         ):
@@ -497,6 +541,7 @@ def variable(s, r, cal):
                     opening=opening,
                     receipts=receipts,
                     spent=spending,
+                    credited=credited,
                     excluded=excluded,
                     transfer=transfer,
                     skipped=skipped,
@@ -512,7 +557,9 @@ def variable(s, r, cal):
     pending_moves = [
         dict(day=d, amount=money(v * s.share / HUNDRED)) for d, v in pending.items()
     ]
-    rates = [p["rate"] for p in periods if p["rate"] is not None]
+    rates = (
+        [] if income_issue else [p["rate"] for p in periods if p["rate"] is not None]
+    )
     return dict(
         amount=s.amount,
         days=s.days,
@@ -525,6 +572,9 @@ def variable(s, r, cal):
         available=available if tax else None,
         canRelease=not r.locked if tax else None,
         taxShare=s.share,
+        incomeIssue=income_issue,
+        forfeited=forfeited,
+        credits=[dict(day=day, amount=v) for day, v in credits.items()],
         transferred=moves if tax else None,
         unfunded=unfunded,
         released=released,

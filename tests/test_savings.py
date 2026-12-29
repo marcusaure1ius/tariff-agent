@@ -365,3 +365,32 @@ def test_invalid_quote_definitions_rejected():
     ]:
         with pytest.raises(ValidationError):
             Rules(**args)
+
+
+def test_tax_opening_minimum_late_credit_and_unpaid_fraction_of_month():
+    rule = tax(
+        base=flat("3.65"),
+        method="minimum",
+        include_opening=True,
+        compound=True,
+        forfeit_partial=True,
+        delay_business_days=3,
+        uncertain_bounds=(100000, 500000, 2000000),
+    )
+    s = scenario("tax", start="2026-12-01", days=45, reserve=200000, amount=0)
+    res = calculate(s, rule)
+    assert res["periods"][0]["days"] == 31 and res["periods"][0]["creditBy"] == day(
+        "2027-01-13"
+    )
+    assert res["income"] == 620 and res["closing"] == 200620
+    assert res["forfeited"] == [dict(start=day("2027-01-01"), end=day("2027-01-15"))]
+    for threshold in (100000, 500000, 2000000):
+        ambiguous = calculate(
+            scenario("tax", start="2026-12-01", days=30, reserve=threshold), rule
+        )
+        assert ambiguous["income"] is None and "границ" in ambiguous["incomeIssue"]
+    assert calculate(
+        scenario("tax", start="2026-12-01", days=30, reserve=200000), rule
+    )["credits"] == [dict(day=day("2027-01-13"), amount=620)]
+    with pytest.raises(ValidationError):
+        scenario("tax", start="2026-12-10", days=20, reserve=1)

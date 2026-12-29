@@ -36,7 +36,7 @@ from . import (
     market,
     observations,
     official_pages,
-    placement_data,
+    placements,
     polza,
     portrait_advice,
     profiles,
@@ -453,10 +453,28 @@ def get_overview():
 
 @app.get("/api/placements", tags=["Накопления"])
 def placement_map():
-    s = snapshots.read(
+    """Карта первичных источников, статусы проверки и доступность сравнения."""
+    return placements.overview(placement_snapshot())
+
+
+def placement_snapshot():
+    return snapshots.read(
         *snapshots.TARIFFS, "official_pages", "products", "catalog_scans"
     )
-    return placement_data.coverage(s)
+
+
+@app.post("/api/placements/compare", tags=["Накопления"])
+def compare_placements(query: placements.Comparison):
+    """Сравнить одинаковые потоки и показать расчёт отдельно от личной гипотезы."""
+    try:
+        result = placements.comparison(placement_snapshot(), query)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return Response(
+        to_json(result),
+        media_type="application/json",
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @app.get("/api/coverage")

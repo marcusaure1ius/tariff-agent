@@ -1,0 +1,229 @@
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+
+import pytest
+from pydantic import ValidationError
+from pydantic_core import to_json
+
+from app import placement_data, sources, store
+from app import placement_terms as reader
+from app import placements as service
+from app.savings import Rules, Scenario, flat
+
+NOW = datetime(2026, 12, 30, 14, tzinfo=store.TZ)
+
+
+def book(bank="sber", product="savings", text="Контрольный документ", ok=True):
+    url = sources.PLACEMENTS[bank][product]
+    key = sha256(text.encode()).hexdigest()
+    d = dict(
+        id=store.uid(),
+        active=True,
+        hash=key,
+        url=url,
+        bank=bank,
+        date=NOW.isoformat(),
+        title="Контроль",
+    )
+    m = placement_data.Material(
+        bank,
+        (product,),
+        "book",
+        d,
+        dict(at=NOW.isoformat(), state="ok" if ok else "error"),
+    )
+    m.__dict__["blocks"] = {"Стр. 1": text}
+    return m
+
+
+def offer(
+    bank, rate, *, since=date(2026, 1, 1), through=None, fresh=True, example=False
+):
+    m = book(bank, text="Контрольная ставка " + str(rate), ok=fresh)
+    proof = m.evidence("Стр. 1", m.blocks["Стр. 1"])
+    return reader.Offer(
+        bank + "-saving",
+        bank,
+        "Контроль",
+        Rules(product="savings", base=flat(rate), payment="end"),
+        since,
+        through,
+        (proof,),
+        "Контроль",
+        (m,),
+        example=example,
+    )
+
+
+def dataset(*banks):
+    s = store.defaults({})
+    for bank in banks:
+        s["checks"][bank] = dict(
+            date=NOW.isoformat(),
+            attempts=[
+                dict(x, state="ok", at=NOW.isoformat())
+                for x in sources.inventory(s, bank)
+            ],
+        )
+    return s
+
+
+def request(**kwargs):
+    return service.Comparison(
+        scenario=Scenario(
+            **(
+                dict(product="savings", start=NOW.date(), days=10, amount=365000)
+                | kwargs
+            )
+        )
+    )
+
+
+def test_dated_override_inclusive_and_limits_apply_to_offer_selection():
+    first = offer("sber", 7)
+    holiday = offer("sber", 9, since=NOW.date(), through=date(2027, 1, 10))
+    versions = [first, holiday]
+    assert reader.choose(versions, date(2026, 12, 29)) == (first, False)
+    assert reader.choose(versions, NOW.date()) == (holiday, False)
+    assert reader.choose(versions, date(2027, 1, 10)) == (holiday, False)
+    assert reader.choose(versions, date(2027, 1, 11)) == (first, False)
+    assert [x.key for _, x, _ in reader.points(versions)] == [
+        first.key,
+        holiday.key,
+        first.key,
+    ]
+    assert reader.choose([first, first], NOW.date()) == (first, False)
+    assert reader.choose([first, offer("sber", 8)], NOW.date())[1]
+
+
+def test_unsupported_content_and_missing_proof_never_become_rates():
+    m = book(text="Рекламное предложение до 35%")
+    assert reader.extract([m]) == ([], [])
+    with pytest.raises(ValueError):
+        m.evidence("Стр. 1", "Ставка 35%")
+    with pytest.raises(ValueError):
+        m.evidence("Стр. 2", m.blocks["Стр. 1"])
+    d = book("wb", "deposit", "Прибыль до 88%")
+    d.item["url"] = (
+        "https://wb-bank.ru/documents/product-percent-rates-for-business-deposits.pdf"
+    )
+    assert reader.extract([d]) == ([], [d])
+
+
+def test_proof_and_inputs_survive_comparison_without_writing_user_changes(monkeypatch):
+    s = dataset("sber", "alfa", "delo", "vtb", "ubrr")
+    before = to_json(s)
+    offers = [
+        offer("sber", 7),
+        offer("sber", 11, since=NOW.date(), through=date(2027, 1, 1)),
+        offer("alfa", 9),
+        offer("delo", 17, fresh=False),
+        offer("vtb", 90, example=True),
+        offer("ubrr", 18, since=None),
+    ]
+    monkeypatch.setattr(service, "identify", lambda st: (offers, []))
+    initial = service.overview(s, NOW)
+    assert initial["totals"]["comparable"] == 2
+    assert len(initial["profiles"]) == 12
+    payload = request().model_dump(exclude={"hypothesis"})
+    custom = Rules(product="savings", base=flat(21))
+    result = service.comparison(
+        s, service.Comparison(**payload, hypothesis=custom), NOW
+    )
+    assert result["hypothesis"]["income"] == 2100
+    assert result["banks"] == 20 and len(result["gaps"]) == 15
+    assert result["compared"] == 2 and result["groups"][0]["median"] == 1000
+    assert [r["rank"] for r in result["rows"]] == [1, 2, None, None, None]
+    top = result["rows"][0]
+    assert top["offer"]["proof"][0]["hash"] == offers[1].sources[0].item["hash"]
+    assert top["delta"] == 100 and top["insight"]["changes"][0]["difference"] == 400
+    assert [x["income"] for x in top["history"]] == [700, 1100, 700]
+    assert top["history"][-1]["future"]
+    assert to_json(s) == before
+    assert service.overview(s, NOW)["profiles"] == initial["profiles"]
+    assert to_json(result)
+
+
+def test_stale_unavailable_individual_and_conflict_cannot_win(monkeypatch):
+    s = dataset("sber", "alfa", "delo", "vtb", "ubrr")
+    old = offer("sber", 21)
+    old.sources[0].attempt["at"] = (NOW - timedelta(hours=25)).isoformat()
+    for o in [old, offer("sber", 9, fresh=False), offer("sber", 22, since=None)]:
+        monkeypatch.setattr(service, "identify", lambda st: ([o], []))
+        r = service.comparison(s, request(), NOW)
+        assert len(r["rows"]) == 1 and r["compared"] == 0
+        assert r["rows"][0]["rank"] is None
+    monkeypatch.setattr(
+        service, "identify", lambda st: ([offer("sber", 7), offer("sber", 8)], [])
+    )
+    r = service.comparison(s, request(), NOW)
+    assert not r["rows"][0]["result"]["availableForPlacement"]
+    assert r["rows"][0]["result"]["income"] is None
+    assert r["rows"][0]["offer"]["status"] == "conflict"
+    assert len(r["rows"][0]["offer"]["proof"]) == 2
+    monkeypatch.setattr(service, "identify", lambda st: ([offer("sber", 8)], []))
+    r = service.comparison(s, request(currency="EUR"), NOW)
+    assert not r["rows"][0]["result"]["availableForPlacement"] and r["compared"] == 0
+    assert service.comparison(s, request(), NOW)["rows"][0]["rank"] is None
+
+
+def test_hypothesis_never_claims_provenance_and_filter_does_not_silently_change():
+    s = dataset("sber")
+    with pytest.raises(ValidationError):
+        service.Comparison(
+            scenario=request().scenario,
+            hypothesis=dict(product="tax", transfer="each", verified=True),
+        )
+    with pytest.raises(ValueError):
+        service.comparison(
+            s,
+            service.Comparison(scenario=request().scenario, banks=["unregistered"]),
+            NOW,
+        )
+    with pytest.raises(ValueError):
+        service.comparison(
+            s,
+            service.Comparison(
+                scenario=request().scenario,
+                hypothesis=Rules(product="tax", transfer="each"),
+            ),
+            NOW,
+        )
+    subset = service.comparison(
+        s, service.Comparison(scenario=request().scenario, banks=["sber"]), NOW
+    )
+    assert subset["banks"] == 1 and len(subset["gaps"]) == 1
+
+
+def test_tax_report_prioritizes_receipts_and_exclusions_over_yield(monkeypatch):
+    s = dataset("bspb")
+    m = book("bspb", "tax", "Долю резервируют")
+    rule = Rules(product="tax", transfer="next_workday", exclude=["own"])
+    o = replace(
+        offer("sber", 2),
+        code="bspb-test",
+        bank="bspb",
+        rules=rule,
+        start=None,
+        proof=(m.evidence("Стр. 1", "Долю резервируют"),),
+        sources=(m,),
+    )
+    monkeypatch.setattr(service, "identify", lambda st: ([o], []))
+    answer = service.comparison(
+        s,
+        request(
+            product="tax",
+            amount=0,
+            share=6,
+            days=20,
+            flows=[dict(day=NOW.date(), kind="sales", amount=500)],
+        ),
+        NOW,
+    )
+    assert answer["compared"] == 0
+    row = answer["rows"][0]
+    assert row["result"]["income"] is None
+    assert row["result"]["transferred"] == Decimal(30)
+    assert "30,00" in row["insight"]["summary"] and "ставок" in row["insight"]["action"]

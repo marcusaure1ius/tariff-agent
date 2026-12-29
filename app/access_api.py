@@ -24,6 +24,7 @@ PERSONAL_POSTS = {
     "/api/watch",
     "/api/scenario",
     "/api/compare",
+    "/api/placements/compare",
     "/api/ask",
 }
 LEAD_POSTS = {
