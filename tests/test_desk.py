@@ -158,6 +158,7 @@ def test_compact_view_lazy_loads_supporting_data_without_losing_evidence():
         assert result["compact"] and "Омск" in result["knownAreas"]
         assert result["desk"]["confirmed"] == len(data["rows"]) == 1
         assert data["rows"] == result["rows"]
+        assert result["review"] == data["review"]
         assert not result["checks"]["tbank"].get("pending")
         assert (
             result["checks"]["tbank"]["freshness"]

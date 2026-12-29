@@ -54,11 +54,28 @@ def scan(page, engine):
     return text, quality
 
 
-def recognize(blob, pages):
+def broken_layer(text):
+    """Missing font maps sometimes expose only punctuation and clause numbers."""
+    visible = "".join(text.split())
+    return len(visible) >= 12 and sum(c.isalpha() for c in visible) < max(
+        3, len(visible) * 0.12
+    )
+
+
+def missing_indices(pages, skip=()):
+    # Short native headings alone do not justify rasterization. Check image objects first.
+    return [
+        i
+        for i, (loc, text) in enumerate(pages.items())
+        if loc not in skip and (len(text.strip()) < 45 or broken_layer(text))
+    ]
+
+
+def recognize(blob, pages, *, skip=()):
     """Preserve original PDF and page numbers. OCR cannot sign off a monetary value."""
     from .documents import PDF_LOCK, clean, pypdfium2
 
-    missing = [i for i, text in enumerate(pages.values()) if len(text.strip()) < 45]
+    missing = missing_indices(pages, skip)
     if not missing:
         return {}
     report = {}
@@ -81,7 +98,7 @@ def recognize(blob, pages):
                 continue
             try:
                 with closing(doc[i]) as page:
-                    if not any(
+                    if not broken_layer(pages[key]) and not any(
                         o.type == pypdfium2.raw.FPDF_PAGEOBJ_IMAGE
                         for o in page.get_objects()
                     ):
@@ -90,7 +107,7 @@ def recognize(blob, pages):
                 plain = "\n".join(
                     clean(line) for line in text.splitlines() if clean(line)
                 )
-                if len(plain) > len(pages[key].strip()):
+                if len(plain) > len(pages[key].strip()) and not broken_layer(plain):
                     pages[key] = plain
                     report[key] = dict(status="read", confidence=score, model=SHA[:12])
                 else:

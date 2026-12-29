@@ -8,11 +8,20 @@ from collections import Counter, defaultdict
 
 from psycopg.conninfo import conninfo_to_dict
 
-from . import db, documents, ocr, reading, store, verification
+from . import batches, db, documents, ocr, reading, store, verification
 from . import fingerprints as fp
 
-READ = ("docs", "sources", "rulings", "history", "notifications", "audit", "aliases")
-WRITE = ("docs", "history", "notifications", "audit", "aliases")
+READ = (
+    "docs",
+    "sources",
+    "rulings",
+    "history",
+    "notifications",
+    "audit",
+    "aliases",
+    "queue",
+)
+WRITE = ("docs", "history", "notifications", "audit", "aliases", "queue")
 
 
 def snapshot(state):
@@ -50,23 +59,36 @@ def reread(doc):
         ):
             raise ValueError("Исходная таблица отличается от сохранённой")
         return pages, {}, {}
-    kind, original = documents.read_file(raw)
     scans = dict(doc.get("ocr") or {})
-    if kind != doc["kind"] or list(pages) != list(original):
-        raise ValueError("Разметка отличается от исходного файла")
-    if any(
-        text.replace("\0", "") != pages[loc]
-        and scans.get(loc, {}).get("status") != "read"
-        for loc, text in original.items()
-    ):
-        raise ValueError("Текст отличается от оригинала")
+    # The capture's byte digest was checked above. Prefer the indexed text for
+    # the same file, down to the exact page, to preserve existing references.
+    if not fp.matches_manifest(store.ROOT, doc, pages):
+        kind, original = documents.read_file(raw)
+        if kind != doc["kind"] or list(pages) != list(original):
+            raise ValueError("Разметка отличается от исходного файла")
+        if any(
+            text.replace("\0", "") != pages[loc]
+            and scans.get(loc, {}).get("status") != "read"
+            for loc, text in original.items()
+        ):
+            raise ValueError("Текст отличается от оригинала")
     changed = {}
-    if kind == "pdf" and any(not v.strip() for v in pages.values()):
+    if doc["kind"] == "pdf":
+        locked = {r["loc"] for r in doc["rows"] if protected(r)}
+        locked.update(
+            v["loc"]
+            for r in doc["rows"]
+            if protected(r)
+            for k in ("context", "footnotes", "supplements")
+            for v in r.get(k, [])
+            if v.get("loc")
+        )
+        locked.update(k for k, v in scans.items() if v["status"] == "read")
+        locked.update(
+            k for k, v in pages.items() if v.strip() and not ocr.broken_layer(v)
+        )
         draft = dict(pages)
-        for loc, info in ocr.recognize(raw, draft).items():
-            # Keep all existing citations, even those shorter than the OCR threshold.
-            if pages[loc].strip():
-                continue
+        for loc, info in ocr.recognize(raw, draft, skip=locked).items():
             scans[loc] = info
             if info["status"] == "read":
                 changed[loc] = draft[loc]
@@ -124,6 +146,8 @@ def run(apply=False, *, bank=None, limit=None):
         raise RuntimeError("Дождитесь завершения сбора")
     before = snapshot(state)
     summary = Counter()
+    tables = set()
+    jobs = len(state["queue"])
     errors = []
     index = {}
     for d in reversed(state["docs"]):
@@ -156,6 +180,10 @@ def run(apply=False, *, bank=None, limit=None):
         known = {r["id"] for r in d["rows"]}
         selected = merge(state, d, fresh)
         d.update(reader=store.READER, ocr=scans)
+        if d["kind"] in ("xlsx", "xls"):
+            tables.add(d["id"])
+        if changed:
+            batches.remap_ocr(state, d, store.pages(d), pages, changed)
         if changed and apply:
             d["textKey"] = store.save_text(d["hash"], pages)
             fp.describe(d, fp.manifest(store.ROOT, d, pages))
@@ -183,6 +211,9 @@ def run(apply=False, *, bank=None, limit=None):
                 **delta,
             )
         )
+    if tables:
+        batches.optimize(state, tables)
+    summary.update(previousQueue=jobs, queue=len(state["queue"]))
     if apply and summary["checked"] and not errors:
         with store.LOCK:
             live = store.load()

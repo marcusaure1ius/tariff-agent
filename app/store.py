@@ -16,7 +16,7 @@ from .sources import SUPPORT
 ROOT = Path(os.getenv("TARIFF_DATA", "data"))
 TZ = ZoneInfo("Europe/Moscow")
 LOCK = db.LOCK
-READER = "reader-2"
+READER = "reader-3"
 
 
 def now():

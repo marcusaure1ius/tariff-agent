@@ -254,6 +254,7 @@ def state(*, compact=False):
                 "checks",
                 "preferences",
                 "aliases",
+                "audit",
                 "custom_services",
                 "schedule",
                 "references",

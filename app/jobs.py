@@ -177,6 +177,9 @@ def _execute(jid):
             j.setdefault("results", {})[key] = dict(
                 started=started,
                 finished=store.now(),
+                captureId=check.get("captureId")
+                if check.get("date", "") >= started
+                else None,
                 files=check.get("count", 0)
                 if key in registry(state) and check.get("date", "") >= started
                 else 0,
