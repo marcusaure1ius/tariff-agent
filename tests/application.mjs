@@ -59,6 +59,7 @@ try {
     const tochka = dialog.locator(".channelLine").filter({ hasText: "Точка" });
     assert.match(await tochka.innerText(), /14 дек/);
     assert.match(await tochka.innerText(), /18 дек/);
+    assert.match(await tochka.innerText(), /Сайт ограничил доступ · 1/);
     await page.keyboard.press("Escape");
     await monitor.getByRole("button", { name: "Работа агента" }).click();
     await dialog.getByText("Фоновые проверки").waitFor();
@@ -329,6 +330,9 @@ try {
       await timeline.getByText("22:00").waitFor();
       const item = page.locator("#source-tochka");
       await item.locator(":scope > summary").click();
+      await item
+        .getByText(/Ограничение не говорит об отсутствии продукта/)
+        .waitFor();
       await item.getByRole("button", { name: "Не загружено · 1" }).click();
       assert.match(
         await item.locator(".sourceAttempts").innerText(),

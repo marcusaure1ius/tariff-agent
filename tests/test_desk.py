@@ -25,6 +25,8 @@ def test_failed_tariff_download_never_inherits_the_press_timestamp():
     t = next(i for i in result["tariffs"]["rows"] if i["key"] == "tochka")
     assert t["status"] == "failed" and t["lastSuccess"].startswith("2026-12-14")
     assert (t["errors"], t["deferred"]) == (1, 1)
+    assert [item["code"] for item in t["causes"]] == ["access"]
+    assert not next(i for i in result["news"]["rows"] if i["key"] == "tochka")["causes"]
     assert result["tariffs"]["fresh"] == 0 and result["tariffs"]["old"] == 1
     assert result["news"]["fresh"] == 1 and result["feeds"]["fresh"] == 0
     assert result["confirmed"] == 0

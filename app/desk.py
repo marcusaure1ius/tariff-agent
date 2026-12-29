@@ -62,6 +62,7 @@ def channel(s, keys, name, at):
                 received=entry.get("lastReceived"),
                 errors=unresolved,
                 deferred=waiting,
+                causes=observations.causes(check, name),
             )
         )
     return dict(

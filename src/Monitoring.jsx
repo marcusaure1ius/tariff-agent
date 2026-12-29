@@ -170,6 +170,11 @@ export function ChannelPanel({ channel }) {
           </span>
           <small>Попытка · {when(r.attemptedAt)}</small>
           <small>Успешная проверка · {when(r.lastSuccess)}</small>
+          {!!r.causes?.length && (
+            <small className="channelCause">
+              {r.causes.map((c) => c.label + " · " + c.count).join(" / ")}
+            </small>
+          )}
           {(r.errors > 0 || r.deferred > 0) && (
             <small>
               Ошибок · {r.errors} &nbsp; Отложено · {r.deferred}

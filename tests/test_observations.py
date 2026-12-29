@@ -172,3 +172,29 @@ def test_browser_reports_category_without_disclosing_request_contents():
     assert "время" in collect.error_text(
         collect.BrowserTimeout("url with private request info")
     )
+
+
+def test_distinct_failures_and_no_assumption_about_unfamiliar_status():
+    from app import observations
+
+    expected = {
+        "HTTP 403": "access",
+        "HTTP 404": "notFound",
+        "HTTP 429": "limit",
+        "Тайм-аут": "timeout",
+        "HTTP 498": "transport",
+        "Не подтверждён сертификат": "certificate",
+        "Слишком много перенаправлений": "redirect",
+    }
+    for reason, key in expected.items():
+        assert observations.failure_cause(dict(state="error", reason=reason)) == key
+    for reason, key in (
+        ("ZIP", "zip"),
+        ("DOC старого формата", "legacy"),
+        ("Некорректный формат", "parse"),
+    ):
+        assert (
+            observations.failure_cause(dict(url="", state="parse_error", reason=reason))
+            == key
+        )
+    assert observations.failure_cause(dict(state="deferred", reason="HTTP 403")) is None

@@ -79,7 +79,7 @@ export function Timings({ row }) {
   );
 }
 
-export function SourceStatus({ bank, check, feed }) {
+export function SourceStatus({ bank, check, feed, causes }) {
   const [filter, setFilter] = useState("");
   const [history, setHistory] = useState(null);
   const [limit, setLimit] = useState(8);
@@ -119,6 +119,14 @@ export function SourceStatus({ bank, check, feed }) {
                 <em>{labels[v.status]}</em>
               </span>
               <small>Последняя попытка · {when(v.attemptedAt)}</small>
+              {causes?.[k]?.map((c) => (
+                <small key={c.code} className="channelCause">
+                  <strong>
+                    {c.label} · {c.count}
+                  </strong>{" "}
+                  {c.hint}
+                </small>
+              ))}
               {k === "tariffs" && v.lastReceived && (
                 <small>Файл получен · {when(v.lastReceived)}</small>
               )}

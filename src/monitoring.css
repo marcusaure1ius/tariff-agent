@@ -151,3 +151,12 @@ button.channelLine small {
     font-size: 13px;
   }
 }
+
+button.channelLine .channelCause,
+.channelGrid .channelCause strong {
+  color: #8b5000;
+}
+.channelGrid .channelCause {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}

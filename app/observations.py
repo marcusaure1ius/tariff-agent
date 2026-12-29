@@ -263,3 +263,86 @@ def document_warning(state, doc):
             reason="Последняя проверка тарифов банка неполная",
         )
     return None
+
+
+CAUSES = {
+    "zip": (
+        "Архив с несколькими файлами",
+        "Нужна ссылка на конкретный сборник с датой действия.",
+    ),
+    "legacy": (
+        "Документ Word старого формата",
+        "Добавьте официальную редакцию в PDF или DOCX.",
+    ),
+    "parse": (
+        "Файл получен, разбор не удался",
+        "Откройте документ банка и проверьте его формат.",
+    ),
+    "access": (
+        "Сайт ограничил доступ",
+        "Проверьте, есть ли у банка другой публичный адрес. Ограничение не говорит об отсутствии продукта.",
+    ),
+    "notFound": (
+        "Адрес больше не найден",
+        "Сверьте адрес с каталогом документов банка.",
+    ),
+    "timeout": (
+        "Истекло время ожидания",
+        "При следующем обходе Радар повторит запрос к источнику из реестра.",
+    ),
+    "certificate": (
+        "Не удалось проверить сертификат",
+        "Нужна проверка адреса и сертификата сайта.",
+    ),
+    "limit": ("Сайт ограничил частоту запросов", "Дождитесь следующего обхода."),
+    "redirect": (
+        "Сайт перенаправляет по кругу",
+        "Сверьте конечный адрес публичного документа.",
+    ),
+    "transport": (
+        "Не удалось получить ответ",
+        "Подробности запроса есть в журнале источника.",
+    ),
+}
+
+
+def failure_cause(record):
+    reason = record.get("reason", "").lower()
+    if record["state"] == "parse_error":
+        if "zip" in reason or "documentbundle" in reason:
+            return "zip"
+        if (
+            "doc старого" in reason
+            or "legacyword" in reason
+            or "xlrderror" in reason
+            and record["url"].lower().endswith(".doc")
+        ):
+            return "legacy"
+        return "parse"
+    if record["state"] != "error":
+        return None
+    if "http 429" in reason:
+        return "limit"
+    if "http 404" in reason or "http 410" in reason:
+        return "notFound"
+    if any(k in reason for k in ["http 401", "http 403", "ограничил доступ"]):
+        return "access"
+    if "сертификат" in reason or "err_cert" in reason:
+        return "certificate"
+    if "тайм-аут" in reason or "ожидания" in reason or "timeout" in reason:
+        return "timeout"
+    if "много перенаправлений" in reason:
+        return "redirect"
+    return "transport"
+
+
+def causes(check, channel):
+    counts = Counter(
+        code
+        for r in check.get("attempts", [])
+        if r.get("channel") == channel and (code := failure_cause(r))
+    )
+    return [
+        dict(code=code, label=CAUSES[code][0], hint=CAUSES[code][1], count=n)
+        for code, n in counts.most_common()
+    ]

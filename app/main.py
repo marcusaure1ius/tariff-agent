@@ -213,6 +213,13 @@ def read_state(
             s = store.LOCK.read("checks", "catalog_scans", "official_pages")
             result = dict(
                 checks=s.get("checks", {}),
+                sourceCauses={
+                    k: {
+                        name: observations.causes(check, name)
+                        for name in check.get("freshness", {})
+                    }
+                    for k, check in s.get("checks", {}).items()
+                },
                 catalogScans=s.get("catalog_scans", {}),
                 officialPages=[x for x in s.get("official_pages", []) if x["active"]],
             )

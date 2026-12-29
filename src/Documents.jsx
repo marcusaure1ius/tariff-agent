@@ -760,6 +760,7 @@ export function Sources() {
                 </details>
               )}
               <SourceStatus
+                causes={db.sourceCauses?.[k]}
                 bank={k}
                 check={check}
                 feed={feed}
