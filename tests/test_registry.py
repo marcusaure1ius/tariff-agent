@@ -169,3 +169,19 @@ def test_queued_pages_and_files_move_forward_when_budget_is_tight(monkeypatch):
         {r["url"] for r in second["attempts"]}
     )
     assert all(r["state"] == "ok" for row in [first, second] for r in row["attempts"])
+
+
+def test_revisit_both_regional_editions_even_with_large_deferred_queue():
+    files = {f"other{i}.pdf": f"Прочие условия {i}" for i in range(80)}
+    waiting = [["file", url, caption] for url, caption in files.items()]
+    regional = {u: [{"region": "Москва"}] for u in ("edition1.xlsx", "edition2.xlsx")}
+    files.update({u: "Тарифы Москва" for u in regional})
+    files["book.pdf"] = "Тарифы РКО"
+    queue = crawl.file_queue(files, set(), {"book.pdf"}, waiting, regional, {}, 8)
+    assert queue[:3] == ["book.pdf", "edition1.xlsx", "edition2.xlsx"]
+    assert queue[3:8] == [f"other{i}.pdf" for i in range(5)]
+    assert len(set(queue)) == len(queue) == len(files)
+    assert (
+        crawl.file_queue(files, set(), {"book.pdf"}, waiting, regional, {}, 1)[0]
+        == "other0.pdf"
+    )

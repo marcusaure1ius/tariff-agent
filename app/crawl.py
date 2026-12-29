@@ -105,6 +105,36 @@ def banking_links(html, base, domains, press=False, cards=None):
                     yield "product", href, title
 
 
+def file_queue(files, saved, priority, pending, scoped, origins, budget):
+    """Revisit primary books and regional editions while guaranteeing progress through deferred links."""
+    candidates = [u for u in files if u not in saved]
+    order = {v: i for i, (kind, v, _) in enumerate(pending) if kind == "file"}
+
+    def strength(u):
+        title = files[u].casefold()
+        is_tariff = "тариф" in title or "tarif" in urlsplit(u).path.casefold()
+        return (
+            u not in priority,
+            not (scoped.get(u) and is_tariff),
+            not (is_tariff and u in origins),
+            "полн" not in title,
+            not is_tariff,
+        )
+
+    strong = sorted(
+        (u for u in candidates if not all(strength(u)[:3])),
+        key=lambda u: (strength(u), order.get(u, 999999)),
+    )
+    # At a budget of one, rotate everything. More generally, reserve a slot for
+    # pending material even when all of the bank's direct links fill the batch.
+    head = strong[: max(0, min(budget - 1, max(len(priority), budget // 2)))]
+    chosen = set(head)
+    return head + sorted(
+        (u for u in candidates if u not in chosen),
+        key=lambda u: (order.get(u, 999999), strength(u)),
+    )
+
+
 def collect(bank, state, save, progress=lambda *a: None):
     label, roots = registry(state)[bank]
     configured = inventory(state, bank)
@@ -395,19 +425,11 @@ def collect(bank, state, save, progress=lambda *a: None):
                 break
             budget -= 1
             process(u, typ, False)
-        order = {v: i for i, (k, v, n) in enumerate(pending) if k == "file"}
+        priority_books = set(COLLECTIONS.get(bank, {}))
+        if bank in DIRECT:
+            priority_books.add(DIRECT[bank])
         for i, u in enumerate(
-            sorted(
-                (url for url in files if url not in saved),
-                key=lambda u: (
-                    (u != DIRECT.get(bank) and u not in COLLECTIONS.get(bank, {}))
-                    if len(COLLECTIONS.get(bank, {})) + int(bank in DIRECT) < maxfiles
-                    else False,
-                    order.get(u, 9999),
-                    "полн" not in files[u].lower(),
-                    "тариф" not in files[u].lower(),
-                ),
-            )
+            file_queue(files, saved, priority_books, pending, linked, origins, maxfiles)
         ):
             if i >= maxfiles:
                 deferred.append(["file", u, files[u]])

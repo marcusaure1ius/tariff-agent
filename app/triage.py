@@ -9,7 +9,7 @@ from . import reading, resolution, store, terms
 
 PAGE = 10
 NUMERIC_PLAN = re.compile(r"\d+(?:\.\d+)+\.?")
-GROUPS = ("obsolete", "error", "duplicate", "research", "expert")
+GROUPS = ("obsolete", "reference", "error", "duplicate", "research", "expert")
 
 
 def conflicts(state, day):
@@ -125,7 +125,6 @@ def classify(s, day, *, filter_row=None):
             if (
                 not doc.get("active")
                 or doc.get("duplicateOf")
-                or (r.get("end") and r["end"] < day)
                 or r.get("status") == "superseded"
             ):
                 yield (
@@ -136,11 +135,29 @@ def classify(s, day, *, filter_row=None):
                     "",
                 )
                 continue
-            if (
-                not resolution.source_type(doc)
-                or not r.get("quote", "").strip()
-                or not r.get("loc")
+            if not resolution.source_type(doc):
+                yield "reference", doc, r, "Справочный материал вне матрицы", ""
+                continue
+            if r.get("start") and r.get("end") and r["end"] < r["start"]:
+                yield "error", doc, r, "Окончание действия раньше начала", ""
+                continue
+            if r.get("end") and r["end"] < day:
+                yield "obsolete", doc, r, "Срок действия истёк", ""
+                continue
+            plan = (r.get("plan") or "").strip()
+            if NUMERIC_PLAN.fullmatch(plan) and re.match(
+                re.escape(plan.rstrip(".")) + r"\.?(?:\s|$)",
+                r.get("quote", "").lstrip(),
             ):
+                yield (
+                    "error",
+                    doc,
+                    r,
+                    "Вместо названия пакета извлечён номер пункта",
+                    "",
+                )
+                continue
+            if not r.get("quote", "").strip() or not r.get("loc"):
                 yield "error", doc, r, "Нужны первоисточник и точная цитата", ""
                 continue
             if not terms.verified_numbers(r, reading.evidence_text(r)):
@@ -179,6 +196,7 @@ def classify(s, day, *, filter_row=None):
 
 def summarize(s, day, *, filter_row=None, include_ids=False):
     active = Counter()
+    errors = Counter()
     counts = dict.fromkeys(GROUPS, 0)
     by_bank = {}
     questions = {}
@@ -201,6 +219,8 @@ def summarize(s, day, *, filter_row=None, include_ids=False):
             )
         elif kind == "duplicate" and key in questions:
             questions[key]["count"] += 1
+        elif kind == "error":
+            errors[why] += 1
         elif kind == "research":
             active.update(gap(r) or ["сверка с источником"])
     issues = conflicts(s, day) if not filter_row else []
@@ -234,6 +254,7 @@ def summarize(s, day, *, filter_row=None, include_ids=False):
         counts=counts,
         byBank=by_bank,
         missing=dict(active),
+        errors=dict(errors),
         questions=all_questions,
         pageSize=PAGE,
         total=len(all_questions),

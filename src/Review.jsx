@@ -124,7 +124,7 @@ function Fragments() {
   const queue = useMemo(() => {
     const buckets = { check: [], fill: [], match: [] };
     for (const doc of db.docs) {
-      if (!doc.active) continue;
+      if (!doc.active || doc.referenceOnly || doc.duplicateOf) continue;
       for (const row of doc.rows) {
         if (row.approved || row.status === "rejected") continue;
         const task = taskFor(row, db.services);
@@ -600,6 +600,23 @@ export function Review() {
             </div>
           ))}
         </dl>
+        {counts.reference > 0 && (
+          <p className="hint">
+            В справочных материалах ещё {format(counts.reference)} строк. Они
+            используются отдельно от сравнения тарифов.
+          </p>
+        )}
+        {counts.error > 0 && (
+          <details className="sourceContext">
+            <summary>Какие строки нужно разобрать заново</summary>
+            {Object.entries(db.review.errors).map(([k, n]) => (
+              <div key={k} className="spread">
+                <span>{k}</span>
+                <b>{format(n)}</b>
+              </div>
+            ))}
+          </details>
+        )}
         {counts.research > 0 && (
           <details className="sourceContext">
             <summary>Что осталось выяснить</summary>

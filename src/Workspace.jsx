@@ -302,7 +302,7 @@ function RatesMatrix() {
   );
   const [preview, toggle] = useState(false);
   const proposed = db.docs
-    .filter((d) => d.active)
+    .filter((d) => d.active && !d.referenceOnly && !d.duplicateOf)
     .flatMap((d) =>
       d.rows
         .filter(
