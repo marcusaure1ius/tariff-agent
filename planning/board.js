@@ -197,12 +197,15 @@ function releases(ts) {
     .map((r) => {
       let list = ts.filter((t) => t.version === r.version);
       if (!list.length) return "";
+      let tag = (data.github.tags || []).find(
+        (e) => e.tag === r.version || e.tag === "v" + r.version,
+      );
       let ref = (data.github.releases || []).find(
         (e) => e.tag === r.version || e.tag === "v" + r.version,
       );
       return `<section class="panel"><div class="split"><h2>${esc(r.version)} · ${esc(r.title)}</h2>${pill(r.state, r.state === "active" ? "В работе" : r.state === "planned" ? "План" : "Готово")}</div>
  <p>${r.stage === "first" ? "Первый выпуск · цель 15 января 2027" : r.stage === "test" ? "Только тестовый контур" : "Выпуск с личным подтверждением"} · ${done(list)} из ${list.length} задач</p>${meter(list)}
- <div class="line subhead">${pill(r.test ? "review" : "todo", "Тест · " + (r.test || "нет сборки"))}${pill("todo", "Решение · " + (r.approval || "не запрошено"))}${pill(r.prod ? "success" : "todo", "Прод · " + (r.prod || "не выпускали"))}${r.test ? stageLink : ""}${ref ? link("/releases/tag/" + encodeURIComponent(ref.tag), "GitHub Release") : ""}</div>
+ <div class="line subhead">${pill(r.test ? "review" : "todo", "Тест · " + (r.test || "нет сборки"))}${pill("todo", "Решение · " + (r.approval || "не запрошено"))}${pill(r.prod ? "success" : "todo", "Прод · " + (r.prod || "не выпускали"))}${r.test ? stageLink : ""}${ref ? link("/releases/tag/" + encodeURIComponent(ref.tag), "GitHub Release") : ""}${tag ? link("/commit/" + encodeURIComponent(tag.rev), "Тег " + esc(tag.tag) + " · " + esc(tag.rev.slice(0, 7))) : ""}</div>
  <details><summary class="link">Состав версии ${icon("arrow")}</summary>${list.map(item).join("")}</details></section>`;
     })
     .join("");

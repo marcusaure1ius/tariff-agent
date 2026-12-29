@@ -3,6 +3,7 @@
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta
+from functools import lru_cache
 from urllib.parse import urljoin, urlsplit
 
 from . import store
@@ -411,6 +412,7 @@ def normalize(text):
     return re.sub(r"\bавто ?усн\b", "аусн", text)
 
 
+@lru_cache(maxsize=4096)
 def family(title):
     text = normalize(title)
     return next((key for key, _, _, pattern in RULES if pattern.search(text)), None)

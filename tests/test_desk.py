@@ -181,3 +181,30 @@ def test_compact_view_lazy_loads_supporting_data_without_losing_evidence():
         )
         assert client.get("/api/state?view=document&doc=absent").status_code == 404
         assert client.get("/api/state?view=audit").status_code == 422
+
+
+def test_display_cache_invalidates_on_day_evidence_ruling_and_decisions(monkeypatch):
+    from app import triage
+
+    calls = []
+    fn = triage.summarize
+
+    def count(*args):
+        calls.append(True)
+        return fn(*args)
+
+    monkeypatch.setattr(triage, "summarize", count)
+    s = store.defaults({"audit": [dict(action="approve")]})
+    x = desk.review_snapshot(s, "2027-02-10")
+    x["counts"]["auto"] = 99
+    s["jobs"] = [{"stage": "Сбор"}]
+    assert desk.review_snapshot(s, "2027-02-10")["counts"]["auto"] == 0
+    assert len(calls) == 1
+    s["audit"].append(dict(action="auto"))
+    assert desk.review_snapshot(s, "2027-02-10")["decisions"]["auto"] == 1
+    s["docs"].append(dict(id="b", bank="alfa", rows=[], active=True))
+    desk.review_snapshot(s, "2027-02-10")
+    s["rulings"] = {"q": dict(row="v")}
+    desk.review_snapshot(s, "2027-02-10")
+    desk.review_snapshot(s, "2027-02-11")
+    assert len(calls) == 5

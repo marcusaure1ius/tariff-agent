@@ -85,6 +85,7 @@ class Github:
                 if (run.get("head_repository") or {}).get("id") == PROJECT_ID
             ],
             releases=self.request("/releases?per_page=100", pages=True),
+            tags=self.request("/tags?per_page=100", pages=True),
         )
 
 
@@ -267,6 +268,13 @@ def link_facts(cache, raw):
         )
     cache["releases"] = [
         {"tag": r["tag_name"]} for r in raw["releases"] if not r["draft"]
+    ]
+    # A code reference is not an approval or a production deployment.
+    cache["tags"] = [
+        dict(tag=t["name"], rev=t["commit"]["sha"])
+        for t in raw.get("tags", [])
+        if re.fullmatch(r"v?[0-9]+[.][0-9]+[.][0-9]+", t["name"])
+        and re.fullmatch(r"[0-9a-f]{40}", t["commit"]["sha"])
     ]
 
 

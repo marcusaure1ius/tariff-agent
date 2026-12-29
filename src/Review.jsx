@@ -66,6 +66,12 @@ export function ExtractionPanel() {
           <dt>Задач в очереди</dt>
           <dd>{format(db.pending)}</dd>
         </div>
+        {b.groups > 0 && (
+          <div>
+            <dt>Строк Excel в {format(b.groups)} группах</dt>
+            <dd>{format(b.groupRows)}</dd>
+          </div>
+        )}
         {b.stalled > 0 && (
           <div>
             <dt>Из них отложено после ошибок</dt>
@@ -95,6 +101,13 @@ export function ExtractionPanel() {
           </dd>
         </div>
       </dl>
+      {b.groups > 0 && (
+        <p>
+          Агент читает соседние строки одного листа вместе. Для каждой ставки
+          сохраняет ссылку на точную строку. Если ответ неполный, разделяет
+          группу и проверяет её по частям.
+        </p>
+      )}
       <p>
         {reason ||
           "Запуск всей очереди использует платные запросы к Polza.ai в пределах дневного лимита."}
@@ -586,7 +599,7 @@ export function Review() {
           <h2>Разбор документов</h2>
           <button className="link" onClick={() => show({ type: "extraction" })}>
             <Files size={16} />
-            Очередь страниц · {format(db.pending)}
+            Задания на разбор · {format(db.pending)}
           </button>
         </div>
         <p className="hint">

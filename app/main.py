@@ -144,7 +144,17 @@ def overview(s):
         ),
         2,
     )
-    cost["fragments"] = len({(t["doc"], t["index"]) for t in s["queue"]})
+    cost["fragments"] = len(
+        {
+            (t["doc"], i)
+            for t in s["queue"]
+            for i in (
+                [item[0] for item in t["parts"]] if t.get("parts") else [t["index"]]
+            )
+        }
+    )
+    cost["groups"] = sum(bool(t.get("parts")) for t in s["queue"])
+    cost["groupRows"] = sum(len(t.get("parts", ())) for t in s["queue"])
     cost["incomplete"] = sum(
         len(set(d.get("incomplete", []))) for d in s["docs"] if d["active"]
     )
@@ -264,6 +274,7 @@ def state(*, compact=False):
                 "document_events",
                 "briefing",
                 "watch",
+                "custom_profiles",
                 "service_review",
                 "profile_history",
                 "profile_prices",
@@ -287,7 +298,7 @@ def state(*, compact=False):
         rows=rows,
         conflicts=conflicts,
         desk=desk.summary(s, rows),
-        review=triage.summarize(s, store.now()[:10]),
+        review=desk.review_snapshot(s, store.now()[:10]),
         tariffZones=regions.zones(rows),
         services=SERVICES,
         categories={k: v[0] for k, v in catalog.CATEGORIES.items()},

@@ -1,13 +1,32 @@
 """Small projections for the analyst's daily view and explicit matrix gaps."""
 
+import hashlib
 import os
 from collections import Counter, defaultdict
+from copy import deepcopy
 from datetime import datetime, timedelta
+from threading import Lock
 
 import httpx
+from pydantic_core import to_json
 
 from . import cadence, db, observations, regions, resolution, store, triage
 from .sources import feeds, registry
+
+_review_lock = Lock()
+_last_review = (None, None)
+
+
+def review_snapshot(s, day):
+    """Cache the common display only. Writes always recheck the full current decision."""
+    global _last_review
+    token = hashlib.sha256(
+        to_json([day, s.get("docs", []), s.get("audit", []), s.get("rulings", {})])
+    ).digest()
+    with _review_lock:
+        if token != _last_review[0]:
+            _last_review = token, triage.summarize(s, day)
+        return deepcopy(_last_review[1])
 
 
 def channel(s, keys, name, at):

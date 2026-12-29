@@ -749,7 +749,10 @@ export function Manage() {
               ["Резерв", fmt(b.reserved) + " ₽"],
               ["Лимит", fmt(b.limit) + " ₽"],
               ["Очередь", fmt(db.pending)],
-              ["Оценка остатка", fmt(b.estimate) + " ₽"],
+              [
+                "Прогноз на разбор",
+                b.enabled ? "≈ " + fmt(b.estimate) + " ₽" : "Модель отключена",
+              ],
             ].map(([label, v]) => (
               <div key={label}>
                 <small>{label}</small>
@@ -760,6 +763,8 @@ export function Manage() {
           <p className="hint">
             С учётом резерва доступно{" "}
             {fmt(Math.max(0, b.limit - b.spent - b.reserved))} ₽.{" "}
+            {b.groups > 0 &&
+              "Строки Excel объединены в группы. Повторные запросы могут увеличить стоимость разбора. "}
             {b.incomplete > 0 &&
               "Частично обработано страниц — " + b.incomplete + "."}
           </p>
