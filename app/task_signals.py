@@ -117,7 +117,36 @@ def identity(tool, item):
     )
 
 
+def page_metric(key, old, steps):
+    from .task_page import LABELS
+
+    label = LABELS[key]
+    rows = [
+        i
+        for s in steps
+        if s["tool"] == "page" and not s.get("unavailable")
+        for i in s["items"]
+    ]
+    candidates = {v for item in rows for v in item.get("metrics", {}).get(key, [])}
+    if len(candidates) != 1:
+        reason = (
+            "Несколько значений на странице. Уточните фразу для поиска."
+            if candidates
+            else "На странице не удалось найти значение."
+        )
+        return old, False, f"{label}. {reason}", True
+    value = candidates.pop()
+    stamp = dict(value=value, source=rows[0]["url"])
+    if not old or old.get("source") != stamp["source"]:
+        return stamp, False, f"Первое наблюдение. {label} · {value}.", False
+    if old["value"] == value:
+        return stamp, False, f"{label} · {value}. Изменений нет.", False
+    return stamp, True, f"{label} · {old['value']} → {value}.", False
+
+
 def evaluate(condition, old, steps):
+    if condition.kind in ("page_minimum", "page_rate"):
+        return page_metric(condition.kind.removeprefix("page_"), old, steps)
     if condition.kind in ("rank", "rate_above", "rate_below"):
         return threshold(condition, old, steps)
     values = []

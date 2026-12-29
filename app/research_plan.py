@@ -10,6 +10,7 @@ from . import model_gateway as gateway
 from . import research_tools as tools
 from .public_http import RemoteFailure
 from .savings import Scenario
+from .task_page import Page
 
 
 class Request(gateway.Strict):
@@ -28,6 +29,7 @@ class Request(gateway.Strict):
     steps: int = Field(default=3, ge=1, le=6, strict=True)
     tokens: int = Field(default=18000, ge=1, le=100000, strict=True)
     model: bool = Field(default=False, strict=True)
+    page: Page = ""
     browser: bool = Field(default=False, strict=True)
     skill: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
     connector: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
@@ -49,6 +51,7 @@ class Request(gateway.Strict):
             raise ValueError("Нужен источник MCP")
         if (
             int(self.browser)
+            + int(bool(self.page))
             + int(bool(self.connector))
             + int(bool(self.skill))
             + len(self.readers)
@@ -86,7 +89,8 @@ def prepare(req: Request, profile):
 
             raise AccessError("Нет подходящих источников для этого продукта.", 422)
     forced = (
-        (["skill"] if req.skill else [])
+        (["page"] if req.page else [])
+        + (["skill"] if req.skill else [])
         + (["mcp"] if req.connector else [])
         + (["browser"] if req.browser else [])
     )
@@ -178,6 +182,7 @@ def read_request(req, state, tool):
         segment=req.segment,
         independent=req.independent,
         market=req.market,
+        page=req.page if tool == "page" else "",
         scenario=req.scenario,
     )
 
@@ -199,6 +204,7 @@ def compact(step, tool, output, active, now):
 
 
 ACTION = {
+    "page": "Сверьте наблюдение с действующими условиями банка. Для изменения тарифа нужен официальный источник.",
     "skill": "Сверьте найденную строку с датой и сносками в действующем сборнике.",
     "mcp": "Сопоставьте наблюдение команды с официальной редакцией продукта.",
     "browser": "Проверьте найденную редакцию и добавьте новый адрес в реестр источников, если он относится к вашему продукту.",

@@ -303,6 +303,10 @@ def test_rank_threshold_requires_complete_comparison_and_prevents_repeats(
     assert [r["alert"] for r in runs] == [False, False, True, False]
     assert runs[1]["status"] == "partial" and "Не хватает" in runs[1]["message"]
     assert "2 → 4" in runs[2]["message"]
+    from app import inbox
+
+    notifications = [i for i in inbox.view()["items"] if i["kind"] == "task"]
+    assert len(notifications) == 1 and notifications[0]["run"] == runs[2]["id"]
 
 
 def test_incomplete_ranking_group_cannot_claim_top_exit():
@@ -407,3 +411,220 @@ def test_price_return_and_reappearing_news():
             condition, baseline, [dict(tool="news", items=[dict(url=url)])]
         )
         assert alert is expected
+
+
+def test_two_colleagues_same_public_page_different_interests(users, monkeypatch):
+    from app import task_page, task_runner
+
+    monkeypatch.setenv("RADAR_BROWSER_ENABLED", "1")
+    stamp = at("2027-01-01 08:00")
+    monkeypatch.setattr(identity, "now", lambda: stamp)
+    url = "https://example.org/business/overnight/"
+    ids = {}
+    for user, phrase, field in [
+        ("editor", "минимальная сумма", "page_minimum"),
+        ("lead", "ставка", "page_rate"),
+    ]:
+        identity.current.set(users[user])
+        task = interpret(
+            "Каждое утро в 09:00 проверяй "
+            + url
+            + " Сообщи мне, если изменится "
+            + phrase,
+            stamp,
+        )
+        assert task.page == url and task.condition.kind == field
+        assert task.when.kind == "weekly" and task.when.clock == "09:00"
+        ids[user] = tasks.update(tasks.Save(action="confirm", task=task))["id"]
+
+    def fixture(link):
+        assert link == url
+        return (
+            f"""<html><nav>Ставка 20%</nav><main><form>Минимальная сумма 777 ₽</form>
+        <h1>Бизнес</h1><p>{amount}</p><p>Ставка 10,5% годовых</p></main>
+        <script>Минимальная сумма 900 ₽</script></html>""",
+            link,
+        )
+
+    monkeypatch.setattr(task_page, "load", fixture)
+    for i, amount in enumerate(
+        [
+            "Минимальная сумма 1 млн рублей",
+            "Минимальная сумма 1 млн рублей. Минимальная сумма 2 млн рублей.",
+            "Минимальная сумма размещения — 1 500 000 ₽",
+            "Минимальная сумма 1,5 млн рублей",
+        ]
+    ):
+        stamp = at("2027-01-01 09:00") + i * 86400
+        assert task_runner.dispatch() and task_runner.dispatch()
+        drain()
+    for user, key in ids.items():
+        identity.current.set(users[user])
+        runs = list(reversed(tasks.get(key)["history"]))
+        assert [x["alert"] for x in runs] == [False, False, user == "editor", False]
+        if user == "editor":
+            assert runs[1]["status"] == "partial"
+            assert "1000000 ₽ → 1500000 ₽" in runs[2]["message"]
+            report = research.details(runs[2]["studies"][0]["study"])
+            assert report["outputs"][0]["items"][0]["url"] == url
+            assert report["outputs"][0]["items"][0]["metrics"]["rate"] == ["10,5 %"]
+
+
+def test_assignment_notification_policy_is_separate_from_recurrence(users, monkeypatch):
+    from app import task_runner
+
+    stamp = at("2027-01-04 08:50")
+    monkeypatch.setattr(identity, "now", lambda: stamp)
+    for kind in ("silent", "always"):
+        spec = Task(
+            title="Охват",
+            goal="Проверка охвата",
+            notify=kind,
+            when={"kind": "weekly"},
+            banks=["sber"],
+            sources=["coverage"],
+        )
+        task = tasks.update(tasks.Save(action="confirm", task=spec))
+        stamp = task["next"]
+        assert task_runner.dispatch()
+        drain()
+        result = tasks.get(task["id"])
+        assert result["history"][0]["alert"] is (kind == "always")
+        assert result["status"] == "active"
+        tasks.update(tasks.Control(id=task["id"], version=1, action="pause"))
+
+
+def test_public_read_limited_to_granted_users_and_approved_url(users, monkeypatch):
+    from app import task_page
+    from app.public_http import RemoteFailure
+
+    monkeypatch.setenv("RADAR_BROWSER_ENABLED", "1")
+    for url in [
+        "http://example.org/",
+        "https://example.org:8080/a",
+        "https://127.0.0.1/",
+        "https://example.org/a?k=secret",
+        "https://example.org/a#key",
+        "https://member@example.org/",
+    ]:
+        with pytest.raises(ValidationError):
+            Task(title="Охват", goal="Открыть страницу", page=url)
+    good = Task(
+        title="Обзор", goal="Открыть страницу", page="https://example.org/terms/"
+    )
+    identity.current.set(users["observer"])
+    with pytest.raises(identity.AccessError):
+        tasks.update(tasks.Save(action="confirm", task=good))
+
+    def reject(url):
+        raise RemoteFailure("network")
+
+    monkeypatch.setattr(task_page, "load", reject)
+    assert task_page.read(good.page, "")["unavailable"]
+
+
+def test_inbox_private_team_and_receipt_scope(users, monkeypatch):
+    from app import inbox, task_runner
+
+    monkeypatch.setattr(inbox, "common", lambda: [])
+    for team in ("rko", None):
+        tasks.update(
+            tasks.Save(
+                action="confirm",
+                team=team,
+                task=Task(
+                    title="Команда" if team else "Личный вопрос",
+                    goal="Сводка",
+                    banks=["alfa"],
+                    sources=["coverage"],
+                ),
+            )
+        )
+        assert task_runner.dispatch()
+        drain()
+    own = inbox.view()
+    assert own["unread"] == 2
+    private = next(i for i in own["items"] if not i["team"])
+    group = next(i for i in own["items"] if i["team"])
+    assert tasks.get(group["task"], group["run"])["history"][0]["id"] == group["run"]
+    with pytest.raises(identity.AccessError):
+        tasks.get(group["task"], private["run"])
+    mark = inbox.Mark(events=[group["id"]], read=True)
+    inbox.mark(mark)
+    inbox.mark(mark)
+    assert inbox.view()["unread"] == 1
+    identity.current.set(users["observer"])
+    assert inbox.view()["unread"] == 1 and inbox.view()["items"] == [group]
+    with pytest.raises(identity.AccessError):
+        inbox.mark(inbox.Mark(events=[private["id"], group["id"]], read=True))
+    assert inbox.view()["unread"] == 1
+    inbox.mark(mark)
+    assert inbox.view()["unread"] == 0
+    inbox.mark(inbox.Mark(events=[group["id"]], read=False))
+    assert inbox.view()["unread"] == 1
+    with identity_db.connect(write=True) as c:
+        c.run("DELETE FROM membership WHERE account=?", (users["observer"].id,))
+    assert not inbox.view()["items"]
+    with pytest.raises(identity.AccessError):
+        inbox.mark(mark)
+    identity.current.set(users["admin"])
+    assert [x["id"] for x in inbox.view()["items"]] == [group["id"]]
+    identity.current.set(users["editor"])
+    assert inbox.view()["unread"] == 1
+
+
+def test_inbox_updates_daily_digest_and_publication_without_realert(users, monkeypatch):
+    from app import inbox
+
+    news = dict(
+        id="news",
+        url="https://example.org/press/?utm_source=first",
+        title="Условия обслуживания",
+        topic="tariff",
+        date="2026-12-28",
+        bank="alfa",
+        directions=["rko"],
+    )
+    digest = dict(day="2026-12-28", partial=True, news=[news])
+    transition = dict(
+        id="r",
+        eventKey="key",
+        date="2026-12-28",
+        approved=True,
+        service="account",
+        plan="Пакет",
+        before=1000,
+        amount=100,
+        unit="₽",
+        bank="alfa",
+        start="2027-01-03",
+        loc="Стр. 8",
+        doc="a" * 32,
+    )
+    system = dict(
+        sources=[],
+        news=[
+            news,
+            dict(news, duplicate=True),
+            dict(news, topic="other", url="https://example.org/b"),
+        ],
+        digests=[digest],
+        history=[transition, dict(transition)],
+        notifications=[dict(kind="tariff.anomaly", event="key")],
+    )
+    monkeypatch.setattr(inbox, "common", lambda: list(inbox.public_changes(system)))
+    rows = inbox.view()["items"]
+    assert len(rows) == 3
+    assert {row["kind"] for row in rows} == {"rate", "market", "daily"}
+    rate = next(x for x in rows if x["kind"] == "rate")
+    assert (
+        "1000 → 100 ₽" in rate["body"]
+        and rate["attention"]
+        and rate["location"] == "Стр. 8"
+    )
+    inbox.mark(inbox.Mark(events=[i["id"] for i in rows], read=True))
+    digest.update(partial=False, created="2026-12-28T12:00:00+03:00")
+    news.update(url="https://example.org/press?utm_campaign=1")
+    refreshed = inbox.view()
+    assert refreshed["unread"] == 0 and all(r["readAt"] for r in refreshed["items"])
+    assert not next(x for x in refreshed["items"] if x["kind"] == "daily")["partial"]

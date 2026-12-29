@@ -62,10 +62,12 @@ def scope(c, actor, item, *, launch=False):
             raise identity.AccessError("Навык относится к другому банку.", 422)
     if task.connector and not connectors.item(c, actor, task.connector, team):
         raise identity.AccessError("У вас нет доступа к этому источнику MCP.")
-    if task.browser and not research.can_browse(actor):
+    if (task.browser or task.page) and not research.can_browse(actor):
         raise identity.AccessError("Поиск через браузер отключён.")
     if launch:
-        workspaces.ensure_tools(c, team, model=task.model, browser=task.browser)
+        workspaces.ensure_tools(
+            c, team, model=task.model, browser=task.browser or bool(task.page)
+        )
         if task.model:
             profile = model_settings.current(c)
             if not profile or not profile["enabled"] or not profile["verified"]:
@@ -101,7 +103,7 @@ def save(c, actor, item, now):
             if old:
                 if (
                     old["team"] != team
-                    or old["spec"] != spec
+                    or Task.model_validate_json(old["spec"]) != item.task
                     or old["version"] != 1
                     or (old["status"] == "draft") != (status == "draft")
                 ):
@@ -209,19 +211,31 @@ def entry(row):
     )
 
 
-def history(c, key):
+def history(c, key, requested=None):
     output = []
-    for r in c.all(
+    runs = c.all(
         """SELECT r.*,v.spec FROM assignment_runs r JOIN assignment_versions v
-            ON v.task=r.task AND v.version=r.version WHERE r.task=?
-            ORDER BY r.planned DESC,r.started DESC,r.version DESC LIMIT 50""",
-        (key,),
+            ON v.task=r.task AND v.version=r.version WHERE r.task=? AND
+            (r.id=? OR r.id IN (SELECT id FROM assignment_runs WHERE task=? ORDER BY planned DESC,started DESC,version DESC LIMIT 50))
+            ORDER BY r.planned DESC,r.started DESC,r.version DESC""",
+        (key, requested or "", key),
+    )
+    if requested and not any(x["id"] == requested for x in runs):
+        raise identity.AccessError("Этот запуск недоступен.", 404)
+    if not runs:
+        return []
+    groups = {x["id"]: [] for x in runs}
+    args = ",".join("?" for _ in groups)
+    for entry in c.all(
+        """SELECT s.run,s.study,s.product,r.status,r.created FROM assignment_steps s
+            JOIN research r ON r.id=s.study WHERE s.run IN ("""
+        + args
+        + ") ORDER BY s.product",
+        tuple(groups),
     ):
-        steps = c.all(
-            """SELECT s.study,s.product,r.status,r.created FROM assignment_steps s
-            JOIN research r ON r.id=s.study WHERE s.run=? ORDER BY s.product""",
-            (r["id"],),
-        )
+        groups[entry.pop("run")].append(entry)
+    for r in runs:
+        steps = groups[r["id"]]
         output.append(
             dict(
                 id=r["id"],
@@ -239,7 +253,7 @@ def history(c, key):
     return output
 
 
-def detail(c, actor, key):
+def detail(c, actor, key, requested=None):
     row = load(c, actor, key)
     author = c.one("SELECT display_name FROM accounts WHERE id=?", (row["creator"],))
     revisions = c.all(
@@ -250,7 +264,7 @@ def detail(c, actor, key):
     info = dict(
         entry(row),
         author=author["display_name"],
-        history=history(c, key),
+        history=history(c, key, requested),
         versions=revisions,
         canEdit=not row["team"] or workspaces.editor(actor, row["team"]),
     )
@@ -291,9 +305,9 @@ def directory(team: str = Query(default="", max_length=64)):
 
 
 @router.get("/{key}")
-def get(key: Key):
+def get(key: Key, run: Key | None = None):
     with repo.connect() as c:
-        return detail(c, workspaces.user(c), key)
+        return detail(c, workspaces.user(c), key, run)
 
 
 @router.post("/draft")

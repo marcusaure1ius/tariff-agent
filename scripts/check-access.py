@@ -185,6 +185,14 @@ def check_accounts():
         and report["history"][0]["alert"]
     )
     assert len(report["history"][0]["studies"]) == 1
+    from app import inbox
+
+    notification = next(
+        item for item in inbox.view()["items"] if item["kind"] == "task"
+    )
+    assert notification["task"] == task["id"]
+    inbox.mark(inbox.Mark(events=[notification["id"]], read=True))
+    assert any(item.get("readAt") for item in inbox.view()["items"])
 
 
 def check():

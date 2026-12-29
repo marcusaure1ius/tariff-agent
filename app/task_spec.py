@@ -13,6 +13,7 @@ from .model_gateway import Strict
 from .research_plan import Request
 from .savings import Amount, Clock, Currency, DayCount, Rate, Scenario
 from .source_map import TOPIC
+from .task_page import Page
 
 Product = Literal["rko", "deposit", "savings", "tax", "overnight"]
 Source = Literal["changes", "news", "coverage", "rates", "documents", "placement"]
@@ -81,10 +82,23 @@ class Timing(Strict):
 
 
 class Condition(Strict):
-    kind: Literal["changed", "news", "rank", "rate_above", "rate_below"] = "changed"
+    kind: Literal[
+        "changed",
+        "news",
+        "rank",
+        "rate_above",
+        "rate_below",
+        "page_minimum",
+        "page_rate",
+    ] = "changed"
     bank: Bank | None = None
     threshold: Decimal = Field(
-        default=3, ge=0, le=10000, max_digits=10, decimal_places=4, allow_inf_nan=False
+        default=Decimal(3),
+        ge=0,
+        le=10000,
+        max_digits=10,
+        decimal_places=4,
+        allow_inf_nan=False,
     )
 
     @model_validator(mode="after")
@@ -120,6 +134,8 @@ class Task(Strict):
     format: Literal["brief", "report", "table"] = "report"
     when: Timing = Field(default_factory=Timing)
     condition: Condition | None = None
+    page: Page = ""
+    notify: Literal["auto", "always", "silent"] = "auto"
     steps: int = Field(default=3, strict=True, ge=1, le=6)
     tokens: int = Field(default=18000, strict=True, ge=1, le=100000)
     browser: bool = Field(default=False, strict=True)
@@ -152,10 +168,14 @@ class Task(Strict):
             and not set(self.products) & sources.DIRECTIONS.keys()
         ):
             raise ValueError("Для сравнения накоплений выберите продукт")
-        if self.when.kind == "event":
+        if self.when.kind == "event" and self.notify == "auto" and not self.condition:
+            raise ValueError("Задайте событие для наблюдения")
+        if self.condition:
             c = self.condition
-            if not c:
-                raise ValueError("Задайте событие для наблюдения")
+            if self.when.kind == "once":
+                raise ValueError("Для наблюдения нужны повторные проверки")
+            if c.kind in {"page_minimum", "page_rate"} and not self.page:
+                raise ValueError("Укажите страницу для наблюдения за условием")
             if c.bank and self.banks and c.bank not in self.banks:
                 raise ValueError("Добавьте отслеживаемый банк в выборку")
             if c.kind in {"rank", "rate_above", "rate_below"}:
@@ -170,8 +190,6 @@ class Task(Strict):
                     raise ValueError(
                         "В сравнении должно быть больше банков, чем мест в группе"
                     )
-        elif self.condition is not None:
-            raise ValueError("Для условия выберите наблюдение за событием")
         if max(len(self.products), 1) * self.tokens > 200000 and self.model:
             raise ValueError("Уменьшите общий бюджет до 200 000 токенов на запуск")
         for product in self.products or [""]:
@@ -196,6 +214,7 @@ class Task(Strict):
         if (
             len(local)
             + int(self.browser)
+            + int(bool(self.page))
             + int(bool(self.skill))
             + int(bool(self.connector))
             > self.steps
@@ -232,6 +251,7 @@ class Task(Strict):
                 steps=self.steps,
                 tokens=self.tokens,
                 browser=self.browser,
+                page=self.page,
                 model=self.model,
                 connector=self.connector or "",
                 requireConnector=self.requireConnector,
@@ -299,6 +319,8 @@ def interpret(text, now):
         if re.search(r"\b" + day + r"(?:ам|у|ы|а|е|ям|я|и)?\b", q):
             weekdays.append(i)
     when = {}
+    url = re.search(r"https://[^\s<>«»\"]+", text)
+    page = url[0].rstrip(").,;!") if url else ""
     if "будн" in q:
         weekdays = list(range(5))
     if weekdays or re.search(
@@ -326,10 +348,11 @@ def interpret(text, now):
             when["day"] = today + timedelta(days=int("завтра" in q))
     condition = None
     if re.search(
-        r"сообщ\w* (?:мне )?(?:если|когда|как только|об измен)|уведом\w*|следи\b|отслеживай|выйдет из|выпадет из|перестанет входить",
+        r"сообщ\w*(?: мне)?,? (?:если|когда|как только|об измен)|уведом\w*|следи\b|отслеживай|при изменени|выйдет из|выпадет из|перестанет входить",
         q,
     ):
-        when = {"kind": "event"}
+        if not when.get("kind"):
+            when = {"kind": "event"}
         condition = {"kind": "news" if "новост" in q else "changed"}
         if len(products) == 1 and products[0] in sources.DIRECTIONS:
             if m := re.search(r"(?:топ[ -]?(\d+)|тройк|пятерк|десятк)", q):
@@ -352,6 +375,12 @@ def interpret(text, now):
                     threshold=m[2].replace(",", "."),
                     bank=banks[0],
                 )
+        if page and re.search(
+            r"минимальн\w+ (?:сумм|размер|взнос)|сумм\w* размещени", q
+        ):
+            condition = {"kind": "page_minimum"}
+        elif page and re.search(r"ставк|процент", q) and condition["kind"] == "changed":
+            condition = {"kind": "page_rate"}
     quote = re.search(r'[«"]([^»"]{2,150})[»"]', text)
     return Task(
         title=text[:110],
@@ -361,6 +390,7 @@ def interpret(text, now):
         terms=terms,
         when=when,
         condition=condition,
+        page=page,
         area=regions.question_area(text, {"docs": []}),
         segment="ИП"
         if re.search(r"\bип\b", q)

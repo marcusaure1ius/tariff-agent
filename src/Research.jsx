@@ -24,6 +24,7 @@ const status = {
   failed: "Нужен повтор",
 };
 const category = {
+  page: "Открытая страница",
   mcp: "MCP · материал команды",
   relocated: "Сборник перемещён",
   discovered: "Найден файл",

@@ -18,6 +18,8 @@ import TaskEditor, {
   days,
   formats,
   conditions,
+  notices,
+  noticeOf,
 } from "./TaskEditor";
 import { studyLink } from "./ResearchSpace";
 import { Evidence } from "./Research";
@@ -260,6 +262,12 @@ function Summary({ row, runId, busy, change, edit }) {
           {t.terms.start || "На дату запуска"}
         </p>
       )}
+      <p>Уведомления · {notices[noticeOf(t)]}</p>
+      {t.page && (
+        <a href={t.page} target="_blank" rel="noreferrer">
+          {t.page}
+        </a>
+      )}
       {t.condition && (
         <p>
           {conditions[t.condition.kind]}
@@ -414,7 +422,15 @@ export default function Tasks() {
           selected ||
           overview.items.find((x) => (x.status === "archived") === archived)
             ?.id;
-        const detail = approved(key) ? await api("tasks/" + key) : null;
+        const detail = approved(key)
+          ? await api(
+              "tasks/" +
+                key +
+                (approved(params.get("run"))
+                  ? "?run=" + params.get("run")
+                  : ""),
+            )
+          : null;
         if (!live) return;
         if (detail && (detail.team || "") !== team) {
           location.hash = link(detail.team, detail.id);

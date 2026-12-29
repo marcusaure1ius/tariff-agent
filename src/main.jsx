@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Research from "./Research";
 import Tasks from "./Tasks";
+import Inbox, { useInbox } from "./Inbox";
 import { AccountPanel } from "./AccountPanel";
 import { Savings, CoveragePanel } from "./Savings";
 import TestBuild from "./TestBuild";
@@ -13,6 +14,7 @@ import {
   RefreshCw,
   FileSearch,
   ListChecks,
+  Bell,
   MessageSquare,
   ArrowUp,
   Menu,
@@ -242,6 +244,7 @@ function Ask({ question = "" }) {
 
 const pages = {
   overview: ["Обзор", Dashboard],
+  inbox: ["Уведомления", Inbox],
   profiles: ["Портреты", Profiles],
   knowledge: ["База знаний", Knowledge],
   matrix: ["Матрица", Matrix],
@@ -256,6 +259,8 @@ const pages = {
   sources: ["Источники", Manage],
 };
 function SectionIcon({ name }) {
+  if (name === "inbox")
+    return <Bell className="sectionIcon" size={22} aria-hidden="true" />;
   if (name === "tasks")
     return <ListChecks className="sectionIcon" size={22} aria-hidden="true" />;
   if (name === "research")
@@ -271,7 +276,7 @@ function SectionIcon({ name }) {
   );
 }
 function Navigation({ page }) {
-  const { db, go, show, submit } = useApp();
+  const { db, go, show, submit, inbox } = useApp();
   const [open, toggle] = useState(false);
   const trigger = React.useRef(null);
   const header = React.useRef(null);
@@ -325,7 +330,9 @@ function Navigation({ page }) {
         aria-label="Разделы радара"
       >
         {Object.entries(pages)
-          .filter(([k]) => !["research", "tasks"].includes(k) || db.account)
+          .filter(
+            ([k]) => !["research", "tasks", "inbox"].includes(k) || db.account,
+          )
           .map(([k, [name]]) => {
             return (
               <a
@@ -344,6 +351,14 @@ function Navigation({ page }) {
               >
                 <SectionIcon name={k} />
                 {name}
+                {k === "inbox" && !!inbox?.view?.unread && (
+                  <span
+                    className="inboxBadge"
+                    aria-label={"Непрочитанные · " + inbox.view.unread}
+                  >
+                    {inbox.view.unread > 99 ? "99+" : inbox.view.unread}
+                  </span>
+                )}
               </a>
             );
           })}
@@ -424,6 +439,7 @@ function App() {
     [route, setRoute] = useState(location.hash),
     [panel, show] = useState(null),
     [busy, toggle] = useState(false);
+  const inbox = useInbox(db, route);
   const close = () => show(null);
   function go(key, bank) {
     location.hash = key + (bank ? "?bank=" + encodeURIComponent(bank) : "");
@@ -531,7 +547,7 @@ function App() {
   const [key, query] = route.slice(1).split("?");
   const page =
     Object.hasOwn(pages, key) &&
-    (!["research", "tasks"].includes(key) || db.account)
+    (!["research", "tasks", "inbox"].includes(key) || db.account)
       ? key
       : "overview";
   const bank = new URLSearchParams(query).get("bank");
@@ -539,6 +555,7 @@ function App() {
     Dialog = panels[panel?.type];
   const ctx = {
     db,
+    inbox,
     activity,
     data: db,
     initialBank:

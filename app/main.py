@@ -36,6 +36,7 @@ from . import (
     feed,
     identity,
     identity_db,
+    inbox,
     jobs,
     knowledge,
     market,
@@ -113,6 +114,7 @@ app.add_middleware(snapshots.Capacity)
 app.add_exception_handler(identity.AccessError, access_api.problem)
 app.include_router(access_api.router)
 app.include_router(assignments.router)
+app.include_router(inbox.router)
 app.include_router(model_api.router)
 app.include_router(connectors.router)
 app.include_router(book_skills.router)

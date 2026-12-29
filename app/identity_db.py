@@ -109,6 +109,10 @@ CREATE TABLE IF NOT EXISTS research_outputs (
     collected BIGINT NOT NULL, evidence TEXT NOT NULL,
     PRIMARY KEY(run,step), UNIQUE(run,tool)
 );
+CREATE TABLE IF NOT EXISTS inbox_receipts (
+    account TEXT NOT NULL REFERENCES accounts(id), event TEXT NOT NULL, stamp BIGINT NOT NULL,
+    PRIMARY KEY(account,event)
+);
 CREATE TABLE IF NOT EXISTS assignments (
     id TEXT PRIMARY KEY, creator TEXT NOT NULL REFERENCES accounts(id), team TEXT REFERENCES teams(id),
     origin TEXT UNIQUE, created BIGINT NOT NULL, updated BIGINT NOT NULL,
@@ -129,6 +133,7 @@ CREATE TABLE IF NOT EXISTS assignment_runs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_live_assignment ON assignment_runs(task) WHERE status='running';
 CREATE INDEX IF NOT EXISTS assignment_timeline ON assignment_runs(task,started);
+CREATE INDEX IF NOT EXISTS inbox_results ON assignment_runs(finished) WHERE alert=1;
 CREATE TABLE IF NOT EXISTS assignment_steps (
     run TEXT NOT NULL REFERENCES assignment_runs(id), study TEXT NOT NULL UNIQUE REFERENCES research(id),
     product TEXT NOT NULL, PRIMARY KEY(run,product)

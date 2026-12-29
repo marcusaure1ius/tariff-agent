@@ -315,6 +315,17 @@ try {
   await guest
     .getByLabel("Название задания")
     .fill("Утреннее сравнение депозитов");
+  const notify = guest.getByLabel("Уведомлять в Радаре", { exact: true });
+  await notify.selectOption("condition");
+  await guest
+    .getByLabel("Условие", { exact: true })
+    .selectOption("page_minimum");
+  await guest
+    .getByLabel("Открытая страница для анализа")
+    .fill("https://example.org/business/");
+  assert.equal(await guest.getByLabel("Время запуска").inputValue(), future);
+  await guest.getByLabel("Открытая страница для анализа").fill("");
+  await notify.selectOption("silent");
   await capture(guest, "task-draft");
   await taskAction("Сохранить черновик");
   await guest.locator(".taskSummary .taskState.draft").waitFor();
@@ -323,6 +334,7 @@ try {
     "/api/tasks/" +
     new URLSearchParams(guest.url().split("?")[1]).get("task");
   const savedDraft = await (await guest.request.get(taskUrl)).json();
+  assert.equal(savedDraft.task.notify, "silent");
   assert.equal(savedDraft.next, null);
   assert.deepEqual(savedDraft.history, []);
   assert.equal((await admin.request.get(taskUrl)).status(), 404);
@@ -363,6 +375,38 @@ try {
     .getByRole("link", { name: "Открыть исследование" })
     .click();
   await guest.locator(".rsFocus .rsState.done").waitFor();
+  await guest.goto(url + "/#inbox");
+  const message = guest
+    .locator(".inboxItem")
+    .filter({ hasText: "События банка" });
+  await message
+    .getByRole("button", { name: "Отметить прочитанным", exact: true })
+    .waitFor();
+  await guest.getByLabel("Поиск по уведомлениям").fill("События банка");
+  assert.equal(await guest.locator(".inboxItem").count(), 1);
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await capture(guest, "inbox");
+  await message
+    .getByRole("button", { name: "Отметить прочитанным", exact: true })
+    .click();
+  await message
+    .getByRole("button", { name: "Вернуть в непрочитанные" })
+    .waitFor();
+  await guest.reload();
+  await message
+    .getByRole("button", { name: "Вернуть в непрочитанные" })
+    .click();
+  await guest.getByLabel("Только непрочитанные").check();
+  await message.getByRole("button", { name: "Открыть результат" }).click();
+  await guest.locator(".taskDelivery .rsNext").waitFor();
+  assert.match(guest.url(), /run=[0-9a-f]{32}/);
+  const afterOpen = await (await guest.request.get(url + "/api/inbox")).json();
+  assert.ok(afterOpen.items.find((x) => x.title === "События банка").readAt);
   const remove = await admin.request.post(url + "/api/access/membership", {
     headers: { "x-tariff": "local" },
     data: { team: "savings", account: result.user.id, role: null },

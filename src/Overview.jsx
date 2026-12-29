@@ -130,7 +130,14 @@ function NewsDate({ item }) {
 
 export function News({ compact = false }) {
   const { db, data, go } = useApp();
-  const { items, controls, showAll } = useNewsFilters(data.news, db.today);
+  const {
+    items: selection,
+    controls,
+    showAll,
+  } = useNewsFilters(data.news, db.today);
+  const story =
+    !compact && new URLSearchParams(location.hash.split("?")[1]).get("story");
+  const items = story ? data.news.filter((x) => x.id === story) : selection;
   const ids = new Set(items.map((n) => n.id));
   const picks = (db.intelligence?.highlights || []).filter(
     (n) => n.kind !== "found" && ids.has(n.id),
@@ -142,8 +149,13 @@ export function News({ compact = false }) {
   );
   return (
     <>
-      {!compact && <MarketBrief items={picks} filtered={filtered} />}
-      {!compact && <NewsFilters {...controls} />}
+      {story && (
+        <button className="link" onClick={() => go("news")}>
+          Ко всей ленте Market Watch
+        </button>
+      )}
+      {!compact && !story && <MarketBrief items={picks} filtered={filtered} />}
+      {!compact && !story && <NewsFilters {...controls} />}
       <section className={compact ? "card" : "card newsPage"}>
         <div className="spread">
           <h2>{compact ? "Market Watch" : "Лента Market Watch"}</h2>
@@ -161,7 +173,10 @@ export function News({ compact = false }) {
             </span>
           )}
         </div>
-        {!items.length && (
+        {story && !items.length && (
+          <Empty>Публикация больше недоступна в ленте.</Empty>
+        )}
+        {!story && !items.length && (
           <Empty>
             {!compact && data.news.length
               ? "По выбранным фильтрам новостей нет."

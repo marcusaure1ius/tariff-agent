@@ -19,14 +19,28 @@ export const days = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 export const modes = {
   once: "Один раз",
   weekly: "По расписанию",
-  event: "При событии",
+  event: "Через интервал",
 };
 export const formats = {
   report: "Отчёт с источниками",
   brief: "Короткая сводка",
   table: "Таблица",
 };
+export const notices = {
+  always: "После каждой проверки",
+  condition: "Когда сработает условие",
+  silent: "Без уведомлений",
+};
+export const noticeOf = (t) =>
+  t.notify === "silent"
+    ? "silent"
+    : t.condition && t.notify !== "always"
+      ? "condition"
+      : "always";
+const metricOf = (kind) => ["rank", "rate_above", "rate_below"].includes(kind);
 export const conditions = {
+  page_minimum: "Изменилась минимальная сумма на странице",
+  page_rate: "Изменилась ставка на странице",
   changed: "Изменились материалы",
   news: "Появилась публикация",
   rank: "Банк вышел из топа по доходу",
@@ -97,6 +111,8 @@ export function initial(goal = "") {
       interval: 60,
     },
     condition: null,
+    page: "",
+    notify: "auto",
     steps: 3,
     tokens: 18000,
     browser: false,
@@ -172,7 +188,7 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
   };
   const belongs = (x) => !owner || x.team === owner;
   const available = list.spaces.find((x) => x.id === owner);
-  const models = list.model && (!owner || available?.model);
+  const models = (!owner || available?.model) && list.model;
   const browser = list.browser && (!owner || available?.browser);
   const c = value.condition,
     w = value.when,
@@ -181,7 +197,10 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
   const placement = value.products.some((p) => p !== "rko");
   const currency = value.products.includes("tax");
   const mandatory =
-    Number(value.browser) + Number(!!value.connector) + Number(!!value.skill);
+    Number(!!value.page) +
+    Number(value.browser) +
+    Number(!!value.connector) +
+    Number(!!value.skill);
   const needs =
     value.sources.length +
     (c?.kind === "news" && !value.sources.includes("news")
@@ -222,7 +241,13 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
     set({
       when: { ...w, kind: k, day: null },
       condition:
-        k === "event" ? { kind: "changed", threshold: "3", bank: null } : null,
+        k === "once"
+          ? null
+          : c ||
+            (k === "event" && value.notify !== "silent"
+              ? { kind: "changed", threshold: "3", bank: null }
+              : null),
+      notify: value.notify === "silent" ? "silent" : "auto",
     });
   }
   return (
@@ -257,6 +282,7 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
               skill: null,
               model: false,
               browser: false,
+              page: "",
             });
           }}
         />
@@ -333,6 +359,48 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
               />
             </label>
           )}
+          {w.kind === "event" && (
+            <Menu
+              label="Проверять"
+              value={w.interval}
+              onChange={(n) => timing({ interval: Number(n) })}
+              choices={{
+                15: "Каждые 15 минут",
+                30: "Каждые 30 минут",
+                60: "Каждый час",
+                180: "Каждые 3 часа",
+                360: "Каждые 6 часов",
+                720: "Дважды в сутки",
+                1440: "Раз в сутки",
+              }}
+            />
+          )}
+          <Menu
+            label="Часовой пояс"
+            choices={Object.fromEntries(
+              zones.map((z, i) => [z, localNames[i]]),
+            )}
+            value={w.zone}
+            onChange={(zone) => timing({ zone })}
+          />
+          <Menu
+            label="Уведомлять в Радаре"
+            value={noticeOf(value)}
+            choices={
+              w.kind === "once"
+                ? { always: notices.always, silent: notices.silent }
+                : notices
+            }
+            onChange={(policy) =>
+              set({
+                notify: policy === "condition" ? "auto" : policy,
+                condition:
+                  policy === "condition"
+                    ? { kind: "changed", threshold: "3", bank: null }
+                    : null,
+              })
+            }
+          />
           {c && (
             <>
               <Menu
@@ -340,7 +408,7 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
                 choices={conditions}
                 value={c.kind}
                 onChange={(kind) => {
-                  const metric = !["changed", "news"].includes(kind);
+                  const metric = metricOf(kind);
                   event({
                     kind,
                     bank: metric ? value.banks[0] || "alfa" : null,
@@ -348,7 +416,7 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
                   });
                 }}
               />
-              {!["changed", "news"].includes(c.kind) && (
+              {metricOf(c.kind) && (
                 <>
                   <Menu
                     label="Наблюдаемый банк"
@@ -370,36 +438,32 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
                   </label>
                 </>
               )}
-              <Menu
-                label="Проверять"
-                value={w.interval}
-                onChange={(n) => timing({ interval: Number(n) })}
-                choices={{
-                  15: "Каждые 15 минут",
-                  30: "Каждые 30 минут",
-                  60: "Каждый час",
-                  180: "Каждые 3 часа",
-                  360: "Каждые 6 часов",
-                  720: "Дважды в сутки",
-                  1440: "Раз в сутки",
-                }}
-              />
             </>
           )}
-          <Menu
-            label="Часовой пояс"
-            choices={Object.fromEntries(
-              zones.map((z, i) => [z, localNames[i]]),
-            )}
-            value={w.zone}
-            onChange={(zone) => timing({ zone })}
-          />
+          {(browser || value.page || c?.kind.startsWith("page_")) && (
+            <label className="taskWide">
+              Открытая страница для анализа
+              <input
+                type="url"
+                inputMode="url"
+                placeholder="https://example.org/business/"
+                maxLength={500}
+                required={c?.kind.startsWith("page_")}
+                value={value.page || ""}
+                onChange={(e) => set({ page: e.target.value })}
+              />
+              <small>
+                {browser
+                  ? "Прямая ссылка HTTPS без параметров. Радар прочитает текст страницы после подтверждения. Уточнить фразу можно в источниках."
+                  : "Для чтения внешней страницы нужен доступ к браузеру."}
+              </small>
+            </label>
+          )}
         </div>
         {c && (
           <small>
             Первая проверка запоминает исходное состояние. Уведомление появится
-            в Радаре при следующем изменении. Пропуски данных не считаются
-            выходом из рейтинга.
+            при выполнении условия. Пропуск данных не считается изменением.
           </small>
         )}
       </fieldset>

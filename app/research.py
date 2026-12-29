@@ -253,13 +253,17 @@ def enqueue(c, req, owner, *, origin=None, team=None, allow_missing=False):
                 )
             return present(prior, c)
     actor = workspaces.principal(c, owner, team)
-    workspaces.ensure_tools(c, team, model=req.model, browser=req.browser)
+    workspaces.ensure_tools(
+        c, team, model=req.model, browser=req.browser or bool(req.page)
+    )
     if (
         req.connector
         and not connectors.item(c, actor, req.connector, team)
         and (not allow_missing or req.requireConnector)
     ):
         raise identity.AccessError("Нет доступа к источнику MCP")
+    if req.page and not can_browse(actor):
+        raise identity.AccessError("Нет доступа к открытым страницам")
     if req.browser and (not can_browse(actor) or req.banks[0] not in sources.BANKS):
         raise identity.AccessError("Нет доступа к поиску в браузере для этого банка")
     check_capacity(c, owner, team)
@@ -360,13 +364,13 @@ def allowed(c, row, state):
             c,
             row["team"],
             model=bool(state.get("model") and not state.get("local")),
-            browser="browser" in state["plan"],
+            browser=bool({"browser", "page"}.intersection(state["plan"])),
         )
         if state.get("skill"):
             skill = book_skills.active(c, actor, state["skill"], row["team"])
             if skill["active"] != state["edition"]:
                 raise identity.AccessError("Выбрана другая версия навыка")
-        if "browser" in state["plan"] and not can_browse(actor):
+        if {"browser", "page"}.intersection(state["plan"]) and not can_browse(actor):
             raise identity.AccessError("Доступ к браузеру отозван")
         if row["team"] and row["team"] not in actor.teams:
             raise identity.AccessError()

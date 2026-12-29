@@ -76,8 +76,17 @@ def dispatch():
             )
             c.run(
                 """INSERT INTO assignment_runs(id,task,version,planned,started,finished,status,message,alert)
-                 VALUES(?,?,?,?,?,?,'blocked',?,1)""",
-                (run, task, row["version"], due, now, now, reason),
+                 VALUES(?,?,?,?,?,?,'blocked',?,?)""",
+                (
+                    run,
+                    task,
+                    row["version"],
+                    due,
+                    now,
+                    now,
+                    reason,
+                    int(spec.notify != "silent"),
+                ),
             )
             c.run(
                 "UPDATE assignments SET next_at=NULL, status='blocked',problem=?,updated=? WHERE id=?",
@@ -92,7 +101,7 @@ def dispatch():
         return True
 
 
-def outcome(c, row, current, reports):
+def evaluate(c, row, current, reports, spec):
     if not reports or any(r["status"] != "done" for r in reports):
         if any(r["status"] == "cancelled" for r in reports):
             return (
@@ -108,11 +117,6 @@ def outcome(c, row, current, reports):
             None,
         )
     partial = any(r["partial"] for r in reports)
-    version = c.one(
-        "SELECT spec FROM assignment_versions WHERE task=? AND version=?",
-        (row["task"], row["version"]),
-    )
-    spec = Task.model_validate_json(version["spec"])
     if not spec.condition:
         return (
             "partial" if partial else "done",
@@ -133,6 +137,20 @@ def outcome(c, row, current, reports):
     steps = [o for r in reports for o in r["outputs"]]
     stamp, alert, message, gap = task_signals.evaluate(spec.condition, baseline, steps)
     return "partial" if partial or gap else "done", message, alert, stamp
+
+
+def outcome(c, row, current, reports):
+    version = c.one(
+        "SELECT spec FROM assignment_versions WHERE task=? AND version=?",
+        (row["task"], row["version"]),
+    )
+    spec = Task.model_validate_json(version["spec"])
+    status, message, alert, stamp = evaluate(c, row, current, reports, spec)
+    if spec.notify == "silent":
+        alert = False
+    elif spec.notify == "always" and status in ("partial", "done"):
+        alert = True
+    return status, message, alert, stamp
 
 
 def reconcile():

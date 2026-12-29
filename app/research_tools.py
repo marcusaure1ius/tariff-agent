@@ -20,6 +20,7 @@ from . import (
     snapshots,
     sources,
     store,
+    task_page,
     task_signals,
 )
 from .collect import SIGNAL_TOPICS
@@ -29,6 +30,7 @@ from .savings import Scenario
 from .source_map import TOPIC
 
 TOOLS = {
+    "page": "Открытая страница по ссылке",
     "skill": "Применение навыка к сборнику",
     "mcp": "Чтение источника MCP",
     "browser": "Поиск сборника через Browser Use",
@@ -56,7 +58,14 @@ ALIASES = {
 class Read(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tool: Literal[
-        "browser", "changes", "rates", "news", "coverage", "documents", "placement"
+        "page",
+        "browser",
+        "changes",
+        "rates",
+        "news",
+        "coverage",
+        "documents",
+        "placement",
     ]
     question: str = Field(min_length=1, max_length=2400)
     banks: list[str] = Field(default_factory=list, max_length=20)
@@ -66,6 +75,7 @@ class Read(BaseModel):
     segment: Literal["", "ИП", "ЮЛ"] = ""
     independent: bool = Field(default=False, strict=True)
     market: bool = Field(default=False, strict=True)
+    page: task_page.Page = ""
     scenario: Scenario | None = None
 
 
@@ -149,6 +159,10 @@ def result(entries, caption, empty="По выбранным условиям д�
 
 def execute(request: Read):
     tool = request.tool
+    if tool == "page":
+        if not request.page:
+            raise ValueError("Нужна ссылка на страницу")
+        return task_page.read(request.page, request.query)
     keys = {
         "browser": ("docs", "sources"),
         "changes": ("history", "sources", "docs", "checks", "check_history"),
