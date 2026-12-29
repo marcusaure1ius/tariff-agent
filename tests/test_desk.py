@@ -126,3 +126,57 @@ def test_verified_calculator_evidence_shows_in_gaps_only_and_preserves_dates(
         "tbank", url, data + b" revised", "Другая редакция", text=text, capture=capture
     )
     assert not comparison("2026-12-12")["references"]
+
+
+def test_compact_view_lazy_loads_supporting_data_without_losing_evidence():
+    from fastapi.testclient import TestClient
+
+    text = "Тарифный пакет «Класс»\nРегион: Омск\nСегмент: ЮЛ\nДействует с 01.01.2026\nПереводы физическим лицам 1,9 %"
+    url = "https://www.tbank.ru/business/tariffs/"
+    with TestClient(main.app, headers={"x-tariff": "local"}) as client:
+        market.save_check(
+            "tbank",
+            dict(
+                count=0,
+                date=store.now(),
+                logs=[],
+                captureId="one",
+                tables=[[url, 0, text]],
+                failed=[],
+                pending=[["file", url + "a.pdf", "Сборник"]],
+            ),
+        )
+        store.ingest(
+            "tbank",
+            "https://example.org/test",
+            "Ведение счёта 991 ₽".encode(),
+            "Образец",
+            text={"Стр. 1": "Ведение счёта 991 ₽"},
+        )
+        data = client.get("/api/state").json()
+        result = client.get("/api/state?view=desk").json()
+        assert result["compact"] and "Омск" in result["knownAreas"]
+        assert result["desk"]["confirmed"] == len(data["rows"]) == 1
+        assert data["rows"] == result["rows"]
+        assert not result["checks"]["tbank"].get("pending")
+        assert (
+            result["checks"]["tbank"]["freshness"]
+            == data["checks"]["tbank"]["freshness"]
+        )
+        assert result["products"] == []
+        assert result["docs"][0]["rowCount"] == len(data["docs"][0]["rows"])
+        assert not result["docs"][0]["rows"]
+        assert result["docs"][1]["rows"][0]["approved"]
+        assert client.get("/api/state?view=records").json()["docs"] == data["docs"]
+        assert client.get("/api/state?view=sources").json()["checks"] == data["checks"]
+        assert (
+            client.get("/api/state?view=products").json()["products"]
+            == data["products"]
+        )
+        docid = result["docs"][0]["id"]
+        assert (
+            client.get("/api/state?view=document&doc=" + docid).json()
+            == data["docs"][0]
+        )
+        assert client.get("/api/state?view=document&doc=absent").status_code == 404
+        assert client.get("/api/state?view=audit").status_code == 422

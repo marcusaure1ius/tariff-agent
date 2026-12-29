@@ -47,9 +47,25 @@ export function Dashboard() {
     ...d.history,
     ...d.future.filter((x) => !d.history.some((y) => y.id === x.id)),
   ];
-  const [chosen, setChosen] = useState("monthly");
+  const [chosen, setChosen] = useState(() =>
+    db.rows.some((r) => r.service === "monthly")
+      ? "monthly"
+      : db.rows[0]?.service || "monthly",
+  );
   const list = db.rows.filter((r) => r.service === chosen);
-  const head = [...list].sort((a, b) => a.amount - b.amount);
+  const grouped = new Map();
+  for (const zone of db.tariffZones || [])
+    if (zone.service === chosen && zone.sources.length > 1) {
+      for (const source of zone.sources) grouped.set(source.id, zone.sources);
+    }
+  const head = list
+    .flatMap((row) => {
+      const areas = grouped.get(row.id);
+      if (!areas) return [row];
+      if (areas[0].id !== row.id) return [];
+      return [{ ...row, areas }];
+    })
+    .sort((a, b) => a.amount - b.amount);
   const current = d.created;
   const basePending = db.docs
     .filter((x) => x.bank === "alfa" && x.active)
@@ -216,7 +232,17 @@ export function Dashboard() {
                   <Logo bank={r.bank} />
                   {bankName(r.bank)}
                 </span>
-                <span>{r.plan}</span>
+                <span>
+                  {r.plan}
+                  <small>
+                    {[
+                      r.segment,
+                      r.areas?.map((a) => a.region).join(", ") || r.region,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
                 <b>{amount(r)}</b>
               </button>
             ))}
@@ -376,7 +402,8 @@ function RatesMatrix() {
           "Все регионы",
           unique([
             "Москва",
-            ...db.docs.flatMap((d) => d.rows.map((r) => r.region)),
+            ...(db.knownAreas ||
+              db.docs.flatMap((d) => d.rows.map((r) => r.region))),
             ...db.sources.map((s) => s.region),
             ...Object.values(db.checks).flatMap(
               (c) => c.attempts?.map((x) => x.region) || [],

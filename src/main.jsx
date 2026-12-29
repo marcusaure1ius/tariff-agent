@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import TestBuild from "./TestBuild";
+import { SectionData } from "./SectionData";
 import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
 import { Input } from "@alfalab/core-components-input";
 import {
@@ -355,7 +356,7 @@ function App() {
   async function refresh() {
     const request = ++refreshId.current;
     try {
-      const data = await api("state");
+      const data = await api("state?view=desk");
       if (request === refreshId.current) update(data);
     } catch {
       if (request === refreshId.current) notify("Нет связи с сервером");
@@ -494,7 +495,15 @@ function App() {
             </Btn>
           </div>
         </div>
-        <Page key={route} />
+        <SectionData
+          view={
+            { sources: "sources", knowledge: "records", products: "products" }[
+              page
+            ]
+          }
+        >
+          <Page key={route} />
+        </SectionData>
       </main>
       {Dialog && <Dialog {...panel} key={panel.type + panel.id} />}
       {notice && !panel && (

@@ -44,8 +44,8 @@ export function Documents() {
     .sort(
       (a, b) =>
         Number(b.active) - Number(a.active) ||
-        b.rows.filter((r) => r.plan).length -
-          a.rows.filter((r) => r.plan).length,
+        (b.planCount ?? b.rows.filter((r) => r.plan).length) -
+          (a.planCount ?? a.rows.filter((r) => r.plan).length),
     );
   return (
     <section className="card">
@@ -100,12 +100,13 @@ export function Documents() {
                 ? "Подтверждено " +
                   d.rows.filter((r) => r.approved).length +
                   " из " +
-                  d.rows.length
+                  (d.rowCount ?? d.rows.length)
                 : "Архив"}
               {d.changeType === "layout"
                 ? " · Содержание совпадает"
                 : d.previous
-                  ? " · На перепроверке страниц или строк " + d.changed.length
+                  ? " · На перепроверке страниц или строк " +
+                    (d.changeCount ?? d.changed?.length ?? 0)
                   : ""}
             </small>
           </span>
@@ -158,8 +159,33 @@ export function UploadPanel({ bank: initial }) {
   );
 }
 export function DocumentPanel({ id }) {
-  const { db, bankName, show } = useApp(),
-    d = db.docs.find((d) => d.id === id);
+  const { db, bankName, show } = useApp();
+  const [detail, setDetail] = useState(null);
+  const [error, fail] = useState("");
+  useEffect(() => {
+    if (!db.compact) return;
+    let pending = true;
+    api("state?view=document&doc=" + encodeURIComponent(id))
+      .then((r) => {
+        if (pending) {
+          setDetail(r);
+          fail("");
+        }
+      })
+      .catch((e) => {
+        if (pending) fail(e.message);
+      });
+    return () => {
+      pending = false;
+    };
+  }, [id, db.compact, db.desk?.asOf]);
+  const d = db.compact ? detail : db.docs.find((d) => d.id === id);
+  if (error || !d)
+    return (
+      <Panel title="Сборник тарифов">
+        <p role="status">{error || "Загружаю условия…"}</p>
+      </Panel>
+    );
   return (
     <Panel title={bankName(d.bank)}>
       <div>

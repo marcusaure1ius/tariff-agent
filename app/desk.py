@@ -216,3 +216,54 @@ def activity():
         if latest
         else None,
     )
+
+
+def compact(payload):
+    """One morning snapshot. Fetch raw logs, full document rows and catalog only on demand."""
+    expert = {
+        row["row"]
+        for q in payload["review"]["questions"]
+        for row in q.get("members", [])
+    }
+    areas = {item["region"] for item in payload["sources"] if item.get("region")}
+
+    def document(d):
+        rows = d["rows"]
+        areas.update(r["region"] for r in rows if r.get("region"))
+        return dict(
+            id=d["id"],
+            date=d["date"],
+            bank=d["bank"],
+            hash=d["hash"],
+            title=d["title"],
+            url=d.get("url", ""),
+            kind=d["kind"],
+            active=d["active"],
+            referenceOnly=d.get("referenceOnly", False),
+            previous=d.get("previous"),
+            changeType=d.get("changeType"),
+            changeCount=len(d.get("changed", [])),
+            rowCount=len(rows),
+            planCount=sum(bool(r.get("plan")) for r in rows),
+            rows=[
+                r
+                if r["approved"] or r["id"] in expert
+                else dict(id=r["id"], approved=False, status="rejected")
+                for r in rows
+                if r["approved"] or r["id"] in expert or r.get("status") == "rejected"
+            ],
+        )
+
+    payload["docs"] = [document(d) for d in payload["docs"]]
+    checks = {}
+    for key, c in payload["checks"].items():
+        areas.update(r["region"] for r in c.get("attempts", []) if r.get("region"))
+        checks[key] = dict(freshness=c.get("freshness", {}))
+    payload.update(
+        checks=checks,
+        knownAreas=sorted(areas),
+        events=[],
+        catalogScans={},
+        compact=True,
+    )
+    return payload

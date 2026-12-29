@@ -8,9 +8,10 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from pydantic_core import to_json
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
@@ -187,19 +188,98 @@ def build_info():
     }
 
 
+# Avoid holding several independent copies of all documents during simultaneous sign-ins.
+_state_slots = threading.BoundedSemaphore(1)
+
+
 @app.get("/api/state")
-def state():
-    s = store.load()
+def read_state(
+    view: Literal["all", "desk", "sources", "products", "records", "document"] = "all",
+    doc: str = "",
+):
+    with _state_slots:
+        if view == "sources":
+            s = store.LOCK.read("checks", "catalog_scans")
+            result = dict(
+                checks=s.get("checks", {}), catalogScans=s.get("catalog_scans", {})
+            )
+        elif view == "products":
+            s = store.defaults(
+                store.LOCK.read(
+                    "products",
+                    "catalog_scans",
+                    "news",
+                    "events",
+                    "sources",
+                    "checks",
+                    "references",
+                    "docs",
+                    "history",
+                )
+            )
+            result = dict(
+                products=list(catalog.products(s)),
+                catalogScans=s.get("catalog_scans", {}),
+            )
+        elif view == "records":
+            result = dict(
+                docs=[
+                    d
+                    for d in store.LOCK.read("docs").get("docs", [])
+                    if not d.get("duplicateOf")
+                ]
+            )
+        elif view == "document":
+            result = find(doc)
+        else:
+            result = state(compact=view == "desk")
+        return Response(to_json(result), media_type="application/json")
+
+
+def state(*, compact=False):
+    s = (
+        store.load()
+        if not compact
+        else store.defaults(
+            store.LOCK.read(
+                "docs",
+                "news",
+                "history",
+                "sources",
+                "products",
+                "jobs",
+                "digests",
+                "events",
+                "queue",
+                "checks",
+                "preferences",
+                "aliases",
+                "custom_services",
+                "schedule",
+                "references",
+                "rulings",
+                "notifications",
+                "catalog_scans",
+                "document_events",
+                "briefing",
+                "watch",
+                "service_review",
+                "profile_history",
+                "profile_prices",
+                "profile_insights",
+            )
+        )
+    )
     SERVICES.update(s["custom_services"])
     intelligence = briefing.build(s)
     rows, conflicts = resolution.view(s, store.now()[:10])
-    return dict(
+    data = dict(
         **{k: s[k] for k in ("schedule", "checks", "preferences", "sources", "events")},
         docs=[d for d in s["docs"] if not d.get("duplicateOf")],
         **overview(s),
         references=[x for x in s.get("references", []) if x["active"]],
         news=[x for x in s["news"] if not x.get("duplicate")],
-        products=list(catalog.products(s, intelligence["rows"])),
+        products=[] if compact else list(catalog.products(s, intelligence["rows"])),
         catalogScans=s.get("catalog_scans", {}),
         intelligence=intelligence,
         history=regions.group_events(history(s)),
@@ -218,6 +298,7 @@ def state():
         canLogout=auth.required(),
         today=store.now()[:10],
     )
+    return desk.compact(data) if compact else data
 
 
 @app.get("/api/knowledge")
@@ -415,7 +496,9 @@ def compare(q: Compare):
             s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan
             store.commit(s)
     day = q.as_of.isoformat() if q.as_of else store.now()[:10]
-    s = store.load()
+    s = store.defaults(
+        store.LOCK.read("docs", "checks", "rulings", "sources", "aliases")
+    )
     candidates, issues = resolution.view(s, day, q.region, q.segment)
     rates = [
         r
@@ -648,7 +731,9 @@ def upload(
 
 
 def find(doc_id):
-    doc = next((d for d in store.load()["docs"] if d["id"] == doc_id), None)
+    doc = next(
+        (d for d in store.LOCK.read("docs").get("docs", []) if d["id"] == doc_id), None
+    )
     if not doc:
         raise HTTPException(404)
     return doc

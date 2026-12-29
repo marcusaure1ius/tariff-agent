@@ -121,7 +121,7 @@ try {
   await choose(page, "Группа услуг", "Все группы");
   assert.ok(await page.locator(".knowledgeRow").count());
   // Only the test browser sees this event. Never write fixtures to the working database.
-  await page.route("**/api/state", async (route) => {
+  await page.route("**/api/state?view=desk", async (route) => {
     const response = await route.fetch();
     const db = await response.json();
     db.alerts = [

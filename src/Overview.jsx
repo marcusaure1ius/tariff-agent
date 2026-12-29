@@ -283,15 +283,23 @@ export function Rate({ row: r }) {
         )}
         {r.areas?.length > 1 && (
           <details className="sourceContext" open>
-            <summary>Ставка изменилась в нескольких регионах</summary>
+            <summary>
+              {r.previous
+                ? "Ставка изменилась в нескольких регионах"
+                : "Регионы с одинаковой ставкой"}
+            </summary>
             {r.areas.map((a) => (
-              <div className="spread" key={a.eventKey}>
+              <div className="spread" key={a.eventKey || a.id}>
                 <b>{a.region}</b>
                 <div className="flex">
-                  <External href={fileTarget(a.previous, a.beforeLoc)}>
-                    Было
+                  {a.previous && (
+                    <External href={fileTarget(a.previous, a.beforeLoc)}>
+                      Было
+                    </External>
+                  )}
+                  <External href={fileTarget(a.doc, a.loc)}>
+                    {a.previous ? "Стало" : "Источник"}
                   </External>
-                  <External href={fileTarget(a.doc, a.loc)}>Стало</External>
                 </div>
               </div>
             ))}

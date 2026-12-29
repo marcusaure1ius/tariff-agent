@@ -227,6 +227,7 @@ try {
   }
   for (const section of [
     "history",
+    "docs",
     "products",
     "news",
     "sources",
@@ -234,6 +235,20 @@ try {
   ]) {
     await page.locator(`a[href="#${section}"]`).click();
     await page.waitForURL(url + "/#" + section);
+    if (section === "docs" && fixture) {
+      const detailLoaded = page.waitForResponse((r) =>
+        r.url().includes("/api/state?view=document&doc="),
+      );
+      await page.locator("main button.line").first().click();
+      assert.equal((await detailLoaded).status(), 200);
+      await page
+        .locator("dialog[open]")
+        .getByText(/SHA-256/)
+        .waitFor();
+      await page.keyboard.press("Escape");
+    }
+    if (section === "products") await page.locator(".rawCatalog").waitFor();
+    if (section === "sources") await page.locator(".sourcesLayout").waitFor();
     if (section === "news" && fixture) {
       const article = page
         .locator(".newsPage .story")

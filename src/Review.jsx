@@ -10,6 +10,7 @@ import {
 import { Btn, External, Logo, Panel, Select, useApp } from "./ui";
 import { fileTarget } from "./Evidence";
 import "./review.css";
+import { SectionData } from "./SectionData";
 
 const format = (v) =>
   Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 8 });
@@ -657,7 +658,11 @@ export function Review() {
             : "Все предварительные строки"}
         </button>
       </section>
-      {details && <Fragments />}
+      {details && (
+        <SectionData view="records">
+          <Fragments />
+        </SectionData>
+      )}
     </>
   );
 }
