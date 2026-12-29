@@ -126,6 +126,17 @@ try {
     assert.equal(await page.locator("table.matrix thead th").count(), 21);
     await page.screenshot({ path: ".local/reports/matrix-all.png" });
     await choose(page, "Банки в матрице", "Альфа и 4 банка");
+    const reference = page
+      .locator("table.matrix .gapButton")
+      .filter({ hasText: "В калькуляторе" });
+    await reference.first().click();
+    await detail.locator("summary").filter({ hasText: "Простой · 49" }).click();
+    await detail
+      .locator("details[open] pre")
+      .filter({ hasText: /49 ₽ 29 ₽ 19 ₽/ })
+      .waitFor();
+    await detail.getByText(/В сравнении они не участвуют/).waitFor();
+    await page.keyboard.press("Escape");
     const asOf = page.locator("#rates input[type=date]");
     const regional = page
       .locator("table.matrix tbody button")

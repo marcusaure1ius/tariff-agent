@@ -73,6 +73,8 @@ export function Changes({ compact = false }) {
               <span className="sub">
                 {db.services[r.service][0]}
                 {!compact && " · " + r.plan}
+                {r.areas?.length > 1 &&
+                  " · " + r.areas.map((x) => x.region).join(", ")}
               </span>
               <span className="flex numbers">
                 {money(r.before, r.service, r.unit)}
@@ -278,6 +280,22 @@ export function Rate({ row: r }) {
             )}
             <p>{r.impact}</p>
           </div>
+        )}
+        {r.areas?.length > 1 && (
+          <details className="sourceContext" open>
+            <summary>Ставка изменилась в нескольких регионах</summary>
+            {r.areas.map((a) => (
+              <div className="spread" key={a.eventKey}>
+                <b>{a.region}</b>
+                <div className="flex">
+                  <External href={fileTarget(a.previous, a.beforeLoc)}>
+                    Было
+                  </External>
+                  <External href={fileTarget(a.doc, a.loc)}>Стало</External>
+                </div>
+              </div>
+            ))}
+          </details>
         )}
         {r.previous && (
           <div className="versions">

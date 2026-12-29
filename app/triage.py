@@ -194,12 +194,34 @@ def classify(s, day, *, filter_row=None):
             yield "expert", doc, r, issue, key
 
 
+def question_key(d, r, why, original_id):
+    if not (
+        d.get("hash")
+        and r.get("region")
+        and r.get("start")
+        and d.get("capture", {}).get("areaEvidence")
+    ):
+        return original_id
+    # Same edition, clause and exact evidence in several explicitly labelled regions.
+    unscoped = dict(
+        r,
+        region="",
+        context=[
+            item for item in r.get("context", []) if item.get("field") != "region"
+        ],
+    )
+    return fp.digest(
+        ["regional-question-v1", d["hash"], r["loc"], why, identity(d, unscoped)]
+    )
+
+
 def summarize(s, day, *, filter_row=None, include_ids=False):
     active = Counter()
     errors = Counter()
     counts = dict.fromkeys(GROUPS, 0)
     by_bank = {}
     questions = {}
+    displayed = {}
     ids = {}
     for kind, d, r, why, key in classify(s, day, filter_row=filter_row):
         counts[kind] += 1
@@ -208,17 +230,27 @@ def summarize(s, day, *, filter_row=None, include_ids=False):
         if include_ids:
             ids[r["id"]] = kind
         if kind == "expert":
-            questions[key] = dict(
-                id=key,
-                kind="exception",
-                bank=d["bank"],
-                doc=d["id"],
-                row=r["id"],
-                reason=why,
-                count=1,
+            question = question_key(d, r, why, key)
+            displayed[key] = question
+            q = questions.setdefault(
+                question,
+                dict(
+                    id=question,
+                    kind="exception",
+                    bank=d["bank"],
+                    doc=d["id"],
+                    row=r["id"],
+                    reason=why,
+                    count=0,
+                    members=[],
+                ),
             )
-        elif kind == "duplicate" and key in questions:
-            questions[key]["count"] += 1
+            q["count"] += 1
+            q["members"].append(
+                dict(doc=d["id"], row=r["id"], region=r.get("region", ""))
+            )
+        elif kind == "duplicate" and key in displayed:
+            questions[displayed[key]]["count"] += 1
         elif kind == "error":
             errors[why] += 1
         elif kind == "research":

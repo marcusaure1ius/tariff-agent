@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowRight, ChevronRight, Activity } from "lucide-react";
 import { Btn, date, External, Logo, Panel, useApp } from "./ui";
+import { fileTarget } from "./Evidence";
 import "./monitoring.css";
 
 const channels = {
@@ -304,7 +305,16 @@ export function gapKey(counts, check, other) {
   if (check?.status === "failed") return "failed";
   return check?.attemptedAt ? "missing" : "unknown";
 }
-export function Gap({ bank, service, counts, filters, issue, other, plan }) {
+export function Gap({
+  bank,
+  service,
+  counts,
+  filters,
+  issue,
+  other,
+  plan,
+  references = [],
+}) {
   const { db, show, bankName } = useApp();
   const check = db.checks[bank]?.freshness?.tariffs;
   const kind = gapKey(counts, check, other);
@@ -319,15 +329,31 @@ export function Gap({ bank, service, counts, filters, issue, other, plan }) {
         reasons[kind][0]
       }
       onClick={() =>
-        show({ type: "gap", bank, service, counts, filters, issue, kind, plan })
+        show({
+          type: "gap",
+          bank,
+          service,
+          counts,
+          filters,
+          issue,
+          kind,
+          plan,
+          references,
+        })
       }
     >
-      <span>{reasons[kind][0]}</span>
+      <span>
+        {reasons[kind][0]}
+        {references.length > 0 && (
+          <small>В калькуляторе · {references.length}</small>
+        )}
+      </span>
       <ChevronRight size={14} />
     </button>
   );
 }
 export function GapPanel({
+  references = [],
   bank,
   service,
   counts,
@@ -374,6 +400,39 @@ export function GapPanel({
               <b>{n}</b>
             </div>
           ))}
+      {references.length > 0 && (
+        <>
+          <h3>Условия в калькуляторе</h3>
+          <p className="hint">
+            Сценарий для Москвы, {references[0].segment}, активный месяц без
+            аванса и дополнительных опций. Эти цифры взяты из сверенной редакции
+            для расчёта. Применимость к выбранному профилю на дату не
+            подтверждена. В сравнении они не участвуют.
+          </p>
+          {references.map((x) => (
+            <details key={x.plan} className="sourceContext">
+              <summary>
+                {x.plan} · {Number(x.amount).toLocaleString("ru-RU")} {x.unit}
+              </summary>
+              {x.limit != null && x.limit > 0 && (
+                <p>Сверх {x.limit} включённых платежей в месяц</p>
+              )}
+              {x.note && <p>{x.note}</p>}
+              {x.warning && <p>{x.warning.reason}</p>}
+              <small>
+                {x.start
+                  ? "В документе указано начало действия " + x.start
+                  : "Дата начала действия не установлена"}
+              </small>
+              <pre>{x.quote}</pre>
+              <div className="flex">
+                <External href={fileTarget(x.doc, x.loc)}>{x.loc}</External>
+                <External href={x.source}>Сборник банка</External>
+              </div>
+            </details>
+          ))}
+        </>
+      )}
       <h3>Проверки банка</h3>
       <p>
         Последняя попытка · {when(check?.attemptedAt)}

@@ -12,7 +12,7 @@ from pathlib import Path
 import bcrypt
 import uvicorn
 
-from app import config, market, store
+from app import config, market, scenarios, store
 
 
 def seed():
@@ -74,6 +74,20 @@ def seed():
                 tables=[["https://www.tbank.ru/business/tariffs/", slot, body]],
             ),
         )
+    # Isolated test edition for the reference-only price. Never publish it as a dated observation.
+    ref = {
+        "Стр. 1": "Действует с 08.12.2026",
+        "Стр. 4": "Простой Продвинутый Профессиональный\nИП и юр. лицам в другие банки по номеру счета\nили через Систему Быстрых Платежей (СБП) 49 ₽ 29 ₽ 19 ₽",
+    }
+    store.ingest(
+        "tbank",
+        "https://example.org/qa/checked.pdf",
+        "\n".join(ref.values()).encode(),
+        "Образец",
+        text=ref,
+        capture=dict(observed=store.now(), id="qa-rates", revision="qa"),
+    )
+    scenarios.EDITIONS["tbank"] = store.load()["docs"][0]["hash"]
     market.save_check(
         "sber",
         dict(

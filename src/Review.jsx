@@ -382,7 +382,9 @@ function Question({ item }) {
           </b>
           <small>
             {[
-              detail.region,
+              item.members?.length > 1
+                ? item.members.map((m) => m.region).join(", ")
+                : detail.region,
               detail.segment,
               detail.start && "с " + detail.start,
             ]
@@ -466,14 +468,26 @@ function Question({ item }) {
               </small>
             ))}
             <div className="flex">
-              <button
-                className="link"
-                onClick={() =>
-                  show({ type: "map", id: doc.id, row, fromReview: true })
-                }
-              >
-                Проверить условие
-              </button>
+              {item.members.map((m) => (
+                <button
+                  key={m.row}
+                  className="link"
+                  onClick={() =>
+                    show({
+                      type: "map",
+                      id: m.doc,
+                      row: db.docs
+                        .find((d) => d.id === m.doc)
+                        .rows.find((r) => r.id === m.row),
+                      fromReview: true,
+                    })
+                  }
+                >
+                  {item.members.length > 1
+                    ? "Проверить · " + m.region
+                    : "Проверить условие"}
+                </button>
+              ))}
               <External href={fileTarget(doc.id, row.loc)}>{row.loc}</External>
               {item.count > 1 && (
                 <small>Одинаковых строк · {format(item.count)}</small>

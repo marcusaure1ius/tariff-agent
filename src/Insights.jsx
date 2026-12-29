@@ -683,7 +683,10 @@ export function Alerts() {
                       " → " +
                       (r.limit == null ? "—" : format(r.limit))
                     : r.kind) +
-                (r.start ? " · с " + r.start : "");
+                (r.start ? " · с " + r.start : "") +
+                (r.areas?.length > 1
+                  ? " · " + r.areas.map((x) => x.region).join(", ")
+                  : "");
         return (
           <div className="alertRow" key={i}>
             <Logo bank={r.bank} />

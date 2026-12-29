@@ -91,3 +91,38 @@ def test_health_does_not_conflate_model_configuration_with_worker_liveness(monke
 
     monkeypatch.setattr(desk.httpx, "get", offline)
     assert desk.activity()["agent"] == "unavailable"
+
+
+def test_verified_calculator_evidence_shows_in_gaps_only_and_preserves_dates(
+    monkeypatch,
+):
+    from app import scenarios
+
+    monkeypatch.setattr(store, "now", lambda: "2026-12-29T08:00:00+03:00")
+    text = {
+        "Стр. 1": "Действует с 08.12.2026",
+        "Стр. 3": "Простой Продвинутый Профессиональный\nОбслуживание Месяц 490 ₽ 1 990 ₽ 4 990 ₽\nГод —",
+        "Стр. 4": "Простой Продвинутый Профессиональный\nИП и юр. лицам в другие банки по номеру счета\nили через Систему Быстрых Платежей (СБП) 49 ₽ 29 ₽ 19 ₽",
+    }
+    data = "\n".join(text.values()).encode()
+    url = "https://cdn.tbank.ru/static/documents/business-tariffs-all.pdf"
+    capture = dict(observed=store.now(), id="test", revision="v1")
+    store.ingest("tbank", url, data, "Сборник", text=text, capture=capture)
+    [d] = store.load()["docs"]
+    monkeypatch.setitem(scenarios.EDITIONS, "tbank", d["hash"])
+
+    def comparison(day, region="Москва"):
+        return main.compare(main.Compare(region=region, as_of=day, detail=True))
+
+    result = comparison("2026-12-12")
+    assert not result["rows"] and not main.tariffs()
+    [a, b, c] = result["references"]["tbank"]["payment"]
+    assert [r["amount"] for r in (a, b, c)] == [49, 29, 19]
+    assert a["quote"] in text[a["loc"]] and a["source"] == url
+    assert not comparison("2026-12-01")["references"]
+    assert not comparison("2026-12-12", "Казань")["references"]
+    assert not comparison("2027-01-05")["references"]
+    store.ingest(
+        "tbank", url, data + b" revised", "Другая редакция", text=text, capture=capture
+    )
+    assert not comparison("2026-12-12")["references"]

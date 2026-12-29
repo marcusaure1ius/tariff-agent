@@ -35,6 +35,7 @@ from . import (
     reading,
     regions,
     resolution,
+    reviewed,
     scenarios,
     store,
     terms,
@@ -147,8 +148,12 @@ def overview(s):
         len(set(d.get("incomplete", []))) for d in s["docs"] if d["active"]
     )
     return dict(
-        alerts=knowledge.alerts(s),
-        digest=digest,
+        alerts=regions.group_events(knowledge.alerts(s)),
+        digest=dict(
+            digest,
+            history=regions.group_events(digest.get("history", [])),
+            future=regions.group_events(digest.get("future", [])),
+        ),
         job=job or (s["jobs"] or [None])[0],
         running=bool(job),
         monitoring=cadence.timeline(s),
@@ -197,7 +202,7 @@ def state():
         products=list(catalog.products(s, intelligence["rows"])),
         catalogScans=s.get("catalog_scans", {}),
         intelligence=intelligence,
-        history=history(s),
+        history=regions.group_events(history(s)),
         rows=rows,
         conflicts=conflicts,
         desk=desk.summary(s, rows),
@@ -432,6 +437,7 @@ def compare(q: Compare):
         issues=gaps,
         zones=regions.zones(rows),
         missing=desk.missing(s, day, q, gaps),
+        references=reviewed.offers(s, day, q),
     )
 
 

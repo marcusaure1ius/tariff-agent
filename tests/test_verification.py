@@ -164,3 +164,34 @@ def test_ambiguous_fact_retracts_alert_until_audited_ruling(monkeypatch):
 def test_anomaly_threshold_is_an_attention_rule_only():
     assert resolution.noteworthy(10, 13) and resolution.noteworthy(0, 1)
     assert not resolution.noteworthy(None, 0) and not resolution.noteworthy(10, 12.999)
+
+
+def test_same_edition_in_three_cities_keeps_one_display_issue_and_three_geographies():
+    from app import regions
+
+    capture()
+    capture("4", "20")
+    d = capture("3", "21", extra="*")
+    state = store.load()
+    [e] = state["history"]
+    grouped_state = store.defaults({})
+    events = []
+    for city in ["Москва", "Новосибирск", "Санкт-Петербург"]:
+        doc = deepcopy(d)
+        doc["id"] = store.uid()
+        doc["capture"]["areaEvidence"] = dict(
+            region=city, caption="Тарифы " + city, source=URL
+        )
+        doc["rows"][0].update(id=store.uid(), region=city)
+        grouped_state["docs"].append(doc)
+        events.append(dict(e, eventKey=store.uid(), region=city))
+    result = triage.summarize(grouped_state, TODAY)
+    [q] = result["questions"]
+    assert q["count"] == len(q["members"]) == 3 and result["counts"]["expert"] == 3
+    [shown] = regions.group_events(events)
+    assert len(shown["areas"]) == len(events) == 3
+    assert "areas" not in events[0]
+    events[1]["before"] = 1
+    assert len(regions.group_events(events)) == 2
+    grouped_state["docs"][1]["rows"][0]["start"] = "2027-02-01"
+    assert triage.summarize(grouped_state, TODAY)["total"] == 2

@@ -326,3 +326,48 @@ def question_area(text, state):
         if re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text, re.I)
     }
     return next(iter(found)) if len(found) == 1 else ""
+
+
+def group_events(items):
+    """Compact equal transitions only at presentation time, retaining all geographic evidence."""
+    result = []
+    groups = {}
+    for item in items:
+        if not (item.get("eventKey") and item.get("region") and item.get("digest")):
+            result.append(item)
+            continue
+        key = fp.digest(
+            [
+                slot(item, True, False),
+                item.get("product"),
+                item["digest"],
+                item.get("loc"),
+                item.get("cell"),
+                item.get("start"),
+                item.get("end"),
+                item.get("before"),
+                item.get("beforeRules"),
+                item.get("beforeQuote"),
+                item.get("beforeLoc"),
+                fp.rule(item),
+                item.get("kind"),
+                item.get("type"),
+                item.get("correction"),
+            ]
+        )
+        source = dict(
+            region=item["region"],
+            doc=item["doc"],
+            row=item.get("id"),
+            previous=item.get("previous"),
+            beforeLoc=item.get("beforeLoc"),
+            loc=item.get("loc"),
+            date=item.get("date"),
+            eventKey=item["eventKey"],
+        )
+        if key not in groups:
+            groups[key] = dict(item, areas=[source])
+            result.append(groups[key])
+        else:
+            groups[key]["areas"].append(source)
+    return result

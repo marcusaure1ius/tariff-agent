@@ -96,6 +96,8 @@ export function Dashboard() {
                   <Logo bank={r.bank} />
                   {bankName(r.bank)} · {db.services[r.service][0]} · {r.before}{" "}
                   → {amount(r)} · {r.start || r.date.slice(0, 10)}
+                  {r.areas?.length > 1 &&
+                    " · " + r.areas.map((x) => x.region).join(", ")}
                 </button>
               ))}
             {d.comparisons?.map((r, i) => (
@@ -244,6 +246,7 @@ function RatesMatrix() {
     initialBank && initialBank !== "alfa" ? initialBank : "auto",
   );
   const [missing, setMissing] = useState({});
+  const [references, setReferences] = useState({});
   const [loading, setLoading] = useState(true);
   const [filters, set] = useState({
     segment: "",
@@ -272,6 +275,7 @@ function RatesMatrix() {
         if (!stale) {
           update(r.rows);
           setMissing(r.missing);
+          setReferences(r.references || {});
           setIssues(r.issues);
           setZones(r.zones.filter((z) => z.regions.length > 1));
         }
@@ -296,7 +300,9 @@ function RatesMatrix() {
   );
   const [preview, toggle] = useState(false);
   const expertIds = new Set(
-    db.review.questions.filter((q) => q.kind === "exception").map((q) => q.row),
+    db.review.questions
+      .filter((q) => q.kind === "exception")
+      .flatMap((q) => q.members.map((m) => m.row)),
   );
   const proposed = db.docs
     .filter((d) => d.active && !d.referenceOnly)
@@ -532,6 +538,9 @@ function RatesMatrix() {
                       <td key={b}>
                         {!values.length ? (
                           <Gap
+                            references={(references[b]?.[k] || []).filter(
+                              (x) => !selection[b] || x.plan === selection[b],
+                            )}
                             bank={b}
                             service={k}
                             filters={filters}
