@@ -48,6 +48,11 @@ def save_check(key, result):
         )
     with store.LOCK:
         s = store.load()
+        capture = result.get("captureId")
+        if capture and any(
+            row.get("captureId") == capture for row in s["check_history"]
+        ):
+            return
         supplement.merge(s, result.pop("references", []), stamp)
         previous = s["checks"].get(key, {})
         result["lastSuccess"] = (

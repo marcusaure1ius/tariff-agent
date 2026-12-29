@@ -1,0 +1,368 @@
+let data = JSON.parse(document.getElementById("snapshot").textContent);
+const $ = (s) => document.querySelector(s);
+const names = {
+  overview: "Обзор",
+  map: "Дорожная карта",
+  board: "Канбан",
+  releases: "Релизы",
+};
+const labels = {
+  todo: "Бэклог",
+  ready: "К разработке",
+  doing: "В работе",
+  review: "Проверка",
+  done: "Завершено",
+};
+const results = {
+  pass: "Пройдено",
+  success: "Пройдено",
+  fail: "Ошибка",
+  failure: "Ошибка",
+  cancelled: "Отменено",
+  running: "В работе",
+  queued: "В очереди",
+  in_progress: "В работе",
+};
+const esc = (v) =>
+  String(v ?? "").replace(
+    /[<>&"']/g,
+    (c) =>
+      ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const icon = (n) =>
+  `<svg class="icon" aria-hidden="true"><use href="#${n}"/></svg>`;
+const date = (t) =>
+  t
+    ? new Date(t).toLocaleString("ru-RU", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Europe/Moscow",
+      }) + " МСК"
+    : "—";
+const link = (path, label) =>
+  `<a href="https://github.com/${esc(data.repo)}${esc(path)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`;
+const stageLink =
+  '<a class="link stage-link" href="https://radar-test.aimolniya.ru/" target="_blank" rel="noopener noreferrer">Тестовый стенд ↗</a>';
+const task = (id) => data.tasks.find((t) => t.id === id);
+function pending(t) {
+  const ref = data.github.tasks?.[t.id];
+  return !ref?.conflict && (!ref?.issue || ref.remote !== t.status);
+}
+const done = (list) => list.filter((t) => t.status === "done").length;
+const pill = (s, txt) =>
+  `<span class="pill ${esc(s)}"><i class="dot"></i>${esc(txt || labels[s] || results[s] || s)}</span>`;
+const state = (t) =>
+  t.blocker ? pill("blocked", "Блокировка") : pill(t.status);
+const empty = (t) => `<div class="empty">${esc(t)}</div>`;
+const meter = (ts) =>
+  `<div class="progress"><span style="width:${(done(ts) / (ts.length || 1)) * 100}%"></span><span class="run" style="width:${(ts.filter((t) => ["doing", "review"].includes(t.status)).length / (ts.length || 1)) * 100}%"></span></div>`;
+let view = Object.hasOwn(names, location.hash.slice(1))
+    ? location.hash.slice(1)
+    : "overview",
+  version = "",
+  epic = "",
+  selected = "";
+function selectedRows() {
+  const needle = $("#q").value.trim().toLowerCase();
+  return data.tasks.filter(
+    (t) =>
+      (!version || version === t.version) &&
+      (!epic || epic === t.epic) &&
+      [
+        t.id,
+        t.title,
+        t.version,
+        data.epics[t.epic],
+        t.source,
+        t.blocker,
+        ...t.criteria,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
+  );
+}
+function item(t) {
+  return `<button class="row" data-id="${t.id}"><code>${t.id}</code><span class="grow"><b>${esc(t.title)}</b>${t.blocker ? `<em>${esc(t.blocker)}</em>` : ""}</span>${state(t)}</button>`;
+}
+function dep(id) {
+  const t = task(id);
+  return `<button data-id="${t.id}" class="${t.status}" title="${esc(t.title)}">${t.id}${t.status === "done" ? " ✓" : ""}</button>`;
+}
+function radar(ts) {
+  const n = ts.length;
+  return `<svg class="scope" viewBox="0 0 320 320" aria-label="Прогресс текущей версии ${done(ts)} из ${n}">
+ <defs><linearGradient id="sweep" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#84e1c6" stop-opacity=".6"/><stop offset="1" stop-color="#84e1c6" stop-opacity=".01"/></linearGradient></defs>
+ <g transform="translate(160 160)" fill="none" stroke="currentColor" opacity=".24">${[47, 80, 130, 158].map((r) => `<circle r="${r}"></circle>`).join("")}<path d="M-160 0h320M0 -160v320M-115 -115l230 230M115 -115l-230 230"/></g>
+ <path fill="url(#sweep)" d="M160 160 275 45A162 162 0 0 1 320 160Z"/><path stroke="currentColor" d="M160 160 275 45"/>
+ <circle cx="160" cy="160" r="47" fill="#183e55" stroke="#68bca9" stroke-opacity=".45"/>
+ ${ts.map((t, i) => `<path d="M160 57a103 103 0 0 1 ${103 * Math.sin(((2 * Math.PI) / n) * 0.91)} ${103 * (1 - Math.cos(((2 * Math.PI) / n) * 0.91))}" stroke="${t.status === "done" ? "#84e1c6" : t.status === "doing" ? "white" : "#6694a4"}" stroke-width="8" fill="none" transform="rotate(${90 + (i * 360) / n} 160 160)"/>`).join("")}
+ <text x="160" y="167" font-size="21" text-anchor="middle">${done(ts)}/${n}</text></svg>`;
+}
+function overview() {
+  const r =
+    data.releases.find((x) => x.state === "active") || data.releases.at(-1);
+  const ts = data.tasks.filter((t) => t.version === r.version),
+    todo = ts.filter(
+      (t) => ["doing", "review", "ready"].includes(t.status) && !t.blocker,
+    );
+  const focus =
+    todo.find((t) => t.status === "doing") ||
+    todo[0] ||
+    ts.find((t) => t.blocker);
+  const blocked = data.tasks.filter((t) => t.blocker),
+    first = data.tasks.filter((t) =>
+      data.releases.slice(0, 3).some((r) => r.version === t.version),
+    );
+  const stats = [
+    ["Все задачи", done(data.tasks) + " <em>/ " + data.tasks.length + "</em>"],
+    ["К первому выпуску", done(first) + " <em>/ " + first.length + "</em>"],
+    ["Блокировки", blocked.length],
+    ["Цель первого выпуска", "15 янв <em>2027</em>"],
+  ];
+  const seen = new Set();
+  const recent = (data.github.runs || []).filter((v) => {
+    const key = v.name + "-" + v.summary;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const checks = [...recent.slice(0, 2), ...data.checks];
+  const focusNote = data.events.find((e) => e.id === focus?.id)?.note;
+  const events = data.events.slice(0, 6);
+  return `<section class="panel focus">${radar(ts)}<article><small>${esc(r.version)} · ${esc(r.title.toUpperCase())}</small><h2>${esc(focus?.title || "Приёмка версии")}</h2><p>${esc(focus?.blocker || focusNote || focus?.criteria[0] || r.scope)}</p><div class="line">${focus ? `<button class="link" data-id="${focus.id}">${focus.id} · Открыть задачу ${icon("arrow")}</button>` : ""}${data.releases.some((x) => x.test) ? stageLink : ""}</div></article></section>
+ <section class="panel stats">${stats.map(([title, value], i) => `<div class="stat"><b>${value}</b><span>${title}</span>${i < 2 ? meter([data.tasks, first][i]) : ""}</div>`).join("")}</section>
+ <div class="layout"><div>
+ <section class="panel"><div class="split"><h2>Текущий этап</h2><button class="link" data-view="board" data-version="${r.version}">Канбан ${icon("arrow")}</button></div>
+ ${[...ts]
+   .sort(
+     (a, b) =>
+       ["doing", "review", "ready", "todo", "done"].indexOf(a.status) -
+       ["doing", "review", "ready", "todo", "done"].indexOf(b.status),
+   )
+   .map(item)
+   .join("")}</section>
+ </div><div>
+ ${blocked.length ? `<section class="panel"><h2>Требуется решение</h2>${blocked.map(item).join("")}</section>` : ""}
+ <section class="panel"><div class="split"><h2>Проверки</h2>${icon("git")}</div>
+ ${checks.map((c) => `<div class="row check"><div class="grow"><b>${c.run ? link("/actions/runs/" + c.run, c.name) : esc(c.name)}</b><em>${esc(c.summary)} · ${esc(c.rev?.slice(0, 7))}</em></div>${pill(c.result)}</div>`).join("")}</section>
+ <section class="panel"><div class="split"><h2>Журнал работы</h2>${icon("clock")}</div>
+ ${events.map((e) => `<button class="row" data-id="${e.id}"><span class="grow"><em>${esc(date(e.at))} · ${e.id}</em><b>${esc(e.note || labels[e.status])}</b></span></button>`).join("")}</section>
+ </div></div>`;
+}
+
+function board(ts) {
+  return (
+    '<div class="board">' +
+    Object.entries(labels)
+      .map(([k, label]) => {
+        const list = ts.filter((t) => t.status === k);
+        return `<section class="column"><div><span class="line"><i class="dot ${k}"></i>${label}</span><code>${list.length}</code></div>
+ ${
+   list
+     .map(
+       (
+         t,
+       ) => `<button class="card" data-id="${t.id}"><span class="split"><code>${t.id}</code><code>${t.version}</code></span><b>${esc(t.title)}</b>
+ <span class="note">${esc(data.epics[t.epic])} · ${t.priority}</span>${t.blocker ? `<span class="note fail">${esc(t.blocker)}</span>` : t.requires.some((x) => task(x).status !== "done") ? `<span class="note">После ${t.requires.filter((x) => task(x).status !== "done").join(", ")}</span>` : ""}</button>`,
+     )
+     .join("") || empty("Нет задач")
+ }</section>`;
+      })
+      .join("") +
+    "</div>"
+  );
+}
+function road(ts) {
+  return (
+    '<div class="road">' +
+    data.releases
+      .map((r) => {
+        const list = ts.filter((t) => t.version === r.version);
+        if (!list.length) return "";
+        return `<details class="panel ${r.state}" data-rel="${r.version}" ${version || epic || $("#q").value || r.state === "active" ? "open" : ""}>
+ <summary class="stage"><code>${r.version}</code><div class="grow"><b>${esc(r.scope)}</b>${meter(list)}</div><span class="hint">${done(list)} из ${list.length}</span>${icon("arrow")}</summary>
+ ${list.map((t) => `<div>${item(t)}${t.requires.length ? `<div class="trail"><small>ЗАВИСИТ ОТ</small>${t.requires.map(dep).join("")}</div>` : ""}</div>`).join("")}</details>`;
+      })
+      .join("") +
+    "</div>"
+  );
+}
+function releases(ts) {
+  return data.releases
+    .map((r) => {
+      let list = ts.filter((t) => t.version === r.version);
+      if (!list.length) return "";
+      let ref = (data.github.releases || []).find(
+        (e) => e.tag === r.version || e.tag === "v" + r.version,
+      );
+      return `<section class="panel"><div class="split"><h2>${esc(r.version)} · ${esc(r.title)}</h2>${pill(r.state, r.state === "active" ? "В работе" : r.state === "planned" ? "План" : "Готово")}</div>
+ <p>${r.stage === "first" ? "Первый выпуск · цель 15 января 2027" : r.stage === "test" ? "Только тестовый контур" : "Выпуск с личным подтверждением"} · ${done(list)} из ${list.length} задач</p>${meter(list)}
+ <div class="line subhead">${pill(r.test ? "review" : "todo", "Тест · " + (r.test || "нет сборки"))}${pill("todo", "Решение · " + (r.approval || "не запрошено"))}${pill(r.prod ? "success" : "todo", "Прод · " + (r.prod || "не выпускали"))}${r.test ? stageLink : ""}${ref ? link("/releases/tag/" + encodeURIComponent(ref.tag), "GitHub Release") : ""}</div>
+ <details><summary class="link">Состав версии ${icon("arrow")}</summary>${list.map(item).join("")}</details></section>`;
+    })
+    .join("");
+}
+function detail(id) {
+  const t = task(id);
+  if (!t) return;
+  const dialog = $("#detail"),
+    down = data.tasks.filter((x) => x.requires.includes(id)),
+    gh = data.github.tasks?.[id] || {};
+  selected = id;
+  dialog.innerHTML = `<div class="split"><code>${t.id} · ${t.version} · ${t.priority}</code><button data-close class="close" aria-label="Закрыть">${icon("x")}</button></div>
+ <h2>${esc(t.title)}</h2><div class="line">${state(t)}<span class="note">${esc(data.epics[t.epic])}</span></div><p>${esc(t.source)}</p>
+ ${t.blocker ? `<div class="warning">${esc(t.blocker)}</div>` : ""}
+ <h3>Действия и приёмка</h3><ol>${t.criteria.map((c) => `<li>${esc(c)}</li>`).join("")}</ol>
+ ${t.evidence ? `<h3>Что проверено</h3><p>${esc(t.evidence)}</p>` : ""}
+ <h3>Зависит от</h3>${t.requires.map((x) => item(task(x))).join("") || "<p>Можно начать независимо</p>"}
+ <h3>Открывает работу над</h3>${down.map(item).join("") || "<p>Завершает ветку</p>"}
+ <h3>Связи с GitHub</h3>
+ ${pending(t) ? '<p class="note">Ожидает синхронизации с GitHub</p>' : ""}
+ <div class="line">${gh.issue ? link("/issues/" + gh.issue, "Issue #" + gh.issue) : "<p>Issue пока не связан</p>"}
+ ${(gh.prs || []).map((n) => link("/pull/" + n, "PR #" + n)).join(" ")}
+ ${(gh.commits || []).map((s) => link("/commit/" + s, s.slice(0, 7))).join(" ")}
+ ${(gh.runs || []).map((n) => link("/actions/runs/" + n, "CI #" + n)).join(" ")}</div>
+ ${gh.conflict ? `<div class="warning">${esc(gh.conflict)}</div>` : ""}
+ <h3>История</h3>${
+   data.events
+     .filter((e) => e.id === id)
+     .map(
+       (e) =>
+         `<div class="row"><div class="grow"><em>${date(e.at)} · ${labels[e.status]}</em><p>${esc(e.note)}</p></div></div>`,
+     )
+     .join("") || "<p>Задача в плане</p>"
+ }`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  dialog.querySelector("button").focus({ preventScroll: true });
+}
+function render() {
+  let sync = data.github.asOf;
+  $("#repo").innerHTML =
+    `<a href="https://github.com/${esc(data.repo)}" target="_blank" rel="noopener">${icon("git")}GitHub ↗</a>${data.github.visibility === "public" ? "Публичный репозиторий · " : ""}${sync ? esc(date(sync)) : "Локальный план"}`;
+  $("nav").innerHTML = Object.keys(names)
+    .map(
+      (k, i) =>
+        `<button data-view="${k}" class="${k === view ? "active" : ""}">${icon(["grid", "map", "board", "tag"][i])}${names[k]}</button>`,
+    )
+    .join("");
+  $("#stages").innerHTML =
+    "<small>ЭТАПЫ</small>" +
+    data.releases
+      .map(
+        (r) =>
+          `<button data-version="${r.version}" class="${version === r.version || (!version && r.state === "active") ? "active" : ""}"><code>${r.version}</code>${esc(r.title)}</button>`,
+      )
+      .join("");
+  $("h1").textContent = names[view];
+  const ts = selectedRows();
+  const filter = (name, title, value, items) =>
+    `<select id="${name}" aria-label="${title}"><option value="">${title}</option>${items.map(([k, v]) => `<option value="${k}" ${k === value ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+  $("#filters").innerHTML =
+    view === "overview"
+      ? ""
+      : `<div class="filter">${filter(
+          "version",
+          "Все версии",
+          version,
+          data.releases.map((r) => [r.version, r.version + " · " + r.title]),
+        )}${filter("epic", "Все эпики", epic, Object.entries(data.epics))}<span class="note">${ts.length} из ${data.tasks.length}</span>${epic || version || $("#q").value ? '<button class="link" data-clear>Сбросить</button>' : ""}</div>`;
+  $("#page").innerHTML = ts.length
+    ? { overview, map: road, board, releases }[view](ts)
+    : empty("По этому запросу задач нет");
+  const conflicts = Object.entries(data.github.tasks || {}).filter(
+    ([, v]) => v.conflict,
+  );
+  const delayed = data.tasks.filter(pending);
+  $("#alert").innerHTML = conflicts.length
+    ? "Расхождения с GitHub · " + conflicts.map(([id]) => dep(id)).join(" ")
+    : "";
+  if (data.github.offline)
+    $("#alert").insertAdjacentHTML(
+      "beforeend",
+      "<div>GitHub недоступен. Локальные изменения сохранены.</div>",
+    );
+  $("#stamp").textContent =
+    (location.protocol === "file:"
+      ? "Снимок · обновите страницу после сборки"
+      : "Локальная панель · автообновление") +
+    " · План от " +
+    date(data.asOf) +
+    (sync
+      ? " · Последняя сверка GitHub " + date(sync)
+      : " · GitHub ещё не синхронизирован") +
+    (delayed.length ? " · Ожидают сверки " + delayed.length : "");
+}
+function go(next, v = "") {
+  view = next;
+  version = v;
+  epic = "";
+  $("#q").value = "";
+  location.hash = view;
+  render();
+  window.scrollTo(0, 0);
+}
+$("#detail").addEventListener("close", () => (selected = ""));
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("button");
+  if (!el) return;
+  const d = el.dataset;
+  if (d.close !== undefined) $("#detail").close();
+  else if (d.id) detail(d.id);
+  else if (d.view) go(d.view, d.version || "");
+  else if (d.version) go("map", d.version);
+  else if (d.clear !== undefined) go(view);
+});
+$("#q").addEventListener("input", () => {
+  if (view === "overview") {
+    view = "map";
+    location.hash = view;
+  }
+  render();
+});
+$("#filters").addEventListener("change", (e) => {
+  if (e.target.id === "version") version = e.target.value;
+  else epic = e.target.value;
+  render();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "/" && !selected && e.target.tagName !== "INPUT") {
+    e.preventDefault();
+    $("#q").focus();
+  }
+});
+window.addEventListener("hashchange", () => {
+  const dest = location.hash.slice(1);
+  if (dest !== view) go(Object.hasOwn(names, dest) ? dest : "overview");
+});
+render();
+if (location.protocol !== "file:")
+  setInterval(async () => {
+    if (document.hidden) return;
+    try {
+      const resp = await fetch("/board.json", { cache: "no-store" });
+      if (!resp.ok) throw Error();
+      const next = await resp.json();
+      if (JSON.stringify(next) !== JSON.stringify(data)) {
+        const expanded = [...document.querySelectorAll("details[open]")].map(
+          (x) => x.dataset.rel,
+        );
+        data = next;
+        render();
+        if (view === "map")
+          document
+            .querySelectorAll("details")
+            .forEach((e) => (e.open = expanded.includes(e.dataset.rel)));
+        if (selected) detail(selected);
+      }
+    } catch {
+      $("#stamp").textContent =
+        "Связь с локальной панелью прервана. Показан последний снимок от " +
+        date(data.asOf);
+    }
+  }, 5000);

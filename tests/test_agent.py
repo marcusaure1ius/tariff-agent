@@ -284,12 +284,19 @@ def test_local_documents():
     from pathlib import Path
 
     files = list(Path("data/files").glob("*.pdf"))
-    if not files:
-        pytest.skip("No local PDF")
+    import pypdfium2
+
     from app.documents import read_file
 
-    fmt, pages = read_file(files[0].read_bytes())
-    assert fmt == "pdf" and pages
+    buf = BytesIO()
+    with pypdfium2.PdfDocument.new() as doc:
+        doc.new_page(600, 800).close()
+        doc.save(buf)
+    fmt, pages = read_file(buf.getvalue())
+    assert fmt == "pdf" and pages == {"Стр. 1": ""}
+    if files:
+        fmt, pages = read_file(files[0].read_bytes())
+        assert fmt == "pdf" and pages
 
 
 def test_strands_typed_output(monkeypatch):

@@ -1,0 +1,153 @@
+name: tariff-radar-test
+x-core: &core
+  DATABASE_URL: postgresql://radar_test:${TEST_DB_PASSWORD:?test password required}@radar-test-db:5432/radar_test
+  RADAR_ENV: test
+  RADAR_VERSION: ${TEST_VERSION:-0.5.0}
+  RADAR_BUILD: ${TEST_BUILD:?test build required}
+  RADAR_WORKER: external
+  POLZA_DAILY_LIMIT: "0"
+  RADAR_SCHEDULER: "off"
+  TARIFF_DATA: /data
+x-runtime: &runtime
+  image: tariff-radar-test:${TEST_BUILD:?test build required}
+  init: true
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  pids_limit: 128
+  networks: [private]
+  depends_on:
+    radar-test-migrate:
+      condition: service_completed_successfully
+  logging:
+    driver: local
+    options: {max-size: "5m", max-file: "2"}
+
+services:
+  radar-test-db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    networks: [private]
+    volumes: [test-db:/var/lib/postgresql/data]
+    mem_limit: 256m
+    cpus: 0.35
+    command: [postgres, -c, shared_buffers=48MB, -c, work_mem=2MB, -c, max_connections=32]
+    environment:
+      POSTGRES_USER: radar_test
+      POSTGRES_DB: radar_test
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:?test password required}
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U radar_test -d radar_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  radar-test-migrate:
+    <<: *runtime
+    restart: "no"
+    depends_on:
+      radar-test-db:
+        condition: service_healthy
+    command: [python, /radar/scripts/init-test.py]
+    mem_limit: 256m
+    cpus: 0.3
+    volumes: [test-files:/data]
+    environment:
+      <<: *core
+      PYTHONPATH: /radar
+      TEST_CAPTURE_PASSWORD: ${TEST_CAPTURE_PASSWORD:?collector password required}
+      TEST_AGENT_DB_PASSWORD: ${TEST_AGENT_DB_PASSWORD:?agent password required}
+
+  radar-test-web:
+    <<: *runtime
+    mem_limit: 350m
+    cpus: 0.45
+    networks: [private, edge]
+    volumes: [test-files:/data]
+    environment:
+      <<: *core
+      RADAR_HOST: radar-test.aimolniya.ru
+      RADAR_HASH: ${TEST_LOGIN_HASH:?test account required}
+      RADAR_AGENT_URL: http://radar-test-agent:8732
+      RADAR_AGENT_TOKEN: ${TEST_AGENT_TOKEN:?internal key required}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8731/api/health',timeout=5)"]
+      interval: 20s
+      timeout: 7s
+      retries: 5
+      start_period: 10s
+
+  radar-test-processor:
+    <<: *runtime
+    command: [python, -m, app.jobs]
+    mem_limit: 440m
+    cpus: 0.4
+    volumes: [test-files:/data]
+    networks: [private, outbound]
+    environment:
+      <<: *core
+      RADAR_COLLECTOR: external
+      RADAR_BANK_TLS: "1"
+      RADAR_PARALLELISM: "1"
+      RADAR_SCHEDULER: ${TEST_SCHEDULER:-off}
+      MODEL_BATCH: "0"
+      DAILY_BATCH: "0"
+      NEWS_BATCH: "0"
+    healthcheck:
+      test: [CMD, python, -c, "import os,time; assert time.time()-os.stat('/data/.heartbeat').st_mtime < 150"]
+      interval: 30s
+      start_period: 30s
+      timeout: 5s
+
+  radar-test-collector:
+    <<: *runtime
+    image: tariff-radar-test:${COLLECTOR_BUILD:-${TEST_BUILD}}
+    command: [python, -m, app.collector]
+    mem_limit: 600m
+    cpus: 0.5
+    pids_limit: 192
+    shm_size: 192m
+    networks: [private, outbound]
+    environment:
+      RADAR_ENV: test
+      RADAR_BANK_TLS: "1"
+      RADAR_BUILD: ${COLLECTOR_BUILD:-${TEST_BUILD}}
+      HOME: /tmp
+      DATABASE_URL: postgresql://radar_capture:${TEST_CAPTURE_PASSWORD:?collector password required}@radar-test-db:5432/radar_test
+      CRAWL_PAGES: ${TEST_CRAWL_PAGES:-12}
+      CRAWL_FILES: ${TEST_CRAWL_FILES:-16}
+    healthcheck:
+      test: [CMD, python, -c, "import os,time; assert time.time()-os.stat('/tmp/collector-ready').st_mtime < 3700"]
+      interval: 20s
+      timeout: 5s
+      start_period: 20s
+
+  radar-test-agent:
+    <<: *runtime
+    command: [uvicorn, app.agent_service:app, --host, 0.0.0.0, --port, "8732"]
+    mem_limit: 250m
+    cpus: 0.25
+    volumes: [test-files:/data:ro]
+    environment:
+      <<: *core
+      HOME: /tmp
+      DATABASE_URL: postgresql://radar_reader:${TEST_AGENT_DB_PASSWORD:?agent password required}@radar-test-db:5432/radar_test
+      RADAR_AGENT_TOKEN: ${TEST_AGENT_TOKEN:?internal key required}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8732/health',timeout=5)"]
+      interval: 20s
+      timeout: 5s
+      start_period: 20s
+
+volumes:
+  test-db:
+  test-files:
+networks:
+  private:
+    internal: true
+  edge: {}
+  outbound: {}

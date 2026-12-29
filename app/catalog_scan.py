@@ -158,9 +158,16 @@ def collect(bank, browser):
     )
 
 
-def refresh(bank):
+def fetch_catalog(bank):
     with Browser([urlsplit(CATALOGS[bank]).hostname.removeprefix("www.")]) as browser:
-        result = collect(bank, browser)
+        return collect(bank, browser)
+
+
+def refresh(bank):
+    return save_catalog(bank, fetch_catalog(bank))
+
+
+def save_catalog(bank, result):
     items = result.pop("products")
     result["found"] = len(items)
     for item in items:
@@ -168,6 +175,8 @@ def refresh(bank):
     with store.LOCK:
         s = store.load()
         previous = s.setdefault("catalog_scans", {}).get(bank, {})
+        if result.get("captureId") and result["captureId"] == previous.get("captureId"):
+            return previous
         result["lastSuccess"] = result["date"] if items else previous.get("lastSuccess")
         market.merge_products(
             s, bank, result, items, announce=bool(previous.get("lastSuccess"))

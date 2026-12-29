@@ -1,15 +1,14 @@
 import os
 import re
-import ssl
 import time
 from datetime import datetime, timezone
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 import feedparser
 import httpx
-import truststore
 from bs4 import BeautifulSoup
 
+from . import bank_tls
 from .browser import public
 from .documents import MAX_BYTES, clean
 
@@ -28,13 +27,16 @@ def trusted(url, domains):
 
 
 def fetch(url, domains):
-    context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     start = time.monotonic()
-    with httpx.Client(timeout=12, verify=context) as client:
-        for _ in range(6):
-            if not trusted(url, domains):
-                raise ValueError("Домен вне списка источников")
-            public(url)
+    for _ in range(6):
+        if not trusted(url, domains):
+            raise ValueError("Домен вне списка источников")
+        public(url)
+        with httpx.Client(
+            timeout=12,
+            verify=bank_tls.context(bank_tls.enabled_for(url)),
+            follow_redirects=False,
+        ) as client:
             with client.stream("GET", url) as r:
                 if r.is_redirect:
                     url = urljoin(url, r.headers["location"])
@@ -54,6 +56,8 @@ def error_text(e):
     if isinstance(e, httpx.TimeoutException):
         return "Тайм-аут"
     if isinstance(e, httpx.RequestError):
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):
+            return "Не подтверждён сертификат сайта"
         return "Ошибка сети или TLS"
     return str(e)[:110] if isinstance(e, ValueError) else "Не удалось прочитать файл"
 

@@ -1,0 +1,144 @@
+"""Processor side of the capture protocol. Safe to retry after a stopped worker."""
+
+import copy
+import os
+import time
+
+from psycopg import Error as DatabaseError
+
+from . import catalog_scan, db, market, store
+from .capture_contract import Check, Request
+from .sources import feeds
+
+
+def request_for(job, key, state):
+    return Request(
+        schema_version=1,
+        job=job,
+        source=key,
+        requested_at=store.now(),
+        sources=[
+            s
+            for s in state["sources"]
+            if s.get("bank") == key or (s.get("kind") == "rss" and s.get("name") == key)
+        ],
+        pending=state["checks"].get(key, {}).get("pending", []),
+        known_urls=[i["url"] for i in state["news"]] if key in feeds(state) else [],
+    )
+
+
+def submit(conn, req):
+    conn.execute(
+        """INSERT INTO capture_requests(id,payload) VALUES(%s,%s::jsonb)
+                    ON CONFLICT DO NOTHING""",
+        (req.id, req.model_dump_json()),
+    )
+    return req.id
+
+
+def project(check, read):
+    key = check.source
+    # save_check is the final projection checkpoint, independent of the receipt.
+    previous = next(
+        (
+            r
+            for r in reversed(store.load()["check_history"])
+            if r.get("captureId") == check.request_id
+        ),
+        None,
+    )
+    if previous:
+        return (
+            len(previous.get("failed", []))
+            + previous.get("catalogFailures", 0)
+            + len(previous.get("processingErrors", []))
+        )
+    result = copy.deepcopy(check.report)
+    result.update(
+        captureId=check.request_id,
+        date=check.finished_at.astimezone(store.TZ).isoformat(timespec="seconds"),
+        started=check.started_at.astimezone(store.TZ).isoformat(timespec="seconds"),
+    )
+    result["files"] = []
+    for item in check.unique():
+        blob = item.verify(read(item.digest))
+        scope = {
+            k: v for k, v in dict(region=item.region, segment=item.segment).items() if v
+        }
+        evidence = dict(
+            id=check.request_id,
+            revision=item.revision(key),
+            observed=item.observed_at.astimezone(store.TZ).isoformat(
+                timespec="seconds"
+            ),
+        )
+        try:
+            message = store.ingest(
+                key, item.url, blob, item.title, profile=scope, capture=evidence
+            )
+        except (OSError, MemoryError, DatabaseError):
+            raise
+        except Exception as exc:
+            # Keep the artifact and distinguish a parsing problem from a download failure.
+            result.setdefault("processingErrors", []).append(
+                [item.url, type(exc).__name__]
+            )
+            message = "Файл получен, не разобран · " + type(exc).__name__
+        result["files"].append(dict(url=item.url, **evidence))
+        result["logs"].append([item.url, message])
+    if check.catalog:
+        scan = catalog_scan.save_catalog(
+            key, dict(copy.deepcopy(check.catalog), captureId=check.request_id)
+        )
+        result["catalogFailures"] = len(scan.get("failed", []))
+    failures = (
+        len(result["failed"])
+        + result.get("catalogFailures", 0)
+        + len(result.get("processingErrors", []))
+    )
+    market.save_check(key, result)
+    return failures
+
+
+def process_ready(conn, req):
+    receipt = conn.execute(
+        "SELECT failures FROM capture_receipts WHERE request_id=%s", (req.id,)
+    ).fetchone()
+    if receipt:
+        return receipt[0]
+    row = conn.execute(
+        "SELECT payload FROM capture_results WHERE request_id=%s", (req.id,)
+    ).fetchone()
+    if not row:
+        return None
+    check = Check.model_validate(row[0]).matches(req)
+
+    def read(digest):
+        file = conn.execute(
+            "SELECT content FROM capture_blobs WHERE digest=%s", (digest,)
+        ).fetchone()
+        if not file:
+            raise ValueError("Нет материала для обработки")
+        return bytes(file[0])
+
+    failures = project(check, read)
+    conn.execute(
+        """INSERT INTO capture_receipts(request_id,failures) VALUES(%s,%s)
+                 ON CONFLICT DO NOTHING""",
+        (req.id, failures),
+    )
+    return failures
+
+
+def run(job, key):
+    req = request_for(job, key, store.load())
+    until = time.monotonic() + float(os.getenv("CAPTURE_TIMEOUT_SECONDS", "3600"))
+    with db.connect() as conn:
+        conn.autocommit = True
+        submit(conn, req)
+        while time.monotonic() < until:
+            failures = process_ready(conn, req)
+            if failures is not None:
+                return failures
+            time.sleep(1)
+    raise TimeoutError("Сборщик не ответил за отведённое время")

@@ -1,0 +1,93 @@
+"""Launch two independent browser clients against an ephemeral local API."""
+
+import os
+import secrets
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import bcrypt
+import uvicorn
+
+from app import config, store
+
+
+def seed():
+    store.initialize()
+    content = "Ведение счёта 791 руб."
+    store.ingest(
+        "alfa",
+        "https://example.org/qa/rko.xlsx",
+        content.encode(),
+        "Контрольный пример",
+        "Эталон QA",
+        text={"Стр. 1": content},
+        profile=dict(segment="ЮЛ", region="Москва", start="2026-01-01"),
+    )
+    doc = store.load()["docs"][0]
+    store.approve(doc["id"], doc["rows"][0]["id"], {})
+
+
+def run():
+    # This process must never pick up a developer's database or paid provider.
+    config.read_env = lambda: None
+    for env in tuple(os.environ):
+        if env.startswith(("RADAR_", "POLZA_", "AGENT_")) or env in (
+            "DATABASE_URL",
+            "TARIFF_DATA",
+        ):
+            del os.environ[env]
+    password = secrets.token_hex(12)
+    os.environ.update(
+        RADAR_ENV="test",
+        RADAR_BUILD="browser-ci",
+        RADAR_VERSION="0.5.0",
+        RADAR_WORKER="external",
+        RADAR_HASH=bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
+        POLZA_DAILY_LIMIT="0",
+    )
+    with tempfile.TemporaryDirectory() as directory, socket.socket() as sock:
+        store.ROOT = Path(directory)
+        seed()
+        from app.main import app
+
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        server = uvicorn.Server(
+            uvicorn.Config(app, log_level="warning", access_log=False)
+        )
+        thread = threading.Thread(
+            target=server.run, kwargs={"sockets": [sock]}, daemon=True
+        )
+        thread.start()
+        try:
+            until = time.monotonic() + 20
+            while not server.started and time.monotonic() < until:
+                time.sleep(0.1)
+            assert server.started
+            env = dict(os.environ, RADAR_QA_URL=url, RADAR_QA_PASSWORD=password)
+            if not env.get("CHROMIUM"):
+                env["CHROMIUM"] = subprocess.check_output(
+                    [
+                        "node",
+                        "-e",
+                        "console.log(require('playwright').chromium.executablePath())",
+                    ],
+                    text=True,
+                ).strip()
+            Path(".local/reports").mkdir(exist_ok=True, parents=True)
+            for cmd in [
+                ["node", "tests/application.mjs"],
+                ["qa/browser/.venv/bin/python", "qa/browser/scenario.py"],
+            ]:
+                subprocess.run(cmd, env=env, check=True, timeout=120)
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+
+
+if __name__ == "__main__":
+    run()

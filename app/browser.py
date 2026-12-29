@@ -8,8 +8,10 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import httpx
 from playwright.sync_api import Error, sync_playwright
 
+from . import bank_tls
 from .documents import MAX_BYTES
 
 
@@ -44,6 +46,7 @@ class Browser:
     def __init__(self, domains):
         self.domains = domains
         self.manager = None
+        self.bank_client = None
 
     def __enter__(self):
         return self
@@ -51,6 +54,57 @@ class Browser:
     def __exit__(self, *args):
         if self.manager:
             self.manager.stop()
+        if self.bank_client:
+            self.bank_client.close()
+
+    def verified(self, route):
+        """Fetch bank resources through the same checked TLS client as direct downloads."""
+        from urllib.parse import urljoin
+
+        from .collect import trusted
+
+        request = route.request
+        if not self.bank_client:
+            self.bank_client = httpx.Client(
+                verify=bank_tls.context(True), follow_redirects=False, timeout=10
+            )
+        headers = {
+            k: v
+            for k, v in request.headers.items()
+            if k.lower() in ("user-agent", "accept", "accept-language", "range")
+        }
+        try:
+            with self.bank_client.stream(
+                request.method, request.url, headers=headers
+            ) as response:
+                if response.is_redirect:
+                    target = urljoin(request.url, response.headers.get("location", ""))
+                    if not valid_url(target) or not trusted(target, self.domains):
+                        return route.abort()
+                    public(target)
+                body = bytearray()
+                for chunk in response.iter_bytes(65536):
+                    body.extend(chunk)
+                    if len(body) > MAX_BYTES:
+                        return route.abort()
+                fields = {
+                    k: v
+                    for k, v in response.headers.items()
+                    if k.lower()
+                    not in (
+                        "transfer-encoding",
+                        "content-length",
+                        "content-encoding",
+                        "connection",
+                        "keep-alive",
+                        "set-cookie",
+                    )
+                }
+                return route.fulfill(
+                    status=response.status_code, headers=fields, body=bytes(body)
+                )
+        except (httpx.HTTPError, ValueError, OSError):
+            return route.abort()
 
     def start(self):
         from .collect import trusted
@@ -87,6 +141,8 @@ class Browser:
                 or (r.is_navigation_request() and not trusted(r.url, self.domains))
             ):
                 return route.abort()
+            if trusted(r.url, self.domains) and bank_tls.enabled_for(r.url):
+                return self.verified(route)
             route.continue_()
 
         self.ctx.route("**/*", guard)

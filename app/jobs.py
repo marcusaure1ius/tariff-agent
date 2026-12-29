@@ -18,6 +18,7 @@ from . import (
     feed,
     market,
     polza,
+    process_capture,
     publications,
     store,
     telemetry,
@@ -138,7 +139,10 @@ def execute(jid):
         with telemetry.span("source") as span:
             span.set_attribute("bank", key)
             try:
-                n = run_one(key)
+                if os.getenv("RADAR_COLLECTOR") == "external":
+                    n = process_capture.run(jid, key)
+                else:
+                    n = run_one(key)
                 span.set_attribute("failed_sources", n)
                 err = f"Ошибок источников · {n}" if n else None
             except Exception as e:
@@ -154,7 +158,9 @@ def execute(jid):
             j["updated"] = store.now()
             store.commit(state)
 
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(
+        max(1, min(4, int(os.getenv("RADAR_PARALLELISM", "3"))))
+    ) as pool:
         list(pool.map(task, [k for k in job["keys"] if k not in job["done"]]))
     if not job.get("datesChecked") and job["target"] not in (
         "drain",
@@ -286,7 +292,8 @@ def loop(stop):
 
     def clock():
         (store.ROOT / ".heartbeat").touch()
-        tick(datetime.now(store.TZ))
+        if os.getenv("RADAR_SCHEDULER", "on") == "on":
+            tick(datetime.now(store.TZ))
 
     scheduler.add_job(clock, "interval", seconds=30, max_instances=1)
     scheduler.start()

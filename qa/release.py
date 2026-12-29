@@ -1,0 +1,114 @@
+"""Fail-closed release assessment. This command never deploys anything."""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from qa.quality import Evidence, run, unique
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def execute(payload):
+    env = {
+        k: os.environ[k]
+        for k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")
+        if k in os.environ
+    }
+    proc = subprocess.run(
+        [sys.executable, "-m", "qa.candidate"],
+        cwd=ROOT,
+        env=env,
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        timeout=1500,
+        check=True,
+    )
+    return json.loads(proc.stdout, object_pairs_hook=unique)
+
+
+def checks(folder):
+    output = {}
+    if not folder.is_dir():
+        return output
+    for file in sorted(folder.glob("*.json")):
+        if file.is_symlink() or file.stat().st_size > 25_000_000:
+            raise ValueError("Недопустимый файл результата")
+        raw = file.read_bytes()
+        data = json.loads(raw, object_pairs_hook=unique)
+        if (
+            file.stem != data["name"]
+            or data["name"] in output
+            or not data.get("checks")
+        ):
+            raise ValueError("Неполный отчёт испытания")
+        statuses = {value["outcome"] for value in data["checks"]}
+        if not statuses <= {"pass", "fail", "skip"}:
+            raise ValueError("Неизвестный исход проверки")
+        status = (
+            "fail" if "fail" in statuses else "skip" if "skip" in statuses else "pass"
+        )
+        output[file.stem] = Evidence(
+            revision=data["revision"],
+            report=hashlib.sha256(raw).hexdigest(),
+            outcome=status,
+        ).model_dump()
+    return output
+
+
+def assess(folder, revision):
+    if revision != git("rev-parse", "HEAD") or git(
+        "status", "--porcelain", "--untracked-files=normal"
+    ):
+        raise ValueError("Сборка не совпала с чистым коммитом")
+    locked = json.loads(
+        (ROOT / "qa/acceptance.lock.json").read_text(), object_pairs_hook=unique
+    )
+    if locked["method"] != 1 or not locked.get("sha256"):
+        raise ValueError("Независимый эталон ещё не утверждён")
+    data = (folder / "acceptance.json").read_bytes()
+    evidence = checks(folder / "checks")
+    report = run(data, locked["sha256"], revision, execute, evidence)
+    if revision != git("rev-parse", "HEAD") or git(
+        "status", "--porcelain", "--untracked-files=normal"
+    ):
+        raise ValueError("Сборка изменилась во время приёмки")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("revision")
+    args = parser.parse_args()
+    try:
+        result = assess(args.folder, args.revision)
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.SubprocessError,
+    ) as exc:
+        # Do not print raw documents, secret environment values or model inputs.
+        reason = str(exc) if type(exc) is ValueError else type(exc).__name__
+        result = {
+            "eligible": False,
+            "requires_owner_approval": True,
+            "blockers": [reason],
+        }
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result["eligible"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

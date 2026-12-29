@@ -140,7 +140,7 @@ def remember(s, d, r, auto=False):
     )
 
 
-def ingest(bank, url, blob, title, plan="", *, text=None, profile=None):
+def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=None):
     sha = hashlib.sha256(blob).hexdigest()
     series = source_key(url)
 
@@ -225,7 +225,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None):
             kind=kind,
             title=title[:220],
             url=url if url.startswith("https://") else "",
-            date=now(),
+            date=capture["observed"] if capture else now(),
             rows=rows,
             active=True,
             previous=None,
@@ -234,6 +234,8 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None):
             profile=profile or {},
             plan=plan,
         )
+        if capture:
+            d["capture"] = capture
         # A mirror may start returning its own series. Retain the old address as provenance only.
         for item in s["docs"]:
             if (
@@ -292,6 +294,35 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None):
         if prev:
             fp.carry(prev, d, diff, content, uid)
         s["docs"].insert(0, d)
+        if capture and prev and d["changeType"] != "layout":
+            # Revision activity is distinct from a verified price change.
+            event = dict(
+                id=d["id"],
+                kind="document.revised",
+                bank=bank,
+                doc=d["id"],
+                previous=prev["id"],
+                date=d["date"],
+                start=d["start"],
+                url=d["url"],
+                title=d["title"],
+                revision=capture["revision"],
+            )
+            s.setdefault("document_events", []).insert(0, event)
+            s.setdefault("notifications", []).insert(
+                0,
+                dict(
+                    id="revision:" + d["id"],
+                    event=d["id"],
+                    scope="system",
+                    date=d["date"],
+                    title="Обновлён документ",
+                    body=d["title"],
+                    bank=bank,
+                    url=d["url"],
+                    kind="document.revised",
+                ),
+            )
         if prev:
             for r in rows:
                 old = [
