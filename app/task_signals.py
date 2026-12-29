@@ -42,7 +42,7 @@ def threshold(condition, old, steps):
         (
             s.get("measurements", {}).get(condition.bank)
             for s in steps
-            if s["tool"] == "placement"
+            if s["tool"] in ("placement", "indices")
         ),
         None,
     )
@@ -80,9 +80,12 @@ def threshold(condition, old, steps):
         return stamp, False, f"Первое наблюдение · {label} {formatted(value)}.", False
     change = f"{formatted(previous)} → {formatted(value)}"
     if alarm and key == "rank":
-        text = (
-            f"Банк вышел из топ-{int(condition.threshold)} по доходу. Место {change}."
+        basis = (
+            "по расходам на РКО"
+            if any(s["tool"] == "indices" for s in steps)
+            else "по доходу"
         )
+        text = f"Банк вышел из топ-{int(condition.threshold)} {basis}. Место {change}."
     elif alarm:
         text = f"Лучшая сопоставимая ставка пересекла порог {formatted(condition.threshold)}. Ставка {change}."
     else:
@@ -91,6 +94,8 @@ def threshold(condition, old, steps):
 
 
 def identity(tool, item):
+    if tool == "indices":
+        return digest([tool, item["bank"], item["title"], item["costs"]])
     if tool == "news":
         return digest([tool, item.get("url")])
     if tool == "placement":

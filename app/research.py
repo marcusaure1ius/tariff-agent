@@ -541,7 +541,7 @@ def complete(key, lease, req, result):
         )
         state["steps"].append(plan.compact(step, tool, result, active, now))
         state["active"] = None
-        if result.get("unavailable"):
+        if result.get("unavailable") or result.get("gaps"):
             state["partial"] = True
         if step >= req.steps or not plan.available(state):
             state.update(

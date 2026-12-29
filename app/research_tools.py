@@ -14,6 +14,8 @@ from . import (
     browser_grants,
     change_notes,
     feed,
+    indices,
+    indices_api,
     observations,
     placements,
     regions,
@@ -40,6 +42,7 @@ TOOLS = {
     "coverage": "Состояние источников",
     "documents": "Поиск в сборниках",
     "placement": "Сценарий накоплений",
+    "indices": "Стоимость месяца и индексы РКО",
 }
 ALIASES = {
     "alfa": r"\bальф[аеуы]|alfa",
@@ -66,6 +69,7 @@ class Read(BaseModel):
         "coverage",
         "documents",
         "placement",
+        "indices",
     ]
     question: str = Field(min_length=1, max_length=2400)
     banks: list[str] = Field(default_factory=list, max_length=20)
@@ -77,6 +81,8 @@ class Read(BaseModel):
     market: bool = Field(default=False, strict=True)
     page: task_page.Page = ""
     scenario: Scenario | None = None
+    portfolio: indices.Window | None = None
+    group: str = Field(default="", max_length=90)
 
 
 def public_url(url):
@@ -159,6 +165,8 @@ def result(entries, caption, empty="По выбранным условиям д�
 
 def execute(request: Read):
     tool = request.tool
+    if tool == "indices":
+        return portfolio_report(request)
     if tool == "page":
         if not request.page:
             raise ValueError("Нужна ссылка на страницу")
@@ -506,4 +514,86 @@ def execute(request: Read):
             else "Подтверждённых условий РКО"
         )
         + f" · {len(items)}.",
+    )
+
+
+def portfolio_report(request):
+    from datetime import date
+
+    from .fingerprints import digest
+
+    if not request.portfolio or request.product != "rko":
+        raise ValueError("Укажите параметры сравнения РКО")
+    query = request.portfolio.query(
+        request.banks, request.group, date.fromisoformat(store.now()[:10])
+    )
+    result = indices_api.evaluate(query)
+    point = result["selected"]
+    summary = point["benchmarks"]
+    rows = []
+    measurements = {}
+    complete = len(point["values"]) == len(result["members"])
+    matched = digest(sorted(result["members"]))
+    for bank in result["members"]:
+        offer = result["detail"]["quotes"].get(bank)
+        if not offer:
+            continue
+        entry = point["values"][bank]
+        proof = offer["evidence"][0]
+        url = "/api/file/" + proof["id"]
+        page = re.match(r"Стр\. (\d+)$", proof["locs"][0])
+        if page:
+            url += "#page=" + page[1]
+        text = (
+            entry["total"].replace(".", ",")
+            + " ₽ за месяц. Место "
+            + str(point["ranks"][bank])
+            + " из "
+            + str(len(point["values"]))
+            + "."
+        )
+        if entry["index"] is not None:
+            text += " Индекс " + entry["index"].replace(".", ",") + "."
+        item = cite(
+            bank,
+            entry["label"],
+            text,
+            url,
+            "portfolio",
+            offer["starts"],
+            ", ".join(proof["locs"]),
+            total=entry["total"],
+            position=point["ranks"][bank],
+            comparable=True,
+            warning=bool(offer["warnings"]),
+            observed=point["observed"],
+            costs=offer["costs"],
+            evidence=offer["evidence"],
+        )
+        rows.append(item)
+        if complete and item["url"] and not item["warning"]:
+            measurements[bank] = dict(
+                rank=point["ranks"][bank], cohort=matched, rankSource=item["url"]
+            )
+    if any(row["warning"] for row in rows):
+        measurements = {}
+    title = f"Расходы на РКО за месяц · {query.terms.region} · {len(rows)} из {len(result['members'])} банков."
+    if summary["median"]["value"] is not None:
+        title += (
+            " Медиана конкурентов "
+            + summary["median"]["value"].replace(".", ",")
+            + " ₽."
+        )
+    return dict(
+        items=rows,
+        count=len(rows),
+        summary=title + " " + " ".join(result["notes"]),
+        portfolio=dict(
+            query=result["query"],
+            point=point,
+            notes=result["notes"],
+            changes=result["changes"][-40:],
+        ),
+        gaps=bool(point["gaps"]),
+        measurements=measurements,
     )

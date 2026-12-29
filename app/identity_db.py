@@ -113,6 +113,21 @@ CREATE TABLE IF NOT EXISTS inbox_receipts (
     account TEXT NOT NULL REFERENCES accounts(id), event TEXT NOT NULL, stamp BIGINT NOT NULL,
     PRIMARY KEY(account,event)
 );
+CREATE TABLE IF NOT EXISTS comparison_groups (
+    id TEXT PRIMARY KEY, creator TEXT NOT NULL REFERENCES accounts(id), team TEXT REFERENCES teams(id),
+    name TEXT NOT NULL, normalized TEXT NOT NULL, banks TEXT NOT NULL,
+    version INTEGER NOT NULL, updated BIGINT NOT NULL, archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_private_group ON comparison_groups(creator,normalized)
+    WHERE team IS NULL AND archived=0;
+CREATE UNIQUE INDEX IF NOT EXISTS unique_team_group ON comparison_groups(team,normalized)
+    WHERE team IS NOT NULL AND archived=0;
+CREATE TABLE IF NOT EXISTS comparison_group_versions (
+    id TEXT NOT NULL REFERENCES comparison_groups(id), version INTEGER NOT NULL,
+    actor TEXT NOT NULL REFERENCES accounts(id), updated BIGINT NOT NULL, name TEXT NOT NULL,
+    banks TEXT NOT NULL, archived INTEGER NOT NULL,
+    PRIMARY KEY(id,version)
+);
 CREATE TABLE IF NOT EXISTS assignments (
     id TEXT PRIMARY KEY, creator TEXT NOT NULL REFERENCES accounts(id), team TEXT REFERENCES teams(id),
     origin TEXT UNIQUE, created BIGINT NOT NULL, updated BIGINT NOT NULL,

@@ -241,6 +241,11 @@ def evidence(row, pages):
     ]
 
 
+def compatible(key, segment):
+    # SP384 p. 34 lists «Начало» only for entrepreneurs and private practitioners.
+    return key in ADDONS and (key != "SP384" or segment == "ИП")
+
+
 def rules(row, segment=None):
     bank = row["bank"]
     plan = row["plan"]
@@ -263,11 +268,11 @@ def rules(row, segment=None):
             describe(cash, minimum=minimum) + shared_text,
             [pages[2] - 1, pages[2]],
         )
-        if key in ADDONS:
+        if compatible(key, segment) or (segment is None and key in ADDONS):
             name, fee, volume, n, refs = ADDONS[key]
             yield (
                 "subscription",
-                f"«{name}» · {rub(fee)}/мес. · "
+                f"«{name}» · {rub(fee)} за расчётный период · "
                 + ("ИП себе" if n else "Себе и другим ФЛ вместе")
                 + f" до {rub(volume)}, "
                 + (f"{n} платежей ЮЛ" if n else "платежи ЮЛ без лимита"),
@@ -415,6 +420,8 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
             cash = shifted(cash, h.cash)
         covered_self = covered_other = 0
         if addon:
+            if not compatible(key, p.segment):
+                return None
             extra, costs["subscription"], volume, n, _ = ADDONS[key]
             if h and h.subscription is not None:
                 costs["subscription"] = h.subscription
@@ -546,17 +553,17 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
     )
 
 
-def compare(s, p, *, hypothesis=None):
+def compare(s, p, *, hypothesis=None, as_of=None):
     q = scenarios.Scenario(segment=p.segment, income=p.income, payments=p.payments)
-    bases, offers = scenarios.calculate(s, q, all_bases=True)
+    bases, offers = scenarios.calculate(s, q, all_bases=True, as_of=as_of)
     rejected = rejected_terms(s)
     results = []
-    today = store.now()[:10]
+    today = as_of or store.now()[:10]
     for row in bases + offers:
         ext.attach_support(s, row, today)
         variants = (
             [False, True]
-            if row["bank"] == "alfa" and book_id(row) in ADDONS
+            if row["bank"] == "alfa" and compatible(book_id(row), p.segment)
             else [False]
         )
         for variant in variants:

@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from . import indices
 from . import model_gateway as gateway
 from . import research_tools as tools
 from .public_http import RemoteFailure
@@ -26,6 +27,8 @@ class Request(gateway.Strict):
         Literal["changes", "rates", "news", "placement", "coverage", "documents"]
     ] = Field(default_factory=list, max_length=6)
     scenario: Scenario | None = None
+    portfolio: indices.Window | None = None
+    group: str = Field(default="", max_length=90)
     steps: int = Field(default=3, ge=1, le=6, strict=True)
     tokens: int = Field(default=18000, ge=1, le=100000, strict=True)
     model: bool = Field(default=False, strict=True)
@@ -47,10 +50,17 @@ class Request(gateway.Strict):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.portfolio:
+            if self.product != "rko" or self.scenario:
+                raise ValueError("Расчёт по портрету доступен для РКО")
+            from datetime import date
+
+            self.portfolio.query(self.banks, self.group, date.today())
         if self.requireConnector and not self.connector:
             raise ValueError("Нужен источник MCP")
         if (
-            int(self.browser)
+            int(self.portfolio is not None)
+            + int(self.browser)
             + int(bool(self.page))
             + int(bool(self.connector))
             + int(bool(self.skill))
@@ -89,7 +99,8 @@ def prepare(req: Request, profile):
 
             raise AccessError("Нет подходящих источников для этого продукта.", 422)
     forced = (
-        (["page"] if req.page else [])
+        (["indices"] if req.portfolio else [])
+        + (["page"] if req.page else [])
         + (["skill"] if req.skill else [])
         + (["mcp"] if req.connector else [])
         + (["browser"] if req.browser else [])
@@ -184,6 +195,8 @@ def read_request(req, state, tool):
         market=req.market,
         page=req.page if tool == "page" else "",
         scenario=req.scenario,
+        portfolio=req.portfolio if tool == "indices" else None,
+        group=req.group,
     )
 
 
@@ -204,6 +217,7 @@ def compact(step, tool, output, active, now):
 
 
 ACTION = {
+    "indices": "Сверьте состав конкурентов и откройте пакет с разбивкой расходов в разделе «Индексы».",
     "page": "Сверьте наблюдение с действующими условиями банка. Для изменения тарифа нужен официальный источник.",
     "skill": "Сверьте найденную строку с датой и сносками в действующем сборнике.",
     "mcp": "Сопоставьте наблюдение команды с официальной редакцией продукта.",
@@ -256,7 +270,8 @@ def report(outputs):
     primary_miss = (
         outputs[0]["summary"]
         if outputs
-        and outputs[0]["tool"] in {"news", "rates", "documents", "changes", "placement"}
+        and outputs[0]["tool"]
+        in {"news", "rates", "documents", "changes", "placement", "indices"}
         and not outputs[0]["count"]
         and not outputs[0].get("unavailable")
         else ""

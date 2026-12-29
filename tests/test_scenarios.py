@@ -280,7 +280,8 @@ def test_deck_profiles_and_evidence():
     ] == [(6, 281000), (10, 464000)]
     for i in range(12):
         result = portraits(i)
-        assert len(result) == 33
+        assert len(result) == (33 if i < 6 else 32)
+        assert (("alfa", scenarios.DEFAULT, "Начало") in result) is (i < 6)
         for r in result.values():
             assert sum(r["costs"].values()) == r["total"]
             assert all(
@@ -350,7 +351,7 @@ def test_history_and_missing_checkpoint(monkeypatch):
     s = dict(state(), history=[])
     stamp = store.now()
     knowledge.checkpoint(s, stamp)
-    assert len(s["profile_prices"]) == 396 and not knowledge.alerts(s)
+    assert len(s["profile_prices"]) == 390 and not knowledge.alerts(s)
     name, fee, *other = scenarios.ALFA["SP377"]
     monkeypatch.setitem(scenarios.ALFA, "SP377", (name, fee + 150, *other))
     knowledge.checkpoint(s, stamp)
@@ -397,7 +398,7 @@ def test_profile_api_and_notification_preferences():
             s.update(state())
             store.commit(s)
         result = c.get("/api/profiles").json()
-        assert len(result["prices"]) == 396
+        assert len(result["prices"]) == 390
         payload = result["presets"][0]["profile"]
         assert len(c.post("/api/profiles/calculate", json=payload).json()) == 33
         assert (
@@ -573,7 +574,7 @@ def test_portfolio_day_and_saved_profile_api():
         ).json()["custom"]
         assert custom["rivals"][0]["estimate"] and len(custom["rivals"]) == 1
         assert len(a["days"]) == 1
-        assert len(a["days"]["2026-10-10"]) == 396
+        assert len(a["days"]["2026-10-10"]) == 390
         payload = {
             "name": "Мой клиент",
             "profile": a["presets"][0]["profile"],
