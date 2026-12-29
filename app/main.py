@@ -30,6 +30,7 @@ from . import (
     polza,
     portrait_advice,
     profiles,
+    reading,
     scenarios,
     store,
     terms,
@@ -604,6 +605,24 @@ def find(doc_id):
 def download(doc_id: str):
     d = find(doc_id)
     return FileResponse(store.ROOT / "files" / (d["hash"] + "." + d["kind"]))
+
+
+@app.get("/api/evidence/{doc_id}/{row_id}")
+def row_evidence(doc_id: str, row_id: str):
+    d = find(doc_id)
+    row = next((x for x in d["rows"] if x["id"] == row_id), None)
+    if not row:
+        raise HTTPException(404, "Условие не найдено")
+    return dict(
+        **reading.anchor(d, row),
+        footnotes=row.get("footnotes", []),
+        context=row.get("context", []),
+        supplements=row.get("supplements", []),
+        observed=d["date"],
+        start=row.get("start"),
+        end=row.get("end"),
+        ocr=row.get("ocr"),
+    )
 
 
 @app.get("/api/text/{doc_id}")

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Evidence, fileTarget } from "./Evidence";
 import { SourceStatus } from "./SourceStatus";
 import { Input } from "@alfalab/core-components-input";
 import { ChevronRight, RefreshCw, Plus, Check, Upload } from "lucide-react";
@@ -466,16 +467,10 @@ export function Mapping({ id, row, fromReview }) {
         ) : (
           <div className="mappingQuote">
             {row.name && <b>{row.name}</b>}
-            <pre>{quote}</pre>
+            <Evidence row={row} />
           </div>
         )}
-        <External
-          href={
-            "/api/file/" +
-            id +
-            (loc.startsWith("Стр. ") ? "#page=" + loc.split(" ")[1] : "")
-          }
-        >
+        <External href={fileTarget(id, loc)}>
           {loc} · Сверить с оригиналом
         </External>
         <div className="mappingService">

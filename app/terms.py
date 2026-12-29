@@ -61,18 +61,32 @@ def valid_day(value):
     return date.fromisoformat(value).isoformat()
 
 
+MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+EFFECTIVE = re.compile(
+    r"(?:действу[ею]т|вступа[ею]т в силу|вводится в действие|применя(?:ется|ются)|введены в действие|дата начала действия|тарифы)\s*(?:[:|]\s*)?(?:с\s+)?"
+    r"(\d{1,2}[.]\d{1,2}[.]20\d\d|20\d\d-\d\d-\d\d|\d{1,2} [а-я]+ 20\d\d)"
+    r"|\bс (\d{1,2} [а-я]+ 20\d\d|\d{1,2}[.]\d{1,2}[.]20\d\d)(?: года)? вступа[ею]т в силу",
+    re.I,
+)
+
+
+def parse_day(value):
+    raw = value.lower().strip()
+    if "-" in raw:
+        return valid_day(raw)
+    parts = re.split(r"\.|\s+", raw)
+    month = int(parts[1]) if parts[1].isdigit() else MONTHS.index(parts[1]) + 1
+    return date(int(parts[2]), month, int(parts[0])).isoformat()
+
+
 def effective(text):
-    m = re.search(
-        r"(?:действу[ею]т|вступа[ею]т в силу|вводится в действие|применяется)\s+(?:с\s+)?(\d{2})\.(\d{2})\.(20\d\d)",
-        text,
-        re.I,
-    )
-    if m:
+    values = set()
+    for m in EFFECTIVE.finditer(text):
         try:
-            return valid_day("-".join(reversed(m.groups())))
-        except ValueError:
-            pass
-    return ""
+            values.add(parse_day(m[1] or m[2]))
+        except (ValueError, IndexError):
+            continue
+    return next(iter(values)) if len(values) == 1 else ""
 
 
 def prepare(row, doc):
@@ -111,11 +125,18 @@ def prepare(row, doc):
 
 
 def projection(state, day):
+    from .observations import document_warning
+
     # A new document does not supersede approved terms until their successors take effect.
     chosen = {}
     for d in reversed(state["docs"]):
         if d.get("duplicateOf"):
             continue
+        warning = (
+            document_warning(state, d)
+            if any(r["approved"] for r in d["rows"])
+            else None
+        )
         for r in d["rows"]:
             if not r["approved"] or (r.get("start") or d["date"][:10]) > day:
                 continue
@@ -123,6 +144,8 @@ def projection(state, day):
             candidate = dict(
                 r, bank=d["bank"], doc=d["id"], observed=d["date"], source=d["url"]
             )
+            if warning:
+                candidate["warning"] = warning
             if key not in chosen or (r.get("start") or d["date"][:10]) >= (
                 chosen[key].get("start") or chosen[key]["observed"][:10]
             ):

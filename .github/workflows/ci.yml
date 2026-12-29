@@ -42,6 +42,7 @@ jobs:
           python -m pip install uv==0.11.14
           uv sync --frozen --no-install-project
           uv sync --project qa/browser --frozen --no-install-project --python .venv/bin/python
+          .venv/bin/python -m app.ocr --install
           npm ci --no-audit --no-fund
       - name: Lint and test
         run: |

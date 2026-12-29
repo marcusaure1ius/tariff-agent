@@ -74,6 +74,17 @@ try {
     assert.equal(row.source, "https://example.org/qa/rko.xlsx");
     assert.equal(row.start, "2026-01-01");
     assert.equal(link, "/api/file/" + row.doc + "#page=1");
+    const proof = await (
+      await page.request.get(url + "/api/evidence/" + row.doc + "/" + row.id)
+    ).json();
+    assert.equal(proof.locator, row.loc);
+    assert.equal(proof.quote, row.quote);
+    assert.equal(proof.source, row.source);
+    assert.equal(proof.digest.length, 64);
+    assert.equal(
+      await detail.getByText("На сайте банка").getAttribute("href"),
+      row.source,
+    );
     const original = await page.request.get(url + link);
     assert.equal(original.status(), 200);
     assert.match(await original.text(), /Ведение счёта 791 руб/);

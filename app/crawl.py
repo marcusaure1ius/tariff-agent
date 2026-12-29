@@ -211,6 +211,19 @@ def collect(bank, state, save, progress=lambda *a: None):
                     and len(content) > 80
                 ):
                     scope = profile or {}
+                    labels = []
+                    if t.caption:
+                        labels.append(clean(t.caption.get_text(" ", strip=True)))
+                    intro = t.find_previous_sibling(["h2", "h3", "h4"])
+                    if intro:
+                        labels.append(clean(intro.get_text(" ", strip=True)))
+                    for sibling in t.find_next_siblings(limit=3):
+                        note = clean(sibling.get_text(" ", strip=True))
+                        if not re.match(r"^(?:\*|\(\d+\)|лимит)", note, re.I):
+                            break
+                        content += "\n" + note[:1600]
+                    if labels:
+                        content = "\n".join([*labels, content])
                     htmltables.append(
                         (
                             u,

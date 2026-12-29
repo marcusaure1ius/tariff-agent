@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import db, terms
+from . import db, ocr, reading, terms
 from . import fingerprints as fp
 from .documents import SERVICES, extract, read_file
 from .sources import SUPPORT
@@ -216,7 +216,10 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             return "Без изменений"
     kind, content = ("txt", text) if text is not None else read_file(blob)
     content = {k: v.replace("\x00", "") for k, v in content.items()}
-    rows = extract(bank, content, plan)
+    scans = ocr.recognize(blob, content) if kind == "pdf" else {}
+    if kind == "pdf" and not any(value.strip() for value in content.values()):
+        raise ValueError("В PDF не удалось прочитать ни одной страницы")
+    rows = reading.enrich(bank, content, extract(bank, content, plan), plan, scans)
     folder = ROOT / "files"
     folder.mkdir(parents=True, exist_ok=True)
     for ext, b in [
@@ -250,6 +253,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             start=terms.effective("\n".join(list(content.values())[:2])),
             profile=profile or {},
             plan=plan,
+            ocr=scans,
         )
         if capture:
             d["capture"] = capture
@@ -301,7 +305,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
 
             extraction.transfer(s, prev, d, diff)
         for row in rows:
-            row.update(id=uid(), **(profile or {}))
+            row.update(id=uid(), **{k: v for k, v in (profile or {}).items() if v})
             if not row.get("start"):
                 row["start"] = d["start"]
             terms.prepare(row, d)
@@ -411,7 +415,7 @@ def approve(doc_id, row_id, fields):
             raise ValueError("Неверные даты действия")
         if r.get("individual"):
             r["amount"] = None
-        if not terms.verified_numbers(r, r["quote"]):
+        if not terms.verified_numbers(r, reading.evidence_text(r)):
             raise ValueError("Все числовые значения должны присутствовать в цитате")
         if r["amount"] is None and not r["individual"] and not r.get("tiers"):
             raise ValueError("Укажите ставку или структуру комиссии")

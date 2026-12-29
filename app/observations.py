@@ -2,6 +2,7 @@
 
 from collections import Counter
 from datetime import datetime, timedelta
+from itertools import chain
 from urllib.parse import urldefrag
 
 from . import store
@@ -198,3 +199,56 @@ def explain(check):
         failed = set(check.get("failed", []))
         reasons.update(msg for url, msg in check.get("logs", []) if url in failed)
     return [dict(reason=reason, count=n) for reason, n in reasons.most_common(4)]
+
+
+def document_warning(state, doc):
+    """Use the exact source first. A successful press release cannot repair a failed PDF."""
+    link = urldefrag(doc.get("url", "")).url
+    if not link:
+        return None
+    profile = doc.get("profile") or {}
+    bank = doc["bank"]
+    last_check = state.get("checks", {}).get(bank, {})
+    # Look back through checks where this file was actually requested. A deferred
+    # link or a check of a different URL must not clear the failure.
+    for check in chain(
+        [last_check] if last_check else [], reversed(state.get("check_history", []))
+    ):
+        if check.get("key", bank) != bank:
+            continue
+        if check.get("date", "") < doc.get("date", ""):
+            break
+        for record in reversed(check.get("attempts", [])):
+            if (
+                record.get("channel", "tariffs") != "tariffs"
+                or urldefrag(record["url"]).url != link
+            ):
+                continue
+            if any(
+                record.get(k) and profile.get(k) and record[k] != profile[k]
+                for k in ("region", "segment")
+            ):
+                continue
+            if record["state"] == "deferred":
+                continue
+            if record["state"] in {"error", "parse_error"}:
+                return dict(
+                    status=record["state"],
+                    attemptedAt=record.get("at") or check.get("date"),
+                    observed=doc["date"],
+                    reason=record["reason"],
+                )
+            if record["state"] == "ok":
+                return None
+    freshness = last_check.get("freshness", {}).get("tariffs", {})
+    if (
+        freshness.get("status") in ("failed", "partial", "empty")
+        and (freshness.get("attemptedAt") or "") >= doc["date"]
+    ):
+        return dict(
+            status=freshness["status"],
+            attemptedAt=freshness.get("attemptedAt"),
+            observed=doc["date"],
+            reason="Последняя проверка тарифов банка неполная",
+        )
+    return None

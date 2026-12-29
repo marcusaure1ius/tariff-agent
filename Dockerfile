@@ -12,6 +12,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/ms-pl
 COPY pyproject.toml uv.lock ./
 RUN pip install --no-cache-dir uv && uv sync --frozen --no-dev --no-install-project
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && python -m playwright install --with-deps --only-shell chromium && useradd --create-home --uid 11001 radar && mkdir /data && chown radar /data
+ENV RADAR_OCR_DATA=/radar/tessdata OMP_THREAD_LIMIT=1
+COPY app/ocr.py app/ocr.py
+RUN python app/ocr.py --install
 COPY --from=build /radar/dist dist
 COPY app/*.py app/bank-root.crt app/
 COPY scripts/init-test.py scripts/

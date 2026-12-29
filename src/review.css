@@ -368,3 +368,25 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.sourceContext {
+  margin: 12px 0;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sourceContext > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.sourceContext > div {
+  margin: 10px 0;
+  padding-left: 12px;
+  border-left: 2px solid #d2d6dd;
+}
+.evidenceWarning {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}

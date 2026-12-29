@@ -17,6 +17,7 @@ import {
   External,
 } from "./ui";
 
+import { Evidence, fileTarget } from "./Evidence";
 import { MarketBrief } from "./MarketBrief";
 import { NewsFilters, useNewsFilters } from "./NewsFilters";
 
@@ -276,7 +277,7 @@ export function Rate({ row: r }) {
             ))}
           </div>
         )}
-        <pre>{r.quote}</pre>
+        <Evidence row={r} />
         {r.note && <p>{r.note}</p>}
         {r.doc && (
           <>
@@ -288,7 +289,10 @@ export function Rate({ row: r }) {
               {r.start ? "С " + r.start : "Начало действия не указано"}{" "}
               {r.end && "до " + r.end}
             </small>
-            {r.exception && <p>{r.exception}</p>}
+            {r.exception &&
+              r.exception !== r.footnotes?.map((x) => x.quote).join("\n") && (
+                <p>{r.exception}</p>
+              )}
             {["limit", "minimum", "maximum", "fixed", "percent"].map(
               (k, i) =>
                 r[k] != null && (
@@ -302,7 +306,7 @@ export function Rate({ row: r }) {
                         "Процент",
                       ][i]
                     }{" "}
-                    · {r[k]}
+                    · {r[k]} {k === "limit" && r.limitUnit}
                   </p>
                 ),
             )}
@@ -326,11 +330,10 @@ export function Rate({ row: r }) {
       </div>
       {r.doc && (
         <>
-          <External
-            href={"/api/file/" + r.doc + "#page=" + r.loc.split(" ")[1]}
-          >
-            Открыть документ
-          </External>
+          <External href={fileTarget(r.doc, r.loc)}>Открыть документ</External>
+          {r.source?.startsWith("https://") && (
+            <External href={r.source}>На сайте банка</External>
+          )}
           {r.previous && (
             <External href={"/api/file/" + r.previous}>
               Предыдущая версия
