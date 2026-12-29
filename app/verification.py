@@ -195,6 +195,10 @@ def applicability(row, d, pages):
     if row["start"] != terms.effective(header):
         return False
     context = row.get("context", [])
+    # A native price line is insufficient if the only date, region or plan came from a scan.
+    evidence = {row.get("loc"), *list(pages)[:2], *(r.get("loc") for r in context)}
+    if any(d.get("ocr", {}).get(loc, {}).get("status") == "read" for loc in evidence):
+        return False
     profile = d.get("profile") or {}
     origin = d["capture"].get("areaEvidence") or {}
     region = regions.canonical(row["region"])

@@ -138,7 +138,7 @@ def build(kind, pages, images=None):
 
 def manifest(root, doc, pages, blob=None):
     folder = Path(root) / "fingerprints"
-    path = folder / (doc["hash"] + f".{VERSION}.json")
+    path = folder / (doc.get("textKey", doc["hash"]) + f".{VERSION}.json")
     if path.exists():
         return json.loads(path.read_text())
     folder.mkdir(parents=True, exist_ok=True)

@@ -223,3 +223,36 @@ def test_unreadable_scan_keeps_last_verified_version_until_a_success(monkeypatch
     )
     [current] = store.active_rows(store.load(), "2027-02-02")
     assert "warning" not in current and current["doc"] == doc["id"]
+
+
+def test_reader_upgrade_retains_original_scan_and_requires_a_human(monkeypatch):
+    from app import recheck
+
+    monkeypatch.setenv("RADAR_ENV", "test")
+    raw = pdf_bytes(True)
+    store.ingest(
+        "tbank",
+        "https://www.tbank.ru/test.pdf",
+        raw,
+        "Скан",
+        capture=dict(id="scan", observed=store.now(), revision="one"),
+    )
+    with store.LOCK:
+        s = store.load()
+        d = s["docs"][0]
+        d.pop("reader")
+        d.update(rows=[], ocr={})
+        original = store.ROOT / "files" / (d["hash"] + ".json")
+        original.write_text('{"Стр. 1": ""}')
+        store.commit(s)
+    preview = recheck.run()
+    assert preview["ocr"] == 1
+    result = recheck.run(True)
+    assert result["ocr"] == 1 and result["auto"] == 0
+    assert store.pages(d) == {"Стр. 1": ""}
+    saved = store.load()["docs"][0]
+    assert "Перевод" in store.pages(saved)["Стр. 1"]
+    assert saved["rows"] and all(
+        r["method"] == "ocr" and not r["approved"] for r in saved["rows"]
+    )
+    assert saved["hash"] == d["hash"] and saved["textKey"] != d["textKey"]

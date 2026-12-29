@@ -85,7 +85,7 @@ def enqueue(target, scheduled=None, *, planned=None, created=None):
 
 def update(jid, **fields):
     with store.LOCK:
-        s = store.load()
+        s = store.LOCK.read("jobs")
         job = next(j for j in s["jobs"] if j["id"] == jid)
         job.update(fields, updated=store.now())
         store.commit(s)
@@ -143,7 +143,7 @@ def execute(jid):
 
 
 def _execute(jid):
-    previous = next(j for j in store.load()["jobs"] if j["id"] == jid)
+    previous = next(j for j in store.LOCK.read("jobs")["jobs"] if j["id"] == jid)
     job = update(
         jid,
         status="running",
@@ -301,7 +301,7 @@ def _execute(jid):
 
 def tick(dt):
     dt = dt.astimezone(store.TZ)
-    s = store.load()
+    s = store.defaults(store.LOCK.read("jobs", "schedule", "digests"))
     schedule = s["schedule"]
     today = dt.date().isoformat()
     if dt.weekday() not in schedule["days"]:
@@ -377,7 +377,7 @@ def loop(stop):
         while not stop.is_set():
             if connection:
                 connection.execute("select 1")
-            job = cadence.choose(store.load()["jobs"])
+            job = cadence.choose(store.LOCK.read("jobs").get("jobs", []))
             if not job:
                 stop.wait(4)
                 continue

@@ -103,19 +103,22 @@ class Transaction:
             finally:
                 self._mutex.release()
 
-    def read(self):
+    def read(self, *collections):
         if not url():
             return local_read(path())
         local = self._local
+        query = "SELECT collection,payload FROM radar"
+        params = ()
+        if collections:
+            query += " WHERE collection = ANY(%s)"
+            params = (list(collections),)
         if not getattr(local, "depth", 0):
             with connect() as c:
-                return dict(
-                    c.execute("select collection,payload from radar").fetchall()
-                )
-        data = dict(
-            local.conn.execute("select collection,payload from radar").fetchall()
+                return dict(c.execute(query, params).fetchall())
+        data = dict(local.conn.execute(query, params).fetchall())
+        local.before.update(
+            {k: json.dumps(v, ensure_ascii=False) for k, v in data.items()}
         )
-        local.before = {k: json.dumps(v, ensure_ascii=False) for k, v in data.items()}
         return data
 
     def write(self, data):
@@ -145,6 +148,20 @@ def index(doc, pages):
     with connect() as c, c.cursor() as cur:
         cur.executemany(
             "insert into fragments(doc,loc,content) values(%s,%s,%s) on conflict do nothing",
+            [(doc, k, v.replace("\0", "")) for k, v in pages.items()],
+        )
+
+
+def replace_fragments(doc, pages):
+    """Inside the same transaction as the OCR text pointer, discard stale embeddings."""
+    if not url():
+        return
+    local = LOCK._local
+    if not getattr(local, "depth", 0):
+        raise RuntimeError("Index update outside transaction")
+    with local.conn.cursor() as c:
+        c.executemany(
+            "insert into fragments(doc,loc,content) values(%s,%s,%s) on conflict(doc,loc) do update set content=excluded.content,embedding=null",
             [(doc, k, v.replace("\0", "")) for k, v in pages.items()],
         )
 

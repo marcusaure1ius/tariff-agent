@@ -85,6 +85,20 @@ def test_cycle():
             assert process_capture.process_ready(processor, request) == 0
             assert process_capture.process_ready(processor, request) == 0
         assert not desk.activity()["pending"]
+    from app import jobs, recheck
+
+    os.environ["RADAR_ENV"] = "test"
+    jobs.update(str(i), status="done")
+    with store.LOCK:
+        state = store.load()
+        for d in state["docs"]:
+            d.pop("reader")
+        store.commit(state)
+    assert set(store.LOCK.read("jobs")) == {"jobs"}
+    assert recheck.run()["checked"] == 2
+    report = recheck.run(apply=True)
+    assert not report["errors"] and report["kept"] >= 2, report
+    assert not recheck.run(apply=True).get("checked")
     state = store.load()
     assert len(state["docs"]) == 2
     assert len(state["check_history"]) == 4

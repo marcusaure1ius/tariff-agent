@@ -167,7 +167,7 @@ def overview(s):
 
 @app.get("/api/health")
 def health():
-    store.load()
+    store.LOCK.read("version")
     return {"ok": True}
 
 
@@ -459,7 +459,9 @@ def run(key: str):
 
 @app.get("/api/jobs/{job_id}")
 def job(job_id: str):
-    result = next((j for j in store.load()["jobs"] if j["id"] == job_id), None)
+    result = next(
+        (j for j in store.LOCK.read("jobs").get("jobs", []) if j["id"] == job_id), None
+    )
     if not result:
         raise HTTPException(404)
     return result

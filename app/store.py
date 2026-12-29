@@ -16,6 +16,7 @@ from .sources import SUPPORT
 ROOT = Path(os.getenv("TARIFF_DATA", "data"))
 TZ = ZoneInfo("Europe/Moscow")
 LOCK = db.LOCK
+READER = "reader-2"
 
 
 def now():
@@ -75,7 +76,27 @@ def commit(s):
 
 
 def pages(d):
-    return json.loads((ROOT / "files" / (d["hash"] + ".json")).read_text())
+    return json.loads(
+        (ROOT / "files" / (d.get("textKey", d["hash"]) + ".json")).read_text()
+    )
+
+
+def save_text(sha, content):
+    """Keep the first text layer immutable, including when a later OCR run reads more."""
+    folder = ROOT / "files"
+    data = json.dumps(content, ensure_ascii=False).encode()
+    key = sha
+    base = folder / f"{sha}.json"
+    if base.exists() and list(json.loads(base.read_bytes()).items()) != list(
+        content.items()
+    ):
+        key += "." + hashlib.sha256(data).hexdigest()
+    target = folder / f"{key}.json"
+    if not target.exists():
+        tmp = folder / uid()
+        tmp.write_bytes(data)
+        tmp.replace(target)
+    return key
 
 
 def initialize():
@@ -146,6 +167,29 @@ def remember(s, d, r, auto=False):
     )
 
 
+def prepare_rows(s, d, rows):
+    bank = d["bank"]
+    capture = d.get("capture")
+    profile = d.get("profile")
+    for row in rows:
+        row.update(id=uid(), **{k: v for k, v in (profile or {}).items() if v})
+        if not row.get("start"):
+            row["start"] = d["start"]
+        if capture and (proof := capture.get("areaEvidence")):
+            row.setdefault("context", []).append(
+                dict(
+                    field="region",
+                    loc="Раздел тарифов банка",
+                    quote=proof["caption"],
+                    source=proof["source"],
+                )
+            )
+        terms.prepare(row, d)
+        label = terms.mapped(s, bank, row)
+        if label and label in SERVICES:
+            row.update(service=label, matched="Подтверждённое соответствие")
+
+
 def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=None):
     sha = hashlib.sha256(blob).hexdigest()
     series = source_key(url)
@@ -213,16 +257,14 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
     )
     folder = ROOT / "files"
     folder.mkdir(parents=True, exist_ok=True)
-    for ext, b in [
-        (kind, blob),
-        ("json", json.dumps(content, ensure_ascii=False).encode()),
-    ]:
-        target = folder / f"{sha}.{ext}"
-        if not target.exists():
-            tmp = folder / uid()
-            tmp.write_bytes(b)
-            tmp.replace(target)
-    index = fp.manifest(ROOT, dict(hash=sha, kind=kind), content, blob)
+    target = folder / f"{sha}.{kind}"
+    if not target.exists():
+        tmp = folder / uid()
+        tmp.write_bytes(blob)
+        tmp.replace(target)
+    with LOCK:
+        key = save_text(sha, content)
+    index = fp.manifest(ROOT, dict(hash=sha, kind=kind, textKey=key), content, blob)
     with LOCK:
         s = load()
         prev = previous(s)
@@ -233,6 +275,8 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             key=series,
             bank=bank,
             hash=sha,
+            textKey=key,
+            reader=READER,
             kind=kind,
             title=title[:220],
             url=url if url.startswith("https://") else "",
@@ -295,23 +339,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             from . import extraction
 
             extraction.transfer(s, prev, d, diff)
-        for row in rows:
-            row.update(id=uid(), **{k: v for k, v in (profile or {}).items() if v})
-            if not row.get("start"):
-                row["start"] = d["start"]
-            if capture and (proof := capture.get("areaEvidence")):
-                row.setdefault("context", []).append(
-                    dict(
-                        field="region",
-                        loc="Раздел тарифов банка",
-                        quote=proof["caption"],
-                        source=proof["source"],
-                    )
-                )
-            terms.prepare(row, d)
-            label = terms.mapped(s, bank, row)
-            if label and label in SERVICES:
-                row.update(service=label, matched="Подтверждённое соответствие")
+        prepare_rows(s, d, rows)
         if prev:
             fp.carry(prev, d, diff, content, uid)
         s["docs"].insert(0, d)
