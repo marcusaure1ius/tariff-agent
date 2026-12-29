@@ -207,7 +207,11 @@ def validate(page, checks):
         add(
             "deposit",
             currency + " · сетка на 14 дней",
-            Decimal(estimate["result"]["income"]) == projected(1000000, points, 14),
+            Decimal(estimate["result"]["income"]) == projected(1000000, points, 14)
+            and len([p for p in estimate["result"]["periods"] if p["paid"] is not None])
+            == 1
+            and estimate["result"]["periods"][-1]["paid"]
+            == estimate["result"]["income"],
         )
         add(
             "deposit",

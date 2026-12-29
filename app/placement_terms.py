@@ -462,6 +462,7 @@ def modul(m):
             product="deposit",
             currency=currency,
             minimum=minimum,
+            payment="end",
             early_rate=Decimal("0.1"),
             terms=tuple(
                 dict(days=int(n), rate=Decimal(v.replace(",", "."))) for n, v in rows

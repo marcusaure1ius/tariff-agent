@@ -172,7 +172,11 @@ class Rules(Model):
     intro_days: DayCount | None = None
     intro_end: Date | None = None
     method: Literal["opening", "minimum", "average", "daily_min"] = "opening"
-    payment: Literal["daily", "monthly", "end"] = "monthly"
+    payment: Literal["daily", "monthly", "end"] = Field(
+        default_factory=lambda data: (
+            "end" if data.get("product") in {"deposit", "overnight"} else "monthly"
+        )
+    )
     compound: bool = False
     # Automated saving. A percentage of receipts is unrelated to yield.
     transfer: Literal["each", "next_workday"] | None = None

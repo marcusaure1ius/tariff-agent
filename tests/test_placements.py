@@ -340,3 +340,37 @@ def test_incomplete_or_ambiguous_help_table_is_not_used(missing):
     m = help_page()
     m.blocks["На сайте банка"] *= 2
     assert reader.extract([m]) == ([], [m])
+
+
+@pytest.mark.parametrize(
+    ("currency", "rate", "expected", "per_month"),
+    [
+        ("RUB", "3.5", "1342.47", "1342.46"),
+        ("CNY", "0.15", "57.53", "57.54"),
+    ],
+)
+def test_deposit_paid_at_closing_never_rounds_intermediate_months(
+    currency, rate, expected, per_month
+):
+    from app.savings import calculate
+
+    scenario = Scenario(
+        product="deposit",
+        days=14,
+        currency=currency,
+        amount=1000000,
+        start="2026-12-29",
+    )
+    rule = Rules(product="deposit", currency=currency, terms=[dict(days=14, rate=rate)])
+    close = calculate(scenario, rule)
+    assert close["income"] == Decimal(expected)
+    assert [p["paid"] for p in close["periods"]] == [Decimal(expected)]
+    monthly = calculate(scenario, rule.model_copy(update={"payment": "monthly"}))
+    assert monthly["income"] == Decimal(per_month)
+    assert len(monthly["periods"]) == 2
+    m = help_page()
+    m.blocks["На сайте банка"] = (
+        m.blocks["На сайте банка"].replace("7,25%", "3,5%").replace("0,55%", "0,15%")
+    )
+    (product,) = [o for o in reader.modul(m) if o.rules.currency == currency]
+    assert calculate(scenario, product.rules) == close
