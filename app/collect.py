@@ -97,7 +97,7 @@ def discover(body, url, domains):
         if not re.search("тариф|сборник|tarif|рко|подробные условия", s):
             continue
         if re.search(
-            r"\.(pdf|xlsx?)($|\?)|/links/tariffs/|/documents/businesstariffs",
+            r"\.(pdf|xlsx?|docx)($|\?)|/links/tariffs/|/documents/businesstariffs",
             href,
             re.I,
         ):

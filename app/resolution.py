@@ -29,9 +29,9 @@ def source_type(doc):
         return "upload"
     if "#table-" in url:
         return "page"
-    if doc.get("kind") in ("pdf", "xls", "xlsx") or urldefrag(url).url.lower().endswith(
-        (".pdf", ".xls", ".xlsx")
-    ):
+    if doc.get("kind") in ("pdf", "xls", "xlsx", "docx") or urldefrag(
+        url
+    ).url.lower().endswith((".pdf", ".xls", ".xlsx", ".docx")):
         return "book"
     return "page"
 

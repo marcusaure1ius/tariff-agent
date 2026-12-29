@@ -69,6 +69,11 @@ def summarize_run(job, checks, banks, wires, state=None):
         ended=job["finished"],
         scheduled=job.get("scheduled"),
         delay=cadence.seconds(planned, start),
+        delayedProcessing={
+            k: cadence.seconds(end, instant(v["recovered"]))
+            for k, v in job.get("results", {}).items()
+            if v.get("recovered")
+        },
         status=job["status"],
         seconds=cadence.seconds(start, end),
         covered=full,

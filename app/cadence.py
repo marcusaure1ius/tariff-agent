@@ -72,6 +72,11 @@ def describe(job, schedule, now):
         total=len(job["keys"]),
         errors=job.get("errors", {}),
         cost=job.get("cost"),
+        recovered={
+            k: v["recovered"]
+            for k, v in job.get("results", {}).items()
+            if v.get("recovered")
+        },
         roster=roster.combined(
             job.get("results", {}).get(k, {}).get("roster") for k in job["keys"]
         )

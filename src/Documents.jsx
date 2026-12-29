@@ -147,7 +147,12 @@ export function UploadPanel({ bank: initial }) {
           Загружайте только публичные документы. Для разбора фрагменты могут
           передаваться в Polza.ai.
         </small>
-        <input type="file" name="file" required accept=".pdf,.xlsx,.xls" />
+        <input
+          type="file"
+          name="file"
+          required
+          accept=".pdf,.xlsx,.xls,.docx"
+        />
         <small>
           До 25 МБ. Для загрузки новой версии используйте то же имя файла и
           банк. После загрузки проверьте сопоставление услуг.

@@ -11,7 +11,7 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from app import collector, desk, process_capture, store
+from app import collector, desk, process_capture, recover_capture, store
 from app import db as database
 
 
@@ -82,6 +82,33 @@ def test_cycle():
         assert desk.activity()["pending"][0]["phase"] == "processing"
         with database.connect() as processor:
             processor.autocommit = True
+            if i == 3:
+                os.environ["RADAR_ENV"] = "test"
+                with store.LOCK:
+                    state = store.load()
+                    job = state["jobs"][0]
+                    job.update(
+                        status="partial",
+                        done=["alfa"],
+                        errors={"alfa": "OSError"},
+                        results={"alfa": dict(error="OSError")},
+                    )
+                    store.commit(state)
+                assert recover_capture.replay(processor, str(i), "alfa")[
+                    "materials"
+                ] == {"xlsx": 1}
+                assert (
+                    recover_capture.replay(processor, str(i), "alfa", True)["unread"]
+                    == 0
+                )
+                assert (
+                    recover_capture.replay(processor, str(i), "alfa", True)["mode"]
+                    == "unchanged"
+                )
+                assert (
+                    store.load()["jobs"][0]["results"]["alfa"]["captureId"]
+                    == request.id
+                )
             assert process_capture.process_ready(processor, request) == 0
             assert process_capture.process_ready(processor, request) == 0
         assert not desk.activity()["pending"]

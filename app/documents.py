@@ -10,6 +10,8 @@ import openpyxl
 import pypdfium2
 import xlrd
 
+from . import word
+
 SERVICES = {
     "monthly": ("Ведение счёта", "₽/мес."),
     "payment": ("Платёж в другой банк сверх лимита", "₽/платёж"),
@@ -26,6 +28,15 @@ def clean(value):
 
 
 def read_file(blob):
+    # Parsing is entirely in memory. Distinguish parser IO errors from a
+    # failed persistent write in store.ingest, which must invalidate the job.
+    try:
+        return _read_file(blob)
+    except OSError as exc:
+        raise ValueError("Не удалось открыть документ в указанном формате") from exc
+
+
+def _read_file(blob):
     if not blob or len(blob) > MAX_BYTES:
         raise ValueError("Нужен непустой файл до 25 МБ")
     if blob.startswith(b"%PDF"):
@@ -44,8 +55,17 @@ def read_file(blob):
     book = BytesIO(blob)
     if blob.startswith(b"PK"):
         with ZipFile(book) as z:
-            if sum(i.file_size for i in z.infolist()) > 60_000_000:
-                raise ValueError("Слишком большой Excel после распаковки")
+            if (
+                len(z.infolist()) > 5000
+                or sum(i.file_size for i in z.infolist()) > 60_000_000
+            ):
+                raise ValueError("Слишком большой документ после распаковки")
+            if "word/document.xml" in z.namelist():
+                if "xl/workbook.xml" in z.namelist():
+                    raise ValueError("Неоднозначный тип документа")
+                return "docx", word.read(z)
+            if "xl/workbook.xml" not in z.namelist():
+                raise word.DocumentBundle("Нужен отдельный документ из архива")
         wb = openpyxl.load_workbook(book, read_only=True, data_only=True)
         tables = (
             (
@@ -56,6 +76,8 @@ def read_file(blob):
         )
         kind = "xlsx"
     elif blob.startswith(b"\xd0\xcf\x11\xe0"):
+        if "WordDocument".encode("utf-16le") in blob:
+            raise word.LegacyWord("Нужна версия DOCX или PDF вместо DOC")
         wb = xlrd.open_workbook(file_contents=blob)
         tables = (
             (s.name, (s.row_values(i, 0, 512) for i in range(s.nrows)))
@@ -63,7 +85,7 @@ def read_file(blob):
         )
         kind = "xls"
     else:
-        raise ValueError("Поддерживаются PDF, XLS и XLSX")
+        raise ValueError("Поддерживаются PDF, DOCX, XLS и XLSX")
     pages = {}
     for sheet, rows in tables:
         for i, row in enumerate(rows, 1):

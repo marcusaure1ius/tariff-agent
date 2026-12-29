@@ -197,6 +197,12 @@ export function RunSchedule() {
                 }) ?? "—"}{" "}
                 ₽
               </small>
+              {Object.entries(r.recovered || {}).map(([key, at]) => (
+                <small key={"retry-" + key}>
+                  Повторный разбор · {db.banks[key]?.[0] || key} ·{" "}
+                  {date(at, true)}
+                </small>
+              ))}
               {Object.entries(r.errors).map(([k, v]) => (
                 <small key={k}>
                   {db.banks[k]?.[0] || k} · {v}

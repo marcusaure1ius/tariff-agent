@@ -20,7 +20,7 @@ from .documents import clean
 from .sources import COLLECTIONS, DIRECT, EXTRA, inventory, registry
 
 DOC = re.compile(
-    r"/(?:documents?|file)/[a-f0-9-]{4,}$|\.(?:pdf|xlsx?)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs",
+    r"/(?:documents?|file)/[a-f0-9-]{4,}$|\.(?:pdf|xlsx?|docx)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs",
     re.I,
 )
 SKIP = re.compile(

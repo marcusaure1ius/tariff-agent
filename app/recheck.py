@@ -47,7 +47,7 @@ def save_previous(doc):
 
 def reread(doc):
     sha = doc["hash"]
-    if doc["kind"] not in ("pdf", "xlsx", "xls", "txt"):
+    if doc["kind"] not in ("pdf", "xlsx", "xls", "txt", "docx"):
         raise ValueError("Неизвестный формат файла")
     raw = (store.ROOT / "files" / (sha + "." + doc["kind"])).read_bytes()
     if hashlib.sha256(raw).hexdigest() != sha:

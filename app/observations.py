@@ -103,7 +103,10 @@ def sources(result, is_feed):
             if record["url"] == url or record["url"] == urldefrag(url).url:
                 record.update(
                     state="parse_error",
-                    reason="Не удалось разобрать документ · " + reason,
+                    reason={
+                        "DocumentBundle": "Получен ZIP с вложениями. Нужен отдельный тарифный сборник.",
+                        "LegacyWord": "Файл DOC старого формата. Нужна копия DOCX или PDF.",
+                    }.get(reason, "Не удалось разобрать документ · " + reason),
                 )
     return list(records.values())
 

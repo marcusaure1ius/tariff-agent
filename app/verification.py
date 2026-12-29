@@ -238,6 +238,8 @@ def applicability(row, d, pages):
 
 
 def reason(row, d, pages):
+    if d.get("kind") == "docx":
+        return "Сверьте оформление, приложения и сноски документа Word"
     if row.get("ocr") or row.get("method") in ("ocr", "vision"):
         return "Сверьте распознанное число со сканом"
     if row.get("needsContext"):

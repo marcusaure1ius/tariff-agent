@@ -127,3 +127,153 @@ def test_invalid_workbook_logged_without_changing_successful_edition():
     state = store.load()
     assert state["checks"]["alfa"]["processingErrors"]
     assert len(state["docs"]) == 1 and state["docs"][0]["active"]
+
+
+def packed(parts):
+    from zipfile import ZipFile
+
+    with BytesIO() as out:
+        with ZipFile(out, "w") as z:
+            for key, part in parts.items():
+                z.writestr(key, part)
+        return out.getvalue()
+
+
+def doc_file():
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    return packed(
+        {
+            "word/document.xml": f"""<w:document {ns}><w:body>
+        <w:p><w:r><w:t>Условия</w:t><w:t> для бизнеса</w:t></w:r></w:p>
+        <w:p><w:del><w:r><w:t>Неактуально</w:t></w:r></w:del></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Ведение счёта</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>899 руб.</w:t><w:footnoteReference w:id="7"/></w:r>
+        <w:r><w:rPr><w:vanish/></w:rPr><w:t>900 руб.</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        </w:body></w:document>""",
+            "word/footnotes.xml": f"""<w:footnotes {ns}><w:footnote w:id="7">
+        <w:p><w:r><w:t>Только первый месяц</w:t></w:r></w:p></w:footnote></w:footnotes>""",
+        }
+    )
+
+
+def test_docx_evidence_has_native_rows_and_notes_not_an_excel_error():
+    from app import documents, verification
+
+    blob = doc_file()
+    kind, pages = documents.read_file(blob)
+    assert kind == "docx"
+    assert pages == {
+        "Абзац 1": "Условия для бизнеса",
+        "Таблица 1 · строка 1": "Ведение счёта | 899 руб. [сноска 7]",
+        "Сноска 7": "Только первый месяц",
+    }
+    assert process_capture.project(check_for(blob), lambda _: blob) == 0
+    [d] = store.load()["docs"]
+    assert d["kind"] == "docx" and store.pages(d) == pages
+    assert not any(row.get("approved") for row in d["rows"])
+    assert "Word" in verification.reason({}, d, pages)
+
+
+def test_bundle_is_independent_of_the_next_document_and_does_not_pollute_freshness():
+    docs = [packed({"a.doc": "x", "b.doc": "y"}), doc_file(), workbook(498)]
+    combined = check_for(docs[0])
+    materials = [
+        check_for(data)
+        .materials[0]
+        .model_copy(
+            update={
+                "url": f"https://alfabank.ru/files/{i}",
+                "observed_at": combined.started_at,
+            }
+        )
+        for i, data in enumerate(docs)
+    ]
+    combined = Check.model_validate(
+        {
+            **combined.model_dump(),
+            "materials": materials,
+            "report": dict(count=3, failed=[], logs=[]),
+        }
+    )
+    blobs = {x.digest: data for x, data in zip(combined.materials, docs, strict=True)}
+    assert process_capture.project(combined, blobs.__getitem__) == 1
+    s = store.load()
+    assert sorted(d["kind"] for d in s["docs"]) == ["docx", "xlsx"]
+    record = s["checks"]["alfa"]
+    assert record["processingErrors"][0][1] == "DocumentBundle"
+    assert record["freshness"]["tariffs"]["status"] == "partial"
+    assert any(
+        "ZIP" in x["reason"] and x["state"] == "parse_error" for x in record["attempts"]
+    )
+
+
+def test_in_memory_workbook_errors_do_not_swallow_filesystem_errors(monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("test")
+
+    blob = workbook(351)
+    monkeypatch.setattr(openpyxl, "load_workbook", fail)
+    assert process_capture.project(check_for(blob), lambda sha: blob) == 1
+    monkeypatch.setattr(store, "ingest", fail)
+    with pytest.raises(OSError):
+        process_capture.project(check_for(blob, "disk"), lambda sha: blob)
+
+
+def test_no_active_or_ambiguous_content_in_word_files():
+    from defusedxml.common import DTDForbidden
+
+    from app import documents
+
+    with pytest.raises(DTDForbidden):
+        documents.read_file(packed({"word/document.xml": "<!DOCTYPE sample><x/>"}))
+    for name in ["word/vbaProject.bin", "xl/workbook.xml"]:
+        with pytest.raises(ValueError):
+            documents.read_file(packed({"word/document.xml": "<x/>", name: "unread"}))
+
+
+def test_recovery_preserves_job_times_and_stops_if_there_is_newer_data():
+    from datetime import timedelta
+
+    from app import recover_capture
+
+    check = check_for(workbook(499))
+    req = process_capture.request_for("1", "alfa", store.load())
+    item = dict(error="OSError", captureId=None)
+    finished = check.finished_at.isoformat()
+    job = dict(
+        id="1",
+        status="partial",
+        results={"alfa": item},
+        errors={"alfa": "OSError"},
+        keys=["alfa"],
+        finished=finished,
+    )
+    state = store.defaults(dict(jobs=[job]))
+    assert recover_capture.validate(state, req, check) is job
+    job["status"] = "running"
+    with pytest.raises(ValueError):
+        recover_capture.validate(state, req, check)
+    job["status"] = "partial"
+    state["checks"]["alfa"] = dict(
+        date=(check.finished_at + timedelta(minutes=1)).isoformat()
+    )
+    with pytest.raises(ValueError):
+        recover_capture.validate(state, req, check)
+    state["checks"]["alfa"] = dict(date=finished, captureId=req.id, count=8)
+    later = (check.finished_at + timedelta(minutes=5)).isoformat()
+    recover_capture.record(state, req, check, 1, later)
+    recover_capture.record(state, req, check, 1, later)
+    assert len(state["audit"]) == 1
+    assert (
+        item["files"] == 8
+        and item["originalError"] == "OSError"
+        and item["captureId"] == req.id
+    )
+    assert (
+        item["recovered"] == later
+        and job["finished"] == finished
+        and job["status"] == "partial"
+    )
+    assert job["errors"]["alfa"].endswith("1")
+    with pytest.raises(RuntimeError):
+        recover_capture.replay(None, "1", "alfa", True)

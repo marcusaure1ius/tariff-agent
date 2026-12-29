@@ -165,7 +165,7 @@ class Browser:
                 trusted(r.url, self.domains)
                 and r.ok
                 and re.search(
-                    "application/(pdf|.*excel|.*spreadsheet)",
+                    "application/(pdf|.*excel|.*spreadsheet|.*wordprocessingml)",
                     r.headers.get("content-type", ""),
                 )
             ):
