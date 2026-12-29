@@ -145,7 +145,7 @@ export function RunSchedule() {
             {s.started && <small>Начало · {date(s.started, true)}</small>}
             {s.total > 0 && (
               <small>
-                Проверено · {s.done} из {s.total}
+                Банки и ленты · {s.done} из {s.total}
               </small>
             )}
             {s.delay >= 60 && <small>Задержка · {elapsed(s.delay)}</small>}
@@ -178,9 +178,18 @@ export function RunSchedule() {
                 {elapsed(r.duration)}
               </small>
               <small>
-                Проверено · {r.done} из {r.total} · Файлы · {r.files} · Отложено
-                · {r.deferred}
+                Банки и ленты · {r.done} из {r.total} · Файлы · {r.files} ·
+                Отложено · {r.deferred}
               </small>
+              {r.roster && (
+                <small>
+                  Адреса из реестра · запросили {r.roster.attempted} из{" "}
+                  {r.roster.total} · прочитали {r.roster.read} · ошибок{" "}
+                  {r.roster.errors}
+                  {r.roster.deferred > 0 && " · отложили " + r.roster.deferred}
+                  {r.roster.missing > 0 && " · без отчёта " + r.roster.missing}
+                </small>
+              )}
               <small>
                 Расходы на модели ·{" "}
                 {r.cost?.toLocaleString("ru-RU", {

@@ -6,18 +6,20 @@ from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from app import cadence, regions, store, triage
+from app import cadence, regions, roster, store, triage
 from app.observations import instant
 from app.sources import feeds, registry
 
 
-def summarize_run(job, checks, banks, wires):
+def summarize_run(job, checks, banks, wires, state=None):
     start = instant(job.get("started"))
     end = instant(job.get("finished"))
     if not start or not end or end < start:
         raise ValueError("Запуск не завершён или у него нет корректных отметок времени")
     keys = set(banks) | set(wires)
     totals = Counter()
+    registry_counts = []
+    reconstructed = False
     observed = {}
     unlinked = []
     for key in sorted(keys):
@@ -38,6 +40,12 @@ def summarize_run(job, checks, banks, wires):
             unlinked.append(key)
             continue
         c = candidates[0]
+        profile = c.get("roster")
+        if profile is None and state is not None:
+            profile = roster.coverage(state, key, c)
+            reconstructed = True
+        registry_counts.append(profile)
+        totals["webPages"] += len(c.get("pageIds", []))
         totals["failedLinks"] += len(c.get("failed", []))
         totals["processingErrors"] += len(c.get("processingErrors", []))
         totals["waitingLinks"] += c.get("skipped", 0)
@@ -64,6 +72,11 @@ def summarize_run(job, checks, banks, wires):
         status=job["status"],
         seconds=cadence.seconds(start, end),
         covered=full,
+        registered=roster.combined(registry_counts) if full else None,
+        reconstructed=reconstructed,
+        registryRevision=roster.identity(*(p["revision"] for p in registry_counts))
+        if full and registry_counts and all(registry_counts)
+        else None,
         unlinked=unlinked,
         cost=job.get("cost"),
         reserved=job.get("reserved", 0),
@@ -121,7 +134,7 @@ def model_day(runs, day, times):
 def report(s, day):
     day = datetime.fromisoformat(day).date().isoformat()
     runs = [
-        summarize_run(j, s["check_history"], registry(s), feeds(s))
+        summarize_run(j, s["check_history"], registry(s), feeds(s), s)
         for j in s["jobs"]
         if j["target"] == "all"
         and j["status"] in ("done", "partial", "failed")
@@ -164,6 +177,16 @@ def report(s, day):
         day=day,
         runs=runs,
         scheduledSlotsMet=slots_met,
+        allAddressesAttempted=bool(targets)
+        and all(
+            r["registered"]
+            and r["registered"]["total"] > 0
+            and r["registered"]["attempted"] == r["registered"]["total"]
+            for r in targets
+        ),
+        stableRegistry=bool(targets)
+        and all(r["registryRevision"] for r in targets)
+        and len({r["registryRevision"] for r in targets}) == 1,
         scheduledSummary=dict(
             created=digest.get("created"),
             partial=digest.get("partial"),

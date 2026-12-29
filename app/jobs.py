@@ -21,9 +21,11 @@ from . import (
     polza,
     process_capture,
     publications,
+    roster,
     store,
     telemetry,
 )
+from .capture_contract import identity
 from .sources import feeds, registry
 
 logger = logging.getLogger(__name__)
@@ -174,18 +176,20 @@ def _execute(jid):
             state = store.load()
             j = next(j for j in state["jobs"] if j["id"] == jid)
             check = state["checks"].get(key, {})
+            if os.getenv("RADAR_COLLECTOR") == "external":
+                # A retry can read a receipt from before the restart. Its capture ID
+                # identifies this job even through a long interruption.
+                if check.get("captureId") != identity("capture.v1", jid, key):
+                    check = {}
+            elif check.get("date", "") < started:
+                check = {}
             j.setdefault("results", {})[key] = dict(
                 started=started,
                 finished=store.now(),
-                captureId=check.get("captureId")
-                if check.get("date", "") >= started
-                else None,
-                files=check.get("count", 0)
-                if key in registry(state) and check.get("date", "") >= started
-                else 0,
-                pending=check.get("skipped", 0)
-                if check.get("date", "") >= started
-                else 0,
+                captureId=check.get("captureId"),
+                files=check.get("count", 0) if key in registry(state) else 0,
+                pending=check.get("skipped", 0),
+                roster=check.get("roster") or roster.coverage(state, key, check),
                 error=err,
             )
             if key not in j["done"]:

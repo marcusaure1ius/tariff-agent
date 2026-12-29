@@ -3,7 +3,7 @@
 import os
 from datetime import datetime, timedelta
 
-from . import store
+from . import roster, store
 from .observations import instant
 
 DEFAULT = ("06:00", "12:00", "18:00")
@@ -72,6 +72,11 @@ def describe(job, schedule, now):
         total=len(job["keys"]),
         errors=job.get("errors", {}),
         cost=job.get("cost"),
+        roster=roster.combined(
+            job.get("results", {}).get(k, {}).get("roster") for k in job["keys"]
+        )
+        if len(job["done"]) == len(job["keys"])
+        else None,
         files=sum(i.get("files", 0) for i in job.get("results", {}).values()),
         deferred=sum(i.get("pending", 0) for i in job.get("results", {}).values()),
     )

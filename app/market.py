@@ -10,6 +10,7 @@ from . import (
     knowledge,
     observations,
     official_pages,
+    roster,
     store,
     supplement,
     terms,
@@ -89,6 +90,7 @@ def save_check(key, result):
         observations.update(
             result, previous, is_feed=key in feeds(s), tables=len(unique_tables)
         )
+        result["roster"] = roster.coverage(s, key, result)
         s["checks"][key] = result
         s["check_history"].append(dict(result, key=key))
         feed.merge(s, press)
