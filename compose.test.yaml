@@ -71,6 +71,7 @@ services:
     environment:
       <<: *core
       RADAR_HOST: radar-test.aimolniya.ru
+      RADAR_SCHEDULER: ${TEST_SCHEDULER:-off}
       RADAR_HASH: ${TEST_LOGIN_HASH:?test account required}
       RADAR_AGENT_URL: http://radar-test-agent:8732
       RADAR_AGENT_TOKEN: ${TEST_AGENT_TOKEN:?internal key required}

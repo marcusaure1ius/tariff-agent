@@ -1304,3 +1304,9 @@ details[id^="source-"] {
 .sourceProposal .flex {
   flex-wrap: wrap;
 }
+
+@media (max-width: 344px) {
+  .sidebar .schedule span {
+    display: none;
+  }
+}

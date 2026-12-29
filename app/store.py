@@ -42,9 +42,26 @@ def defaults(s):
         s.setdefault(k, [])
     for k in ("checks", "preferences", "aliases", "custom_services"):
         s.setdefault(k, {})
-    s.setdefault(
-        "schedule", dict(time="06:00", publish="09:00", last="", days=list(range(7)))
-    )
+    from .cadence import DEFAULT
+
+    if "schedule" not in s:
+        s["schedule"] = dict(
+            time=DEFAULT[0],
+            times=list(DEFAULT),
+            publish="09:00",
+            last="",
+            days=list(range(7)),
+        )
+    config = s["schedule"]
+    if (
+        "times" not in config
+        and not config.get("custom")
+        and config.get("time") == DEFAULT[0]
+        and config.get("publish", "09:00") == "09:00"
+    ):
+        config["times"] = list(DEFAULT)
+    config.setdefault("publish", "09:00")
+    config.setdefault("last", "")
     return s
 
 

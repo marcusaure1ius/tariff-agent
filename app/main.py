@@ -2,7 +2,7 @@ import os
 import threading
 from contextlib import asynccontextmanager
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, UploadFile
@@ -19,6 +19,7 @@ from . import (
     auth,
     briefing,
     browser,
+    cadence,
     catalog,
     config,
     extraction,
@@ -124,7 +125,7 @@ def history(s):
 
 def overview(s):
     digest = s["digests"][0] if s["digests"] else market.digest(s, partial=True)
-    job = next((x for x in s["jobs"] if x["status"] in ["running", "queued"]), None)
+    job = cadence.choose(s["jobs"])
     cost = polza.report()
     cost["remainingPages"] = len(s["queue"])
     cost["stalled"] = sum(t.get("attempts", 0) >= 3 for t in s["queue"])
@@ -144,6 +145,7 @@ def overview(s):
         digest=digest,
         job=job or (s["jobs"] or [None])[0],
         running=bool(job),
+        monitoring=cadence.timeline(s),
         budget=cost,
         coverage=market.live_coverage(s),
         calculationServices=knowledge.SCOPE,
@@ -411,23 +413,38 @@ def job(job_id: str):
     return result
 
 
+ClockTime = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
+
+
 class Schedule(BaseModel):
-    time: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
-    publish: str = Field("09:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    time: ClockTime | None = None
+    times: list[ClockTime] | None = Field(None, min_length=1, max_length=8)
+    publish: ClockTime = "09:00"
     days: list[int] = Field(max_length=7)
 
 
 @app.post("/api/schedule")
 def schedule(config: Schedule):
-    if not set(config.days) <= set(range(7)):
-        raise HTTPException(422)
+    if not set(config.days) <= set(range(7)) or len(set(config.days)) != len(
+        config.days
+    ):
+        raise HTTPException(422, "Проверьте дни недели")
+    if not config.time and not config.times:
+        raise HTTPException(422, "Укажите время проверки")
+    if config.times:
+        if len(set(config.times)) != len(config.times):
+            raise HTTPException(422, "Укажите разное время для каждого запуска")
+        config.times.sort()
+        if config.time and config.time != config.times[0]:
+            raise HTTPException(422, "Время первого запуска не совпадает")
+        config.time = config.times[0]
     if "publish" not in config.model_fields_set:
         config.publish = max(config.time, config.publish)
     if config.publish < config.time:
-        raise HTTPException(422, "Публикация должна быть после запуска")
+        raise HTTPException(422, "Публикация должна быть после первого запуска")
     with store.LOCK:
         state = store.load()
-        state["schedule"].update(config.model_dump())
+        state["schedule"].update(config.model_dump(), custom=True)
         store.commit(state)
     return config
 

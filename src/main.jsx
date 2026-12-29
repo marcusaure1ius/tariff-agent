@@ -41,72 +41,7 @@ import "./radar.css";
 import "./products.css";
 import "./portraits.css";
 
-function Schedule() {
-  const { db, submit, close } = useApp();
-  const [days, set] = useState(db.schedule.days);
-  return (
-    <Panel title="Расписание проверок">
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (
-            await submit("schedule", {
-              days,
-              time: e.target.time.value,
-              publish: e.target.publish.value,
-            })
-          )
-            close();
-        }}
-      >
-        <p>
-          Проверять тарифные сборники и RSS в выбранные дни по московскому
-          времени.
-        </p>
-        <div className="week">
-          {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((day, i) => (
-            <button
-              type="button"
-              key={day}
-              aria-pressed={days.includes(i)}
-              onClick={() =>
-                set(
-                  days.includes(i) ? days.filter((d) => d !== i) : [...days, i],
-                )
-              }
-            >
-              {day}
-            </button>
-          ))}
-        </div>
-        <label htmlFor="scanAt">Начало сбора</label>
-        <input
-          id="scanAt"
-          type="time"
-          required
-          name="time"
-          defaultValue={db.schedule.time}
-        />
-        <label htmlFor="publishAt">Публикация обзора</label>
-        <input
-          id="publishAt"
-          name="publish"
-          type="time"
-          required
-          defaultValue={db.schedule.publish}
-        />
-        <small>
-          {days.length
-            ? "Расписание работает, пока локальный сервер запущен. При позднем запуске проверка пройдёт в тот же день."
-            : "Автопроверка отключена. Выберите дни для включения."}
-        </small>
-        <Btn view="primary" type="submit">
-          Сохранить
-        </Btn>
-      </form>
-    </Panel>
-  );
-}
+import { Schedule } from "./RunSchedule";
 
 function Ask({ question = "" }) {
   const { db, bankName, show, submit, busy } = useApp();
@@ -379,7 +314,9 @@ function Navigation({ page }) {
         <span>
           Расписание
           <small>
-            {db.schedule.days.length ? db.schedule.time + " МСК" : "Отключено"}
+            {db.monitoring?.next
+              ? db.monitoring.next.slice(11, 16) + " МСК"
+              : "Отключено"}
           </small>
         </span>
       </button>

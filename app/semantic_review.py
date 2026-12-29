@@ -84,7 +84,9 @@ def run():
     for size in (12, 4):
         batches = [items[i : i + size] for i in range(0, len(items), size)]
         with ThreadPoolExecutor(4) as pool:
-            for new in pool.map(lambda batch: classify(batch, day), batches):
+            for new in pool.map(
+                polza.tracked(lambda batch: classify(batch, day)), batches
+            ):
                 results.update(new)
         items = [x for x in items if x[0] not in results]
         if results:

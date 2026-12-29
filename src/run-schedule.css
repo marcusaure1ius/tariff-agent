@@ -1,0 +1,82 @@
+.runTimes,
+.daySlots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 10px;
+}
+.runTimes label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.runTimes input {
+  grid-column: 1;
+  min-width: 0;
+  width: 100%;
+}
+.runTimes button {
+  color: #5c6572;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 28px;
+  height: 36px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+}
+.runTimes button:hover {
+  background: #f2f3f5;
+  color: #111;
+}
+.runSchedule {
+  margin: 20px 0;
+  min-width: 0;
+}
+.daySlots {
+  margin: 12px 0;
+}
+.runSlot {
+  background: #f4f5f7;
+  border-radius: 10px;
+  padding: 12px;
+  line-height: 1.45;
+}
+.runSlot strong {
+  display: block;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.runSlot span {
+  font-size: 13px;
+}
+.runSlot.off,
+.runSlot.upcoming {
+  color: #596270;
+}
+.runSlot.running {
+  background: #e9f2ff;
+  color: #123e83;
+}
+.runSlot.failed,
+.runSlot.late {
+  background: #fff0ec;
+  color: #992c11;
+}
+.runSlot.partial {
+  background: #fff5dd;
+  color: #764414;
+}
+.runSlot.done {
+  background: #e5f6ef;
+  color: #006341;
+}
+.runSchedule article {
+  display: grid;
+  padding: 12px 0;
+  gap: 4px;
+  font-size: 14px;
+  border-top: 1px solid #e7e9ec;
+}

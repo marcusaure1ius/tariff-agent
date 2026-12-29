@@ -10,6 +10,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import (
     briefing,
+    cadence,
     catalog_scan,
     collect,
     crawl,
@@ -28,7 +29,7 @@ from .sources import feeds, registry
 logger = logging.getLogger(__name__)
 
 
-def enqueue(target, scheduled=None):
+def enqueue(target, scheduled=None, *, planned=None, created=None):
     with store.LOCK:
         s = store.load()
         if scheduled:
@@ -60,7 +61,8 @@ def enqueue(target, scheduled=None):
         job = dict(
             id=store.uid(),
             target=target,
-            created=store.now(),
+            created=created or store.now(),
+            planned=planned,
             scheduled=scheduled,
             status="queued",
             stage="В очереди",
@@ -133,13 +135,29 @@ def run_one(key):
 
 
 def execute(jid):
+    token = polza.run_id.set(jid)
+    try:
+        return _execute(jid)
+    finally:
+        polza.run_id.reset(token)
+
+
+def _execute(jid):
     previous = next(j for j in store.load()["jobs"] if j["id"] == jid)
-    spent = previous.get("startSpend", polza.report()["spent"])
     job = update(
-        jid, status="running", stage="Сбор документов и новостей", startSpend=spent
+        jid,
+        status="running",
+        stage="Сбор документов и новостей",
+        started=previous.get("started") or store.now(),
     )
 
     def task(key):
+        started = store.now()
+        update(
+            jid,
+            current=key,
+            stage="Проверка источников · " + registry(store.load()).get(key, [key])[0],
+        )
         with telemetry.span("source") as span:
             span.set_attribute("bank", key)
             try:
@@ -155,6 +173,18 @@ def execute(jid):
         with store.LOCK:
             state = store.load()
             j = next(j for j in state["jobs"] if j["id"] == jid)
+            check = state["checks"].get(key, {})
+            j.setdefault("results", {})[key] = dict(
+                started=started,
+                finished=store.now(),
+                files=check.get("count", 0)
+                if key in registry(state) and check.get("date", "") >= started
+                else 0,
+                pending=check.get("skipped", 0)
+                if check.get("date", "") >= started
+                else 0,
+                error=err,
+            )
             if key not in j["done"]:
                 j["done"].append(key)
             if err:
@@ -165,7 +195,11 @@ def execute(jid):
     with ThreadPoolExecutor(
         max(1, min(4, int(os.getenv("RADAR_PARALLELISM", "3"))))
     ) as pool:
-        list(pool.map(task, [k for k in job["keys"] if k not in job["done"]]))
+        list(
+            pool.map(
+                polza.tracked(task), [k for k in job["keys"] if k not in job["done"]]
+            )
+        )
     if not job.get("datesChecked") and job["target"] not in (
         "drain",
         "extract",
@@ -228,7 +262,7 @@ def execute(jid):
                     else "Обработка всей очереди",
                     processed=total + previous.get("processed", 0),
                     pause=reason,
-                    cost=round(polza.report()["spent"] - spent, 6),
+                    **polza.cost_for(jid),
                 )
 
             count = extraction.process(
@@ -240,38 +274,75 @@ def execute(jid):
         else:
             count = extraction.process(batch)
         update(jid, extracted=True, processed=count)
-    final = update(jid, stage="Формирование обзора")
+    final = update(jid, stage="Формирование обзора", current=None)
     if (
         not job["scheduled"]
+        or job["scheduled"][:10] < store.now()[:10]
         or store.now()[11:16] >= store.load()["schedule"]["publish"]
     ):
         market.publish(partial=bool(final["errors"] or store.load()["queue"]))
-    partial = bool(final["errors"] or store.load()["queue"])
+    partial = bool(
+        final["errors"]
+        or store.load()["queue"]
+        or any(r["pending"] for r in final.get("results", {}).values())
+    )
     if job["target"] == "portraits":
         partial = bool(final["errors"] or final.get("pause"))
     update(
         jid,
         status="partial" if partial else "done",
         partial=partial,
-        stage=final.get("pause") or "Завершено",
-        cost=round(polza.report()["spent"] - spent, 6),
+        stage=final.get("pause")
+        or ("Завершено с пробелами" if partial else "Завершено"),
+        **polza.cost_for(jid),
         finished=store.now(),
     )
 
 
 def tick(dt):
+    dt = dt.astimezone(store.TZ)
     s = store.load()
     schedule = s["schedule"]
     today = dt.date().isoformat()
     if dt.weekday() not in schedule["days"]:
         return
-    if dt.strftime("%H:%M") >= schedule["time"] and schedule["last"] != today:
-        enqueue("all", today)
+    existing = {j.get("scheduled") for j in s["jobs"]}
+    for key, start in cadence.descriptors(schedule, dt):
+        if start > dt or key in existing:
+            continue
+        # After upgrading a scheduler with one date-based run, count that
+        # run against the first slot, not against the entire day.
+        if today in existing and start.strftime("%H:%M") == schedule["time"]:
+            continue
+        enqueue(
+            "all",
+            key,
+            planned=start.isoformat(),
+            created=dt.isoformat(timespec="seconds"),
+        )
     if dt.strftime("%H:%M") >= schedule["publish"] and not any(
-        d["day"] == today for d in s["digests"]
+        d["day"] == today and d.get("cutoff") for d in s["digests"]
     ):
-        run = next((j for j in s["jobs"] if j.get("scheduled") == today), {})
-        market.publish(dt, partial=run.get("status") != "done")
+        with store.LOCK:
+            current = store.load()
+            if any(d["day"] == today and d.get("cutoff") for d in current["digests"]):
+                return
+            runs = [
+                j
+                for j in current["jobs"]
+                if (j.get("scheduled") or "")[:10] == today
+                and cadence.scheduled_at(j, schedule)
+                <= cadence.slot(today, schedule["publish"])
+            ]
+            pending = list(
+                dict.fromkeys(k for j in runs for k in j["keys"] if k not in j["done"])
+            )
+            market.publish(
+                dt,
+                partial=not runs or any(j["status"] != "done" for j in runs),
+                cutoff=schedule["publish"],
+                outstanding=pending,
+            )
 
 
 def loop(stop):
@@ -306,14 +377,7 @@ def loop(stop):
         while not stop.is_set():
             if connection:
                 connection.execute("select 1")
-            job = next(
-                (
-                    j
-                    for j in reversed(store.load()["jobs"])
-                    if j["status"] in ["queued", "running"]
-                ),
-                None,
-            )
+            job = cadence.choose(store.load()["jobs"])
             if not job:
                 stop.wait(4)
                 continue
@@ -321,7 +385,14 @@ def loop(stop):
                 execute(job["id"])
             except Exception as e:
                 logger.exception("Job failed")
-                update(job["id"], status="failed", stage="Ошибка · " + type(e).__name__)
+                update(
+                    job["id"],
+                    status="failed",
+                    finished=store.now(),
+                    partial=True,
+                    stage="Ошибка · " + type(e).__name__,
+                    **polza.cost_for(job["id"]),
+                )
     finally:
         scheduler.shutdown(wait=False)
         file.close()

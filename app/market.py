@@ -352,10 +352,29 @@ def digest(s, at=None, partial=False):
     )
 
 
-def publish(at=None, partial=False):
+def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
     with store.LOCK:
         s = store.load()
         data = digest(s, at, partial)
+        if cutoff:
+            data.update(cutoff=cutoff, outstanding=outstanding)
+            if outstanding:
+                names = registry(s)
+                data["attention"].insert(
+                    0,
+                    "К "
+                    + cutoff
+                    + " продолжается проверка · "
+                    + ", ".join(names.get(k, [k])[0] for k in outstanding),
+                )
+                data["missing"] = list(
+                    dict.fromkeys(
+                        [
+                            *data["missing"],
+                            *(names[k][0] for k in outstanding if k in names),
+                        ]
+                    )
+                )
         knowledge.checkpoint(s, data["created"])
         data["alerts"] = knowledge.alerts(s)
         old = next((d for d in s["digests"] if d["day"] == data["day"]), None)

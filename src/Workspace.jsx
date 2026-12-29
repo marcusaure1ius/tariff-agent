@@ -13,6 +13,7 @@ import {
   Empty,
   External,
 } from "./ui";
+import { RunSchedule } from "./RunSchedule";
 import { News } from "./Overview";
 import { Sources, openSource } from "./Documents";
 import { ComparisonCoverage } from "./ComparisonCoverage";
@@ -521,6 +522,7 @@ export function Manage() {
               Добавить источник
             </Btn>
           </div>
+          <RunSchedule />
           <p>
             {j?.target === "drain"
               ? j.stage +
@@ -536,7 +538,18 @@ export function Manage() {
                   j.keys.length +
                   " · " +
                   date(j.created, true)
-                : "Последняя проверка · " + date(db.digest.created, true)}
+                : db.coverage.some((x) => x.date)
+                  ? "Последняя попытка · " +
+                    date(
+                      db.coverage
+                        .filter((x) => x.date)
+                        .map((x) => x.date)
+                        .sort()
+                        .at(-1),
+                      true,
+                    ) +
+                    " МСК"
+                  : "Банки ещё не проверяли"}
           </p>
           {j &&
             Object.entries(j.errors).map(([k, v]) => (

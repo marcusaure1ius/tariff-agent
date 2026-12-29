@@ -232,7 +232,7 @@ def enrich(limit=60):
             return n["url"], dict(model="Правила · Jev отложен")
 
     with ThreadPoolExecutor(2) as pool:
-        results = dict(pool.map(run, candidates))
+        results = dict(pool.map(polza.tracked(run), candidates))
     with store.LOCK:
         s = store.load()
         for n in s["news"]:

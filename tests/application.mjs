@@ -117,6 +117,23 @@ try {
     await page.locator(`a[href="#${section}"]`).click();
     await page.waitForURL(url + "/#" + section);
     if (section === "sources" && fixture) {
+      const timeline = page.getByRole("region", { name: "План на сегодня" });
+      await timeline.locator(".runSlot strong").nth(2).waitFor();
+      assert.deepEqual(
+        await timeline.locator(".runSlot strong").allTextContents(),
+        ["06:00", "12:00", "18:00"],
+      );
+      await timeline.getByText("Настроить").click();
+      const editor = page.locator("dialog[open]");
+      await editor.getByText("Добавить запуск").click();
+      await editor.locator(".runTimes input").nth(3).fill("12:00");
+      await editor
+        .getByRole("alert")
+        .filter({ hasText: /разное время/ })
+        .waitFor();
+      await editor.locator(".runTimes input").nth(3).fill("22:00");
+      await editor.getByText("Сохранить").click();
+      await timeline.getByText("22:00").waitFor();
       const item = page.locator("#source-tochka");
       await item.locator(":scope > summary").click();
       await item.getByRole("button", { name: "Не загружено · 1" }).click();

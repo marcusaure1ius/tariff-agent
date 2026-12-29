@@ -520,7 +520,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 d = by_id.get(ident)
                 if d and ident not in memo:
                     memo[ident] = list(chunks(d))
-                futures[pool.submit(work, task, d)] = task
+                futures[pool.submit(polza.tracked(work), task, d)] = task
             blocked = 0
             before = done
             for future in as_completed(futures):
