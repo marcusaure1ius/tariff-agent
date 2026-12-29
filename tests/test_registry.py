@@ -185,3 +185,46 @@ def test_revisit_both_regional_editions_even_with_large_deferred_queue():
         crawl.file_queue(files, set(), {"book.pdf"}, waiting, regional, {}, 1)[0]
         == "other0.pdf"
     )
+
+
+def test_registration_links_never_displace_approved_urls_or_tariff_files(monkeypatch):
+    base = "https://example.org"
+    registration = "/business/registration-ip/v-"
+    root = base + "/home"
+    direct = base + registration + "tule/"
+    html = """<a href="/business/registration-ooo/v-omske/">Регистрация ООО</a>
+    <a href="/business/registration-ip/v-tule/">Регистрация ИП</a>
+    <a href="/business/registration-ip/v-sochi/">Тарифы РКО в Сочи</a>
+    <a href="/business/leasing/catalog/model">Авто в лизинг</a>
+    <a href="/private/tariff.pdf">Сборник тарифов</a>"""
+    monkeypatch.setattr(crawl, "Browser", Sample)
+    monkeypatch.setattr(Sample, "html", html)
+    monkeypatch.setattr(
+        crawl,
+        "fetch",
+        lambda u, d: (html.encode() if not u.endswith(".pdf") else b"%PDF-qa", u),
+    )
+    state = dict(
+        sources=[
+            dict(kind="page", bank="demo", name="Demo", url=x) for x in [root, direct]
+        ],
+        checks={
+            "demo": {
+                "pending": [
+                    ["product", base + registration + "perm/", "Регистрация ИП"],
+                    ["product", base + registration + "kazan/", "Накопительный счёт"],
+                ]
+            }
+        },
+    )
+    result = crawl.collect("demo", state, lambda *a: "ok")
+    assert result["filteredNavigation"] == 3
+    touched = {x["url"] for x in result["attempts"]}
+    assert touched == {
+        direct,
+        root,
+        base + registration + "sochi/",
+        base + registration + "kazan/",
+        base + "/private/tariff.pdf",
+    }
+    assert not result["failed"] and result["skipped"] == 0

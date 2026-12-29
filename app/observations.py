@@ -111,8 +111,38 @@ def sources(result, is_feed):
     return list(records.values())
 
 
+def follow_up(previous, current, records):
+    """Unique URLs, including failed attempts. Never count a disappearance as a successful visit."""
+    old = {u for _, u, _ in previous.get("pending", [])}
+    waiting = {u for _, u, _ in current.get("pending", [])}
+    requested = {r["url"] for r in records if r["state"] != "deferred"}
+    tried = old & requested
+    queued = (old - tried) & waiting
+    return dict(
+        previous=len(old),
+        requested=len(tried),
+        retained=len(queued),
+        removed=len(old - tried - queued),
+        added=len(waiting - old),
+        waiting=len(waiting),
+    )
+
+
 def update(result, previous, *, is_feed, tables):
+    if (
+        not is_feed
+        and result.get("failed")
+        and "pending" not in result
+        and previous.get("pending")
+    ):
+        # The collector failed before producing an inventory. Preserve the
+        # last known backlog and regional captions for a subsequent pass.
+        result["pending"] = list(previous["pending"])
+        result["skipped"] = len(result["pending"])
+        result["regionalLinks"] = dict(previous.get("regionalLinks", {}))
     records = sources(result, is_feed)
+    if not is_feed:
+        result["followUp"] = follow_up(previous, result, records)
     stamp = result["date"]
     result["attempts"] = records
     old = previous.get("freshness", {})

@@ -461,3 +461,17 @@ form textarea {
 .discoveryLinks .line a {
   overflow-wrap: anywhere;
 }
+
+.sourceStatus .registryProgress {
+  display: grid;
+  gap: 3px;
+  margin: 10px 0 16px;
+}
+.sourceStatus .registryProgress b {
+  font-size: 14px;
+  line-height: 20px;
+}
+.sourceStatus .registryProgress small {
+  line-height: 1.4;
+  margin: 0;
+}

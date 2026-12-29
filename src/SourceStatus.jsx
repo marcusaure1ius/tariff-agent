@@ -79,6 +79,96 @@ export function Timings({ row }) {
   );
 }
 
+export function CheckResult({ check, feed }) {
+  if (!check) return <span className="tag">Нет проверок</span>;
+  const channel = check.freshness?.[feed ? "news" : "tariffs"];
+  const failed =
+    channel?.status === "failed" || (!channel && check.failed?.length);
+  const parsed = Math.max(
+    0,
+    (check.count || 0) +
+      (check.tableCount || 0) -
+      (check.processingErrors?.length || 0),
+  );
+  const caption = feed
+    ? failed
+      ? "Лента недоступна"
+      : "Новых записей · " + (check.count || 0)
+    : parsed
+      ? "Разобрано · " + parsed
+      : check.pageIds?.length
+        ? "Страниц с условиями · " + check.pageIds.length
+        : failed
+          ? "Не удалось проверить"
+          : channel?.status === "queued"
+            ? "В очереди"
+            : "Нет разобранных документов";
+  return (
+    <span
+      className={
+        "tag " + (failed && !parsed ? "amber" : parsed ? "product" : "")
+      }
+    >
+      {caption}
+    </span>
+  );
+}
+
+function Progress({ check }) {
+  const { roster, followUp } = check;
+  return (
+    <>
+      {roster?.total > 0 && (
+        <div className="registryProgress">
+          <b>Адреса реестра</b>
+          <small>
+            Запрошено {roster.attempted} из {roster.total} · Прочитано{" "}
+            {roster.read} · Ошибок {roster.errors}
+          </small>
+          {(roster.deferred > 0 || roster.missing > 0) && (
+            <small>
+              Отложено {roster.deferred} · Нет записи о запросе {roster.missing}
+            </small>
+          )}
+        </div>
+      )}
+      {(followUp?.previous > 0 ||
+        followUp?.waiting > 0 ||
+        check.filteredNavigation > 0) && (
+        <div className="registryProgress">
+          <b>Очередь ссылок</b>
+          {followUp?.previous > 0 && (
+            <small>
+              Из прошлой очереди запросили {followUp.requested} из{" "}
+              {followUp.previous}, включая запросы с ошибкой. Осталось{" "}
+              {followUp.retained}.
+            </small>
+          )}
+          {followUp?.removed > 0 && (
+            <small>
+              Вышли из очереди без запроса · {followUp.removed}. Радар исключил
+              их из обхода или не нашёл повторно.
+            </small>
+          )}
+          {followUp && (
+            <small>
+              Новых ссылок в очереди · {followUp.added}. Всего ожидают загрузки
+              · {followUp.waiting}.
+            </small>
+          )}
+          {check.filteredNavigation > 0 && (
+            <small>
+              Вне обхода · {check.filteredNavigation}. Это ссылки на разделы для
+              частных лиц, навигацию и карточки товаров, найденные на других
+              страницах.
+            </small>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function SourceStatus({ bank, check, feed, causes }) {
   const [filter, setFilter] = useState("");
   const [history, setHistory] = useState(null);
@@ -107,6 +197,7 @@ export function SourceStatus({ bank, check, feed, causes }) {
   };
   return (
     <div className="sourceStatus">
+      <Progress check={check} />
       <div className="channelGrid">
         {Object.entries(check.freshness || {})
           .filter(([k, c]) =>
@@ -116,7 +207,17 @@ export function SourceStatus({ bank, check, feed, causes }) {
             <div key={k} data-state={v.status}>
               <span>
                 <b>{channels[k]}</b>
-                <em>{labels[v.status]}</em>
+                <em>
+                  {v.status === "empty"
+                    ? k === "tariffs"
+                      ? check.pageIds?.length
+                        ? "Только страницы"
+                        : "Нет разбора"
+                      : k === "news"
+                        ? "Нет публикаций"
+                        : "Нет данных"
+                    : labels[v.status]}
+                </em>
               </span>
               <small>Последняя попытка · {when(v.attemptedAt)}</small>
               {causes?.[k]?.map((c) => (

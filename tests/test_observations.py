@@ -198,3 +198,31 @@ def test_distinct_failures_and_no_assumption_about_unfamiliar_status():
             == key
         )
     assert observations.failure_cause(dict(state="deferred", reason="HTTP 403")) is None
+
+
+def test_follow_up_counts_old_requests_not_successes_and_preserves_queue_on_failure():
+    prior = dict(
+        pending=[("file", u, "") for u in ("a", "b", "c", "d")],
+        regionalLinks={"a": [dict(region="Омск")]},
+    )
+    interrupted = dict(count=0, failed=[URL], date=NOW)
+    observations.update(interrupted, prior, is_feed=False, tables=0)
+    assert interrupted["pending"] == prior["pending"]
+    assert interrupted["regionalLinks"] == prior["regionalLinks"]
+    assert interrupted["followUp"]["retained"] == 4
+    assert interrupted["freshness"]["tariffs"]["errors"] == 1
+    assert interrupted["freshness"]["tariffs"]["deferred"] == 4
+    result = dict(
+        count=1,
+        pending=[("file", "c", ""), ("file", "z", "")],
+        date=NOW,
+        attempts=[
+            dict(kind="file", url="a", state="ok"),
+            dict(kind="file", url="b", state="error"),
+            dict(kind="file", url="b", state="error", region="Уфа"),
+        ],
+    )
+    observations.update(result, prior, is_feed=False, tables=0)
+    assert result["followUp"] == dict(
+        previous=4, requested=2, retained=1, removed=1, added=1, waiting=2
+    )

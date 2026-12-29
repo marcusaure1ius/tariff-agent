@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Evidence, fileTarget } from "./Evidence";
 import { PageVersions } from "./OfficialPages";
-import { SourceStatus } from "./SourceStatus";
+import { SourceStatus, CheckResult } from "./SourceStatus";
 import { Input } from "@alfalab/core-components-input";
 import { ChevronRight, RefreshCw, Plus, Check, Upload } from "lucide-react";
 import {
@@ -724,15 +724,7 @@ export function Sources() {
                   {check ? date(check.date, true) : "Ещё не проверяли"}
                 </small>
               </span>
-              <span className={"tag " + (check?.count ? "product" : "")}>
-                {check?.count
-                  ? (feed ? "Новых записей · " : "Файлов · ") + check.count
-                  : check?.logs[0]?.[1]?.startsWith("HTTP")
-                    ? check.logs[0][1]
-                    : feed
-                      ? check?.logs[0]?.[1]
-                      : "Нет сборника"}
-              </span>
+              <CheckResult check={check} feed={feed} />
               <ChevronRight size={16} />
             </summary>
             <div className="source">

@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 
 from . import official_pages, publications, regions, supplement
 from .browser import Browser, valid_url
-from .catalog import category
+from .catalog import category, navigation
 from .collect import error_text, fetch, trusted
 from .documents import clean
 from .sources import COLLECTIONS, DIRECT, EXTRA, inventory, registry
@@ -145,9 +145,31 @@ def collect(bank, state, save, progress=lambda *a: None):
     files = {s["url"]: s["title"] for s in configured if s["kind"] == "file"}
     pages = {s["url"]: s["kind"] for s in configured if s["kind"] != "file"}
     regular = set(pages)
+    filtered = set()
+
+    def outside(kind, url, title):
+        # Only incidental product navigation may be excluded. Registered
+        # pages, tariffs, press and documents follow their own queue.
+        if (
+            kind == "product"
+            and url not in files
+            and url not in regular
+            and navigation(url)
+            and not (
+                TERMS.search(title)
+                or re.search("депозит|накопительн|копилк|овернайт|ставк", title, re.I)
+            )
+        ):
+            filtered.add(url)
+            return True
+        return False
+
     pending = state.get("checks", {}).get(bank, {}).get("pending", [])
+    carried_titles = {u: title for kind, u, title in pending if kind != "file"}
     for kind, u, title in pending:
         if not valid_url(u) or not trusted(u, domains) or u in regular or u in files:
+            continue
+        if outside(kind, u, title):
             continue
         if kind == "file":
             files.setdefault(u, title)
@@ -318,7 +340,10 @@ def collect(bank, state, save, progress=lambda *a: None):
                     if item not in linked.setdefault(link, []):
                         linked[link].append(item)
             elif typ in ("product", "terms"):
-                found.setdefault(link, (typ, title))
+                if outside(typ, link, title):
+                    continue
+                if typ == "terms" or link not in found:
+                    found[link] = (typ, title)
                 if typ == "product" or category(title) not in ("rko", "other"):
                     products.setdefault(
                         link,
@@ -406,7 +431,7 @@ def collect(bank, state, save, progress=lambda *a: None):
 
         for i, (u, kind) in enumerate(sorted(pages.items(), key=priority)):
             if i >= maxpages:
-                deferred.append([kind, u, ""])
+                deferred.append([kind, u, carried_titles.get(u, "")])
                 continue
             profiles = [s for s in configured if s["url"] == u]
             for profile in profiles or [{}]:
@@ -468,7 +493,9 @@ def collect(bank, state, save, progress=lambda *a: None):
                             method="HTTP + Chromium",
                             profile=profile,
                         )
+    filtered.difference_update(files, initial, pages, found)
     return dict(
+        filteredNavigation=len(filtered),
         count=len(resolved),
         attempts=attempts,
         logs=logs,

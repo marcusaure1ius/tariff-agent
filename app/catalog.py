@@ -71,10 +71,15 @@ BANNER = re.compile(
 )
 
 
+def navigation(url):
+    return bool(NAVIGATION.search(unquote(urlsplit(url).path).casefold()))
+
+
 def listing(p):
     """Exclude individual ads, navigation and retail from the business product index only."""
-    path = unquote(urlsplit(p.get("url", "")).path).casefold()
-    return not (NAVIGATION.search(path) or BANNER.search(p.get("title", "").strip()))
+    return not (
+        navigation(p.get("url", "")) or BANNER.search(p.get("title", "").strip())
+    )
 
 
 def new_pages(events):

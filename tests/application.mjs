@@ -299,6 +299,7 @@ try {
       const source = page.locator("#source-tbank");
       if (!(await source.evaluate((e) => e.open)))
         await source.locator(":scope > summary").click();
+      await source.getByText("Адреса реестра", { exact: true }).waitFor();
       await source.locator(".pageVersions > summary").click();
       await source
         .getByRole("button", { name: "Условия для предпринимателя" })
