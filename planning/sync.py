@@ -1,4 +1,4 @@
-"""Mirror the private project via GitHub CLI. No credentials are stored in snapshots."""
+"""Mirror the owner's project via GitHub CLI. Keep local evidence and blockers local."""
 
 import argparse
 import copy
@@ -13,6 +13,8 @@ from urllib.parse import quote
 from planning import board
 
 PROJECT = "marcusaure1ius/tariff-agent"
+PROJECT_ID = 1516728337
+OWNER_ID = 9198373
 COLORS = dict(
     todo="cfd8e4", ready="b1e2fd", doing="277aec", review="f5b952", done="22be84"
 )
@@ -51,20 +53,37 @@ class Github:
         repo = self.request("")
         if (
             repo["full_name"] != PROJECT
-            or not repo.get("private")
+            or repo.get("id") != PROJECT_ID
+            or repo.get("owner", {}).get("id") != OWNER_ID
+            or not repo.get("permissions", {}).get("push")
             or not repo.get("has_issues")
         ):
-            raise SyncError("Репозиторий должен быть приватным, с включёнными Issues.")
+            raise SyncError(
+                "Проверьте репозиторий, владельца, право записи и доступ к Issues."
+            )
+        # Public visitors can open an issue with a matching title or hidden
+        # marker and can name a fork branch like ours. Never bind those to tasks.
         return dict(
+            visibility=repo["visibility"],
             issues=[
                 i
                 for i in self.request("/issues?state=all&per_page=100", pages=True)
                 if "pull_request" not in i
+                and (i.get("user") or {}).get("id") == OWNER_ID
             ],
             labels=self.request("/labels?per_page=100", pages=True),
-            pulls=self.request("/pulls?state=all&per_page=100", pages=True),
+            pulls=[
+                pr
+                for pr in self.request("/pulls?state=all&per_page=100", pages=True)
+                if (pr["head"].get("repo") or {}).get("id") == PROJECT_ID
+                and (pr.get("user") or {}).get("id") == OWNER_ID
+            ],
             commits=self.request("/commits?per_page=100&sha=" + quote(branch, safe="")),
-            runs=self.request("/actions/runs?per_page=100")["workflow_runs"],
+            runs=[
+                run
+                for run in self.request("/actions/runs?per_page=100")["workflow_runs"]
+                if (run.get("head_repository") or {}).get("id") == PROJECT_ID
+            ],
             releases=self.request("/releases?per_page=100", pages=True),
         )
 
@@ -264,7 +283,7 @@ def synchronize(client, plan, previous, branch, apply=False):
         for name, color in COLORS.items():
             if "radar:" + name not in existing:
                 client.request("/labels", {"name": "radar:" + name, "color": color})
-    cache = {"tasks": {}}
+    cache = {"tasks": {}, "visibility": raw.get("visibility")}
     for key in rows:
         old = linked.get(key, {})
         ref = {

@@ -129,3 +129,43 @@ def test_remote_may_not_remove_a_blocker_or_evidence():
     conflict = sync.synchronize(gh, p, old, "main", True)
     assert "conflict" in conflict["tasks"]["PM-002"]
     assert p["tasks"][0]["blocker"]
+
+
+def test_public_mirror_only_accepts_the_original_owner_and_repository(monkeypatch):
+    client = sync.Github()
+    repo = {
+        "id": sync.PROJECT_ID,
+        "full_name": sync.PROJECT,
+        "owner": {"id": sync.OWNER_ID},
+        "has_issues": True,
+        "permissions": {"push": True},
+        "visibility": "public",
+        "private": False,
+    }
+    items = [
+        dict(
+            number=n,
+            user={"id": uid},
+            title="[PM-002] Sync",
+            body="<!-- radar-task:PM-002 -->",
+        )
+        for n, uid in enumerate([sync.OWNER_ID, 99], 1)
+    ]
+    refs = [{"id": sync.PROJECT_ID}, {"id": 29}, None]
+    raw = {
+        "": repo,
+        "/issues": items,
+        "/pulls": [{"head": {"repo": r}, "user": repo["owner"]} for r in refs],
+        "/actions/runs": {"workflow_runs": [{"head_repository": r} for r in refs]},
+    }
+    monkeypatch.setattr(
+        client, "request", lambda path, **opts: raw.get(path.split("?")[0], [])
+    )
+    result = client.fetch("infra/board-ci")
+    assert result["visibility"] == "public"
+    assert result["issues"] == items[:1]
+    assert len(result["runs"]) == len(result["pulls"]) == 1
+    for change in [{"owner": {"id": 99}}, {"permissions": {"push": False}}, {"id": 42}]:
+        raw[""] = dict(repo, **change)
+        with pytest.raises(sync.SyncError):
+            client.fetch("main")

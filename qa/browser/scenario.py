@@ -4,6 +4,7 @@ import asyncio
 import base64
 import os
 import re
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -22,8 +23,16 @@ async def main(profile):
     url = os.environ["RADAR_QA_URL"]
     if not re.fullmatch(r"http://127\.0\.0\.1:\d+", url) or url.endswith(":18731"):
         raise ValueError("Ephemeral local fixture required")
+    # The Ubuntu runner's system Chrome has its own sandbox integration.
+    # Keep the sandbox enabled and use a fresh profile for this fixture only.
+    chrome = os.environ["CHROMIUM"]
+    if os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("RUNNER_OS") == "Linux":
+        chrome = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+        if not chrome:
+            raise RuntimeError("Google Chrome отсутствует в образе Ubuntu")
+        print("Browser Use · системный Chrome для локальной фикстуры", flush=True)
     browser = Browser(
-        executable_path=os.environ["CHROMIUM"],
+        executable_path=chrome,
         headless=True,
         user_data_dir=profile + "/browser",
         enable_default_extensions=False,
@@ -31,9 +40,9 @@ async def main(profile):
         keep_alive=False,
     )
     steps = []
-    await browser.start()
     page = None
     try:
+        await asyncio.wait_for(browser.start(), timeout=30)
         page = await browser.new_page(url)
 
         async def await_control(selector):
@@ -87,7 +96,7 @@ async def main(profile):
             )
         raise
     finally:
-        await browser.kill()
+        await asyncio.wait_for(browser.kill(), timeout=10)
 
 
 if __name__ == "__main__":

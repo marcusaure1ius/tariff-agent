@@ -45,6 +45,8 @@ const date = (t) =>
     : "—";
 const link = (path, label) =>
   `<a href="https://github.com/${esc(data.repo)}${esc(path)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`;
+const stageLink =
+  '<a class="link stage-link" href="https://radar-test.aimolniya.ru/" target="_blank" rel="noopener noreferrer">Тестовый стенд ↗</a>';
 const task = (id) => data.tasks.find((t) => t.id === id);
 function pending(t) {
   const ref = data.github.tasks?.[t.id];
@@ -122,9 +124,17 @@ function overview() {
     ["Блокировки", blocked.length],
     ["Цель первого выпуска", "15 янв <em>2027</em>"],
   ];
-  const checks = [...(data.github.runs || []).slice(0, 2), ...data.checks];
+  const seen = new Set();
+  const recent = (data.github.runs || []).filter((v) => {
+    const key = v.name + "-" + v.summary;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const checks = [...recent.slice(0, 2), ...data.checks];
+  const focusNote = data.events.find((e) => e.id === focus?.id)?.note;
   const events = data.events.slice(0, 6);
-  return `<section class="panel focus">${radar(ts)}<article><small>${esc(r.version)} · ${esc(r.title.toUpperCase())}</small><h2>${esc(focus?.title || "Приёмка версии")}</h2><p>${esc(focus?.blocker || focus?.criteria[0] || r.scope)}</p>${focus ? `<button class="link" data-id="${focus.id}">${focus.id} · Открыть задачу ${icon("arrow")}</button>` : ""}</article></section>
+  return `<section class="panel focus">${radar(ts)}<article><small>${esc(r.version)} · ${esc(r.title.toUpperCase())}</small><h2>${esc(focus?.title || "Приёмка версии")}</h2><p>${esc(focus?.blocker || focusNote || focus?.criteria[0] || r.scope)}</p><div class="line">${focus ? `<button class="link" data-id="${focus.id}">${focus.id} · Открыть задачу ${icon("arrow")}</button>` : ""}${data.releases.some((x) => x.test) ? stageLink : ""}</div></article></section>
  <section class="panel stats">${stats.map(([title, value], i) => `<div class="stat"><b>${value}</b><span>${title}</span>${i < 2 ? meter([data.tasks, first][i]) : ""}</div>`).join("")}</section>
  <div class="layout"><div>
  <section class="panel"><div class="split"><h2>Текущий этап</h2><button class="link" data-view="board" data-version="${r.version}">Канбан ${icon("arrow")}</button></div>
@@ -192,7 +202,7 @@ function releases(ts) {
       );
       return `<section class="panel"><div class="split"><h2>${esc(r.version)} · ${esc(r.title)}</h2>${pill(r.state, r.state === "active" ? "В работе" : r.state === "planned" ? "План" : "Готово")}</div>
  <p>${r.stage === "first" ? "Первый выпуск · цель 15 января 2027" : r.stage === "test" ? "Только тестовый контур" : "Выпуск с личным подтверждением"} · ${done(list)} из ${list.length} задач</p>${meter(list)}
- <div class="line subhead">${pill(r.test ? "success" : "todo", "Тест · " + (r.test || "нет сборки"))}${pill("todo", "Решение · " + (r.approval || "не запрошено"))}${pill(r.prod ? "success" : "todo", "Прод · " + (r.prod || "не выпускали"))}${ref ? link("/releases/tag/" + encodeURIComponent(ref.tag), "GitHub Release") : ""}</div>
+ <div class="line subhead">${pill(r.test ? "review" : "todo", "Тест · " + (r.test || "нет сборки"))}${pill("todo", "Решение · " + (r.approval || "не запрошено"))}${pill(r.prod ? "success" : "todo", "Прод · " + (r.prod || "не выпускали"))}${r.test ? stageLink : ""}${ref ? link("/releases/tag/" + encodeURIComponent(ref.tag), "GitHub Release") : ""}</div>
  <details><summary class="link">Состав версии ${icon("arrow")}</summary>${list.map(item).join("")}</details></section>`;
     })
     .join("");
@@ -234,7 +244,7 @@ function detail(id) {
 function render() {
   let sync = data.github.asOf;
   $("#repo").innerHTML =
-    `<a href="https://github.com/${esc(data.repo)}" target="_blank" rel="noopener">${icon("git")}GitHub ↗</a>${sync ? esc(date(sync)) : "Локальный план"}`;
+    `<a href="https://github.com/${esc(data.repo)}" target="_blank" rel="noopener">${icon("git")}GitHub ↗</a>${data.github.visibility === "public" ? "Публичный репозиторий · " : ""}${sync ? esc(date(sync)) : "Локальный план"}`;
   $("nav").innerHTML = Object.keys(names)
     .map(
       (k, i) =>
