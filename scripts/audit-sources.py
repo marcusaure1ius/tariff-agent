@@ -15,7 +15,7 @@ from bs4 import BeautifulSoup
 
 from app import collect, documents
 from app.browser import valid_url
-from app.source_map import ARCHIVES, BUSINESS_NEWS, EXPANSION, PLACEMENTS
+from app.source_map import ARCHIVES, BOOK_INDEX, BUSINESS_NEWS, PLACEMENTS
 from app.sources import BANKS, DIRECT, EXTRA, PRESS
 
 NEWS_EXAMPLE = "https://www.sberbank.ru/ru/s_m_business/news/article?blockID=0112&lang=ru&newsID=3bcb86e4-3e28-4c18-a5f6-46826a5e9b31&regionID=77&type=NEWS"
@@ -34,8 +34,9 @@ KEYS = {
 def candidates():
     for bank, (_, urls) in BANKS.items():
         yield bank, "rko", urls[0]
-    for bank, (_, url) in EXPANSION.items():
-        yield bank, "rko", url
+    for bank, url in BOOK_INDEX.items():
+        if url != BANKS[bank][1][0]:
+            yield bank, "rko", url
     for bank, url in DIRECT.items():
         yield bank, "rko", url
     for bank, urls in PLACEMENTS.items():

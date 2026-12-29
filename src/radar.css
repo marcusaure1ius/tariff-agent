@@ -1285,3 +1285,22 @@ details[id^="source-"] {
 .checkDetails .dataOld {
   color: #8b5000;
 }
+
+.sourceRegistry,
+.sourceProposal {
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+  font-size: 14px;
+}
+.sourceRegistry > div,
+.sourceProposal {
+  display: grid;
+  padding: 10px 0;
+  gap: 6px;
+}
+.sourceRegistry > div + div {
+  border-top: 1px solid var(--line, #e7e9ec);
+}
+.sourceProposal .flex {
+  flex-wrap: wrap;
+}

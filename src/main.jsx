@@ -109,7 +109,7 @@ function Schedule() {
 }
 
 function Ask({ question = "" }) {
-  const { db, bankName, show } = useApp();
+  const { db, bankName, show, submit, busy } = useApp();
   const [q, set] = useState(question),
     [result, answer] = useState(),
     [loading, wait] = useState(false);
@@ -118,7 +118,7 @@ function Ask({ question = "" }) {
     set(text);
     wait(true);
     try {
-      answer(await api("ask", { text }));
+      answer({ ...(await api("ask", { text })), request: text.trim() });
     } catch (e) {
       answer({ text: e.message });
     } finally {
@@ -147,7 +147,7 @@ function Ask({ question = "" }) {
           rightAddons={
             <button
               className="send"
-              disabled={loading}
+              disabled={loading || busy}
               type="submit"
               aria-label="Спросить"
             >
@@ -163,6 +163,7 @@ function Ask({ question = "" }) {
           "Сколько стоит платёж в Т-Банке?",
           "Какие тарифы изменились?",
           "Какие продукты запустили?",
+          "Добавь банк Хлынов https://www.bank-hlynov.ru/business/rko-dlya-biznesa/",
         ].map((t) => (
           <button key={t} className="prompt" onClick={() => send(t)}>
             {t}
@@ -184,12 +185,47 @@ function Ask({ question = "" }) {
                   ),
                 )}
             </div>
+            {result.proposal && (
+              <div className="sourceProposal">
+                <small>
+                  {
+                    {
+                      page: "Страница тарифов",
+                      press: "Пресс-центр",
+                      catalog: "Каталог",
+                      file: "Сборник",
+                    }[result.proposal.kind]
+                  }
+                </small>
+                <External href={result.proposal.url}>
+                  {result.proposal.url}
+                </External>
+                <div className="flex">
+                  <Btn
+                    view="primary"
+                    disabled={busy || q.trim() !== result.request}
+                    onClick={async () => {
+                      if (await submit("sources", result.proposal))
+                        answer({
+                          text: "Источник есть в реестре. При следующем обходе агент его проверит.",
+                        });
+                    }}
+                  >
+                    Подтвердить источник
+                  </Btn>
+                  <Btn disabled={busy} onClick={() => answer(null)}>
+                    Отменить
+                  </Btn>
+                </div>
+              </div>
+            )}
             {result.warning && <small>{result.warning}</small>}
             {result.refs?.map((r) => (
               <p className="citation" key={r.n}>
                 <External href={r.url}>
                   [{r.n}] {r.bank && db.banks[r.bank] ? bankName(r.bank) : ""}{" "}
-                  {r.title} · {r.loc} {r.date}
+                  {r.title}
+                  {r.loc && " · " + r.loc} {r.date}
                 </External>
               </p>
             ))}

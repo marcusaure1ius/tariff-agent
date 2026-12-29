@@ -14,12 +14,13 @@ from . import (
     profiles,
     scenarios,
     semantic,
+    source_request,
     store,
     terms,
 )
 from .documents import SERVICES
 from .product_catalog import normalize
-from .sources import COLLECTIONS, DIRECT, registry
+from .sources import inventory, registry
 
 
 def find_text(s, query, bank=""):
@@ -347,10 +348,7 @@ def tools_for(s, references):
     @tool
     def discover_sources(bank: str) -> str:
         """Список официальных источников из реестра банка."""
-        urls = list(registry(s)[bank][1]) + list(COLLECTIONS.get(bank, {}))
-        if bank in DIRECT:
-            urls.append(DIRECT[bank])
-        return cite([dict(bank=bank, url=u) for u in urls])
+        return cite([dict(bank=bank, **row) for row in inventory(s, bank)])
 
     @tool
     def fetch_documents(bank: str) -> str:
@@ -449,6 +447,8 @@ def tools_for(s, references):
 
 
 def ask(q, s):
+    if proposal := source_request.request(q, s):
+        return proposal
     from strands import Agent
 
     if not config.key():

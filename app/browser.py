@@ -22,8 +22,8 @@ def valid_url(url):
             p.scheme == "https"
             and p.hostname
             and "." in p.hostname
-            and not p.username
-            and not p.password
+            and p.username is None
+            and p.password is None
             and not re.search(r"[\\%\s]", p.netloc)
             and p.port in (None, 443)
             and not p.hostname.endswith((".local", ".internal", ".localhost"))

@@ -1,3 +1,13 @@
+from urllib.parse import urlsplit
+
+from .source_map import (
+    BOOK_INDEX,
+    BUSINESS_NEWS,
+    EXPANSION,
+    NEWSROOMS,
+    PLACEMENTS,
+    PRODUCT_PAGES,
+)
 from .supplement import HELP
 
 BANKS = {
@@ -47,6 +57,8 @@ FEEDS = {
 # These pages serve the PDF directly even though the path has no extension.
 DIRECT = {
     "modul": "https://modulbank.ru/fs/common/Modulbank_tariffs.pdf",
+    "sber": "https://www.sberbank.ru/common/img/uploaded/mmb/tariffs/package.pdf",
+    "delo": "https://delo.ru/documents/tariffs_officialy.pdf",
     "tbank": "https://cdn.tbank.ru/static/documents/business-tariffs-all.pdf",
     "ozon": "https://finance.ozon.ru/documents/businesstariffs",
     "raif": "https://www.raiffeisen.ru/static/common/business/tariff_book.pdf",
@@ -74,13 +86,16 @@ PRESS = {
     "psb": "https://www.psbank.ru/bank/press/news",
     "ozon": "https://finance.ozon.ru/blog/b2b/news",
     "wb": "https://wb-bank.ru/news",
-    "modul": "https://delo.modulbank.ru/help",
+    "modul": "https://delo.modulbank.ru/rubric/news",
     "raif": "https://www.raiffeisen.ru/about/press/news/",
 }
-BANKS["sber"][1].append(
-    "https://www.sberbank.ru/ru/s_m_business/bankingservice/rko/tariffs"
-)
-BANKS["alfa"][1].append("https://alfabank.ru/sme/rko/tariffs/pdftariffs/")
+BANKS.update({key: (name, [url]) for key, (name, url) in EXPANSION.items()})
+PRESS.update(NEWSROOMS)
+for _key, _index in BOOK_INDEX.items():
+    if _index not in BANKS[_key][1]:
+        BANKS[_key][1].append(_index)
+    if _key in PRODUCT_PAGES:
+        BANKS[_key][1].append(PRODUCT_PAGES[_key])
 EXTRA.update(vtb=["vtb.ru"], sber=["sberbank.com"], psb=["psbank.ru", "psb.ru"])
 
 
@@ -98,12 +113,11 @@ def registry(state):
 BANKS["modul"][1].extend(HELP)
 BANKS["modul"][1].extend(
     [
-        "https://modulbank.ru/documents/",
         "https://modulbank.ru/documents_for_ip/",
         "https://modulbank.ru/rko/tariffs/",
     ]
 )
-BANKS["wb"][1].append("https://wb-bank.ru/documents/business")
+
 BANKS["psb"][1].append("https://www.psbank.ru/business/cashservice/moskva")
 EXTRA["alfa"].append("alfabank.servicecdn.ru")
 COLLECTIONS = {
@@ -154,4 +168,99 @@ SUPPORT = {
 }
 for _bank, (_url, _title, _) in SUPPORT.items():
     COLLECTIONS.setdefault(_bank, {})[_url] = _title
-BANKS["vtb"][1].append("https://www.vtb.ru/malyj-biznes/tarify-i-komissii/")
+
+
+COLLECTIONS.update(
+    hlynov={
+        "https://www.bank-hlynov.ru/upload/iblock/59d/gd36j3r3x2z4rseg10o4l4q12kihntax.pdf": "Тарифы РКО"
+    },
+    ubrr={
+        "https://www.ubrr.ru/sites/default/files/pril.3_tarify_v_rublyah_s_25.12.2026.pdf": "Тарифы в рублях с 25.12.2026"
+    },
+    uralsib={
+        "https://uralsib.ru/api/directory-engine/files/rates/102-661_1_pdvo7qc3.xlsx": "Тарифы РКО ЮЛ и ИП с 30.11.2026"
+    },
+    fora={
+        "https://www.forabank.ru/user-upload/rko-fayly/tarif-fora-vse-vklyucheno.pdf": "Фора · Всё включено"
+    },
+    sovcom={"https://sovcombank.ru/document/17708": "Тарифный план Базовый"},
+)
+
+TITLES = {
+    "press": "Пресс-центр",
+    "file": "Документ",
+    "page": "Тарифы",
+    "terms": "Раздел сборников",
+    "catalog": "Каталог продуктов",
+}
+
+
+def canonical(url):
+    """Anchors / tracking codes are not new sources. Keep business query parameters."""
+    from urllib.parse import parse_qsl, urlencode
+
+    p = urlsplit(url)
+    params = [
+        (k, v)
+        for k, v in parse_qsl(p.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_")
+    ]
+    return (p.hostname, p.path.rstrip("/"), urlencode(params))
+
+
+def inventory(state, bank):
+    """One roster for the collector, the analyst, and the read-only agent."""
+    result = {}
+
+    def add(url, kind, title="", scope=None):
+        if not url:
+            return
+        profile = scope or {}
+        region, segment = profile.get("region", ""), profile.get("segment", "")
+        result.setdefault(
+            (canonical(url), region, segment),
+            dict(
+                url=url,
+                kind=kind,
+                title=title or TITLES[kind],
+                region=region,
+                segment=segment,
+            ),
+        )
+
+    if bank in BANKS:
+        for url in BANKS[bank][1]:
+            add(url, "terms" if url == BOOK_INDEX.get(bank) else "page")
+        add(DIRECT.get(bank), "file", "Сборник тарифов")
+        for url, title in COLLECTIONS.get(bank, {}).items():
+            add(url, "file", title)
+        for product, url in PLACEMENTS.get(bank, {}).items():
+            add(
+                url,
+                "page",
+                {
+                    "savings": "Накопительный счёт",
+                    "deposit": "Депозиты",
+                    "tax": "Налоговая копилка",
+                    "overnight": "Овернайт",
+                }[product],
+            )
+        add(CATALOGS.get(bank), "catalog")
+        add(PRESS.get(bank), "press")
+        for url in BUSINESS_NEWS.get(bank, []):
+            add(url, "press", "Новости для бизнеса")
+    for item in state.get("sources", []):
+        if item["bank"] == bank and item.get("kind") != "rss":
+            add(item["url"], item.get("kind", "page"), scope=item)
+    return list(result.values())
+
+
+def owner(state, url):
+    """Do not register aliases of an existing bank as new banks."""
+    from .collect import trusted
+
+    for key, (_, urls) in registry(state).items():
+        root = urlsplit(urls[0]).hostname.removeprefix("www.")
+        if trusted(url, [root, *EXTRA.get(key, [])]):
+            return key
+    return None

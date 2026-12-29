@@ -743,17 +743,32 @@ export function Sources() {
                   Последнее успешное получение · {date(check.lastSuccess, true)}
                 </small>
               )}
-              {db.sources
-                .filter((s) => s.bank === k)
-                .map((s) => (
-                  <External key={s.id} href={s.url}>
-                    {s.url}
-                  </External>
-                ))}
+              {!!db.sourceMap?.[k]?.length && (
+                <details className="sourceRegistry">
+                  <summary>
+                    Источники в реестре · {db.sourceMap[k].length}
+                  </summary>
+                  {db.sourceMap[k].map((r, i) => (
+                    <div key={i}>
+                      <b>
+                        {[r.title, r.region, r.segment]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </b>
+                      <External href={r.url}>{r.url}</External>
+                    </div>
+                  ))}
+                </details>
+              )}
               {!check?.attempts?.length &&
                 (
                   check?.logs ||
-                  (feed ? [db.feeds[k]] : db.banks[k][1]).map((u) => [u, ""])
+                  (feed
+                    ? [db.feeds[k]]
+                    : db.sourceMap?.[k]
+                      ? []
+                      : db.banks[k][1]
+                  ).map((u) => [u, ""])
                 ).map(([u, msg], i) => (
                   <div key={i}>
                     <External href={u}>{u}</External>

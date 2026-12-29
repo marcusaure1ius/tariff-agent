@@ -1,4 +1,4 @@
-"""Curated candidates for coverage QA. A URL alone is not evidence of product terms."""
+"""Source discovery. Each document still needs a scope and dates of validity."""
 
 EXPANSION = {
     "sovcom": (
@@ -67,8 +67,54 @@ ARCHIVES = {
 }
 
 BUSINESS_NEWS = {
-    "sber": [
-        "https://www.sberbank.ru/ru/s_m_business/news",
-        "https://www.sberbank.ru/ru/s_m_business/bankingservice/rko",
-    ],
+    "sber": ["https://www.sberbank.ru/ru/s_m_business/news"],
+    "tbank": ["https://www.tbank.ru/about/business/news/"],
+    "raif": ["https://www.raiffeisen.ru/business/promo/news/"],
+    "bspb": ["https://www.bspb.ru/news?client_type_id=9"],
+}
+
+NEWSROOMS = {
+    "sovcom": "https://sovcombank.ru/about/press-center",
+    "gpb": "https://www.gazprombank.ru/press/press/",
+    "delo": "https://delo.ru/news/news",
+    "mkb": "https://ir.mkb.ru/press-center",
+    "uralsib": "https://uralsib.ru/blog",
+    "rshb": "https://www.rshb.ru/news/",
+    "ubrr": "https://www.ubrr.ru/o-banke/press-centr/novosti-banka",
+    "bspb": "https://www.bspb.ru/about/press-center",
+    "fora": "https://www.forabank.ru/news/",
+    "hlynov": "https://www.bank-hlynov.ru/journal/news/",
+}
+
+# A bank may publish full terms as downloads on its package page.
+BOOK_INDEX = {
+    "alfa": "https://alfabank.ru/sme/rko/tariffs/pdftariffs/",
+    "sber": "https://www.sberbank.ru/ru/s_m_business/bankingservice/rko/tariffs",
+    "tbank": "https://www.tbank.ru/business/tariffs/",
+    "tochka": "https://tochka.com/documents-list/",
+    "vtb": "https://www.vtb.ru/malyj-biznes/tarify-i-komissii/",
+    "psb": "https://www.psbank.ru/business/cashservice/rates",
+    "ozon": "https://finance.ozon.ru/business/rko#landing-tariffs",
+    "wb": "https://wb-bank.ru/documents/business",
+    "modul": "https://modulbank.ru/documents/",
+    "raif": "https://www.raiffeisen.ru/business/rko/accounts/",
+    "sovcom": "https://sovcombank.ru/pages/tarifi-dlya-yul-i-ip-",
+    "gpb": "https://www.gazprombank.ru/business/account-open/",
+    "delo": "https://delo.ru/checking",
+    "mkb": "https://mkb.ru/business/smb/package",
+    "uralsib": "https://uralsib.ru/tarify/business",
+    "rshb": "https://www.rshb.ru/business/special/tariff",
+    "ubrr": EXPANSION["ubrr"][1],
+    "bspb": EXPANSION["bspb"][1],
+    "fora": "https://www.forabank.ru/business/uslugi-i-tarify/",
+    "hlynov": "https://www.bank-hlynov.ru/business/rko-dlya-biznesa/",
+}
+
+PRODUCT_PAGES = {
+    "sber": "https://www.sberbank.ru/ru/s_m_business/bankingservice/rko",
+    "rshb": "https://www.rshb.ru/business/rko-smb",
+    "ubrr": "https://www.ubrr.ru/dlya-biznesa/rasschetno-kassovoe-obsluzhivanie/tarify-rko",
+    "bspb": "https://www.bspb.ru/business/settlement-service/tariffs/delovoy-standard",
+    "fora": "https://www.forabank.ru/landings/rko/",
+    "uralsib": "https://uralsib.ru/business/vse-tarify-rko",
 }

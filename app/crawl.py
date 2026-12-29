@@ -17,10 +17,11 @@ from .browser import Browser, valid_url
 from .catalog import category
 from .collect import error_text, fetch, trusted
 from .documents import clean
-from .sources import CATALOGS, COLLECTIONS, DIRECT, EXTRA, PRESS, registry
+from .sources import COLLECTIONS, DIRECT, EXTRA, inventory, registry
 
 DOC = re.compile(
-    r"\.(?:pdf|xlsx?)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs", re.I
+    r"/(?:documents?|file)/[a-f0-9-]{4,}$|\.(?:pdf|xlsx?)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs",
+    re.I,
 )
 SKIP = re.compile(
     "архив|архивн|archive|прошлые редакции|политик|персональных данных|лицензи|кредитных организац|согласи[ея]|заявлени[яе]|cookie|анкета|анкет[ыу]|войти|инструкци|доверенност|реквизит|обработк[иа] данных|положени[ея] о",
@@ -63,6 +64,8 @@ def banking_links(html, base, domains, press=False, cards=None):
         if SKIP.search(title + " " + path):
             continue
         if DOC.search(href) or a.has_attr("download"):
+            if press:
+                continue
             if (
                 TERMS.search(title + " " + path.split("/")[-1])
                 or "/links/tariffs/" in href
@@ -72,7 +75,7 @@ def banking_links(html, base, domains, press=False, cards=None):
                 yield "file", href, title or path.split("/")[-1]
         elif (
             NEWS.search(href)
-            and len(title) > 26
+            and (len(title) > 26 or (len(title) >= 8 and TERMS.search(title)))
             and not re.search("все новости|все статьи", title, re.I)
         ):
             if cards is not None:
@@ -100,27 +103,17 @@ def banking_links(html, base, domains, press=False, cards=None):
 
 def collect(bank, state, save, progress=lambda *a: None):
     label, roots = registry(state)[bank]
-    configured = [s for s in state.get("sources", []) if s["bank"] == bank]
+    configured = inventory(state, bank)
     domains = [urlsplit(u).hostname.removeprefix("www.") for u in roots] + EXTRA.get(
         bank, []
     )
 
-    files = {DIRECT[bank]: "Полный сборник"} if bank in DIRECT else {}
-    files.update(COLLECTIONS.get(bank, {}))
-    pages = {u: "page" for u in roots}
-    if bank in CATALOGS:
-        pages[CATALOGS[bank]] = "catalog"
-    if bank in PRESS:
-        pages[PRESS[bank]] = "press"
-    for s in configured:
-        if s["kind"] == "file":
-            files[s["url"]] = s["name"]
-            pages.pop(s["url"], None)
-        else:
-            pages[s["url"]] = s["kind"]
+    files = {s["url"]: s["title"] for s in configured if s["kind"] == "file"}
+    pages = {s["url"]: s["kind"] for s in configured if s["kind"] != "file"}
+    regular = set(pages)
     pending = state.get("checks", {}).get(bank, {}).get("pending", [])
     for kind, u, title in pending:
-        if not trusted(u, domains):
+        if not valid_url(u) or not trusted(u, domains) or u in regular or u in files:
             continue
         if kind == "file":
             files.setdefault(u, title)
@@ -198,7 +191,7 @@ def collect(bank, state, save, progress=lambda *a: None):
             re.I,
         ):
             raise ValueError("Сайт ограничил доступ к странице")
-        if item := supplement.extract(bank, u, html):
+        if kind != "press" and (item := supplement.extract(bank, u, html)):
             references[item["url"]] = item
         if kind in ("terms", "page") and "<table" in html.lower():
             for i, t in enumerate(doc.select("table")):
@@ -256,6 +249,8 @@ def collect(bank, state, save, progress=lambda *a: None):
             try:
                 body, final = data(u)
                 if body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
+                    if kind == "press":
+                        raise ValueError("Вместо пресс-центра получен файл")
                     accept(u, body, "Документ")
                     return
                 scan(body, final, kind)
@@ -268,6 +263,8 @@ def collect(bank, state, save, progress=lambda *a: None):
                 html, final, attachments = browser.visit(
                     u, profile.get("region", ""), profile.get("segment", "")
                 )
+                if kind == "press":
+                    attachments = {}
                 if html or not attachments:
                     scan(html, final, kind, profile)
                 for link, content in attachments.items():
@@ -302,7 +299,20 @@ def collect(bank, state, save, progress=lambda *a: None):
         initial = set(pages)
         maxpages = int(os.getenv("CRAWL_PAGES", "12"))
         maxfiles = int(os.getenv("CRAWL_FILES", "16"))
-        for i, (u, kind) in enumerate(pages.items()):
+        # Give old queued links a turn even if roots fill the entire budget.
+        # Keep all configured primary pages when they fit.
+        waiting = {u: n for n, (k, u, t) in enumerate(pending) if k != "file"}
+
+        def priority(pair):
+            url, kind = pair
+            rotate = len(regular) >= maxpages
+            if not rotate and url in regular:
+                return (0, 0)
+            if url in waiting:
+                return (1, waiting[url])
+            return (2, kind not in ("terms", "press"))
+
+        for i, (u, kind) in enumerate(sorted(pages.items(), key=priority)):
             if i >= maxpages:
                 deferred.append([kind, u, ""])
                 continue
@@ -311,7 +321,7 @@ def collect(bank, state, save, progress=lambda *a: None):
                 process(
                     u,
                     kind,
-                    kind in ("catalog", "press", "page") or bank == "sber",
+                    kind in ("catalog", "press", "page", "terms") or bank == "sber",
                     profile,
                 )
         budget = max(0, maxpages - len(initial))
@@ -335,7 +345,9 @@ def collect(bank, state, save, progress=lambda *a: None):
             sorted(
                 (url for url in files if url not in saved),
                 key=lambda u: (
-                    u != DIRECT.get(bank) and u not in COLLECTIONS.get(bank, {}),
+                    (u != DIRECT.get(bank) and u not in COLLECTIONS.get(bank, {}))
+                    if len(COLLECTIONS.get(bank, {})) + int(bank in DIRECT) < maxfiles
+                    else False,
                     order.get(u, 9999),
                     "полн" not in files[u].lower(),
                     "тариф" not in files[u].lower(),
@@ -375,8 +387,10 @@ def collect(bank, state, save, progress=lambda *a: None):
         pending=deferred,
         products=list(products.values()),
         press=list(news.values()),
-        tables=[(u, i, t) for u, i, t, r, s in htmltables if not r and not s],
-        scopedTables=[row for row in htmltables if row[3] or row[4]],
+        tables=list(
+            dict.fromkeys((u, i, t) for u, i, t, r, s in htmltables if not r and not s)
+        ),
+        scopedTables=list(dict.fromkeys(row for row in htmltables if row[3] or row[4])),
         references=list(references.values()),
         found=list(files),
         downloaded=list(saved),

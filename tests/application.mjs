@@ -79,6 +79,26 @@ try {
     assert.match(await original.text(), /Ведение счёта 791 руб/);
     await page.keyboard.press("Escape");
   }
+  if (fixture) {
+    await page
+      .getByRole("button", { name: "Спросить агента", exact: true })
+      .first()
+      .click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.getByRole("button", { name: /Добавь банк Хлынов/ }).click();
+    await dialog.getByText(/уже в реестре/).waitFor();
+    assert.equal(await dialog.getByText("Подтвердить источник").count(), 0);
+    await dialog
+      .locator("input")
+      .first()
+      .fill("Добавь банк Тест https://example.org/new-bank");
+    await dialog.getByRole("button", { name: "Спросить", exact: true }).click();
+    await dialog.getByText("Подтвердить источник").waitFor();
+    await dialog.getByText("Отменить").click();
+    await page.keyboard.press("Escape");
+    const state = await (await page.request.get(url + "/api/state")).json();
+    assert.equal(Object.keys(state.banks).length, 20);
+  }
   if (live) {
     const reply = await page.request.post(url + "/api/ask", {
       headers: { "X-Tariff": "local" },

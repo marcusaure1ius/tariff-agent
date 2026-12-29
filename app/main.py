@@ -36,7 +36,7 @@ from . import (
 from .collect import TOPICS, error_text, trusted
 from .documents import MAX_BYTES, SERVICES
 from .extraction import Tier
-from .sources import EXTRA, feeds, registry
+from .sources import EXTRA, canonical, feeds, inventory, owner, registry
 
 
 @asynccontextmanager
@@ -188,6 +188,7 @@ def state():
         services=SERVICES,
         categories={k: v[0] for k, v in catalog.CATEGORIES.items()},
         banks=registry(s),
+        sourceMap={bank: inventory(s, bank) for bank in registry(s)},
         feeds=feeds(s),
         topics=TOPICS,
         model=bool(config.key() or agent.enabled()),
@@ -450,8 +451,35 @@ def register(item: Source):
         "portraits",
         "constructor",
         "prototype",
-    ):
+    ) or (item.bank == "rss" and item.kind != "rss"):
         raise HTTPException(422, "Зарезервированный код")
+    item.name = item.name.strip()
+    item.region = item.region.strip()
+    item.segment = item.segment.strip()
+    if not browser.valid_url(item.url):
+        raise HTTPException(422, "Укажите публичный HTTPS-адрес")
+
+    # Known sources are a no-op, including when their DNS is temporarily down.
+    def known(s):
+        for row in inventory(s, item.bank):
+            if canonical(row["url"]) != canonical(item.url):
+                continue
+            if (item.kind == "press") != (row["kind"] == "press"):
+                raise HTTPException(
+                    409, "Пресс-центр и тарифы должны иметь разные адреса"
+                )
+            if row["region"] == item.region and row["segment"] == item.segment:
+                return dict(
+                    item.model_dump(),
+                    kind=row["kind"],
+                    url=row["url"],
+                    created=False,
+                    message="Источник уже в реестре",
+                )
+        return None
+
+    if item.kind != "rss" and (existing := known(store.load())):
+        return existing
     try:
         browser.public(item.url)
     except (OSError, ValueError):
@@ -478,6 +506,12 @@ def register(item: Source):
             ):
                 raise HTTPException(422, "Укажите уникальное название новостной ленты")
             item.bank = "rss"
+        elif existing := known(s):
+            return existing
+        elif (registered := owner(s, item.url)) and registered != item.bank:
+            raise HTTPException(
+                409, "Домен уже закреплён за банком " + banks[registered][0]
+            )
         elif item.bank in feeds(s):
             raise HTTPException(422, "Код занят новостной лентой")
         elif item.bank in banks:
@@ -487,6 +521,8 @@ def register(item: Source):
                     422, "Ссылка должна вести на официальный домен банка"
                 )
             item.name = banks[item.bank][0]
+        elif any(bank[0].casefold() == item.name.casefold() for bank in banks.values()):
+            raise HTTPException(409, "Банк с таким названием уже есть")
         elif not item.name.strip():
             raise HTTPException(422, "Укажите название банка")
         if any(
@@ -499,7 +535,7 @@ def register(item: Source):
             raise HTTPException(409, "Этот источник уже добавлен")
         s["sources"].append(dict(item.model_dump(), id=store.uid()))
         store.commit(s)
-    return item
+    return dict(item.model_dump(), created=True, message="Источник добавлен")
 
 
 @app.post("/api/upload")

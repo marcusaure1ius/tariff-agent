@@ -17,9 +17,22 @@ from .documents import MAX_BYTES, clean
 
 def trusted(url, domains):
     p = urlsplit(url)
+    # BSPB publishes dated workbooks on a multi-tenant object store.
+    # Only the exact public collection path is a tariff source.
+    if p.hostname == "s3.ru-msk.k2.cloud":
+        return bool(
+            "bspb.ru" in domains
+            and p.scheme == "https"
+            and p.netloc == p.hostname
+            and not p.query
+            and re.fullmatch(
+                r"/bucket-cms-prod/[a-zA-Z0-9_-]+\.(?:xlsx?|pdf)", p.path, re.I
+            )
+        )
     return (
         p.scheme == "https"
-        and not p.username
+        and p.username is None
+        and p.password is None
         and p.port in (None, 443)
         and any(
             p.hostname == domain or (p.hostname or "").endswith("." + domain)
