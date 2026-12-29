@@ -10,6 +10,7 @@ import {
   Logo,
   money,
   date,
+  dayLabel,
   Btn,
   Select,
   Panel,
@@ -91,7 +92,9 @@ export function Changes({ compact = false }) {
               {r.kind && (
                 <small>
                   {r.kind} ·{" "}
-                  {r.start ? "С " + r.start : "Дата действия не определена"}{" "}
+                  {r.start
+                    ? "С " + dayLabel(r.start)
+                    : "Дата действия не определена"}{" "}
                   {r.status === "scheduled" && " · Запланировано"}
                 </small>
               )}
@@ -180,6 +183,7 @@ export function News({ compact = false }) {
                 {n.bank && !n.rss && db.banks[n.bank]?.[0] === n.source && (
                   <Logo bank={n.bank} />
                 )}
+                {n.editorial ? "Редакция · " : ""}
                 {n.source}
               </span>
               {!compact && (
@@ -401,7 +405,9 @@ export function Rate({ row: r }) {
               {r.region || "Регион не указан"}
             </small>
             <small>
-              {r.start ? "С " + r.start : "Начало действия не указано"}{" "}
+              {r.start
+                ? "С " + dayLabel(r.start)
+                : "Начало действия не указано"}{" "}
               {r.end && "до " + r.end}
             </small>
             {r.exception &&

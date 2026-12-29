@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from . import config, polza, semantic
+from .collect import SIGNAL_TOPICS
 from .documents import SERVICES
 from .sources import BANKS
 
@@ -123,7 +124,7 @@ def route(question):
 def answer(question, data):
     intent = route(question)
     if intent.section == "news":
-        items = [n for n in data["news"] if n["topic"] in ("tariff", "product")][:6]
+        items = [n for n in data["news"] if n["topic"] in SIGNAL_TOPICS][:6]
         return dict(
             text="Новости ММБ" if items else "Подходящих новостей пока нет.", news=items
         )

@@ -448,3 +448,16 @@ form textarea {
     gap: 8px;
   }
 }
+
+.discoveryLinks > div {
+  max-height: 21rem;
+  overflow-y: auto;
+  margin-bottom: 14px;
+}
+.discoveryLinks .line {
+  display: grid;
+  gap: 4px;
+}
+.discoveryLinks .line a {
+  overflow-wrap: anywhere;
+}

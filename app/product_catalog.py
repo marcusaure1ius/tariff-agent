@@ -7,7 +7,9 @@ from functools import lru_cache
 from urllib.parse import urljoin, urlsplit
 
 from . import store
+from .catalog import listing
 from .collect import trusted
+from .market_watch import editorial
 from .sources import CATALOGS, registry
 
 # Selected official pages found via public search when a full crawl was unavailable.
@@ -475,6 +477,8 @@ def entries(s, today):
         for url, title in indexed_pages(bank)
     }
     for p in s["products"]:
+        if not listing(p):
+            continue
         bank, url, title = p["bank"], p["url"], p["title"]
         link = (bank, url.rstrip("/"))
         if (
@@ -547,6 +551,8 @@ def entries(s, today):
             continue
         if (
             launch(n)
+            and not n.get("rss")
+            and not editorial(n)
             and official(n.get("url", ""), banks[bank][1])
             and (key := family(n["title"]))
         ):

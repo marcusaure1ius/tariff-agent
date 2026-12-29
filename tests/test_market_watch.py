@@ -199,3 +199,154 @@ def test_announced_commission_does_not_change_verified_ranking_history_or_monthl
     [notice] = state["news"]
     assert notice["official"] and notice["rule"] == "business-terms"
     assert before[2][0]["amount"] == 810 and prices() == before
+
+
+@pytest.mark.parametrize(
+    ("title", "event"),
+    [
+        (
+            "ЦБ продлил льготный период для бизнеса по переводам в цифровых рублях",
+            "regulation",
+        ),
+        ("Агентство повысило кредитный рейтинг ООО «Банк Пример»", "rating"),
+    ],
+)
+def test_market_context_is_not_a_change_to_the_banks_offer(title, event):
+    from app import briefing, main
+
+    state = store.defaults({})
+    item = dict(
+        title=title,
+        bank="tbank",
+        date=store.now(),
+        url="https://www.tbank.ru/business/news/example",
+        summary="Обновлены тарифы для бизнеса",
+    )
+    feed.merge(state, [item])
+    assert item["event"] == event and item["topic"] == "market"
+    assert not state["history"] and not state["docs"]
+    [brief] = briefing.build(state)["highlights"]
+    assert brief["kind"] == "news" and not brief["family"] and not brief["effective"]
+    old = dict(
+        item, topic="tariff", event="tariff", rule="business-terms", rulesRevision="old"
+    )
+    state["digests"] = [
+        dict(day=store.now()[:10], news=[old], history=[], future=[], events=[])
+    ]
+    [presented] = main.overview(state)["digest"]["news"]
+    assert presented["topic"] == "market" and old["topic"] == "tariff"
+    assert presented["date"] == item["date"] and presented["id"] == item["id"]
+
+
+def test_new_catalogue_links_distinct_from_announcements_and_regional_ads():
+    from app import catalog, main, market, product_catalog
+
+    state = store.defaults({})
+
+    def entry(i, title, path):
+        return dict(
+            id=i,
+            bank="tbank",
+            title=title,
+            source="https://www.tbank.ru/business/",
+            url="https://www.tbank.ru/business/" + path,
+            date=store.now(),
+            archived=False,
+            seen=store.now(),
+            kind="Новое предложение",
+            category="services",
+        )
+
+    noise = [
+        entry("ad", "РЕКЛАМА Бесплатная регистрация ИП", "start/"),
+        entry("retail", "Кредит наличными", "chastnym-klientam/kredity/"),
+        entry("lease", "Модель в лизинг для ИП", "leasing/catalog/model/"),
+        entry("city", "Регистрация ООО в Омске", "registration-ooo/v-omske/"),
+        entry("help", "Горячая линия банка для бизнеса", "contacts-hotline/"),
+        entry("promo", "Акции и спецпредложения", "promo/"),
+    ]
+    real = entry("fact", "Овердрафт для бизнеса", "overdraft/")
+    assert all(not market.product_ok(p) for p in noise)
+    assert market.product_ok(real)
+    market.merge_products(
+        state, "tbank", dict(date=store.now(), logs=[]), noise, announce=True
+    )
+    assert not state["products"] and not state["events"]
+    state["products"] = noise
+    assert not list(catalog.products(state)) and not product_catalog.matrix(
+        state, product_catalog.msk(store.now())
+    )
+    stored = noise + [real, dict(real, id="alias", url=real["url"] + "other/")]
+    state["digests"] = [
+        dict(day=store.now()[:10], events=stored, history=[], future=[], news=[])
+    ]
+    highlights = [dict(id=x["id"], kind="found") for x in stored]
+    [one] = main.overview(state, dict(highlights=highlights))["digest"]["events"]
+    assert [p["id"] for p in catalog.new_pages(stored + [real])] == ["fact", "alias"]
+    assert one["id"] == "fact" and "дата запуска не подтверждена" in one["kind"]
+    assert main.overview(state, dict(highlights=[]))["digest"]["events"] == []
+    assert stored[-2]["kind"] == "Новое предложение" and len(stored) == 8
+    # A real press release on a promotion remains eligible in its own channel.
+    item = dict(
+        url=real["url"] + "news/",
+        title="Банк запустил акцию для бизнеса",
+        bank="tbank",
+    )
+    feed.merge(state, [item])
+    assert item["event"] == "promo"
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        (
+            "Утверждена новая редакция Порядка признания клиентов банка квалифицированными инвесторами",
+            "ignore",
+        ),
+        (
+            "Малый бизнес сможет продлить полномочия директора в приложении банка",
+            "product",
+        ),
+        ("Банк внедрил систему управления залогами", "market"),
+        ("Об изменении тарифов", "market"),
+        ("Как открыть расчётный счёт для бизнеса", "ignore"),
+    ],
+)
+def test_not_every_revision_is_a_promotion(title, expected):
+    s = store.defaults({})
+    feed.merge(
+        s, [dict(bank="sber", title=title, url="https://www.sberbank.ru/news/qa")]
+    )
+    assert s["news"][0]["topic"] == expected and s["news"][0]["event"] != "promo"
+
+
+def test_bank_owned_media_does_not_imply_the_product_belongs_to_the_publisher():
+    from app import briefing
+
+    s = store.defaults({})
+    for i, title in enumerate(
+        [
+            "Маркетплейс предложил бизнесу установить кофейные автоматы на складах",
+            "Партнёр запустил сервис платежей для бизнеса",
+            "Т-Банк запустил интернет-эквайринг для ИП",
+        ]
+    ):
+        feed.merge(
+            s,
+            [
+                dict(
+                    bank="tbank",
+                    title=title,
+                    url="https://secrets.tbank.ru/novosti/" + str(i),
+                    date=store.now(),
+                )
+            ],
+        )
+    items = {x["url"][-1]: x for x in s["news"]}
+    assert items["0"]["topic"] == "ignore"
+    assert items["1"]["editorial"] and not items["1"]["official"]
+    assert items["2"]["official"]
+    launches = [
+        p["title"] for p in briefing.build(s)["highlights"] if p["kind"] == "launch"
+    ]
+    assert launches == [items["2"]["title"]]

@@ -5,7 +5,16 @@ import {
   ChevronRight,
   SlidersHorizontal,
 } from "lucide-react";
-import { api, Btn, useApp, Logo, money, Select, External } from "./ui";
+import {
+  api,
+  Btn,
+  useApp,
+  Logo,
+  money,
+  dayLabel,
+  Select,
+  External,
+} from "./ui";
 import "./insights.css";
 import { Advice, useAdvice } from "./PortraitAdvice";
 
@@ -683,7 +692,7 @@ export function Alerts() {
                       " → " +
                       (r.limit == null ? "—" : format(r.limit))
                     : r.kind) +
-                (r.start ? " · с " + r.start : "") +
+                (r.start ? " · с " + dayLabel(r.start) : "") +
                 (r.areas?.length > 1
                   ? " · " + r.areas.map((x) => x.region).join(", ")
                   : "");

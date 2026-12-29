@@ -6,6 +6,7 @@ import sys
 from decimal import Decimal
 
 from app import documents, feed, terms
+from app.collect import SIGNAL_TOPICS
 from qa.quality import Change, Fact, Observation, Result, unique
 
 
@@ -51,9 +52,7 @@ def infer(obs):
                 )
             ],
         )
-        return Result(
-            relevant=any(n["topic"] in ("product", "tariff") for n in state["news"])
-        )
+        return Result(relevant=any(n["topic"] in SIGNAL_TOPICS for n in state["news"]))
     current = list(facts(obs.bank, source))
     if obs.kind == "terms":
         return Result(facts=[v for _, v in current])

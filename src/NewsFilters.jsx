@@ -46,7 +46,7 @@ export function useNewsFilters(news, today) {
         if (n.event !== topic) return false;
       } else if (
         topic === "main"
-          ? !["tariff", "product"].includes(n.topic)
+          ? !["tariff", "product", "market"].includes(n.topic)
           : topic !== "all" && topic !== n.topic
       )
         return false;

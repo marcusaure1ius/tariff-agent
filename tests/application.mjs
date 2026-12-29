@@ -52,6 +52,15 @@ try {
   if (screenshots)
     await page.screenshot({ path: ".local/reports/overview.png" });
   if (fixture) {
+    const digest = page.locator(".daily.digest");
+    await digest.getByText("Впервые замечены ссылки в каталогах · 1").click();
+    assert.equal(
+      await digest.getByText("РЕКЛАМА", { exact: false }).count(),
+      0,
+    );
+    assert.match(await digest.innerText(), /Овердрафт для ИП/);
+    assert.doesNotMatch(await digest.innerText(), /Новое предложение/);
+    await digest.locator(".discoveryLinks > summary").click();
     const monitor = page.locator(".monitor");
     await monitor.getByText("Тарифные материалы", { exact: true }).click();
     const dialog = page.locator("dialog[open]");
@@ -262,6 +271,12 @@ try {
         /newsID=qa/,
       );
       for (const [filter, title, reason, date] of [
+        [
+          "Рынок и регулирование",
+          "ЦБ изменил",
+          "правил Банка России",
+          "18 декабря 2026",
+        ],
         ["Партнёрства", "соглашение", "сотрудничество", "17 декабря 2026"],
         [
           "Технологии и сервисы",
@@ -362,7 +377,10 @@ try {
   }
   await page.getByRole("button", { name: "Разделы", exact: true }).click();
   await page.locator('a[href="#matrix"]').click();
-  await page.locator("table.matrix").waitFor();
+  await page
+    .locator('table.matrix[aria-busy="false"] tbody button')
+    .first()
+    .waitFor();
   assert.ok(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

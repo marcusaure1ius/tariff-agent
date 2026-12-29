@@ -9,6 +9,8 @@ import {
   useApp,
   Logo,
   date,
+  dayLabel,
+  money,
   Select,
   Panel,
   Empty,
@@ -101,7 +103,9 @@ export function Dashboard() {
             <small>
               {date(current, true)} МСК{d.partial ? " · Неполные данные" : ""}
             </small>
-            {!d.history.length && <p>Подтверждённых изменений тарифов нет.</p>}
+            {!updates.length && (
+              <p>Подтверждённых изменений тарифов за сутки нет.</p>
+            )}
             {!!updates.length &&
               updates.map((r, i) => (
                 <button
@@ -110,10 +114,21 @@ export function Dashboard() {
                   onClick={() => show({ type: "rate", row: r })}
                 >
                   <Logo bank={r.bank} />
-                  {bankName(r.bank)} · {db.services[r.service][0]} · {r.before}{" "}
-                  → {amount(r)} · {r.start || r.date.slice(0, 10)}
-                  {r.areas?.length > 1 &&
-                    " · " + r.areas.map((x) => x.region).join(", ")}
+                  <span>
+                    {bankName(r.bank)} · {r.plan} ·{" "}
+                    {db.services[r.service]?.[0] || r.service}
+                    <small>
+                      {money(r.before, r.service, r.unit)} → {amount(r)} ·{" "}
+                      {r.start
+                        ? "с " + dayLabel(r.start)
+                        : "дата действия уточняется"}
+                      {r.areas?.length > 1
+                        ? " · " + r.areas.map((x) => x.region).join(", ")
+                        : r.region
+                          ? " · " + r.region
+                          : ""}
+                    </small>
+                  </span>
                 </button>
               ))}
             {d.comparisons?.map((r, i) => (
@@ -127,6 +142,22 @@ export function Dashboard() {
                 {fmt(r.delta)} {r.unit.includes("%") ? "п. п." : r.unit}
               </button>
             ))}
+            {d.news.slice(0, 5).map((n) => (
+              <div key={n.url} className="line">
+                <External href={n.url}>{n.title}</External>
+                <small className="digestSource">
+                  {n.editorial ? "Редакция · " : ""}
+                  {n.source ||
+                    (n.bank ? bankName(n.bank) : "Market Watch")} ·{" "}
+                  {db.topics[n.topic]} · {dayLabel(n.date)}
+                </small>
+              </div>
+            ))}
+            {d.news.length > 5 && (
+              <button className="link" onClick={() => go("news")}>
+                Все новости Market Watch <ArrowRight size={16} />
+              </button>
+            )}
             {d.events.slice(0, 5).map((p, i) => (
               <div key={i} className="line">
                 <External href={p.url}>{p.title}</External>
@@ -146,11 +177,32 @@ export function Dashboard() {
                 Перейти ко всем продуктам →
               </button>
             )}
-            {d.news.slice(0, 5).map((n) => (
-              <div key={n.url} className="line">
-                <External href={n.url}>{n.title}</External>
-              </div>
-            ))}
+            {d.pages?.length > 0 && (
+              <details className="method limitations discoveryLinks">
+                <summary>
+                  Впервые замечены ссылки в каталогах · {d.pages.length}
+                </summary>
+                <p>
+                  Дата появления ссылки у Радара может отличаться от даты
+                  запуска продукта.
+                </p>
+                <div>
+                  {d.pages.map((p) => (
+                    <div key={p.bank + p.url} className="line">
+                      <small>{bankName(p.bank)}</small>
+                      <External href={p.url}>{p.title}</External>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => go("products")}
+                >
+                  Сравнить продукты <ArrowRight size={16} />
+                </button>
+              </details>
+            )}
             {d.attention.length > 0 && (
               <details className="method limitations">
                 <summary>Что осталось проверить</summary>
@@ -294,6 +346,8 @@ function RatesMatrix() {
     setLoading(true);
     update([]);
     setIssues([]);
+    setMissing({});
+    setReferences({});
     setZones([]);
     fail("");
     api("compare", { ...filters, plan, detail: true })
@@ -435,15 +489,14 @@ function RatesMatrix() {
       </div>
       <p className="hint">
         {loading ? (
-          "Загружаю ставки…"
-        ) : (
+          <span role="status">Загружаю ставки…</span>
+        ) : error ? null : (
           <>
-            Сверенные ставки есть у {covered.size} из {peers.length + 1}{" "}
-            банков.{" "}
+            Сверенные ставки есть у {covered.size} из {peers.length + 1} банков.{" "}
+            {!plan && "Выберите пакет Альфы для расчёта разницы. "}Нажмите
+            ячейку, чтобы увидеть источник или причину пропуска.
           </>
         )}
-        Выберите пакет Альфы для расчёта разницы. Нажмите ячейку, чтобы увидеть
-        источник или причину пропуска.
       </p>
       <div className="flex matrixChoices">
         {proposed.length > 0 && (

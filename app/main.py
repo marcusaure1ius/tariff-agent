@@ -26,6 +26,7 @@ from . import (
     config,
     desk,
     extraction,
+    feed,
     jobs,
     knowledge,
     market,
@@ -132,8 +133,12 @@ def history(s):
     ]
 
 
-def overview(s):
+def overview(s, intelligence=None):
     digest = s["digests"][0] if s["digests"] else market.digest(s, partial=True)
+    current = (intelligence or briefing.build(s)) if digest.get("events") else {}
+    daily = list(
+        catalog.daily_events(digest.get("events", []), current.get("highlights", []))
+    )
     job = cadence.choose(s["jobs"])
     cost = polza.report()
     cost["remainingPages"] = len(s["queue"])
@@ -163,6 +168,9 @@ def overview(s):
         alerts=regions.group_events(knowledge.alerts(s)),
         digest=dict(
             digest,
+            events=daily,
+            pages=list(catalog.new_pages(digest.get("events", []))),
+            news=list(feed.current_context(digest.get("news", []), registry(s))),
             history=regions.group_events(digest.get("history", [])),
             future=regions.group_events(digest.get("future", [])),
         ),
@@ -293,12 +301,13 @@ def state(*, compact=False):
         )
     )
     SERVICES.update(s["custom_services"])
+    s["news"] = list(feed.current_context(s["news"], registry(s)))
     intelligence = briefing.build(s)
     rows, conflicts = resolution.view(s, store.now()[:10])
     data = dict(
         **{k: s[k] for k in ("schedule", "checks", "preferences", "sources", "events")},
         docs=[d for d in s["docs"] if not d.get("duplicateOf")],
-        **overview(s),
+        **overview(s, intelligence),
         references=[x for x in s.get("references", []) if x["active"]],
         news=[x for x in s["news"] if not x.get("duplicate")],
         products=[] if compact else list(catalog.products(s, intelligence["rows"])),
@@ -476,9 +485,10 @@ def changes(start: date | None = None, end: date | None = None, bank: str = ""):
 
 @app.get("/api/news")
 def news(topic: str = "", bank: str = ""):
+    s = store.load("news", "sources")
     return [
         n
-        for n in store.load()["news"]
+        for n in feed.current_context(s["news"], registry(s))
         if (not topic or topic == n["topic"]) and (not bank or n.get("bank") == bank)
     ]
 

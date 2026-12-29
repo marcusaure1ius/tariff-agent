@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup, Comment
 
 from . import store
-from .collect import fetch, trusted
+from .collect import SIGNAL_TOPICS, fetch, trusted
 from .documents import clean
 from .sources import EXTRA, PRESS, feeds, registry
 
@@ -184,7 +184,7 @@ def fill_missing(limit=36, bank=None):
         ),
         key=lambda n: (
             n.get("dateChecked", ""),
-            n["topic"] not in ("tariff", "product"),
+            n["topic"] not in SIGNAL_TOPICS,
             n["topic"] == "ignore",
         ),
     )[:limit]

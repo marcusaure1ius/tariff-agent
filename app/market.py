@@ -15,11 +15,14 @@ from . import (
     supplement,
     terms,
 )
-from .catalog import CATEGORIES
+from .catalog import CATEGORIES, listing
+from .collect import SIGNAL_TOPICS
 from .sources import BANKS, CATALOGS, PRESS, feeds, registry
 
 
 def product_ok(p):
+    if not listing(p):
+        return False
     u = urlsplit(p["url"]).path.lower()
     titles = p["title"]
     prefixes = {
@@ -152,6 +155,8 @@ def merge_products(s, key, result, items, *, announce):
                 dict(p, date=stamp, kind="Новое предложение", status="discovered"),
             )
     for p in existing.values():
+        if not listing(p):
+            continue
         if p.get("collector") != result.get("collector"):
             continue
         if p["seen"] == stamp or p["source"] in result.get("failed", []) or not items:
@@ -206,7 +211,10 @@ def coverage(s):
         docs = [d for d in s["docs"] if d["bank"] == bank and d["active"]]
         categories = {
             k: sum(
-                p["category"] == k and p["bank"] == bank and not p["archived"]
+                p["category"] == k
+                and p["bank"] == bank
+                and not p["archived"]
+                and listing(p)
                 for p in s["products"]
             )
             for k in CATEGORIES
@@ -305,10 +313,10 @@ def digest(s, at=None, partial=False):
     future = [e for e in s["history"] if e.get("start", "") > day]
     news = [
         n
-        for n in s["news"]
+        for n in feed.current_context(s["news"], registry(s))
         if not n.get("undated")
         and recent(n["date"])
-        and n["topic"] in ["tariff", "product"]
+        and n["topic"] in SIGNAL_TOPICS
         and not n.get("duplicate")
     ]
     missing = [
@@ -370,7 +378,7 @@ def digest(s, at=None, partial=False):
         history=events,
         future=future,
         news=sorted(news, key=lambda n: n.get("importance") != "high"),
-        events=[p for p in s["events"] if recent(p["date"])],
+        events=[p for p in s["events"] if recent(p["date"]) and listing(p)],
         attention=attention,
     )
 

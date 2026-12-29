@@ -108,9 +108,11 @@ def discover(body, url, domains):
             yield "page", href, label
 
 
+SIGNAL_TOPICS = frozenset(("tariff", "product", "market"))
 TOPICS = {
     "tariff": "Тарифы",
     "product": "Продукты",
+    "market": "Рынок и регулирование",
     "review": "На проверку",
     "ignore": "Вне темы",
 }

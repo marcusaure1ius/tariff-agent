@@ -10,6 +10,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from . import config, polza, publications, store
+from .catalog import listing
+from .collect import SIGNAL_TOPICS
+from .market_watch import editorial
 from .product_catalog import (
     INDEX,
     INDEX_DATE,
@@ -46,7 +49,7 @@ def stories(s, today):
         if (
             n.get("duplicate")
             or n.get("undated")
-            or n.get("topic") not in {"tariff", "product"}
+            or n.get("topic") not in SIGNAL_TOPICS
             or not day
             or not today - timedelta(days=29) <= day <= today
             or not n.get("url", "").startswith("https://")
@@ -57,13 +60,20 @@ def stories(s, today):
         if (bank, name) in seen:
             continue
         seen.add((bank, name))
-        source = bank in banks and official(n["url"], banks[bank][1])
+        source = (
+            bank in banks
+            and not n.get("rss")
+            and not editorial(n)
+            and official(n["url"], banks[bank][1])
+        )
         key = family(n["title"])
         category = LABELS[key][0] if key else n.get("category", "other")
         start = effective(n["title"]) if source else None
         kind = "news"
         score = 20
-        if n["topic"] == "tariff":
+        if n["topic"] == "market":
+            key, category, start = None, "other", None
+        elif n["topic"] == "tariff":
             kind = "terms" if source else "report"
             score = 60 if source else 35
         elif launch(n):
@@ -100,6 +110,8 @@ def discoveries(s, rows, today):
     baseline = {}
     previous = {}
     for p in s["products"]:
+        if not listing(p):
+            continue
         first = msk(p.get("first"))
         if first:
             bank = p["bank"]

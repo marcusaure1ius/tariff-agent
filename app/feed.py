@@ -38,7 +38,7 @@ def contextual(item, decision):
     ):
         return decision
     if not re.search(
-        r"измен|внедр|стал[оиа]? |снижен|повыш|увелич|новы[йех]|обновл|запу|специальное предлож|введени|акци[яию]|могут|доступ|вступа|комисси|скидк|удален|\d+%",
+        r"измен|внедр|стал[оиа]? |снижен|повыш|увелич|новы[йех]|обновл|запу|специальное предлож|введени|\bакци[яию]\b|могут|доступ|вступа|комисси|скидк|удален|\d+%",
         title,
     ):
         return decision
@@ -62,7 +62,7 @@ def classify(item, banks):
     event = (
         "tariff" if local == "tariff" else "product" if local == "product" else "other"
     )
-    if re.search("акци[яию]|скидк", text, re.I):
+    if re.search(r"\bакци[яию]\b|скидк", text, re.I):
         event = "promo"
     if re.search("регулятор|закон|центробанк|банк россии", text, re.I):
         event = "regulation"
@@ -160,6 +160,25 @@ def annotate(n, banks):
     n.update(out)
 
 
+def stale_rule(item):
+    return (
+        item.get("rule")
+        and item.get("rulesRevision") != market_watch.REVISION
+        and item.get("model", "Правила").startswith("Правила")
+    )
+
+
+def current_context(items, banks):
+    """Refresh old heuristic labels in the projection. Never modify the archive."""
+    for item in items:
+        if stale_rule(item):
+            reviewed = dict(item)
+            annotate(reviewed, banks)
+            yield reviewed
+        else:
+            yield item
+
+
 def merge(s, items):
     banks = registry(s)
     seen = {market_watch.identifier(n): n for n in s["news"]}
@@ -185,7 +204,11 @@ def merge(s, items):
                 ):
                     if n.get(k) is not None:
                         existing[k] = n[k]
-            if not existing.get("rule") or existing.get("topic") == "ignore":
+            if (
+                not existing.get("rule")
+                or existing.get("topic") == "ignore"
+                or stale_rule(existing)
+            ):
                 annotate(existing, banks)
             continue
         n.setdefault("date", store.now())

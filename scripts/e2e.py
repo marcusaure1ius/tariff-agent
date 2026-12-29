@@ -117,6 +117,13 @@ def seed():
                     date="2026-12-16T13:20:00+03:00",
                 ),
                 dict(
+                    title="ЦБ изменил комиссии за переводы бизнеса в цифровых рублях",
+                    url="https://example.org/news/rules",
+                    source="Тестовое СМИ",
+                    rss=True,
+                    date="2026-12-18T16:40:00+03:00",
+                ),
+                dict(
                     title="Банк и маркетплейс заключили соглашение о кредитовании",
                     url="https://example.org/news/partner",
                     source="Тестовое СМИ",
@@ -155,6 +162,25 @@ def seed():
             ],
         ),
     )
+
+    with store.LOCK:
+        s = store.load()
+        s["events"] = [
+            dict(
+                id=code,
+                kind="Новое предложение",
+                bank="tbank",
+                date=store.now(),
+                title=title,
+                url="https://www.tbank.ru/business/" + code + "/",
+            )
+            for code, title in (
+                ("promo", "РЕКЛАМА Банковская карта"),
+                ("new-overdraft", "Овердрафт для ИП"),
+            )
+        ]
+        store.commit(s)
+    market.publish()
 
 
 def run():
