@@ -15,6 +15,7 @@ from . import batches, config, polza, store, terms
 from . import fingerprints as fp
 from .catalog import category
 from .documents import PDF_LOCK, SERVICES, clean
+from .sources import placement_only
 
 
 class Tier(BaseModel):
@@ -335,10 +336,30 @@ def run(d, content, image):
     return out
 
 
+def park_placements(s):
+    """Preserve legacy queue items against their exact edition, outside RKO inference."""
+    dedicated = {d["id"]: d for d in s["docs"] if placement_only(d)}
+    if not dedicated:
+        return
+    pending = []
+    for task in s["queue"]:
+        if task["doc"] in dedicated:
+            dedicated[task["doc"]].setdefault("legacyRkoTasks", []).append(task)
+        else:
+            pending.append(task)
+    s["queue"] = pending
+
+
 def enqueue(s):
+    park_placements(s)
     work = set()
     for d in s["docs"]:
-        if not d["active"] or d.get("queued") or d.get("referenceOnly"):
+        if (
+            not d["active"]
+            or d.get("queued")
+            or d.get("referenceOnly")
+            or placement_only(d)
+        ):
             continue
         transferred = set(d.get("transferred", []))
         for i, (content, image) in enumerate(chunks(d)):
@@ -534,6 +555,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 reason = "Завершились бюджетные сутки"
                 break
             state = store.load()
+            park_placements(state)
             by_id = {d["id"]: d for d in state["docs"] if d["active"]}
 
             def priority(t):

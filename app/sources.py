@@ -1,3 +1,4 @@
+from functools import lru_cache
 from urllib.parse import urlsplit
 
 from .source_map import (
@@ -5,6 +6,7 @@ from .source_map import (
     BUSINESS_NEWS,
     EXPANSION,
     NEWSROOMS,
+    PLACEMENT_FILES,
     PLACEMENTS,
     PRODUCT_PAGES,
 )
@@ -208,6 +210,43 @@ def canonical(url):
     return (p.hostname, p.path.rstrip("/"), urlencode(params))
 
 
+DIRECTIONS = {
+    "savings": "Накопительный счёт",
+    "deposit": "Депозиты",
+    "tax": "Налоговая копилка",
+    "overnight": "Овернайт",
+}
+
+
+@lru_cache(maxsize=64)
+def _placement_map(bank):
+    result = {}
+    for product, url in PLACEMENTS.get(bank, {}).items():
+        result.setdefault(canonical(url), []).append(product)
+    for url, (_, products) in PLACEMENT_FILES.get(bank, {}).items():
+        result.setdefault(canonical(url), []).extend(products)
+    return {key: tuple(dict.fromkeys(value)) for key, value in result.items()}
+
+
+def placement_topics(bank, url):
+    if not url:
+        return ()
+    return _placement_map(bank).get(canonical(url), ())
+
+
+def placement_only(doc):
+    """Route a known edition or its HTML tables away from the RKO parser.
+
+    Also works on old captures without direction metadata. The general
+    tariff index may serve both RKO and deposits.
+    """
+    bank, url = doc.get("bank"), doc.get("url")
+    return bool(
+        placement_topics(bank, url)
+        and canonical(url) != canonical(BOOK_INDEX.get(bank, ""))
+    )
+
+
 def inventory(state, bank):
     """One roster for the collector, the analyst, and the read-only agent."""
     result = {}
@@ -234,17 +273,11 @@ def inventory(state, bank):
         add(DIRECT.get(bank), "file", "Сборник тарифов")
         for url, title in COLLECTIONS.get(bank, {}).items():
             add(url, "file", title)
-        for product, url in PLACEMENTS.get(bank, {}).items():
-            add(
-                url,
-                "page",
-                {
-                    "savings": "Накопительный счёт",
-                    "deposit": "Депозиты",
-                    "tax": "Налоговая копилка",
-                    "overnight": "Овернайт",
-                }[product],
-            )
+        for url in PLACEMENTS.get(bank, {}).values():
+            labels = [DIRECTIONS[p] for p in placement_topics(bank, url)]
+            add(url, "page", " · ".join(labels))
+        for url, (title, _) in PLACEMENT_FILES.get(bank, {}).items():
+            add(url, "file", title)
         add(CATALOGS.get(bank), "catalog")
         add(PRESS.get(bank), "press")
         for url in BUSINESS_NEWS.get(bank, []):
@@ -252,6 +285,9 @@ def inventory(state, bank):
     for item in state.get("sources", []):
         if item["bank"] == bank and item.get("kind") != "rss":
             add(item["url"], item.get("kind", "page"), scope=item)
+    for row in result.values():
+        if products := placement_topics(bank, row["url"]):
+            row["directions"] = list(products)
     return list(result.values())
 
 

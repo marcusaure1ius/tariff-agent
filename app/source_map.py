@@ -24,39 +24,138 @@ EXPANSION = {
     "hlynov": ("Хлынов", "https://www.bank-hlynov.ru/business/rko-dlya-biznesa/"),
 }
 
+# Candidate sources by direction. A listing does not prove product availability.
 PLACEMENTS = {
     "alfa": {
         "savings": "https://alfabank.ru/sme/rko/nakoplenie/",
         "deposit": "https://alfabank.ru/sme/deposits/",
         "tax": "https://alfabank.ru/sme/rko/kopilka/",
+        "overnight": "https://alfabank.ru/sme/deposits/online/?tab=overnajt",
     },
     "sber": {
         "deposit": "https://www.sberbank.ru/ru/s_m_business/deposits",
         "tax": "https://www.sberbank.ru/ru/s_m_business/deposits/moneybox",
+        "savings": "https://www.sberbank.ru/ru/s_m_business/deposits/moneybox",
     },
-    "tbank": {"deposit": "https://www.tbank.ru/business/deposit/"},
+    "tbank": {
+        "deposit": "https://www.tbank.ru/business/deposit/",
+        "overnight": "https://www.tbank.ru/business/overnight/",
+        "tax": "https://www.tbank.ru/business/cashbox/",
+    },
     "tochka": {
         "deposit": "https://tochka.com/business-deposits/",
         "overnight": "https://tochka.com/business-deposits/avtomaticheskiy-overnight/",
+        "tax": "https://tochka.com/questions/chto-takoe-kopilka-na-nalogi-i-kak-eyo-podklyuchit/",
     },
     "vtb": {
-        "savings": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/nakopitelnyj-schet/"
+        "savings": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/nakopitelnyj-schet/",
+        "overnight": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/overnayt/",
     },
-    "psb": {"deposit": "https://www.psbank.ru/business/deposits"},
+    "psb": {
+        "deposit": "https://www.psbank.ru/business/deposits",
+        "savings": "https://www.psbank.ru/business/deposits/nakopitelnyj-schet",
+    },
     "ozon": {"savings": "https://help-bank.ozon.ru/business/income_account"},
-    "wb": {"deposit": "https://wb-bank.ru/documents/business"},
+    "wb": {
+        "deposit": "https://wb-bank.ru/documents/business",
+        "overnight": "https://wb-bank.ru/documents/business",
+    },
     "modul": {"deposit": "https://modulbank.ru/depozity/"},
     "raif": {"tax": "https://www.raiffeisen.ru/business/dist/piggy-bank/"},
-    "sovcom": {"overnight": "https://sovcombank.ru/business/depoziti-msb/avtoovernait"},
-    "gpb": {"overnight": "https://www.gazprombank.ru/business/overnight/"},
-    "delo": {"savings": "https://delo.ru/nakopitelny_schet"},
+    "sovcom": {
+        "overnight": "https://sovcombank.ru/business/depoziti-msb/avtoovernait",
+        "deposit": "https://sovcombank.ru/business/depoziti-msb/depoziti-dlya-biznesa",
+        "savings": "https://sovcombank.ru/business/depoziti-msb/nakopitelnii-schet",
+    },
+    "gpb": {
+        "overnight": "https://www.gazprombank.ru/business/overnight/",
+        "deposit": "https://www.gazprombank.ru/business/depozit-all/",
+    },
+    "delo": {
+        "savings": "https://delo.ru/nakopitelny_schet",
+        "deposit": "https://delo.ru/services/online_deposit",
+    },
     "mkb": {"deposit": "https://mkb.ru/business/smb/deposit"},
-    "uralsib": {"deposit": "https://uralsib.ru/business/depozity/upravlyaemiy"},
+    "uralsib": {
+        "deposit": "https://uralsib.ru/business/depozity/upravlyaemiy",
+        "overnight": "https://uralsib.ru/business/depozity",
+    },
     "rshb": {"deposit": "https://www.rshb.ru/business/deposits/small"},
-    "ubrr": {"deposit": "https://www.ubrr.ru/dlya-biznesa/depozity"},
-    "bspb": {"deposit": "https://www.bspb.ru/business/deposits"},
+    "ubrr": {
+        "deposit": "https://www.ubrr.ru/dlya-biznesa/depozity",
+        "savings": "https://www.ubrr.ru/dlya-biznesa/rasschetno-kassovoe-obsluzhivanie/nachislenie-procentov-na-ostatki-na-schetah",
+    },
+    "bspb": {
+        "deposit": "https://www.bspb.ru/business/deposits",
+        "tax": "https://www.bspb.ru/business/settlement-service/kopilka",
+    },
     "fora": {"deposit": "https://www.forabank.ru/business/deposits/"},
-    "hlynov": {"deposit": "https://www.bank-hlynov.ru/business/deposits/"},
+    "hlynov": {
+        "deposit": "https://www.bank-hlynov.ru/business/deposits/",
+        "overnight": "https://www.bank-hlynov.ru/business/deposits/",
+    },
+}
+
+# Several products may share an edition. Download it just once per scope.
+PLACEMENT_FILES = {
+    "sber": {
+        "https://www.sberbank.ru/common/img/uploaded/legal/docs/assets/usloviya-depozita-do-vostrebovaniya-kopilka.pdf": [
+            "Вклад до востребования «Копилка»",
+            ["savings", "tax"],
+        ],
+        "https://www.sberbank.ru/common/img/uploaded/legal/docs/assets/usl_depo.pdf": [
+            "Условия размещения средств во вклад",
+            ["deposit"],
+        ],
+        "https://www.sberbank.ru/common/img/uploaded/legal/docs/assets/obsh_usl.pdf": [
+            "Общие условия размещения средств",
+            ["deposit"],
+        ],
+    },
+    "tbank": {
+        "https://cdn.tbank.ru/static/documents/business-tariff-deposit.pdf": [
+            "Условия размещения депозитов",
+            ["deposit"],
+        ],
+        "https://cdn.tbank.ru/static/documents/business-tariff-deposit-overnight.pdf": [
+            "Тарифы овернайт",
+            ["overnight"],
+        ],
+    },
+    "bspb": {
+        "https://s3.ru-msk.k2.cloud/bucket-cms-prod/Usloviya_okazaniya_uslugi_Nalogovaya_kopilka_eb7063e584.pdf": [
+            "Условия услуги «Налоговая копилка»",
+            ["tax"],
+        ]
+    },
+    "uralsib": {
+        "https://uralsib.ru/api/directory-engine/files/rates/uslovia-depozity_sayyu8ny.pdf": [
+            "Условия размещения депозитов",
+            ["deposit"],
+        ]
+    },
+    "wb": {
+        "https://wb-bank.ru/documents/obshchie-usloviya-dogovora-razmeshcheniya-denezhnyh-sredstv.pdf": [
+            "Общие условия размещения средств",
+            ["deposit", "overnight"],
+        ],
+        "https://wb-bank.ru/documents/product-percent-rates-for-business-deposits-30-12-2026.pdf": [
+            "Ставки по депозитам с 30 декабря по 10 января",
+            ["deposit", "overnight"],
+        ],
+        "https://wb-bank.ru/documents/product-percent-rates-for-business-deposits.pdf": [
+            "Ставки по депозитам для бизнеса",
+            ["deposit", "overnight"],
+        ],
+        "https://wb-bank.ru/documents/deposit-overnight.pdf": [
+            "Депозит овернайт",
+            ["overnight"],
+        ],
+        "https://wb-bank.ru/documents/deposit-classic.pdf": [
+            "Классический депозит",
+            ["deposit"],
+        ],
+    },
 }
 
 # Older static editions are useful for testing. They must not be a live fallback.

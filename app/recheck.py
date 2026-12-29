@@ -132,6 +132,8 @@ def merge(s, d, fresh):
 
 
 def run(apply=False, *, bank=None, limit=None):
+    from .sources import placement_only
+
     if apply and (
         os.getenv("RADAR_ENV") != "test"
         or (
@@ -153,6 +155,7 @@ def run(apply=False, *, bank=None, limit=None):
     for d in reversed(state["docs"]):
         if (
             (bank and d["bank"] != bank)
+            or placement_only(d)
             or not d.get("capture")
             or d.get("reader") == store.READER
         ):

@@ -8,6 +8,7 @@ from urllib.parse import urldefrag, urlsplit
 
 from . import fingerprints as fp
 from . import observations, regions, terms
+from .sources import placement_only
 
 KIND = {"upload": 0, "page": 1, "book": 2}
 NEWS = re.compile(
@@ -21,6 +22,7 @@ def source_type(doc):
     url = doc.get("url") or ""
     if (
         doc.get("referenceOnly")
+        or placement_only(doc)
         or doc.get("channel") in ("news", "press", "rss", "catalog")
         or NEWS.search(urlsplit(url).path)
     ):

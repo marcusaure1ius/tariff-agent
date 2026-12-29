@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from . import db, ocr, reading, resolution, terms
 from . import fingerprints as fp
 from .documents import SERVICES, extract, read_file
-from .sources import SUPPORT
+from .sources import SUPPORT, placement_only, placement_topics
 
 ROOT = Path(os.getenv("TARIFF_DATA", "data"))
 TZ = ZoneInfo("Europe/Moscow")
@@ -268,8 +268,13 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
     scans = ocr.recognize(blob, content) if kind == "pdf" else {}
     if kind == "pdf" and not any(value.strip() for value in content.values()):
         raise ValueError("В PDF не удалось прочитать ни одной страницы")
-    rows = reading.enrich(
-        bank, content, extract(bank, content, plan), plan, scans, profile
+    placements = placement_only(dict(bank=bank, url=url))
+    rows = (
+        []
+        if placements
+        else reading.enrich(
+            bank, content, extract(bank, content, plan), plan, scans, profile
+        )
     )
     folder = ROOT / "files"
     folder.mkdir(parents=True, exist_ok=True)
@@ -320,6 +325,8 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             plan=plan,
             ocr=scans,
         )
+        if placements:
+            d["directions"] = list(placement_topics(bank, url))
         if capture:
             d["capture"] = capture
         # A mirror may start returning its own series. Retain the old address as provenance only.
@@ -368,9 +375,12 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             # Preserve unfinished work, including split ranges, without reopening finished pages.
             from . import extraction
 
-            extraction.transfer(s, prev, d, diff)
+            if placements:
+                extraction.park_placements(s)
+            else:
+                extraction.transfer(s, prev, d, diff)
         prepare_rows(s, d, rows)
-        if prev:
+        if prev and not placements:
             fp.carry(prev, d, diff, content, uid)
         s["docs"].insert(0, d)
         if capture and prev and d["changeType"] != "layout":
@@ -432,6 +442,8 @@ def approve(doc_id, row_id, fields):
     with LOCK:
         s = load()
         d = next(x for x in s["docs"] if x["id"] == doc_id and x["active"])
+        if placement_only(d):
+            raise ValueError("Условия накоплений нельзя подтвердить как комиссию РКО")
         if row_id:
             r = next(
                 x

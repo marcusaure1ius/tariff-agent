@@ -6,6 +6,7 @@ from itertools import chain
 from urllib.parse import urldefrag
 
 from . import fingerprints as fp
+from .sources import placement_only
 
 NATIONAL = "Россия"
 COMMON = (
@@ -137,7 +138,12 @@ def issues(state, day, region, segment):
     if not region or region == NATIONAL:
         return blocked, failed
     for d in state["docs"]:
-        if not d.get("active") or d.get("referenceOnly") or d.get("duplicateOf"):
+        if (
+            not d.get("active")
+            or d.get("referenceOnly")
+            or placement_only(d)
+            or d.get("duplicateOf")
+        ):
             continue
         for r in d["rows"]:
             if (
@@ -157,6 +163,7 @@ def issues(state, day, region, segment):
         (d["bank"], urldefrag(d.get("url", "")).url)
         for d in state["docs"]
         if not d.get("referenceOnly")
+        and not placement_only(d)
         and any(
             r.get("approved")
             and r.get("region") == region

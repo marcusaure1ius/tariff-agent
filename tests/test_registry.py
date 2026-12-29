@@ -228,3 +228,88 @@ def test_registration_links_never_displace_approved_urls_or_tariff_files(monkeyp
         base + "/private/tariff.pdf",
     }
     assert not result["failed"] and result["skipped"] == 0
+
+
+def test_source_audit_cannot_expand_trust_from_a_candidate_hostname(
+    monkeypatch, tmp_path
+):
+    import runpy
+
+    audit = runpy.run_path("scripts/audit-sources.py")
+    seen = []
+
+    def fetch(url, domains):
+        if not collect.trusted(url, domains):
+            raise ValueError("Домен вне списка источников")
+        seen.append(url)
+        return b"<html><body>test</body></html>", url
+
+    monkeypatch.setattr(collect, "fetch", fetch)
+    good = "https://s3.ru-msk.k2.cloud/bucket-cms-prod/qa.pdf"
+    for bank, addr in [
+        ("bspb", good),
+        ("bspb", good.replace("-prod", "-staging")),
+        ("alfa", good),
+        ("vtb", "https://www.example.org/sample"),
+    ]:
+        audit["probe"](bank, "deposit", addr, tmp_path)
+    assert seen == [good]
+
+
+def test_shared_business_page_routes_multiple_products_without_shadowing_rko():
+    from app import resolution
+
+    wb = next(r for r in sources.inventory({}, "wb") if r["url"] == BOOK_INDEX["wb"])
+    assert wb["kind"] == "terms"
+    assert wb["directions"] == ["deposit", "overnight"]
+    assert resolution.source_type(dict(bank="wb", url=wb["url"] + "#table-1")) == "page"
+    sber = [r for r in sources.inventory({}, "sber") if "moneybox" in r["url"]]
+    assert len(sber) == 1 and set(sber[0]["directions"]) == {"savings", "tax"}
+    assert sources.placement_only(
+        dict(bank="sber", url=sber[0]["url"] + "?utm_campaign=p#table-2")
+    )
+    assert not sources.placement_only(dict(bank="vtb", url=sber[0]["url"]))
+    for key in sources.BANKS:
+        rows = sources.inventory({}, key)
+        # Maintain room for the queue of discovered links at default budget.
+        assert sum(r["kind"] != "file" for r in rows) < 12
+        assert sum(r["kind"] == "file" for r in rows) < 16
+
+
+def test_deposit_books_keep_provenance_without_inventing_rko_charges(monkeypatch):
+    from app import extraction, resolution
+    from app.source_map import PLACEMENT_FILES
+
+    url = next(u for u in PLACEMENT_FILES["wb"] if "percent-rates" in u)
+    monkeypatch.setattr(
+        store, "extract", lambda *a: pytest.fail("RKO reader on a deposit book")
+    )
+
+    def capture(value):
+        text = f"Ведение счёта {value} рублей"
+        store.ingest("wb", url, text.encode(), "Депозиты", text={"Стр. 1": text})
+
+    capture(100)
+    state = store.load()
+    doc = state["docs"][0]
+    assert set(doc["directions"]) == {"deposit", "overnight"} and doc["rows"] == []
+    assert resolution.source_type(doc) is None
+    assert "100" in store.pages(doc)["Стр. 1"]
+    with pytest.raises(ValueError, match="РКО"):
+        store.approve(doc["id"], None, {})
+    extraction.enqueue(state)
+    assert state["queue"] == []
+    # A previous deployment may already have queued the same public PDF.
+    del doc["directions"]
+    job = dict(doc=doc["id"], index=1, loc="Стр. 1", attempts=2)
+    state["queue"].append(job)
+    with store.LOCK:
+        store.commit(state)
+    capture(200)
+    state = store.load()
+    latest, old = state["docs"]
+    assert latest["previous"] == old["id"] and not old["active"]
+    assert old["legacyRkoTasks"] == [job] and state["queue"] == []
+    extraction.enqueue(state)
+    assert old["legacyRkoTasks"] == [job] and state["queue"] == []
+    assert not store.active_rows(state)

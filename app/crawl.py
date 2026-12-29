@@ -17,7 +17,7 @@ from .browser import Browser, valid_url
 from .catalog import category, navigation
 from .collect import error_text, fetch, trusted
 from .documents import clean
-from .sources import COLLECTIONS, DIRECT, EXTRA, inventory, registry
+from .sources import EXTRA, inventory, registry
 
 DOC = re.compile(
     r"/(?:documents?|file)/[a-f0-9-]{4,}$|\.(?:pdf|xlsx?|docx)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs",
@@ -457,9 +457,7 @@ def collect(bank, state, save, progress=lambda *a: None):
                 break
             budget -= 1
             process(u, typ, False)
-        priority_books = set(COLLECTIONS.get(bank, {}))
-        if bank in DIRECT:
-            priority_books.add(DIRECT[bank])
+        priority_books = {s["url"] for s in configured if s["kind"] == "file"}
         for i, u in enumerate(
             file_queue(files, saved, priority_books, pending, linked, origins, maxfiles)
         ):
