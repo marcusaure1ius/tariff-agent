@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import TestBuild from "../TestBuild";
 import { Input } from "@alfalab/core-components-input";
 import { Button } from "@alfalab/core-components-button";
 import { Eye, EyeOff, Radar, Snowflake, X } from "lucide-react";
@@ -121,6 +122,7 @@ function Login() {
         </button>
       </div>
       <main>
+        <TestBuild />
         <h1>Тарифный радар</h1>
         <p>Вход в рабочее пространство</p>
         <form

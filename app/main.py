@@ -14,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
     agent,
+    agent_service,
     assistant,
     auth,
     briefing,
@@ -82,7 +83,7 @@ async def local(request, call_next):
             response = FileResponse("dist/login/index.html")
         elif (
             private_health
-            or path in {"/api/login", "/api/logout"}
+            or path in {"/api/login", "/api/logout", "/api/build"}
             or (
                 request.method in {"GET", "HEAD"}
                 and path.startswith(("/login/", "/fonts/"))
@@ -154,6 +155,17 @@ def overview(s):
 def health():
     store.load()
     return {"ok": True}
+
+
+@app.get("/api/build", include_in_schema=False)
+def build_info():
+    if os.getenv("RADAR_ENV") != "test":
+        return {"test": False}
+    return {
+        "test": True,
+        "version": os.environ.get("RADAR_VERSION", "dev"),
+        "commit": os.environ.get("RADAR_BUILD", "local")[:12],
+    }
 
 
 @app.get("/api/state")
@@ -610,6 +622,8 @@ class Fragment(BaseModel):
 
 @app.post("/api/suggest")
 def suggest(item: Fragment):
+    if os.getenv("RADAR_AGENT_URL"):
+        return agent_service.call("suggest", item)
     try:
         return agent.suggest(item.quote)
     except Exception:
@@ -622,6 +636,8 @@ class Query(BaseModel):
 
 @app.post("/api/ask")
 def ask(q: Query):
+    if os.getenv("RADAR_AGENT_URL"):
+        return agent_service.call("ask", q)
     return assistant.ask(q.text, store.load())
 
 

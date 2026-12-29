@@ -14,5 +14,6 @@ RUN pip install --no-cache-dir uv && uv sync --frozen --no-dev --no-install-proj
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && python -m playwright install --with-deps --only-shell chromium && useradd --create-home --uid 11001 radar && mkdir /data && chown radar /data
 COPY --from=build /radar/dist dist
 COPY app/*.py app/
+COPY scripts/init-test.py scripts/
 USER radar
 CMD ["uvicorn","app.main:app","--host","0.0.0.0","--port","8731"]

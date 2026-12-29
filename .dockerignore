@@ -11,4 +11,7 @@
 !src/**
 !app/
 !app/*.py
+!scripts/
+scripts/*
+!scripts/init-test.py
 **/__pycache__/

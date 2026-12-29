@@ -21,6 +21,22 @@ CREATE TABLE IF NOT EXISTS spend(
  actual numeric, status text NOT NULL, purpose text, at timestamptz DEFAULT now());
 CREATE INDEX IF NOT EXISTS spend_days ON spend(day);
 CREATE TABLE IF NOT EXISTS concepts(label text PRIMARY KEY, embedding vector NOT NULL);
+CREATE TABLE IF NOT EXISTS capture_requests (
+    id text PRIMARY KEY, created_at timestamptz DEFAULT now() NOT NULL, payload jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS capture_attempts (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    request_id text NOT NULL REFERENCES capture_requests(id), started_at timestamptz DEFAULT now(),
+    finished_at timestamptz, error text);
+CREATE INDEX IF NOT EXISTS capture_attempts_request ON capture_attempts(request_id);
+CREATE TABLE IF NOT EXISTS capture_blobs (
+    digest text PRIMARY KEY, content bytea NOT NULL CHECK (octet_length(content) BETWEEN 1 AND 25000000),
+    saved_at timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS capture_results (
+    request_id text PRIMARY KEY REFERENCES capture_requests(id), payload jsonb NOT NULL,
+    received_at timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS capture_receipts (
+    request_id text PRIMARY KEY REFERENCES capture_results(request_id),
+    failures integer NOT NULL, processed_at timestamptz DEFAULT now());
 """
 
 
@@ -35,6 +51,7 @@ def connect():
 def initialize():
     if url():
         with connect() as db:
+            db.execute("SELECT pg_advisory_xact_lock(80361854)")
             db.execute(SQL)
 
 

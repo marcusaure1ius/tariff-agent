@@ -1,0 +1,114 @@
+"""PostgreSQL integration gate with an isolated, per-run schema and real XLSX data."""
+
+import os
+import tempfile
+from io import BytesIO
+from pathlib import Path
+from uuid import uuid4
+
+import openpyxl
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from app import collector, process_capture, store
+from app import db as database
+
+
+def workbook(amount):
+    file = BytesIO()
+    book = openpyxl.Workbook()
+    book.active.append([f"Ведение счёта {amount} руб."])
+    book.save(file)
+    return file.getvalue()
+
+
+def test_cycle():
+    store.initialize()
+    first, second = workbook(100), workbook(195)
+    for i, blob in enumerate([first, first, second, second]):
+
+        def local(bank, context, save):
+            save(bank, "https://alfabank.ru/sme/sample.xlsx", blob, "Тестовый сборник")
+            return dict(count=1, logs=[], failed=[])
+
+        collector.crawl.collect = local
+        collector.catalog_scan.MAPS = {}
+        request = process_capture.request_for(str(i), "alfa", store.load())
+        with database.connect() as processor:
+            process_capture.submit(processor, request)
+            process_capture.submit(processor, request)
+            assert process_capture.process_ready(processor, request) is None
+        with database.connect() as worker:
+            worker.autocommit = True
+            if i == 0:
+
+                def crash(req, persist):
+                    collector.acquire(req, persist)
+                    raise RuntimeError("simulate interruption")
+
+                try:
+                    collector.serve_one(worker, crash)
+                except RuntimeError as err:
+                    assert str(err) == "simulate interruption"
+                assert (
+                    worker.execute("SELECT count(*) FROM capture_blobs").fetchone()[0]
+                    == 1
+                )
+                assert (
+                    worker.execute("SELECT count(*) FROM capture_results").fetchone()[0]
+                    == 0
+                )
+                worker.execute(
+                    "UPDATE capture_attempts SET finished_at=now()-interval '1 minute'"
+                )
+        with database.connect() as restarted:
+            restarted.autocommit = True
+            assert collector.serve_one(restarted)
+            assert not collector.serve_one(restarted)
+        with database.connect() as processor:
+            processor.autocommit = True
+            assert process_capture.process_ready(processor, request) == 0
+            assert process_capture.process_ready(processor, request) == 0
+    state = store.load()
+    assert len(state["docs"]) == 2
+    assert len(state["check_history"]) == 4
+    assert len(state["notifications"]) == len(state["document_events"]) == 1
+    assert state["docs"][0]["rows"][0]["amount"] == 195
+    with database.connect() as c:
+        assert c.execute("SELECT count(*) FROM capture_blobs").fetchone() == (2,)
+        assert c.execute("SELECT count(*) FROM capture_receipts").fetchone() == (4,)
+        assert c.execute(
+            "SELECT count(*) FROM capture_attempts WHERE error IS NOT NULL"
+        ).fetchone() == (1,)
+    print(
+        "4 jobs, 2 editions, 1 retry after crash, 1 revision event and 1 notification OK"
+    )
+
+
+def check():
+    url = os.environ["TEST_DATABASE_URL"]
+    params = conninfo_to_dict(url)
+    if params.get("dbname") != "radar_ci" or params.get("host") not in (
+        "localhost",
+        "127.0.0.1",
+    ):
+        raise RuntimeError("Only the local radar_ci test database is allowed")
+    schema = "gate_" + uuid4().hex
+    ident = sql.Identifier(schema)
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
+        admin.execute(sql.SQL("CREATE SCHEMA {}").format(ident))
+        try:
+            os.environ["DATABASE_URL"] = make_conninfo(
+                url, options=f"-c search_path={schema},public"
+            )
+            with tempfile.TemporaryDirectory() as root:
+                store.ROOT = Path(root)
+                test_cycle()
+        finally:
+            admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(ident))
+
+
+if __name__ == "__main__":
+    check()

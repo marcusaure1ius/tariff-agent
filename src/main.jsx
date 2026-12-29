@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import TestBuild from "./TestBuild";
 import { Input } from "@alfalab/core-components-input";
 import {
   RefreshCw,
@@ -454,6 +455,7 @@ function App() {
       </a>
       <Navigation page={page} />
       <main className="wrap" id="content" tabIndex={-1}>
+        <TestBuild />
         <div className="spread topline">
           <div className="flex title">
             <h1>{page === "overview" ? "Обзор рынка" : name}</h1>
