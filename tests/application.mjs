@@ -134,6 +134,50 @@ try {
     await page.keyboard.press("Escape");
     const state = await (await page.request.get(url + "/api/state")).json();
     assert.equal(Object.keys(state.banks).length, 20);
+    assert.equal(state.review.total, 2);
+    await page.locator('a[href="#history"]').click();
+    await page
+      .locator(".change")
+      .filter({ hasText: "Резкое изменение" })
+      .first()
+      .click();
+    await dialog.getByText(/Как меняется комиссия/).waitFor();
+    await dialog.getByText("Как агент подтвердил условие").click();
+    assert.match(await dialog.innerText(), /15.02.2026/);
+    await page.keyboard.press("Escape");
+    await page.locator('a[href="#review"]').click();
+    const expert = page.locator(".expertQuestion");
+    await expert.nth(1).waitFor();
+    assert.match(await expert.nth(1).innerText(), /сноска/);
+    await expert
+      .nth(1)
+      .getByRole("button", { name: "Проверить условие" })
+      .click();
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(), /5 %\*/);
+    await page.keyboard.press("Escape");
+    const form = expert.first().locator("form");
+    const apply = form.getByRole("button", {
+      name: "Применить выбранное условие",
+    });
+    await form.getByRole("radio", { name: /3 %/ }).check();
+    assert.ok(await apply.isDisabled());
+    await form
+      .getByLabel("Основание решения")
+      .fill("Версия для ИП сверена с документом банка");
+    await page.screenshot({ path: ".local/reports/questions.png" });
+    await apply.click();
+    await page.getByText("Вопросы эксперту · 1", { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText("Вопросы эксперту · 1", { exact: true }).waitFor();
+    const verified = await (
+      await page.request.get(url + "/api/tariffs")
+    ).json();
+    assert.equal(verified.find((x) => x.plan === "Спорный").amount, 3);
+    await page
+      .getByRole("button", { name: "Все предварительные строки" })
+      .click();
+    await page.locator(".reviewItem").first().waitFor();
   }
   if (live) {
     const reply = await page.request.post(url + "/api/ask", {

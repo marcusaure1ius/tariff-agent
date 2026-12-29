@@ -65,6 +65,9 @@ export function Changes({ compact = false }) {
             <span className="grow">
               <span className="spread">
                 <b>{bankName(r.bank)}</b>
+                {r.attention && (
+                  <span className="tag amber">Резкое изменение</span>
+                )}
                 <small>{date(r.date, !compact)}</small>
               </span>
               <span className="sub">
@@ -249,6 +252,33 @@ export function Rate({ row: r }) {
           {r.loc} {r.clause && "· п. " + r.clause}{" "}
           {r.revision && "· редакция " + r.revision}
         </small>
+        {r.attention && (
+          <div className="alert evidenceWarning">
+            <b>Резкое изменение тарифа</b>
+            {r.examples?.length > 0 && (
+              <>
+                <p>
+                  Как меняется комиссия за переводы физлицам при объёмах из
+                  стандартных портретов
+                </p>
+                {r.examples.map((x) => (
+                  <div key={x.id}>
+                    {x.segment} · {x.volume.toLocaleString("ru-RU")} ₽ в месяц ·{" "}
+                    <b>
+                      {Number(x.delta) > 0 ? "+" : ""}
+                      {Number(x.delta).toLocaleString("ru-RU")} ₽
+                    </b>
+                  </div>
+                ))}
+                <small>
+                  Расчёт по одной услуге. Итоговая стоимость пакета зависит от
+                  других операций.
+                </small>
+              </>
+            )}
+            <p>{r.impact}</p>
+          </div>
+        )}
         {r.previous && (
           <div className="versions">
             {[r.previous, r.doc].map((id, i) => (

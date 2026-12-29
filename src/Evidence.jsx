@@ -44,6 +44,24 @@ export function Evidence({ row }) {
       {!row.approved && row.needsContext && !row.ocr && (
         <p className="hint">{row.needsContext}</p>
       )}
+      {row.ruling && (
+        <p>
+          <b>Решение эксперта</b> · {row.ruling.reason}
+        </p>
+      )}
+      {row.auto && row.proof?.effective && (
+        <details className="sourceContext">
+          <summary>Как агент подтвердил условие</summary>
+          <div>
+            Агент сверил источник, пакет, регион, сегмент, сумму и единицу
+            измерения с оригиналом.
+          </div>
+          <div>
+            {row.proof.effective.loc} · {row.proof.effective.quote}
+          </div>
+          <small>Версия документа · {row.proof.digest.slice(0, 12)}</small>
+        </details>
+      )}
       <pre>{row.quote}</pre>
       {groups.map(
         ([name, items]) =>

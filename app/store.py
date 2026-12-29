@@ -133,7 +133,8 @@ def remember(s, d, r, auto=False):
         )[0]
     r.update(approved=True, status="approved", auto=auto, verified=now())
     s["aliases"][terms.mapping_key(d["bank"], r)] = r["service"]
-    resolution.refresh_history(s, d["bank"], r, prior_upload=prior)
+    changes = resolution.refresh_history(s, d["bank"], r, prior_upload=prior)
+    resolution.notify(s, changes)
     s["audit"].append(
         dict(
             row=r["id"],
@@ -343,7 +344,11 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                     kind="document.revised",
                 ),
             )
-        if prev and not shared_change:
+        if capture:
+            from .verification import approve_verified
+
+            approve_verified(s, d, content)
+        elif prev and not shared_change:
             groups = resolution.groups(s)
             counts = Counter(terms.signature(r) for r in rows)
             for r in rows:

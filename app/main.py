@@ -37,6 +37,7 @@ from . import (
     scenarios,
     store,
     terms,
+    triage,
 )
 from .collect import TOPICS, error_text, trusted
 from .documents import MAX_BYTES, SERVICES
@@ -193,6 +194,7 @@ def state():
         history=history(s),
         rows=rows,
         conflicts=conflicts,
+        review=triage.summarize(s, store.now()[:10]),
         tariffZones=regions.zones(rows),
         services=SERVICES,
         categories={k: v[0] for k, v in catalog.CATEGORIES.items()},
@@ -651,6 +653,7 @@ def row_evidence(doc_id: str, row_id: str):
         start=row.get("start"),
         end=row.get("end"),
         ocr=row.get("ocr"),
+        proof=row.get("proof"),
     )
 
 
@@ -730,6 +733,25 @@ def review(row_id: str, item: Mapping):
         raise HTTPException(404)
     item.id = row_id
     return approve(doc["id"], item)
+
+
+class Ruling(BaseModel):
+    row: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+@app.post("/api/review/{question}/resolve")
+def resolve(question: str, item: Ruling):
+    try:
+        ruling = triage.settle(question, item.row, item.reason)
+    except LookupError as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    s = store.load()
+    if s["digests"] and s["digests"][0]["day"] == store.now()[:10]:
+        market.publish()
+    return dict(ok=True, ruling=ruling)
 
 
 class Fragment(BaseModel):

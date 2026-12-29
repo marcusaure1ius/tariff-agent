@@ -28,7 +28,7 @@ TYPE = re.compile(
     re.I,
 )
 TRANSFER = re.compile(
-    r"перевод\w* .{0,105}(?:физическим лицам|на счета физических лиц|физлиц\w*|на сч[её]т физического лица|в пользу физическ\w+ лиц)",
+    r"перевод\w* .{0,105}(?:физическим лицам|физическому лицу|на счета физических лиц|физлиц\w*|на сч[её]т физического лица|в пользу физическ\w+ лиц)",
     re.I,
 )
 FEE = re.compile(r"(?<![\d.,-])(" + FIGURES + r")\s*%")
@@ -196,6 +196,14 @@ def enrich(bank, pages, rows, plan="", ocr=None, profile=None):
                 rows.append(row)
     for row in rows:
         loc = row["loc"]
+        if (
+            row.get("service") in ("cash", "withdraw")
+            and not row.get("period")
+            and row.get("amount") is not None
+        ):
+            row["period"] = "операция"
+        if row.get("service") == "opening" and not row.get("period"):
+            row["period"] = "открытие"
         if not row.get("plan") and plan:
             row["plan"] = plan
         for key, choices in hints.items():

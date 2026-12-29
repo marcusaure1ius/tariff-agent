@@ -543,7 +543,7 @@ function BankBooks() {
   const { db, go } = useApp();
   const c = db.coverage;
   const verified = c.filter((x) => x.documents);
-  const review = c.reduce((a, x) => a + x.reviews, 0);
+  const review = db.review.total;
   return (
     <section className="card bankCoverage">
       <div className="spread">
@@ -578,7 +578,7 @@ function BankBooks() {
         {[
           ["Документы", db.docs.filter((x) => x.active).length, "docs"],
           ["Сверенные ставки", db.rows.length, "matrix"],
-          ["Условия на проверке", review, "review"],
+          ["Вопросы эксперту", review, "review"],
         ].map(([label, n, key]) => (
           <button key={key} className="spread" onClick={() => go(key)}>
             <span>{label}</span>

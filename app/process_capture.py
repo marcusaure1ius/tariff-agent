@@ -73,6 +73,8 @@ def project(check, read):
                 timespec="seconds"
             ),
         )
+        if parent := result.get("fileOrigins", {}).get(item.url):
+            evidence["parent"] = parent
         scope_proof = next(
             (
                 v

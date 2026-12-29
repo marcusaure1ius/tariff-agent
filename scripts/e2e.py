@@ -55,6 +55,25 @@ def seed():
         )
         document = store.load()["docs"][0]
         store.approve(document["id"], document["rows"][0]["id"], {})
+    for slot, name, day, amount in [
+        (0, "Деловой", "01", "2"),
+        (1, "Деловой", "15", "0,2"),
+        (2, "Спорный", "10", "3"),
+        (3, "Спорный", "10", "4"),
+        (4, "По договору", "10", "5*"),
+    ]:
+        fee = amount.removesuffix("*") + " %" + ("*" if amount.endswith("*") else "")
+        body = f"Тарифный пакет «{name}»\nДействует с {day}.02.2026\nРегион: Россия\nСегмент: ИП\nПереводы физическим лицам {fee}"
+        market.save_check(
+            "tbank",
+            dict(
+                captureId="qa-" + str(slot),
+                date="2026-02-01T10:00:00+03:00",
+                count=0,
+                logs=[],
+                tables=[["https://www.tbank.ru/business/tariffs/", slot, body]],
+            ),
+        )
     market.save_check(
         "sber",
         dict(

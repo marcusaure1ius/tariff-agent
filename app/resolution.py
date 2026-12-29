@@ -3,6 +3,7 @@
 import re
 from collections import defaultdict
 from datetime import date, timedelta
+from decimal import Decimal
 from urllib.parse import urldefrag, urlsplit
 
 from . import fingerprints as fp
@@ -239,6 +240,7 @@ def transition(old, row, day):
         previousRow=old["id"],
         beforeQuote=old.get("quote", ""),
         beforeRegion=old.get("region", ""),
+        beforeVariant=old.get("variant"),
         beforeLoc=old.get("loc", ""),
         kind=kind,
     )
@@ -254,6 +256,7 @@ def refresh_history(s, bank, row, *, prior_upload=None):
             k
             for k, vs in all_facts.items()
             if k != key
+            and k[0] == bank
             and vs[0].get("region")
             and scope(bank, dict(vs[0], region=regions.NATIONAL)) == key
         )
@@ -318,3 +321,93 @@ def refresh_one(s, key, facts, base, row, prior_upload):
         reverse=True,
     )
     return changes
+
+
+# Product default for attention only. It never decides whether a value is true.
+ATTENTION_RATIO = Decimal("0.30")
+
+
+def noteworthy(before, after):
+    if before is None or after is None or before == after:
+        return False
+    a, b = Decimal(str(before)), Decimal(str(after))
+    return not a or abs(b - a) >= abs(a) * ATTENTION_RATIO
+
+
+def portrait_impact(change):
+    """Illustration for a single unconstrained service, never a package price estimate."""
+    from .profiles import presets
+
+    if change.get("variant") != "Стандарт" or change.get("service") != "person":
+        return []
+    old = dict(change, amount=change["before"], **change["beforeRules"])
+    examples = []
+    for preset in presets():
+        profile = preset["profile"]
+        if (
+            change.get("segment") not in (profile["segment"], "Все")
+            or not profile["person"]
+        ):
+            continue
+        volume = Decimal(profile["person"])
+        before = terms.charge_for(old, volume)
+        after = terms.charge_for(change, volume)
+        if before is not None and after is not None:
+            examples.append(
+                dict(
+                    id=preset["id"],
+                    segment=profile["segment"],
+                    volume=int(volume),
+                    before=before,
+                    after=after,
+                    delta=str(Decimal(after) - Decimal(before)),
+                )
+            )
+    return examples
+
+
+def notify(s, changes):
+    """Derive alerts from resolved transitions. Withdraw a superseded provisional alert."""
+    pending = s.get("notifications", [])
+    retained = {item["eventKey"] for item in s["history"] if item.get("eventKey")}
+    notes = [
+        n
+        for n in pending
+        if n.get("kind") != "tariff.anomaly" or n["event"] in retained
+    ]
+    index = {n.get("id"): n for n in notes}
+    for change in changes:
+        if not noteworthy(change["before"], change["amount"]):
+            continue
+        change["attention"] = True
+        if examples := portrait_impact(change):
+            change["examples"] = examples
+        change["impact"] = (
+            "Для оценки влияния на место банка нужны сопоставимые условия других банков и данные по операциям выбранного портрета."
+        )
+        ident = "rate:" + change["eventKey"]
+        note = dict(
+            id=ident,
+            event=change["eventKey"],
+            scope="system",
+            kind="tariff.anomaly",
+            title="Резкое изменение тарифа",
+            date=change["date"],
+            bank=change["bank"],
+            plan=change["plan"],
+            region=change.get("region"),
+            segment=change.get("segment"),
+            start=change["start"],
+            doc=change["doc"],
+            row=change["id"],
+            source=change.get("source"),
+            loc=change.get("loc"),
+            body=f"{change['plan']} · {change['before']} → {change['amount']} {change.get('unit', '')} · с {change['start']}",
+        )
+        if ident in index:
+            index[ident].update(note)
+        else:
+            notes.insert(0, note)
+            index[ident] = note
+    if pending or notes:
+        s["notifications"] = notes

@@ -460,6 +460,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 )
             elif target:
                 existing = {fp.row_key(x) for x in target["rows"]}
+                appended = []
                 for r in rows:
                     # Cache is shared between identical PDFs. Recheck the current validation rules.
                     if not terms.verified_numbers(r, r["quote"]):
@@ -469,8 +470,14 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                         r.update(service=label, matched="Подтверждённое соответствие")
                     k = fp.row_key(r)
                     if k not in existing:
-                        target["rows"].append(dict(r, id=store.uid()))
+                        row = dict(r, id=store.uid())
+                        target["rows"].append(row)
+                        appended.append(row)
                         existing.add(k)
+                if appended and target.get("capture"):
+                    from .verification import approve_verified
+
+                    approve_verified(current, target, store.pages(target), appended)
                 if (discard or more) and not parts:
                     if task["loc"] not in target.setdefault("incomplete", []):
                         target["incomplete"].append(task["loc"])

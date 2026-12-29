@@ -124,6 +124,7 @@ def collect(bank, state, save, progress=lambda *a: None):
         else:
             pages.setdefault(u, kind)
     # One download may be linked from multiple explicitly named tariff zones.
+    origins = {}
     linked = {
         u: v
         for u, v in state.get("checks", {})
@@ -264,6 +265,8 @@ def collect(bank, state, save, progress=lambda *a: None):
                     entry["discoveredAt"] = u
             elif typ == "file":
                 files.setdefault(link, title)
+                if kind in ("terms", "page"):
+                    origins.setdefault(link, u)
                 areas = regions.declaration(title, heading=True)
                 selected = (profile or {}).get("region", "")
                 if not areas and selected:
@@ -453,6 +456,7 @@ def collect(bank, state, save, progress=lambda *a: None):
         found=list(files),
         downloaded=list(saved),
         regionalLinks=linked,
+        fileOrigins=origins,
     )
 
 
