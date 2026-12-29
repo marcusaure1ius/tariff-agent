@@ -336,9 +336,13 @@ def run(d, content, image):
     return out
 
 
-def park_placements(s):
+def park_reference_tasks(s, previous=None):
     """Preserve legacy queue items against their exact edition, outside RKO inference."""
-    dedicated = {d["id"]: d for d in s["docs"] if placement_only(d)}
+    dedicated = {
+        d["id"]: d for d in s["docs"] if d.get("kind") == "zip" or placement_only(d)
+    }
+    if previous:
+        dedicated[previous["id"]] = previous
     if not dedicated:
         return
     pending = []
@@ -351,7 +355,7 @@ def park_placements(s):
 
 
 def enqueue(s):
-    park_placements(s)
+    park_reference_tasks(s)
     work = set()
     for d in s["docs"]:
         if (
@@ -555,7 +559,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 reason = "Завершились бюджетные сутки"
                 break
             state = store.load()
-            park_placements(state)
+            park_reference_tasks(state)
             by_id = {d["id"]: d for d in state["docs"] if d["active"]}
 
             def priority(t):

@@ -213,6 +213,18 @@ export function DocumentPanel({ id }) {
             </External>
           ))}
       </div>
+      {d.kind === "zip" && (
+        <p className="hint">
+          PDF из архива сохранены по отдельности в тексте. У каждого документа
+          свои сроки и условия. Для проверки ставки нужен отдельный сборник.
+        </p>
+      )}
+      {d.directions && (
+        <p className="hint">
+          Материал по накоплениям. Комиссии РКО по этому документу не
+          рассчитываются.
+        </p>
+      )}
       {d.contentHash && (
         <small>
           Разделов и строк · {d.sectionCount} · Хеш содержимого{" "}
@@ -241,7 +253,7 @@ export function DocumentPanel({ id }) {
           )}
         </div>
       )}
-      {d.active && (
+      {d.active && !d.referenceOnly && !d.directions && (
         <Btn icon={Plus} onClick={() => show({ type: "map", id })}>
           Добавить условие из текста
         </Btn>

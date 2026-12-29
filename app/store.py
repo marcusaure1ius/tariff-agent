@@ -271,7 +271,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
     placements = placement_only(dict(bank=bank, url=url))
     rows = (
         []
-        if placements
+        if placements or kind == "zip"
         else reading.enrich(
             bank, content, extract(bank, content, plan), plan, scans, profile
         )
@@ -320,7 +320,9 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             active=True,
             previous=None,
             changed=[],
-            start=terms.effective("\n".join(list(content.values())[:2])),
+            start=""
+            if kind == "zip"
+            else terms.effective("\n".join(list(content.values())[:2])),
             profile=profile or {},
             plan=plan,
             ocr=scans,
@@ -340,7 +342,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                 for origin in item.get("origins", []):
                     if (origin["key"], origin["url"]) == (series, d["url"]):
                         origin["detached"] = True
-        if bank in SUPPORT and url == SUPPORT[bank][0]:
+        if kind == "zip" or (bank in SUPPORT and url == SUPPORT[bank][0]):
             d["referenceOnly"] = True
         fp.describe(d, index)
         d["changeType"] = "initial"
@@ -375,12 +377,12 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             # Preserve unfinished work, including split ranges, without reopening finished pages.
             from . import extraction
 
-            if placements:
-                extraction.park_placements(s)
+            if kind == "zip" or placements:
+                extraction.park_reference_tasks(s, prev)
             else:
                 extraction.transfer(s, prev, d, diff)
         prepare_rows(s, d, rows)
-        if prev and not placements:
+        if prev and not placements and kind != "zip":
             fp.carry(prev, d, diff, content, uid)
         s["docs"].insert(0, d)
         if capture and prev and d["changeType"] != "layout":
@@ -442,6 +444,8 @@ def approve(doc_id, row_id, fields):
     with LOCK:
         s = load()
         d = next(x for x in s["docs"] if x["id"] == doc_id and x["active"])
+        if d.get("kind") == "zip":
+            raise ValueError("Выберите отдельное издание из архива")
         if placement_only(d):
             raise ValueError("Условия накоплений нельзя подтвердить как комиссию РКО")
         if row_id:

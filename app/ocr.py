@@ -63,7 +63,7 @@ def broken_layer(text):
 
 
 def missing_indices(pages, skip=()):
-    # Short native headings alone do not justify rasterization. Check image objects first.
+    # Short native headings alone do not justify rasterization. Some banks convert text to outlines in form objects.
     return [
         i
         for i, (loc, text) in enumerate(pages.items())
@@ -99,8 +99,16 @@ def recognize(blob, pages, *, skip=()):
             try:
                 with closing(doc[i]) as page:
                     if not broken_layer(pages[key]) and not any(
-                        o.type == pypdfium2.raw.FPDF_PAGEOBJ_IMAGE
-                        for o in page.get_objects()
+                        obj.type
+                        in (
+                            pypdfium2.raw.FPDF_PAGEOBJ_IMAGE,
+                            pypdfium2.raw.FPDF_PAGEOBJ_FORM,
+                        )
+                        or (
+                            not pages[key].strip()
+                            and obj.type == pypdfium2.raw.FPDF_PAGEOBJ_PATH
+                        )
+                        for obj in page.get_objects()
                     ):
                         continue
                     text, score = scan(page, engine)

@@ -155,6 +155,7 @@ def run(apply=False, *, bank=None, limit=None):
     for d in reversed(state["docs"]):
         if (
             (bank and d["bank"] != bank)
+            or d.get("kind") == "zip"
             or placement_only(d)
             or not d.get("capture")
             or d.get("reader") == store.READER

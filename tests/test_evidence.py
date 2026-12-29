@@ -256,3 +256,71 @@ def test_reader_upgrade_retains_original_scan_and_requires_a_human(monkeypatch):
         r["method"] == "ocr" and not r["approved"] for r in saved["rows"]
     )
     assert saved["hash"] == d["hash"] and saved["textKey"] != d["textKey"]
+
+
+def test_form_objects_without_extracted_characters_go_to_ocr():
+    # Converted outlines, as on account-opening forms, need no image object.
+    stream = BytesIO()
+    with pdf.PdfDocument(pdf_bytes(False)) as source, pdf.PdfDocument.new() as dest:
+        page = dest.new_page(800, 600)
+        form = source.page_as_xobject(0, dest)
+        page.insert_obj(form.as_pageobject())
+        page.gen_content()
+        dest.save(stream)
+    pages = {"Стр. 1": ""}
+    report = ocr.recognize(stream.getvalue(), pages)
+    assert report["Стр. 1"]["status"] == "read"
+    assert "Переводы" in pages["Стр. 1"]
+
+
+def test_reference_zip_indexes_each_pdf_separately_without_combining_validity():
+    from zipfile import ZipFile
+
+    from app import extraction
+
+    stream = BytesIO()
+    blob = pdf_bytes(False)
+    with ZipFile(stream, "w") as z:
+        for name in ("Условия от января.pdf", "Специальная ставка.PDF"):
+            z.writestr(name, blob)
+    url = "https://www.sberbank.ru/prime.zip"
+    store.ingest("sber", url, stream.getvalue(), "Архив")
+    s = store.load()
+    (doc,) = s["docs"]
+    assert (
+        doc["kind"] == "zip"
+        and doc["referenceOnly"]
+        and not doc["rows"]
+        and not doc["start"]
+    )
+    assert list(store.pages(doc)) == [
+        "Условия от января.pdf · Стр. 1",
+        "Специальная ставка.PDF · Стр. 1",
+    ]
+    extraction.enqueue(s)
+    assert not s["queue"]
+    with pytest.raises(ValueError, match="отдельное издание"):
+        store.approve(doc["id"], None, {})
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["папка/условия.pdf"],
+        ["a.pdf", "A.PDF"],
+        ["a.pdf", "b.zip"],
+        ["statement.doc"],
+        [str(i) + ".pdf" for i in range(13)],
+    ],
+)
+def test_archives_reject_ambiguous_unsupported_and_nested_members(names):
+    from zipfile import ZipFile
+
+    from app.word import DocumentBundle
+
+    data = BytesIO()
+    with ZipFile(data, "w") as z:
+        for name in names:
+            z.writestr(name, pdf_bytes(False))
+    with pytest.raises(DocumentBundle):
+        documents.read_file(data.getvalue())
