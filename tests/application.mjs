@@ -280,6 +280,36 @@ try {
       await choose(page, "Тематика", "Сигналы рынка");
     }
     if (section === "sources" && fixture) {
+      const source = page.locator("#source-tbank");
+      if (!(await source.evaluate((e) => e.open)))
+        await source.locator(":scope > summary").click();
+      await source.locator(".pageVersions > summary").click();
+      await source
+        .getByRole("button", { name: "Условия для предпринимателя" })
+        .click();
+      const versions = page.locator("dialog[open]");
+      await versions
+        .locator(".currentText")
+        .getByText("Срок акции в днях · 5")
+        .waitFor();
+      await versions
+        .locator(".priorText")
+        .getByText("Срок акции в днях · 4")
+        .waitFor();
+      await versions
+        .getByRole("button", { name: /Предыдущая редакция/ })
+        .click();
+      await versions
+        .locator(".currentText")
+        .getByText("Срок акции в днях · 4")
+        .waitFor();
+      await versions.getByText("К новой редакции").click();
+      await versions
+        .locator(".currentText")
+        .getByText("Срок акции в днях · 5")
+        .waitFor();
+      await page.keyboard.press("Escape");
+      await source.locator(":scope > summary").click();
       const timeline = page.getByRole("region", { name: "План на сегодня" });
       await timeline.locator(".runSlot strong").nth(2).waitFor();
       assert.deepEqual(

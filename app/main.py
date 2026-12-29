@@ -30,6 +30,7 @@ from . import (
     knowledge,
     market,
     observations,
+    official_pages,
     polza,
     portrait_advice,
     profiles,
@@ -209,9 +210,11 @@ def read_state(
 ):
     with _state_slots:
         if view == "sources":
-            s = store.LOCK.read("checks", "catalog_scans")
+            s = store.LOCK.read("checks", "catalog_scans", "official_pages")
             result = dict(
-                checks=s.get("checks", {}), catalogScans=s.get("catalog_scans", {})
+                checks=s.get("checks", {}),
+                catalogScans=s.get("catalog_scans", {}),
+                officialPages=[x for x in s.get("official_pages", []) if x["active"]],
             )
         elif view == "products":
             s = store.defaults(
@@ -311,6 +314,18 @@ def state(*, compact=False):
         today=store.now()[:10],
     )
     return desk.compact(data) if compact else data
+
+
+@app.get("/api/sources/pages/{page_id}")
+def official_page(page_id: str):
+    versions = store.LOCK.read("official_pages").get("official_pages", [])
+    item = next((x for x in versions if x["id"] == page_id), None)
+    if not item:
+        raise HTTPException(404, "Версия страницы не найдена")
+    try:
+        return official_pages.details(item, versions)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "Нужна повторная сверка сохранённой страницы") from exc
 
 
 @app.get("/api/knowledge")

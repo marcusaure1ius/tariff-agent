@@ -4,7 +4,16 @@ import re
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
-from . import extraction, feed, knowledge, observations, store, supplement, terms
+from . import (
+    extraction,
+    feed,
+    knowledge,
+    observations,
+    official_pages,
+    store,
+    supplement,
+    terms,
+)
 from .catalog import CATEGORIES
 from .sources import BANKS, CATALOGS, PRESS, feeds, registry
 
@@ -71,6 +80,9 @@ def save_check(key, result):
         ):
             return
         supplement.merge(s, result.pop("references", []), stamp)
+        result["pageIds"] = official_pages.merge(
+            s, key, result.pop("officialPages", []), stamp, capture
+        )
         previous = s["checks"].get(key, {})
         result["discovered"] = len(items)
         result["pressCount"] = len(press)

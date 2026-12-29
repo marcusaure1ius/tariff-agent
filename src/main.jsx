@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import TestBuild from "./TestBuild";
+import { PagePanel } from "./OfficialPages";
 import { SectionData } from "./SectionData";
 import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
 import { Input } from "@alfalab/core-components-input";
@@ -335,6 +336,7 @@ const panels = {
   ask: Ask,
   product: ProductPanel,
   doc: DocumentPanel,
+  official: PagePanel,
   upload: UploadPanel,
   rate: Rate,
   map: Mapping,

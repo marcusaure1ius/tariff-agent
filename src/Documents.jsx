@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Evidence, fileTarget } from "./Evidence";
+import { PageVersions } from "./OfficialPages";
 import { SourceStatus } from "./SourceStatus";
 import { Input } from "@alfalab/core-components-input";
 import { ChevronRight, RefreshCw, Plus, Check, Upload } from "lucide-react";
@@ -759,6 +760,7 @@ export function Sources() {
                 feed={feed}
                 key={check?.date || k}
               />
+              <PageVersions bank={k} />
               {!check?.freshness && check?.lastSuccess && (
                 <small>
                   Последнее успешное получение · {date(check.lastSuccess, true)}

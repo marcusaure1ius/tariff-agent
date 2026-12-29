@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
-from . import publications, regions, supplement
+from . import official_pages, publications, regions, supplement
 from .browser import Browser, valid_url
 from .catalog import category
 from .collect import error_text, fetch, trusted
@@ -183,6 +183,7 @@ def collect(bank, state, save, progress=lambda *a: None):
     found = {}
     htmltables = []
     references = {}
+    page_text = {}
 
     attempts = []
     resolved = set()
@@ -246,6 +247,12 @@ def collect(bank, state, save, progress=lambda *a: None):
             re.I,
         ):
             raise ValueError("Сайт ограничил доступ к странице")
+        if (
+            kind in ("page", "terms")
+            and profile
+            and (page := official_pages.sample(html, profile, u))
+        ):
+            page_text[profile["url"], page["region"], page["segment"]] = page
         if kind != "press" and (item := supplement.extract(bank, u, html)):
             references[item["url"]] = item
         if kind in ("terms", "page") and "<table" in html.lower():
@@ -338,7 +345,7 @@ def collect(bank, state, save, progress=lambda *a: None):
                         raise ValueError("Вместо пресс-центра получен файл")
                     accept(u, body, "Документ")
                     return
-                scan(body, final, kind)
+                scan(body, final, kind, profile)
                 success = True
             except Exception as e:
                 message = error_text(e)
@@ -475,6 +482,7 @@ def collect(bank, state, save, progress=lambda *a: None):
         ),
         scopedTables=list(dict.fromkeys(row for row in htmltables if row[3] or row[4])),
         references=list(references.values()),
+        officialPages=list(page_text.values()),
         found=list(files),
         downloaded=list(saved),
         regionalLinks=linked,

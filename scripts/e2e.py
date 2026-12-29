@@ -12,7 +12,7 @@ from pathlib import Path
 import bcrypt
 import uvicorn
 
-from app import config, market, scenarios, store
+from app import config, market, official_pages, scenarios, store
 
 
 def seed():
@@ -64,9 +64,16 @@ def seed():
     ]:
         fee = amount.removesuffix("*") + " %" + ("*" if amount.endswith("*") else "")
         body = f"Тарифный пакет «{name}»\nДействует с {day}.02.2026\nРегион: Россия\nСегмент: ИП\nПереводы физическим лицам {fee}"
+        link = "https://www.tbank.ru/business/tariffs/"
+        sample = official_pages.sample(
+            f"<h1>Условия для предпринимателя</h1><p>Срок акции в днях · {slot + 1}</p>",
+            {"kind": "terms", "url": link},
+            link,
+        )
         market.save_check(
             "tbank",
             dict(
+                officialPages=[sample],
                 captureId="qa-" + str(slot),
                 date="2026-02-01T10:00:00+03:00",
                 count=0,
