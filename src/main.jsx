@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AccountPanel } from "./AccountPanel";
+import { Savings, CoveragePanel } from "./Savings";
 import TestBuild from "./TestBuild";
 import { PagePanel } from "./OfficialPages";
 import { SectionData } from "./SectionData";
@@ -208,6 +209,7 @@ const pages = {
   profiles: ["Портреты", Profiles],
   knowledge: ["База знаний", Knowledge],
   matrix: ["Матрица", Matrix],
+  savings: ["Накопления", Savings],
   history: ["Изменения", Changes],
   products: ["Продукты", Products],
   news: ["Новости", News],
@@ -355,6 +357,7 @@ function Navigation({ page }) {
 const panels = {
   account: AccountPanel,
   gap: GapPanel,
+  coverage: CoveragePanel,
   channel: ChannelPanel,
   runtime: RuntimePanel,
   schedule: Schedule,

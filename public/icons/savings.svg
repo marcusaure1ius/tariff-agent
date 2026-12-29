@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<defs><linearGradient id="coin" x1="0" y1="0" x2=".4" y2="1"><stop stop-color="#ffd269"/><stop offset="1" stop-color="#f28d05"/></linearGradient></defs>
+<path d="M2 8v10c0 4 13 4 13 0V8" fill="#22735e"/>
+<path d="M2 8v6c0 4 13 4 13 0V8" fill="#08a77c"/>
+<ellipse cx="8.5" cy="8" rx="6.5" ry="3.2" fill="#56d3a0"/>
+<circle cx="15.4" cy="13.7" r="7" fill="url(#coin)"/>
+<path d="M13.8 17.6v-7.4h2.3a2.2 2.2 0 0 1 0 4.4H13m-.2 1.6H16" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

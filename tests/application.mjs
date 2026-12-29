@@ -239,6 +239,7 @@ try {
     "history",
     "docs",
     "products",
+    "savings",
     "news",
     "sources",
     "overview",
@@ -258,6 +259,24 @@ try {
       await page.keyboard.press("Escape");
     }
     if (section === "products") await page.locator(".rawCatalog").waitFor();
+    if (section === "savings") {
+      const map = page.locator(".savTable");
+      await map.waitFor();
+      assert.ok((await map.locator("tbody td button").count()) >= 100);
+      if (screenshots)
+        await page.screenshot({ path: ".local/reports/savings.png" });
+      await page.getByRole("searchbox", { name: "Поиск банка" }).fill("альфа");
+      await choose(page, "Продукт", "Депозит");
+      assert.equal(await map.locator("tbody td button").count(), 1);
+      await map.locator('button[aria-label^="Альфа-Банк · Депозит ·"]').click();
+      await page
+        .locator('.savPanel a[href="https://alfabank.ru/sme/deposits/"]')
+        .waitFor();
+      if (screenshots)
+        await page.screenshot({ path: ".local/reports/savings-detail.png" });
+      await page.keyboard.press("Escape");
+      await page.locator(".savPanel").waitFor({ state: "hidden" });
+    }
     if (section === "sources") await page.locator(".sourcesLayout").waitFor();
     if (section === "news" && fixture) {
       const article = page
@@ -389,6 +408,26 @@ try {
   );
   if (screenshots)
     await page.screenshot({ path: ".local/reports/mobile-matrix.png" });
+  await page.getByRole("button", { name: "Разделы", exact: true }).click();
+  await page.locator('a[href="#savings"]').click();
+  await page.locator(".savTable").waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  if (screenshots)
+    await page.screenshot({ path: ".local/reports/mobile-savings.png" });
+  await page
+    .locator('.savTable button[aria-label^="Альфа-Банк · Овернайт ·"]')
+    .click();
+  await page.locator(".savPanel").waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.keyboard.press("Escape");
   const logout = await page.request.post(url + "/api/logout", {
     headers: { "X-Tariff": "local" },
   });

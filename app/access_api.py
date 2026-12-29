@@ -43,6 +43,7 @@ PERSONAL_GETS = {
     "profiles",
     "overview",
     "coverage",
+    "placements",
     "products",
     "digests",
     "changes",

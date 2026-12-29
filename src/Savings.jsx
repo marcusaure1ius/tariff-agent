@@ -1,0 +1,396 @@
+import React, { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  BookOpen,
+  ChevronRight,
+  FileText,
+  Globe2,
+  Search,
+} from "lucide-react";
+import { api, Btn, date, External, Logo, Panel, Select, useApp } from "./ui";
+import "./savings.css";
+
+const labels = {
+  verified: "Подтверждено",
+  individual: "Индивидуально",
+  private: "По запросу",
+  absent: "Нет продукта",
+  failed: "Ошибка",
+  partial: "Частично",
+  review: "На сверке",
+  candidate: "Из каталога",
+  waiting: "Не проверено",
+  unknown: "Нет ссылки",
+  stale: "Устарело",
+};
+const visits = {
+  ok: "Получено",
+  parse_error: "Ошибка разбора",
+  error: "Не загружено",
+  deferred: "Отложено",
+  unknown: "Нет проверки",
+};
+const clock = (v) => (v ? date(v, true) + " МСК" : "Нет проверки");
+const productNames = {
+  rko: "РКО",
+  savings: "Накопительный счёт",
+  deposit: "Депозит",
+  overnight: "Овернайт",
+  tax: "Налоговая копилка",
+};
+const statusLabel = (r) =>
+  r.status === "verified" ? r.terms + " подтв." : labels[r.status];
+
+function Status({ row, full = false }) {
+  return (
+    <span className={"savStatus " + row.status}>
+      <i aria-hidden="true" />
+      {full ? labels[row.status] : statusLabel(row)}
+    </span>
+  );
+}
+
+export function CoveragePanel({ row }) {
+  const { go, show } = useApp();
+  return (
+    <Panel title={productNames[row.product]}>
+      <div className="savPanel">
+        <div className="savBank">
+          <Logo bank={row.bank} />
+          {row.bankName}
+        </div>
+        <section className="savWhy">
+          <Status row={row} full />
+          <p>{row.reason}</p>
+          <div>Последняя проверка продукта</div>
+          <strong>{clock(row.checkedAt)}</strong>
+          {row.catalog?.at && (
+            <p className="savMeta">
+              {row.catalog.url ? (
+                <External href={row.catalog.url}>Каталог банка</External>
+              ) : (
+                "Каталог банка"
+              )}{" "}
+              · {visits[row.catalog.status] || row.catalog.status} ·{" "}
+              {clock(row.catalog.at)}
+            </p>
+          )}
+          {!row.checkedAt && !row.catalog?.at && row.bankCheckedAt && (
+            <p className="savMeta">
+              Общая проверка банка · {clock(row.bankCheckedAt)}. Прямого запроса
+              по продукту пока нет.
+            </p>
+          )}
+          {!row.comparable && (
+            <p className="savMeta">
+              Для сравнения нужны подтверждённые условия на одну дату.
+            </p>
+          )}
+        </section>
+        {row.terms > 0 && row.product === "rko" && (
+          <button className="link" onClick={() => go("matrix", row.bank)}>
+            Перейти в матрицу РКО <ArrowRight size={16} />
+          </button>
+        )}
+        {row.proof.map((p, i) => (
+          <blockquote key={p.id + i}>
+            {p.quote}
+            <div>
+              <External href={p.url}>{p.title}</External> · {p.loc}
+            </div>
+          </blockquote>
+        ))}
+        {row.materials.length > 0 && (
+          <section>
+            <h3>Сохранённые материалы</h3>
+            {row.materials.map((m) => (
+              <button
+                className="savDoc"
+                key={m.id}
+                onClick={() =>
+                  show({
+                    type: m.kind === "page" ? "official" : "doc",
+                    id: m.id,
+                  })
+                }
+              >
+                {m.kind === "page" ? <Globe2 /> : <FileText />}
+                <span>
+                  {m.title}
+                  <small>
+                    {m.kind === "page" ? "Сайт" : "Сборник"} · {clock(m.last)}
+                  </small>
+                </span>
+                <ChevronRight />
+              </button>
+            ))}
+          </section>
+        )}
+        {row.sources.length > 0 && (
+          <section>
+            <h3>Проверяемые адреса</h3>
+            {row.sources.map((s, i) => (
+              <article key={i}>
+                <External href={s.url}>{s.title}</External>
+                <p>
+                  {visits[s.state] || s.state}
+                  {s.at ? " · " + clock(s.at) : ""}
+                </p>
+                {(s.region || s.segment) && (
+                  <p>{[s.region, s.segment].filter(Boolean).join(" · ")}</p>
+                )}
+                {s.reason && s.state !== "ok" && (
+                  <p className="savMeta">{s.reason}</p>
+                )}
+              </article>
+            ))}
+          </section>
+        )}
+        {row.candidates.length > 0 && (
+          <section>
+            <h3>Другие ссылки из каталога</h3>
+            <p className="savMeta">
+              Здесь могут быть похожие продукты. Эти ссылки ещё не влияют на
+              расчёт.
+            </p>
+            {row.candidates.map((c) => (
+              <article key={c.url}>
+                <External href={c.url}>{c.title}</External>
+                {c.at && <p>Обнаружено · {clock(c.at)}</p>}
+              </article>
+            ))}
+          </section>
+        )}
+        <button className="link" onClick={() => go("sources", row.bank)}>
+          Все источники банка <ArrowRight size={16} />
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
+function CoverageMap({ data }) {
+  const { show, initialBank } = useApp();
+  const [bank, selectBank] = useState(initialBank);
+  const [product, selectProduct] = useState("");
+  const [state, selectState] = useState("");
+  const [term, search] = useState("");
+  const products = Object.keys(productNames).filter(
+    (k) => !product || product === k,
+  );
+  const banks = Array.from(new Set(data.items.map((x) => x.bank)));
+  const addresses = data.items.filter((x) => x.sources.length > 0).length;
+  const rows = banks
+    .map((key) => data.items.filter((x) => x.bank === key))
+    .filter(
+      (list) =>
+        (!bank || bank === list[0].bank) &&
+        list[0].bankName.toLowerCase().includes(term.trim().toLowerCase()) &&
+        list.some(match),
+    );
+  function match(x) {
+    return (
+      (!product || x.product === product) &&
+      (!state ||
+        x.status === state ||
+        (state === "unfinished" && !x.complete) ||
+        (state === "eligible" && x.comparable) ||
+        (state === "issue" && ["partial", "failed"].includes(x.status)))
+    );
+  }
+  function clear() {
+    selectBank("");
+    selectProduct("");
+    selectState("");
+    search("");
+  }
+  return (
+    <section className="card coverageMap">
+      <div className="savHead">
+        <h2>Карта условий</h2>
+        <span className="savMeta">{clock(data.asOf)}</span>
+      </div>
+      <p className="savLead">
+        У {banks.length} банков отслеживаем РКО и четыре продукта для размещения
+        средств. Выберите ячейку, чтобы посмотреть источник и результат
+        проверки.
+      </p>
+      <div className="savCounts">
+        {[
+          ["Есть прямой источник", addresses],
+          ["Проверка завершена", data.items.filter((r) => r.complete).length],
+          [
+            "Есть данные для расчёта",
+            data.items.filter((r) => r.comparable).length,
+          ],
+          [
+            "Ошибки загрузки и разбора",
+            data.items.filter((r) => ["partial", "failed"].includes(r.status))
+              .length,
+          ],
+        ].map(([title, count]) => (
+          <div key={title}>
+            <span>{title}</span>
+            <strong>
+              {count}
+              <small> из {data.items.length}</small>
+            </strong>
+          </div>
+        ))}
+      </div>
+      <div className="savFilters">
+        <label className="savSearch">
+          <Search size={17} />
+          <input
+            type="search"
+            aria-label="Поиск банка"
+            placeholder="Найти банк"
+            value={term}
+            onChange={(e) => {
+              search(e.target.value);
+              selectBank("");
+            }}
+          />
+        </label>
+        <Select
+          label="Продукт"
+          value={product}
+          onChange={selectProduct}
+          options={{ "": "Все продукты", ...productNames }}
+        />
+        <Select
+          label="Статус"
+          value={state}
+          onChange={selectState}
+          options={{
+            "": "Все статусы",
+            eligible: "Есть данные для расчёта",
+            issue: "Ошибки и пропуски",
+            unfinished: "Проверка не завершена",
+            ...data.states,
+          }}
+        />
+        {(term || state || product || bank) && (
+          <button className="link" onClick={clear}>
+            Сбросить
+          </button>
+        )}
+      </div>
+      <div
+        className="savGrid"
+        role="region"
+        aria-label="Условия по банкам"
+        tabIndex={0}
+      >
+        <table className={"savTable" + (product ? " narrow" : "")}>
+          <thead>
+            <tr>
+              <th scope="col">
+                Банки <span>{rows.length}</span>
+              </th>
+              {products.map((k) => (
+                <th key={k} scope="col">
+                  {productNames[k]}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((list) => (
+              <tr key={list[0].bank}>
+                <th scope="row">
+                  <div className="savBank">
+                    <Logo bank={list[0].bank} />
+                    {list[0].bankName}
+                  </div>
+                </th>
+                {products.map((k) => {
+                  const x = list.find((i) => i.product === k);
+                  return (
+                    <td key={k}>
+                      <button
+                        className={match(x) ? "" : "mutedCell"}
+                        aria-label={[
+                          x.bankName,
+                          productNames[k],
+                          data.states[x.status],
+                        ].join(" · ")}
+                        onClick={() =>
+                          show({
+                            type: "coverage",
+                            id: x.bank + "-" + x.product,
+                            row: x,
+                          })
+                        }
+                      >
+                        <Status row={x} />
+                        <small>
+                          {x.checkedAt
+                            ? date(x.checkedAt, true).replace(/,? \d{4},?/, "")
+                            : x.catalog?.at
+                              ? "Каталог · " + date(x.catalog.at)
+                              : x.bankCheckedAt
+                                ? "Банк · " + date(x.bankCheckedAt)
+                                : "Нет проверки"}
+                        </small>
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!rows.length && (
+          <p className="savBlank">
+            По таким условиям банков нет.{" "}
+            <button className="link" onClick={clear}>
+              Очистить фильтры
+            </button>
+          </p>
+        )}
+      </div>
+      <p className="savFoot">
+        <BookOpen size={16} />
+        Время московское. Статус «Нет ссылки» означает, что источник ещё ищем.
+        Отсутствие продукта требует прямого подтверждения банка.
+      </p>
+    </section>
+  );
+}
+
+export function Savings() {
+  const { db } = useApp();
+  const [data, set] = useState(null),
+    [error, fail] = useState(""),
+    [retry, again] = useState(0);
+  useEffect(() => {
+    let current = true;
+    api("placements")
+      .then((r) => {
+        if (current) {
+          set(r);
+          fail("");
+        }
+      })
+      .catch((e) => {
+        if (current) fail(e.message);
+      });
+    return () => {
+      current = false;
+    };
+  }, [db.job?.updated, db.today, retry]);
+  if (error)
+    return (
+      <div role="alert" className="card">
+        {error} <Btn onClick={() => again((i) => i + 1)}>Повторить</Btn>
+      </div>
+    );
+  if (!data)
+    return (
+      <div role="status" className="card">
+        Сверяю источники и условия по банкам…
+      </div>
+    );
+  return <CoverageMap data={data} />;
+}

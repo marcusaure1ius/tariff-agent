@@ -34,6 +34,7 @@ PLACEMENTS = {
     },
     "sber": {
         "deposit": "https://www.sberbank.ru/ru/s_m_business/deposits",
+        "overnight": "https://www.sberbank.ru/ru/s_m_business/deposits",
         "tax": "https://www.sberbank.ru/ru/s_m_business/deposits/moneybox",
         "savings": "https://www.sberbank.ru/ru/s_m_business/deposits/moneybox",
     },
@@ -48,6 +49,7 @@ PLACEMENTS = {
         "tax": "https://tochka.com/questions/chto-takoe-kopilka-na-nalogi-i-kak-eyo-podklyuchit/",
     },
     "vtb": {
+        "deposit": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/",
         "savings": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/nakopitelnyj-schet/",
         "overnight": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/overnayt/",
     },
@@ -92,7 +94,7 @@ PLACEMENTS = {
     "fora": {"deposit": "https://www.forabank.ru/business/deposits/"},
     "hlynov": {
         "deposit": "https://www.bank-hlynov.ru/business/deposits/",
-        "overnight": "https://www.bank-hlynov.ru/business/deposits/",
+        "overnight": "https://www.bank-hlynov.ru/business/deposits/biznes-overnayt/",
     },
 }
 

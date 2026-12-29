@@ -36,6 +36,7 @@ from . import (
     market,
     observations,
     official_pages,
+    placement_data,
     polza,
     portrait_advice,
     profiles,
@@ -448,6 +449,14 @@ def save_watch(q: Watch):
 @app.get("/api/overview")
 def get_overview():
     return overview(access_api.private(snapshots.dashboard()))
+
+
+@app.get("/api/placements", tags=["Накопления"])
+def placement_map():
+    s = snapshots.read(
+        *snapshots.TARIFFS, "official_pages", "products", "catalog_scans"
+    )
+    return placement_data.coverage(s)
 
 
 @app.get("/api/coverage")
