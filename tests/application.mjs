@@ -163,6 +163,24 @@ try {
         await article.locator("a").first().getAttribute("href"),
         /newsID=qa/,
       );
+      for (const [filter, title, reason, date] of [
+        ["Партнёрства", "соглашение", "сотрудничество", "17 декабря 2026"],
+        [
+          "Технологии и сервисы",
+          "подбор ставки",
+          "для розницы",
+          "16 декабря 2026",
+        ],
+      ]) {
+        await choose(page, "Тематика", filter);
+        const only = page.locator(".newsPage .story");
+        assert.equal(await only.count(), 1);
+        await only.getByText("Почему в ленте").click();
+        const body = await only.innerText();
+        for (const field of [title, reason, date, "Тестовое СМИ"])
+          assert.ok(body.includes(field), field);
+      }
+      await choose(page, "Тематика", "Сигналы рынка");
     }
     if (section === "sources" && fixture) {
       const timeline = page.getByRole("region", { name: "План на сегодня" });

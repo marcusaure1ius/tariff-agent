@@ -68,7 +68,21 @@ def seed():
                     url="https://www.sberbank.ru/ru/s_m_business/news/article?newsID=qa",
                     title="15 декабря 2026 Изменения в тарифах",
                     discoveredAt="https://www.sberbank.ru/ru/s_m_business/news",
-                )
+                ),
+                dict(
+                    title="Банк запустил подбор ставки по накопительному счёту с помощью ИИ для физлиц",
+                    url="https://example.org/news/innovation",
+                    source="Тестовое СМИ",
+                    rss=True,
+                    date="2026-12-16T13:20:00+03:00",
+                ),
+                dict(
+                    title="Банк и маркетплейс заключили соглашение о кредитовании",
+                    url="https://example.org/news/partner",
+                    source="Тестовое СМИ",
+                    rss=True,
+                    date="2026-12-17T17:20:00+03:00",
+                ),
             ],
         ),
     )

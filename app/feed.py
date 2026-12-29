@@ -202,7 +202,19 @@ def merge(s, items):
                 x
                 for t, x in titles
                 if (not n.get("bank") or not x.get("bank") or n["bank"] == x["bank"])
-                and (not n.get("dayOnly") or x["date"][:10] == n["date"][:10])
+                and (
+                    (n.get("undated") and x.get("undated") and len(title) > 28)
+                    or (
+                        not n.get("undated")
+                        and not x.get("undated")
+                        and x["date"][:10] == n["date"][:10]
+                    )
+                    or (
+                        x.get("observed", "")[:10] == n.get("observed", "")[:10]
+                        and len(title) > 28
+                        and (n.get("undated") or x.get("undated"))
+                    )
+                )
                 and (
                     t == title
                     or (

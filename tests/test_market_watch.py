@@ -105,3 +105,97 @@ def test_wrong_domain_guides_and_cross_bank_collisions():
     assert len(s["news"]) == 2 and all(
         n["topic"] == "tariff" and not n.get("duplicate") for n in s["news"]
     )
+
+
+def test_identical_short_heading_on_a_new_date_is_new_evidence():
+    s = store.defaults({})
+    for day in [10, 12]:
+        feed.merge(
+            s,
+            [
+                dict(
+                    title="Изменения в тарифах",
+                    date=f"2027-01-{day}T17:00:00+03:00",
+                    bank="sber",
+                    url=BASE + "/" + str(day),
+                )
+            ],
+        )
+    assert len(s["news"]) == 2 and not any(x.get("duplicate") for x in s["news"])
+
+
+def test_announced_commission_does_not_change_verified_ranking_history_or_monthly_cost():
+    from app import profiles, scenarios, terms
+    from app.sources import SUPPORT
+
+    text = "Ведение счёта 810 руб."
+    store.ingest(
+        "sber",
+        "https://www.sberbank.ru/fees.pdf",
+        text.encode(),
+        "Тариф",
+        "Базовый",
+        text={"Стр. 1": text},
+        profile=dict(segment="ИП", region="Москва", start="2026-01-01"),
+    )
+    [doc] = store.load()["docs"]
+    store.approve(doc["id"], doc["rows"][0]["id"], {})
+    state = store.load()
+    for code in ["sber", "SP384", "SP377", "tbank"]:
+        state["docs"].append(
+            dict(
+                bank="alfa" if code.startswith("SP") else code,
+                id=code,
+                title=code,
+                hash=scenarios.EDITIONS[code],
+                date="2026-01-01",
+                rows=[],
+                url="",
+                active=True,
+            )
+        )
+    url, title, digest = SUPPORT["sber"]
+    state["docs"].append(
+        dict(
+            id="sber-annex",
+            bank="sber",
+            title=title,
+            hash=digest,
+            date="2026-01-01",
+            url=url,
+            rows=[],
+            active=True,
+            referenceOnly=True,
+        )
+    )
+    p = profiles.Profile(
+        segment="ИП", income=500000, payments=5, own=0, person=0, cash=0
+    )
+
+    def prices():
+        ranks = [(r["bank"], r["plan"], r["total"]) for r in profiles.compare(state, p)]
+        assert len(ranks) >= 2 and any(bank == "sber" for bank, _, _ in ranks)
+        return (
+            ranks,
+            scenarios.calculate(state, scenarios.Scenario()),
+            terms.compare(store.active_rows(state, "2027-01-20")),
+            deepcopy(state["history"]),
+        )
+
+    before = prices()
+    feed.merge(
+        state,
+        [
+            dict(
+                title="Изменения в тарифах",
+                summary="С 20 января 2027 года плата за ведение счёта для корпоративных клиентов составит 10 руб.",
+                bank="sber",
+                url=URL,
+                source="Сбер",
+                date="2027-01-13T12:00:00+03:00",
+            )
+        ],
+    )
+    [notice] = state["news"]
+    assert notice["official"] and notice["rule"] == "business-terms"
+    assert before[2][0]["amount"] == 810 and prices() == before

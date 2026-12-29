@@ -12,6 +12,11 @@ const periods = [
   [90, "90 дней"],
 ];
 const emptyRange = { dateFrom: null, dateTo: null };
+export const adjacentEvents = {
+  innovation: "Технологии и сервисы",
+  partnership: "Партнёрства",
+  promo: "Акции",
+};
 const defaults = { topic: "main", banks: [], days: 0, range: emptyRange };
 const moscowDay = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Moscow",
@@ -37,7 +42,9 @@ export function useNewsFilters(news, today) {
     const start = dates.dateFrom && localDay.format(dates.dateFrom);
     const end = dates.dateTo && localDay.format(dates.dateTo);
     return news.filter((n) => {
-      if (
+      if (Object.hasOwn(adjacentEvents, topic)) {
+        if (n.event !== topic) return false;
+      } else if (
         topic === "main"
           ? !["tariff", "product"].includes(n.topic)
           : topic !== "all" && topic !== n.topic
@@ -166,7 +173,12 @@ export function NewsFilters({ topic, banks, days, dates, update, reset }) {
           label="Тематика"
           value={topic}
           onChange={(topic) => update({ topic })}
-          options={{ main: "Сигналы рынка", ...db.topics, all: "Вся лента" }}
+          options={{
+            main: "Сигналы рынка",
+            ...db.topics,
+            ...adjacentEvents,
+            all: "Вся лента",
+          }}
         />
       </div>
       <div className="newsQuick">

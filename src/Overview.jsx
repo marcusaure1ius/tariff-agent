@@ -19,7 +19,7 @@ import {
 
 import { Evidence, fileTarget } from "./Evidence";
 import { MarketBrief } from "./MarketBrief";
-import { NewsFilters, useNewsFilters } from "./NewsFilters";
+import { NewsFilters, useNewsFilters, adjacentEvents } from "./NewsFilters";
 
 export function Changes({ compact = false }) {
   const { data, go, show, db, bankName } = useApp();
@@ -179,7 +179,9 @@ export function News({ compact = false }) {
               </span>
               {!compact && (
                 <>
-                  <span className={"tag " + n.topic}>{db.topics[n.topic]}</span>
+                  <span className={"tag " + n.topic}>
+                    {adjacentEvents[n.event] || db.topics[n.topic]}
+                  </span>
                   {n.category && n.category !== "other" && (
                     <span className="newsCategory">
                       {db.categories[n.category]}

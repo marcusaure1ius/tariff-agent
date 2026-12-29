@@ -1,5 +1,7 @@
 """Source discovery. Each document still needs a scope and dates of validity."""
 
+from urllib.parse import quote
+
 EXPANSION = {
     "sovcom": (
         "Совкомбанк",
@@ -41,6 +43,7 @@ PLACEMENTS = {
         "savings": "https://www.vtb.ru/malyj-biznes/razmeshchenie-sredstv-v-depozitah/nakopitelnyj-schet/"
     },
     "psb": {"deposit": "https://www.psbank.ru/business/deposits"},
+    "ozon": {"savings": "https://help-bank.ozon.ru/business/income_account"},
     "wb": {"deposit": "https://wb-bank.ru/documents/business"},
     "modul": {"deposit": "https://modulbank.ru/depozity/"},
     "raif": {"tax": "https://www.raiffeisen.ru/business/dist/piggy-bank/"},
@@ -56,7 +59,14 @@ PLACEMENTS = {
     "hlynov": {"deposit": "https://www.bank-hlynov.ru/business/deposits/"},
 }
 
+# Older static editions are useful for testing. They must not be a live fallback.
 ARCHIVES = {
+    "ozon": [
+        "https://ir-20.ozone.ru/s3/ob-landing/static/docs/ecom/products/rules/"
+        + quote(
+            "2025.05.19 - Тарифы «Ozon Счёт для бизнеса» (вступают в силу 01 июня 2025 года).pdf"
+        )
+    ],
     "ubrr": ["https://www.ubrr.ru/dlya-biznesa/tarify-dlya-biznesa/arhiv-tarifov-rko"],
     "wb": [
         "https://wb-bank.ru/documents/product-percent-rates-for-business-deposits-do-2026-04-26.pdf"
