@@ -11,10 +11,11 @@ import pdfplumber
 import pypdfium2 as pdf
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import config, polza, store, terms
+from . import batches, config, polza, store, terms
 from . import fingerprints as fp
 from .catalog import category
 from .documents import PDF_LOCK, SERVICES, clean
+from .sources import placement_only
 
 
 class Tier(BaseModel):
@@ -133,8 +134,11 @@ def parse_chunk(d, content, image=False, pro=False):
     for raw in res.rows:
         try:
             raw = {k: v for k, v in raw.items() if v is not None}
-            if not image and len(content) == 1 and "first" in raw and "last" in raw:
-                lines = next(iter(numbered.values()))
+            place = next(iter(content)) if len(content) == 1 else raw.get("loc")
+            if place not in content:
+                raise ValueError("Неизвестная строка")
+            if not image and "first" in raw and "last" in raw:
+                lines = numbered[place]
                 first, last = int(raw["first"]), int(raw["last"])
                 if 1 <= first <= last <= len(lines) and last - first < 16:
                     raw["quote"] = " ".join(lines[i] for i in range(first, last + 1))
@@ -180,8 +184,9 @@ def parse_chunk(d, content, image=False, pro=False):
     return rows, skipped, res.more
 
 
-def chunks(d):
-    pages = store.pages(d)
+def chunks(d, pages=None):
+    if pages is None:
+        pages = store.pages(d)
     for loc, text in pages.items():
         if (
             d["previous"]
@@ -205,7 +210,9 @@ def chunks(d):
 
 
 def transfer(s, prev, d, diff):
-    tasks = [t for t in s["queue"] if t["doc"] == prev["id"]]
+    tasks = [
+        row for t in s["queue"] if t["doc"] == prev["id"] for row in batches.expand(t)
+    ]
     pending = {t["loc"] for t in tasks}
     reverse = {v: k for k, v in diff["reuse"].items()}
     if not prev.get("queued"):
@@ -213,17 +220,30 @@ def transfer(s, prev, d, diff):
         pending.update(diff["ranges"])
     for loc in pending:
         d.setdefault("ranges", {}).pop(loc, None)
-    d["pendingPages"] = [reverse[loc] for loc in pending if loc in reverse]
+    d["pendingPages"] = [
+        loc for loc, first in diff["reuse"].items() if first in pending
+    ]
     if not tasks:
         return
     s["queue"] = [t for t in s["queue"] if t["doc"] != prev["id"]]
     old = list(chunks(prev))
     new = list(chunks(d))
-    # Transfer unfinished subranges only on exact text boundaries.
+
+    # The same sheet can have thousands of rows. Index both editions once.
+    def by_location(data):
+        result = {}
+        for i, (part, _) in enumerate(data):
+            result.setdefault(next(iter(part)), []).append(i)
+        return result
+
+    old_locs, new_locs = by_location(old), by_location(new)
+    waiting = {}
+    for t in tasks:
+        waiting.setdefault(t["loc"], []).append(t)
     for loc in d["pendingPages"]:
         prior = diff["reuse"][loc]
-        src = [i for i, c in enumerate(old) if prior in c[0]]
-        dst = [i for i, c in enumerate(new) if loc in c[0]]
+        src = old_locs.get(prior, [])
+        dst = new_locs.get(loc, [])
         if [(old[i][0][prior], old[i][1]) for i in src] != [
             (new[i][0][loc], new[i][1]) for i in dst
         ]:
@@ -232,14 +252,13 @@ def transfer(s, prev, d, diff):
         d.setdefault("transferred", []).extend(dst)
         s["queue"].extend(
             dict(t, doc=d["id"], loc=loc, index=indices[t["index"]])
-            for t in tasks
-            if t["loc"] == prior
+            for t in waiting.get(prior, [])
         )
 
 
 def cache_key(d, content, image):
     loc, text = next(iter(content.items()))
-    return "v2-" + fp.digest(
+    return ("v3-group-" if len(content) > 1 else "v2-") + fp.digest(
         [
             polza.model(),
             instructions(),
@@ -249,7 +268,9 @@ def cache_key(d, content, image):
             d.get("plan") or d.get("title", ""),
             d.get("start", ""),
             fp.sheet(loc),
-            [fp.norm(x) for x in text.splitlines()],
+            list(content.items())
+            if len(content) > 1
+            else [fp.norm(x) for x in text.splitlines()],
             image,
             (d["hash"], loc) if image or d.get("sensitive") else None,
         ]
@@ -272,12 +293,20 @@ def run(d, content, image):
     folder = store.ROOT / "extracted"
     folder.mkdir(exist_ok=True, parents=True)
     legacy = folder / key
-    if legacy.exists():
+    if len(content) == 1 and legacy.exists():
         return json.loads(legacy.read_text())
     file = folder / cache_key(d, content, image)
     if file.exists():
         rows, skipped, more = json.loads(file.read_text())
-        if image or all(
+        if len(content) > 1:
+            if all(
+                r["loc"] in content
+                and fp.norm(r["quote"]) in fp.norm(content[r["loc"]])
+                and terms.verified_numbers(r, r["quote"])
+                for r in rows
+            ):
+                return rows, skipped, more
+        elif image or all(
             fp.norm(r["quote"]) in fp.norm(content[loc])
             and terms.verified_numbers(r, r["quote"])
             for r in rows
@@ -307,12 +336,38 @@ def run(d, content, image):
     return out
 
 
+def park_reference_tasks(s, previous=None):
+    """Preserve legacy queue items against their exact edition, outside RKO inference."""
+    dedicated = {
+        d["id"]: d for d in s["docs"] if d.get("kind") == "zip" or placement_only(d)
+    }
+    if previous:
+        dedicated[previous["id"]] = previous
+    if not dedicated:
+        return
+    pending = []
+    for task in s["queue"]:
+        if task["doc"] in dedicated:
+            dedicated[task["doc"]].setdefault("legacyRkoTasks", []).append(task)
+        else:
+            pending.append(task)
+    s["queue"] = pending
+
+
 def enqueue(s):
+    park_reference_tasks(s)
+    work = set()
     for d in s["docs"]:
-        if not d["active"] or d.get("queued") or d.get("referenceOnly"):
+        if (
+            not d["active"]
+            or d.get("queued")
+            or d.get("referenceOnly")
+            or placement_only(d)
+        ):
             continue
+        transferred = set(d.get("transferred", []))
         for i, (content, image) in enumerate(chunks(d)):
-            if i in d.get("transferred", []):
+            if i in transferred:
                 continue
             loc, text = next(iter(content.items()))
             if (
@@ -348,9 +403,15 @@ def enqueue(s):
                 )
             )
         d["queued"] = True
+        if d["kind"] in ("xls", "xlsx"):
+            work.add(d["id"])
+    if work:
+        batches.optimize(s, work)
 
 
 def split(task, text):
+    if task.get("parts"):
+        return batches.split(task)
     start = task.get("offset", 0)
     if len(text) < 460 or task["image"] or task.get("depth", 0) >= 4:
         return []
@@ -413,6 +474,12 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
         try:
             if d:
                 loc = task["loc"]
+                if task.get("parts"):
+                    content = {
+                        label: memo[ident][i][0][label] for i, label, _ in task["parts"]
+                    }
+                    rows, discard, more = run(d, content, False)
+                    return rows, discard, more, "", ""
                 text = memo[ident][task["index"]][0][loc][
                     task.get("offset", 0) : task.get("stop")
                 ]
@@ -448,6 +515,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
             parts = (
                 split(task, text)
                 if more
+                or (discard and task.get("parts"))
                 or (discard and task.get("depth", 0) < 2 and len(text) > 800)
                 or error == "Неполный ответ модели"
                 else []
@@ -460,6 +528,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 )
             elif target:
                 existing = {fp.row_key(x) for x in target["rows"]}
+                appended = []
                 for r in rows:
                     # Cache is shared between identical PDFs. Recheck the current validation rules.
                     if not terms.verified_numbers(r, r["quote"]):
@@ -469,8 +538,14 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                         r.update(service=label, matched="Подтверждённое соответствие")
                     k = fp.row_key(r)
                     if k not in existing:
-                        target["rows"].append(dict(r, id=store.uid()))
+                        row = dict(r, id=store.uid())
+                        target["rows"].append(row)
+                        appended.append(row)
                         existing.add(k)
+                if appended and target.get("capture"):
+                    from .verification import approve_verified
+
+                    approve_verified(current, target, store.pages(target), appended)
                 if (discard or more) and not parts:
                     if task["loc"] not in target.setdefault("incomplete", []):
                         target["incomplete"].append(task["loc"])
@@ -484,6 +559,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 reason = "Завершились бюджетные сутки"
                 break
             state = store.load()
+            park_reference_tasks(state)
             by_id = {d["id"]: d for d in state["docs"] if d["active"]}
 
             def priority(t):
@@ -520,7 +596,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 d = by_id.get(ident)
                 if d and ident not in memo:
                     memo[ident] = list(chunks(d))
-                futures[pool.submit(work, task, d)] = task
+                futures[pool.submit(polza.tracked(work), task, d)] = task
             blocked = 0
             before = done
             for future in as_completed(futures):

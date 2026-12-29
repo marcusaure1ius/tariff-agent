@@ -1,0 +1,378 @@
+"""Source attempts, successful downloads and parsed material are distinct observations."""
+
+from collections import Counter
+from datetime import datetime, timedelta
+from itertools import chain
+from urllib.parse import urldefrag
+
+from . import store
+
+
+def instant(value):
+    if not value:
+        return None
+    dt = datetime.fromisoformat(value)
+    return dt if dt.tzinfo else dt.replace(tzinfo=store.TZ)
+
+
+def latest(*values):
+    return max((v for v in values if v), key=instant, default=None)
+
+
+def age(value, now, limit=timedelta(days=1)):
+    parsed = instant(value)
+    return bool(parsed and parsed <= now - limit)
+
+
+def channel(kind):
+    return (
+        "news"
+        if kind in ("rss", "press")
+        else "catalog"
+        if kind in ("catalog", "product")
+        else "tariffs"
+    )
+
+
+def sources(result, is_feed):
+    """Collapse transports only for the same URL, scope and purpose."""
+    records = {}
+
+    def add(url, kind, state, reason, region="", segment="", method="", time=None):
+        row = dict(
+            url=url,
+            kind=kind,
+            channel=channel(kind),
+            state=state,
+            reason=reason,
+            region=region,
+            segment=segment,
+            method=method,
+            at=time or result["date"],
+        )
+        records[(url, kind, region, segment)] = row
+
+    for item in result.get("attempts", []):
+        add(
+            item["url"],
+            item["kind"],
+            item["state"],
+            item.get("reason", ""),
+            item.get("region", ""),
+            item.get("segment", ""),
+            item.get("method", ""),
+            item.get("at"),
+        )
+    logs = dict(result.get("logs", []))
+    if is_feed and logs:
+        url = next(iter(logs))
+        add(url, "rss", "error" if result.get("failed") else "ok", logs[url])
+    known = {r["url"] for r in records.values()}
+    for url in result.get("failed", []):
+        if url not in known:
+            add(
+                url,
+                "rss" if is_feed else "page",
+                "error",
+                logs.get(url, "Ошибка получения"),
+            )
+    for kind, url, _title in result.get("pending", []):
+        if url not in known:
+            add(
+                url,
+                kind,
+                "deferred",
+                "Ссылка ожидает следующего обхода. Запрос не отправляли.",
+            )
+    for item in result.get("files", []):
+        url = item["url"]
+        region, segment = item.get("region", ""), item.get("segment", "")
+        previous = records.get((url, "file", region, segment), {})
+        add(
+            url,
+            "file",
+            "ok",
+            "Документ получен",
+            region,
+            segment,
+            previous.get("method", ""),
+            time=item.get("observed"),
+        )
+    for url, reason in result.get("processingErrors", []):
+        for record in records.values():
+            if record["url"] == url or record["url"] == urldefrag(url).url:
+                record.update(
+                    state="parse_error",
+                    reason={
+                        "DocumentBundle": "Получен ZIP с вложениями. Нужен отдельный тарифный сборник.",
+                        "LegacyWord": "Файл DOC старого формата. Нужна копия DOCX или PDF.",
+                    }.get(reason, "Не удалось разобрать документ · " + reason),
+                )
+    return list(records.values())
+
+
+def follow_up(previous, current, records):
+    """Unique URLs, including failed attempts. Never count a disappearance as a successful visit."""
+    old = {u for _, u, _ in previous.get("pending", [])}
+    waiting = {u for _, u, _ in current.get("pending", [])}
+    requested = {r["url"] for r in records if r["state"] != "deferred"}
+    tried = old & requested
+    queued = (old - tried) & waiting
+    return dict(
+        previous=len(old),
+        requested=len(tried),
+        retained=len(queued),
+        removed=len(old - tried - queued),
+        added=len(waiting - old),
+        waiting=len(waiting),
+    )
+
+
+def update(result, previous, *, is_feed, tables):
+    if (
+        not is_feed
+        and result.get("failed")
+        and "pending" not in result
+        and previous.get("pending")
+    ):
+        # The collector failed before producing an inventory. Preserve the
+        # last known backlog and regional captions for a subsequent pass.
+        result["pending"] = list(previous["pending"])
+        result["skipped"] = len(result["pending"])
+        result["regionalLinks"] = dict(previous.get("regionalLinks", {}))
+    records = sources(result, is_feed)
+    if not is_feed:
+        result["followUp"] = follow_up(previous, result, records)
+    stamp = result["date"]
+    result["attempts"] = records
+    old = previous.get("freshness", {})
+    entries = {}
+    for name in ("tariffs", "news", "catalog"):
+        group = [r for r in records if r["channel"] == name]
+        counts = Counter(r["state"] for r in group)
+        prior = old.get(name, {})
+        attempted = any(r["state"] != "deferred" for r in group)
+        success = latest(*(r["at"] for r in group if r["state"] == "ok"))
+        concrete = counts["ok"] > 0
+        received = latest(
+            *(
+                r["at"]
+                for r in group
+                if r["kind"] == "file" and r["state"] in ("ok", "parse_error")
+            )
+        )
+        if name == "tariffs" and not is_feed:
+            # A page may be readable while its document is unavailable. A
+            # successfully downloaded but unparseable file isn't a fresh rate.
+            parsed = max(
+                0, result["count"] + tables - len(result.get("processingErrors", []))
+            )
+            concrete = parsed > 0
+            success = stamp if concrete else None
+            if result["count"] > 0 or tables:
+                received = received or stamp
+                attempted = True
+        elif name == "news" and (
+            result.get("pressCount") or (is_feed and not result.get("failed"))
+        ):
+            concrete = True
+            success = stamp
+            attempted = True
+        old_success = prior.get("lastSuccess")
+        if name == ("news" if is_feed else "tariffs"):
+            old_success = (
+                old_success
+                or previous.get("lastSuccess")
+                or (
+                    previous.get("date")
+                    if previous.get("count") and not previous.get("processingErrors")
+                    else None
+                )
+            )
+        errors = counts["error"] + counts["parse_error"]
+        pending = counts["deferred"]
+        if not records and not is_feed and name == "tariffs":
+            errors += len(result.get("failed", []))
+            pending += result.get("skipped", 0)
+        state = (
+            ("partial" if errors or pending else "checked")
+            if concrete
+            else "failed"
+            if errors
+            else "empty"
+            if attempted
+            else "queued"
+            if pending
+            else "never"
+        )
+        entries[name] = dict(
+            status=state,
+            attemptedAt=stamp if attempted else prior.get("attemptedAt"),
+            lastReceived=latest(prior.get("lastReceived"), received),
+            lastSuccess=latest(old_success, success),
+            checked=counts["ok"],
+            errors=errors,
+            deferred=pending,
+            parseErrors=counts["parse_error"],
+        )
+    result["freshness"] = entries
+    result["lastSuccess"] = entries["news" if is_feed else "tariffs"]["lastSuccess"]
+    result["tableCount"] = tables
+    result["attempted"] = sum(v["state"] != "deferred" for v in records)
+    return entries
+
+
+def explain(check):
+    reasons = Counter(
+        row["reason"]
+        for row in check.get("attempts", [])
+        if row["state"] in ("error", "parse_error")
+    )
+    if not reasons:
+        failed = set(check.get("failed", []))
+        reasons.update(msg for url, msg in check.get("logs", []) if url in failed)
+    return [dict(reason=reason, count=n) for reason, n in reasons.most_common(4)]
+
+
+def document_warning(state, doc):
+    """Use the exact source first. A successful press release cannot repair a failed PDF."""
+    link = urldefrag(doc.get("url", "")).url
+    if not link:
+        return None
+    profile = doc.get("profile") or {}
+    bank = doc["bank"]
+    last_check = state.get("checks", {}).get(bank, {})
+    # Look back through checks where this file was actually requested. A deferred
+    # link or a check of a different URL must not clear the failure.
+    for check in chain(
+        [last_check] if last_check else [], reversed(state.get("check_history", []))
+    ):
+        if check.get("key", bank) != bank:
+            continue
+        if check.get("date", "") < doc.get("date", ""):
+            break
+        for record in reversed(check.get("attempts", [])):
+            if (
+                record.get("channel", "tariffs") != "tariffs"
+                or urldefrag(record["url"]).url != link
+            ):
+                continue
+            if any(
+                record.get(k) and profile.get(k) and record[k] != profile[k]
+                for k in ("region", "segment")
+            ):
+                continue
+            if record["state"] == "deferred":
+                continue
+            if record["state"] in {"error", "parse_error"}:
+                return dict(
+                    status=record["state"],
+                    attemptedAt=record.get("at") or check.get("date"),
+                    observed=doc["date"],
+                    reason=record["reason"],
+                )
+            if record["state"] == "ok":
+                return None
+    freshness = last_check.get("freshness", {}).get("tariffs", {})
+    outages = [
+        a
+        for a in last_check.get("attempts", [])
+        if a.get("channel") == "tariffs" and a["state"] in ("error", "parse_error")
+    ]
+    area = profile.get("region")
+    if outages and all(a.get("region") and a["region"] != area for a in outages):
+        return None
+    if (
+        freshness.get("status") in ("failed", "partial", "empty")
+        and (freshness.get("attemptedAt") or "") >= doc["date"]
+    ):
+        return dict(
+            status=freshness["status"],
+            attemptedAt=freshness.get("attemptedAt"),
+            observed=doc["date"],
+            reason="Последняя проверка тарифов банка неполная",
+        )
+    return None
+
+
+CAUSES = {
+    "zip": (
+        "Архив с несколькими файлами",
+        "Нужна ссылка на конкретный сборник с датой действия.",
+    ),
+    "legacy": (
+        "Документ Word старого формата",
+        "Добавьте официальную редакцию в PDF или DOCX.",
+    ),
+    "parse": (
+        "Файл получен, разбор не удался",
+        "Откройте документ банка и проверьте его формат.",
+    ),
+    "access": (
+        "Сайт ограничил доступ",
+        "Проверьте, есть ли у банка другой публичный адрес. Ограничение не говорит об отсутствии продукта.",
+    ),
+    "notFound": (
+        "Адрес больше не найден",
+        "Сверьте адрес с каталогом документов банка.",
+    ),
+    "timeout": (
+        "Истекло время ожидания",
+        "При следующем обходе Радар повторит запрос к источнику из реестра.",
+    ),
+    "certificate": (
+        "Не удалось проверить сертификат",
+        "Нужна проверка адреса и сертификата сайта.",
+    ),
+    "limit": ("Сайт ограничил частоту запросов", "Дождитесь следующего обхода."),
+    "redirect": (
+        "Сайт перенаправляет по кругу",
+        "Сверьте конечный адрес публичного документа.",
+    ),
+    "transport": (
+        "Не удалось получить ответ",
+        "Подробности запроса есть в журнале источника.",
+    ),
+}
+
+
+def failure_cause(record):
+    reason = record.get("reason", "").lower()
+    if record["state"] == "parse_error":
+        if "zip" in reason or "documentbundle" in reason:
+            return "zip"
+        if (
+            "doc старого" in reason
+            or "legacyword" in reason
+            or "xlrderror" in reason
+            and record["url"].lower().endswith(".doc")
+        ):
+            return "legacy"
+        return "parse"
+    if record["state"] != "error":
+        return None
+    if "http 429" in reason:
+        return "limit"
+    if "http 404" in reason or "http 410" in reason:
+        return "notFound"
+    if any(k in reason for k in ["http 401", "http 403", "ограничил доступ"]):
+        return "access"
+    if "сертификат" in reason or "err_cert" in reason:
+        return "certificate"
+    if "тайм-аут" in reason or "ожидания" in reason or "timeout" in reason:
+        return "timeout"
+    if "много перенаправлений" in reason:
+        return "redirect"
+    return "transport"
+
+
+def causes(check, channel):
+    counts = Counter(
+        code
+        for r in check.get("attempts", [])
+        if r.get("channel") == channel and (code := failure_cause(r))
+    )
+    return [
+        dict(code=code, label=CAUSES[code][0], hint=CAUSES[code][1], count=n)
+        for code, n in counts.most_common()
+    ]

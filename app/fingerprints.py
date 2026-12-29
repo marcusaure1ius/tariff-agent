@@ -136,9 +136,37 @@ def build(kind, pages, images=None):
     )
 
 
+def manifest_path(root, doc):
+    return (
+        Path(root)
+        / "fingerprints"
+        / (doc.get("textKey", doc["hash"]) + f".{VERSION}.json")
+    )
+
+
+def matches_manifest(root, doc, pages):
+    """Check the original extracted text even when another PDF renderer wraps it differently."""
+    path = manifest_path(root, doc)
+    if (
+        not path.exists()
+        or not doc.get("contentHash")
+        or doc.get("indexVersion") != VERSION
+    ):
+        return False
+    original = json.loads(path.read_text())
+    if list(original["pages"]) != list(pages):
+        return False
+    images = {k: v["image"] for k, v in original["pages"].items()}
+    reconstructed = build(doc["kind"], pages, images)
+    return (
+        digest(reconstructed) == digest(original)
+        and reconstructed["content"] == doc["contentHash"]
+    )
+
+
 def manifest(root, doc, pages, blob=None):
     folder = Path(root) / "fingerprints"
-    path = folder / (doc["hash"] + f".{VERSION}.json")
+    path = manifest_path(root, doc)
     if path.exists():
         return json.loads(path.read_text())
     folder.mkdir(parents=True, exist_ok=True)

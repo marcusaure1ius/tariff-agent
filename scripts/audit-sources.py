@@ -15,7 +15,13 @@ from bs4 import BeautifulSoup
 
 from app import collect, documents
 from app.browser import valid_url
-from app.source_map import ARCHIVES, BUSINESS_NEWS, EXPANSION, PLACEMENTS
+from app.source_map import (
+    ARCHIVES,
+    BOOK_INDEX,
+    BUSINESS_NEWS,
+    PLACEMENT_FILES,
+    PLACEMENTS,
+)
 from app.sources import BANKS, DIRECT, EXTRA, PRESS
 
 NEWS_EXAMPLE = "https://www.sberbank.ru/ru/s_m_business/news/article?blockID=0112&lang=ru&newsID=3bcb86e4-3e28-4c18-a5f6-46826a5e9b31&regionID=77&type=NEWS"
@@ -34,13 +40,18 @@ KEYS = {
 def candidates():
     for bank, (_, urls) in BANKS.items():
         yield bank, "rko", urls[0]
-    for bank, (_, url) in EXPANSION.items():
-        yield bank, "rko", url
+    for bank, url in BOOK_INDEX.items():
+        if url != BANKS[bank][1][0]:
+            yield bank, "rko", url
     for bank, url in DIRECT.items():
         yield bank, "rko", url
     for bank, urls in PLACEMENTS.items():
         for name, url in urls.items():
             yield bank, name, url
+    for bank, urls in PLACEMENT_FILES.items():
+        for url, (_, directions) in urls.items():
+            for name in directions:
+                yield bank, name, url
     for bank, urls in ARCHIVES.items():
         for url in urls:
             yield bank, "archive", url
@@ -82,7 +93,11 @@ def probe(bank, kind, url, target):
         at=datetime.now(UTC).isoformat(timespec="seconds"),
     )
     try:
-        domains = [urlsplit(url).hostname.removeprefix("www."), *EXTRA.get(bank, [])]
+        # Match the collector's trust boundary, including the one approved
+        # document prefix on BSPB's multi-tenant storage.
+        domains = [
+            urlsplit(root).hostname.removeprefix("www.") for root in BANKS[bank][1]
+        ] + EXTRA.get(bank, [])
         blob, final = collect.fetch(url, domains)
         digest = hashlib.sha256(blob).hexdigest()
         (target / digest).write_bytes(blob)

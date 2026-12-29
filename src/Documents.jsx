@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { Evidence, fileTarget } from "./Evidence";
+import { PageVersions } from "./OfficialPages";
+import { SourceStatus, CheckResult } from "./SourceStatus";
 import { Input } from "@alfalab/core-components-input";
 import { ChevronRight, RefreshCw, Plus, Check, Upload } from "lucide-react";
 import {
@@ -42,8 +45,8 @@ export function Documents() {
     .sort(
       (a, b) =>
         Number(b.active) - Number(a.active) ||
-        b.rows.filter((r) => r.plan).length -
-          a.rows.filter((r) => r.plan).length,
+        (b.planCount ?? b.rows.filter((r) => r.plan).length) -
+          (a.planCount ?? a.rows.filter((r) => r.plan).length),
     );
   return (
     <section className="card">
@@ -98,12 +101,13 @@ export function Documents() {
                 ? "Подтверждено " +
                   d.rows.filter((r) => r.approved).length +
                   " из " +
-                  d.rows.length
+                  (d.rowCount ?? d.rows.length)
                 : "Архив"}
               {d.changeType === "layout"
                 ? " · Содержание совпадает"
                 : d.previous
-                  ? " · На перепроверке страниц или строк " + d.changed.length
+                  ? " · На перепроверке страниц или строк " +
+                    (d.changeCount ?? d.changed?.length ?? 0)
                   : ""}
             </small>
           </span>
@@ -143,7 +147,12 @@ export function UploadPanel({ bank: initial }) {
           Загружайте только публичные документы. Для разбора фрагменты могут
           передаваться в Polza.ai.
         </small>
-        <input type="file" name="file" required accept=".pdf,.xlsx,.xls" />
+        <input
+          type="file"
+          name="file"
+          required
+          accept=".pdf,.xlsx,.xls,.docx"
+        />
         <small>
           До 25 МБ. Для загрузки новой версии используйте то же имя файла и
           банк. После загрузки проверьте сопоставление услуг.
@@ -156,8 +165,33 @@ export function UploadPanel({ bank: initial }) {
   );
 }
 export function DocumentPanel({ id }) {
-  const { db, bankName, show } = useApp(),
-    d = db.docs.find((d) => d.id === id);
+  const { db, bankName, show } = useApp();
+  const [detail, setDetail] = useState(null);
+  const [error, fail] = useState("");
+  useEffect(() => {
+    if (!db.compact) return;
+    let pending = true;
+    api("state?view=document&doc=" + encodeURIComponent(id))
+      .then((r) => {
+        if (pending) {
+          setDetail(r);
+          fail("");
+        }
+      })
+      .catch((e) => {
+        if (pending) fail(e.message);
+      });
+    return () => {
+      pending = false;
+    };
+  }, [id, db.compact, db.desk?.asOf]);
+  const d = db.compact ? detail : db.docs.find((d) => d.id === id);
+  if (error || !d)
+    return (
+      <Panel title="Сборник тарифов">
+        <p role="status">{error || "Загружаю условия…"}</p>
+      </Panel>
+    );
   return (
     <Panel title={bankName(d.bank)}>
       <div>
@@ -179,6 +213,18 @@ export function DocumentPanel({ id }) {
             </External>
           ))}
       </div>
+      {d.kind === "zip" && (
+        <p className="hint">
+          PDF из архива сохранены по отдельности в тексте. У каждого документа
+          свои сроки и условия. Для проверки ставки нужен отдельный сборник.
+        </p>
+      )}
+      {d.directions && (
+        <p className="hint">
+          Материал по накоплениям. Комиссии РКО по этому документу не
+          рассчитываются.
+        </p>
+      )}
       {d.contentHash && (
         <small>
           Разделов и строк · {d.sectionCount} · Хеш содержимого{" "}
@@ -207,7 +253,7 @@ export function DocumentPanel({ id }) {
           )}
         </div>
       )}
-      {d.active && (
+      {d.active && !d.referenceOnly && !d.directions && (
         <Btn icon={Plus} onClick={() => show({ type: "map", id })}>
           Добавить условие из текста
         </Btn>
@@ -465,16 +511,10 @@ export function Mapping({ id, row, fromReview }) {
         ) : (
           <div className="mappingQuote">
             {row.name && <b>{row.name}</b>}
-            <pre>{quote}</pre>
+            <Evidence row={row} />
           </div>
         )}
-        <External
-          href={
-            "/api/file/" +
-            id +
-            (loc.startsWith("Стр. ") ? "#page=" + loc.split(" ")[1] : "")
-          }
-        >
+        <External href={fileTarget(id, loc)}>
           {loc} · Сверить с оригиналом
         </External>
         <div className="mappingService">
@@ -696,15 +736,7 @@ export function Sources() {
                   {check ? date(check.date, true) : "Ещё не проверяли"}
                 </small>
               </span>
-              <span className={"tag " + (check?.count ? "product" : "")}>
-                {check?.count
-                  ? (feed ? "Новых записей · " : "Файлов · ") + check.count
-                  : check?.logs[0]?.[1]?.startsWith("HTTP")
-                    ? check.logs[0][1]
-                    : feed
-                      ? check?.logs[0]?.[1]
-                      : "Нет сборника"}
-              </span>
+              <CheckResult check={check} feed={feed} />
               <ChevronRight size={16} />
             </summary>
             <div className="source">
@@ -731,28 +763,52 @@ export function Sources() {
                   ))}
                 </details>
               )}
-              {check?.lastSuccess && (
+              <SourceStatus
+                causes={db.sourceCauses?.[k]}
+                bank={k}
+                check={check}
+                feed={feed}
+                key={check?.date || k}
+              />
+              <PageVersions bank={k} />
+              {!check?.freshness && check?.lastSuccess && (
                 <small>
                   Последнее успешное получение · {date(check.lastSuccess, true)}
                 </small>
               )}
-              {db.sources
-                .filter((s) => s.bank === k)
-                .map((s) => (
-                  <External key={s.id} href={s.url}>
-                    {s.url}
-                  </External>
+              {!!db.sourceMap?.[k]?.length && (
+                <details className="sourceRegistry">
+                  <summary>
+                    Источники в реестре · {db.sourceMap[k].length}
+                  </summary>
+                  {db.sourceMap[k].map((r, i) => (
+                    <div key={i}>
+                      <b>
+                        {[r.title, r.region, r.segment]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </b>
+                      <External href={r.url}>{r.url}</External>
+                    </div>
+                  ))}
+                </details>
+              )}
+              {!check?.attempts?.length &&
+                (
+                  check?.logs ||
+                  (feed
+                    ? [db.feeds[k]]
+                    : db.sourceMap?.[k]
+                      ? []
+                      : db.banks[k][1]
+                  ).map((u) => [u, ""])
+                ).map(([u, msg], i) => (
+                  <div key={i}>
+                    <External href={u}>{u}</External>
+                    <small>{msg}</small>
+                  </div>
                 ))}
-              {(
-                check?.logs ||
-                (feed ? [db.feeds[k]] : db.banks[k][1]).map((u) => [u, ""])
-              ).map(([u, msg], i) => (
-                <div key={i}>
-                  <External href={u}>{u}</External>
-                  <small>{msg}</small>
-                </div>
-              ))}
-              {!!check?.skipped && (
+              {!check?.attempts?.length && !!check?.skipped && (
                 <small>Ссылок сверх лимита · {check.skipped}</small>
               )}
               <div className="flex">

@@ -83,7 +83,12 @@ def test_announcements_scoped_to_official_source_and_moscow_days():
                 ),
                 story("4", "Банк планирует запустить овердрафт"),
                 story("5", "Банк запустил факторинг", undated=True),
-                story("6", "Банк запустил лизинг", date="2026-11-14T20:59:59Z"),
+                story(
+                    "6",
+                    "Банк запустил лизинг",
+                    domain="www.tbank.ru",
+                    date="2026-11-14T20:59:59Z",
+                ),
                 story("7", "Банк запустил интернет-эквайринг", date="2026-12-15"),
                 story("8", "Новость о кредитах", topic="ignore"),
             ]
@@ -131,6 +136,7 @@ def test_trend_counts_banks_not_pages_and_prioritizes_upcoming_terms():
                 story(
                     "t",
                     "Условия, вступающие в действие 15 декабря 2026 года",
+                    domain="www.tbank.ru",
                     topic="tariff",
                 ),
             ]
@@ -207,3 +213,24 @@ def test_product_questions_are_grounded_without_paid_chat(monkeypatch):
     )
     assert "Требуется отдельный счёт" in answer["text"]
     assert answer["refs"][0]["url"] == announcement["url"]
+
+
+def test_general_claims_by_a_magazine_do_not_define_the_publishers_terms():
+    s = store.defaults(
+        {
+            "news": [
+                story("6", "Банк запустил лизинг"),
+                story(
+                    "t",
+                    "Условия, вступающие в действие 15 декабря 2026 года",
+                    topic="tariff",
+                ),
+            ]
+        }
+    )
+    result = briefing.build(s, TODAY)
+    assert not result["rows"]
+    assert len(result["highlights"]) == 2
+    assert all(
+        h["kind"] == "report" and h["effective"] is None for h in result["highlights"]
+    )

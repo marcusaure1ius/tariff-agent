@@ -22,7 +22,7 @@ const rows = [
   ["Без даты", "2026-12-13T21:00:00Z", "sber", "product", true],
   ["Обзор СМИ", "2026-12-13T21:00:00Z", "", "review"],
 ];
-await page.route("**/api/state", async (route) => {
+await page.route("**/api/state?view=desk", async (route) => {
   const response = await route.fetch();
   const data = await response.json();
   data.today = "2026-12-14";

@@ -2,7 +2,7 @@
 
 import re
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from .catalog import category
 from .documents import SERVICES, parse_amount
@@ -61,21 +61,39 @@ def valid_day(value):
     return date.fromisoformat(value).isoformat()
 
 
+MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+EFFECTIVE = re.compile(
+    r"(?:действу[ею]т|вступа[ею]т в силу|вводится в действие|применя(?:ется|ются)|введены в действие|дата начала действия|тарифы)\s*(?:[:|]\s*)?(?:с\s+)?"
+    r"(\d{1,2}[.]\d{1,2}[.]20\d\d|20\d\d-\d\d-\d\d|\d{1,2} [а-я]+ 20\d\d)"
+    r"|\bс (\d{1,2} [а-я]+ 20\d\d|\d{1,2}[.]\d{1,2}[.]20\d\d)(?: года)? вступа[ею]т в силу",
+    re.I,
+)
+
+
+def parse_day(value):
+    raw = value.lower().strip()
+    if "-" in raw:
+        return valid_day(raw)
+    parts = re.split(r"\.|\s+", raw)
+    month = int(parts[1]) if parts[1].isdigit() else MONTHS.index(parts[1]) + 1
+    return date(int(parts[2]), month, int(parts[0])).isoformat()
+
+
 def effective(text):
-    m = re.search(
-        r"(?:действу[ею]т|вступа[ею]т в силу|вводится в действие|применяется)\s+(?:с\s+)?(\d{2})\.(\d{2})\.(20\d\d)",
-        text,
-        re.I,
-    )
-    if m:
+    values = set()
+    for m in EFFECTIVE.finditer(text):
         try:
-            return valid_day("-".join(reversed(m.groups())))
-        except ValueError:
-            pass
-    return ""
+            values.add(parse_day(m[1] or m[2]))
+        except (ValueError, IndexError):
+            continue
+    return next(iter(values)) if len(values) == 1 else ""
 
 
 def prepare(row, doc):
+    from .regions import canonical
+
+    if row.get("region"):
+        row["region"] = canonical(row["region"])
     for k, v in dict(
         segment="",
         region="",
@@ -111,23 +129,9 @@ def prepare(row, doc):
 
 
 def projection(state, day):
-    # A new document does not supersede approved terms until their successors take effect.
-    chosen = {}
-    for d in reversed(state["docs"]):
-        if d.get("duplicateOf"):
-            continue
-        for r in d["rows"]:
-            if not r["approved"] or (r.get("start") or d["date"][:10]) > day:
-                continue
-            key = (d["bank"], d["key"], signature(r))
-            candidate = dict(
-                r, bank=d["bank"], doc=d["id"], observed=d["date"], source=d["url"]
-            )
-            if key not in chosen or (r.get("start") or d["date"][:10]) >= (
-                chosen[key].get("start") or chosen[key]["observed"][:10]
-            ):
-                chosen[key] = candidate
-    return [r for r in chosen.values() if not r.get("end") or r["end"] >= day]
+    from .resolution import view
+
+    return view(state, day)[0]
 
 
 def matches(row, segment="", region="", category="", service="", **kw):
@@ -172,7 +176,36 @@ def comparable(a, b):
     )
 
 
-def compare(rows, plan=""):
+def charge_for(row, volume):
+    """Only a straight RUB transfer with no unresolved rate conditions."""
+    if (
+        row.get("service") not in ("person", "payment")
+        or row.get("currency") != "RUB"
+        or row.get("unit")
+        != {"person": "%", "payment": "₽/платёж"}.get(row.get("service"))
+        or row.get("period") != "операция"
+        or not row.get("approved")
+        or not row.get("plan")
+        or not comparable(row, row)
+        or any(row.get(k) not in ("", None, False, []) for k in (*RULES, "note"))
+    ):
+        return None
+    if row["service"] == "payment":
+        if volume != int(volume):
+            return None
+        return str(
+            (volume * Decimal(str(row["amount"]))).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        )
+    return str(
+        (volume * Decimal(str(row["amount"])) / 100).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    )
+
+
+def compare(rows, plan="", volume=None):
     result = []
     for r in rows:
         possible = [
@@ -190,6 +223,8 @@ def compare(rows, plan=""):
         result.append(
             dict(r, delta=delta, base=possible[0]["id"] if len(possible) == 1 else None)
         )
+        if volume is not None:
+            result[-1]["chargeRUB"] = charge_for(r, volume)
     return result
 
 

@@ -4,7 +4,7 @@ import re
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
-from . import config, polza, publications, store
+from . import config, market_watch, polza, publications, store
 from .catalog import CATEGORIES, category
 from .collect import rules
 from .sources import registry
@@ -38,7 +38,7 @@ def contextual(item, decision):
     ):
         return decision
     if not re.search(
-        r"измен|внедр|стал[оиа]? |снижен|повыш|увелич|новы[йех]|обновл|запу|специальное предлож|введени|акци[яию]|могут|доступ|вступа|комисси|скидк|удален|\d+%",
+        r"измен|внедр|стал[оиа]? |снижен|повыш|увелич|новы[йех]|обновл|запу|специальное предлож|введени|\bакци[яию]\b|могут|доступ|вступа|комисси|скидк|удален|\d+%",
         title,
     ):
         return decision
@@ -62,7 +62,7 @@ def classify(item, banks):
     event = (
         "tariff" if local == "tariff" else "product" if local == "product" else "other"
     )
-    if re.search("акци[яию]|скидк", text, re.I):
+    if re.search(r"\bакци[яию]\b|скидк", text, re.I):
         event = "promo"
     if re.search("регулятор|закон|центробанк|банк россии", text, re.I):
         event = "regulation"
@@ -79,7 +79,7 @@ def classify(item, banks):
         model=item.get("model", "Правила"),
     )
     if not config.key():
-        return out
+        return market_watch.explain(item, banks, contextual(item, out))
 
     def choice(question, options):
         return dict(
@@ -149,17 +149,46 @@ def classify(item, banks):
         out["topic"] = "review"
     out["model"] = "Jev"
     out["rawTopic"] = out["topic"]
-    return contextual(item, out)
+    return market_watch.explain(item, banks, contextual(item, out))
+
+
+def annotate(n, banks):
+    local = n.get("topic") or rules(n["title"] + " " + n.get("summary", ""))
+    out = market_watch.explain(
+        n, banks, contextual(n, dict(topic=local, bank=n.get("bank", "")))
+    )
+    n.update(out)
+
+
+def stale_rule(item):
+    return (
+        item.get("rule")
+        and item.get("rulesRevision") != market_watch.REVISION
+        and item.get("model", "Правила").startswith("Правила")
+    )
+
+
+def current_context(items, banks):
+    """Refresh old heuristic labels in the projection. Never modify the archive."""
+    for item in items:
+        if stale_rule(item):
+            reviewed = dict(item)
+            annotate(reviewed, banks)
+            yield reviewed
+        else:
+            yield item
 
 
 def merge(s, items):
-    seen = {n["url"]: n for n in s["news"]}
+    banks = registry(s)
+    seen = {market_watch.identifier(n): n for n in s["news"]}
     titles = [(re.sub(r"\W", "", n["title"].casefold()), n) for n in s["news"][:500]]
     for n in items:
         if n.get("bank") and not n.get("rss") and not n.get("dateSource"):
             n.update(publications.headline(n["title"]))
         n.setdefault("undated", not n.get("date"))
-        existing = seen.get(n["url"])
+        identity = market_watch.identifier(n)
+        existing = seen.get(identity)
         if existing:
             if not n["undated"] and (
                 existing.get("undated")
@@ -175,6 +204,12 @@ def merge(s, items):
                 ):
                     if n.get(k) is not None:
                         existing[k] = n[k]
+            if (
+                not existing.get("rule")
+                or existing.get("topic") == "ignore"
+                or stale_rule(existing)
+            ):
+                annotate(existing, banks)
             continue
         n.setdefault("date", store.now())
         text = n["title"] + " " + n.get("summary", "")
@@ -183,17 +218,34 @@ def merge(s, items):
         n.setdefault("observed", store.now())
         n.setdefault("category", category(text))
         n.setdefault("summary", "")
+        annotate(n, banks)
         title = re.sub(r"\W", "", n["title"].casefold())
         candidate = next(
             (
                 x
                 for t, x in titles
-                if t == title
-                or (
-                    len(title) > 28
-                    and abs(len(t) - len(title)) < 9
-                    and re.findall(r"\d+", t) == re.findall(r"\d+", title)
-                    and SequenceMatcher(None, t, title).ratio() > 0.92
+                if (not n.get("bank") or not x.get("bank") or n["bank"] == x["bank"])
+                and (
+                    (n.get("undated") and x.get("undated") and len(title) > 28)
+                    or (
+                        not n.get("undated")
+                        and not x.get("undated")
+                        and x["date"][:10] == n["date"][:10]
+                    )
+                    or (
+                        x.get("observed", "")[:10] == n.get("observed", "")[:10]
+                        and len(title) > 28
+                        and (n.get("undated") or x.get("undated"))
+                    )
+                )
+                and (
+                    t == title
+                    or (
+                        len(title) > 28
+                        and abs(len(t) - len(title)) < 9
+                        and re.findall(r"\d+", t) == re.findall(r"\d+", title)
+                        and SequenceMatcher(None, t, title).ratio() > 0.92
+                    )
                 )
             ),
             None,
@@ -209,7 +261,7 @@ def merge(s, items):
         ):
             n["novelty"] = "update"
         n["id"] = store.uid()
-        seen[n["url"]] = n
+        seen[identity] = n
         s["news"].append(n)
         titles.append((title, n))
     publications.sort_news(s["news"])
@@ -232,7 +284,7 @@ def enrich(limit=60):
             return n["url"], dict(model="Правила · Jev отложен")
 
     with ThreadPoolExecutor(2) as pool:
-        results = dict(pool.map(run, candidates))
+        results = dict(pool.map(polza.tracked(run), candidates))
     with store.LOCK:
         s = store.load()
         for n in s["news"]:

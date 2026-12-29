@@ -10,6 +10,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from . import (
     briefing,
+    cadence,
     catalog_scan,
     collect,
     crawl,
@@ -20,17 +21,24 @@ from . import (
     polza,
     process_capture,
     publications,
+    roster,
     store,
     telemetry,
 )
+from .capture_contract import identity
 from .sources import feeds, registry
 
 logger = logging.getLogger(__name__)
 
 
-def enqueue(target, scheduled=None):
+def enqueue(target, scheduled=None, *, planned=None, created=None):
     with store.LOCK:
-        s = store.load()
+        s = store.load(
+            "jobs",
+            "schedule",
+            "sources",
+            *(["queue"] if target in ("extract", "drain") else []),
+        )
         if scheduled:
             previous = next(
                 (x for x in s["jobs"] if x.get("scheduled") == scheduled), None
@@ -60,7 +68,8 @@ def enqueue(target, scheduled=None):
         job = dict(
             id=store.uid(),
             target=target,
-            created=store.now(),
+            created=created or store.now(),
+            planned=planned,
             scheduled=scheduled,
             status="queued",
             stage="В очереди",
@@ -76,6 +85,11 @@ def enqueue(target, scheduled=None):
                     t["attempts"] = 0
         s["jobs"].insert(0, job)
         if scheduled:
+            job["scheduleAtCreation"] = {
+                k: s["schedule"][k]
+                for k in ("days", "time", "times", "publish")
+                if k in s["schedule"]
+            }
             s["schedule"]["last"] = scheduled
         store.commit(s)
         return job["id"]
@@ -83,7 +97,7 @@ def enqueue(target, scheduled=None):
 
 def update(jid, **fields):
     with store.LOCK:
-        s = store.load()
+        s = store.LOCK.read("jobs")
         job = next(j for j in s["jobs"] if j["id"] == jid)
         job.update(fields, updated=store.now())
         store.commit(s)
@@ -91,7 +105,7 @@ def update(jid, **fields):
 
 
 def run_one(key):
-    s = store.load()
+    s = store.load("sources", "news", "checks")
     try:
         if key in feeds(s):
             url = feeds(s)[key]
@@ -103,7 +117,11 @@ def run_one(key):
                 failed=[],
             )
         else:
-            result = crawl.collect(key, s, store.ingest)
+
+            def save(bank, url, body, title, **scope):
+                return store.ingest(bank, url, body, title, profile=scope)
+
+            result = crawl.collect(key, s, save)
     except Exception as e:
         logger.warning("source=%s error=%s", key, type(e).__name__)
         result = dict(
@@ -129,13 +147,30 @@ def run_one(key):
 
 
 def execute(jid):
-    previous = next(j for j in store.load()["jobs"] if j["id"] == jid)
-    spent = previous.get("startSpend", polza.report()["spent"])
+    token = polza.run_id.set(jid)
+    try:
+        return _execute(jid)
+    finally:
+        polza.run_id.reset(token)
+
+
+def _execute(jid):
+    previous = next(j for j in store.LOCK.read("jobs")["jobs"] if j["id"] == jid)
     job = update(
-        jid, status="running", stage="Сбор документов и новостей", startSpend=spent
+        jid,
+        status="running",
+        stage="Сбор документов и новостей",
+        started=previous.get("started") or store.now(),
     )
 
     def task(key):
+        started = store.now()
+        update(
+            jid,
+            current=key,
+            stage="Проверка источников · "
+            + registry(store.load("sources")).get(key, [key])[0],
+        )
         with telemetry.span("source") as span:
             span.set_attribute("bank", key)
             try:
@@ -149,8 +184,25 @@ def execute(jid):
                 err = type(e).__name__
                 logger.exception("Bank job failed %s", key)
         with store.LOCK:
-            state = store.load()
+            state = store.load("checks", "sources", "jobs")
             j = next(j for j in state["jobs"] if j["id"] == jid)
+            check = state["checks"].get(key, {})
+            if os.getenv("RADAR_COLLECTOR") == "external":
+                # A retry can read a receipt from before the restart. Its capture ID
+                # identifies this job even through a long interruption.
+                if check.get("captureId") != identity("capture.v1", jid, key):
+                    check = {}
+            elif check.get("date", "") < started:
+                check = {}
+            j.setdefault("results", {})[key] = dict(
+                started=started,
+                finished=store.now(),
+                captureId=check.get("captureId"),
+                files=check.get("count", 0) if key in registry(state) else 0,
+                pending=check.get("skipped", 0),
+                roster=check.get("roster") or roster.coverage(state, key, check),
+                error=err,
+            )
             if key not in j["done"]:
                 j["done"].append(key)
             if err:
@@ -161,7 +213,11 @@ def execute(jid):
     with ThreadPoolExecutor(
         max(1, min(4, int(os.getenv("RADAR_PARALLELISM", "3"))))
     ) as pool:
-        list(pool.map(task, [k for k in job["keys"] if k not in job["done"]]))
+        list(
+            pool.map(
+                polza.tracked(task), [k for k in job["keys"] if k not in job["done"]]
+            )
+        )
     if not job.get("datesChecked") and job["target"] not in (
         "drain",
         "extract",
@@ -169,15 +225,17 @@ def execute(jid):
     ):
         update(jid, stage="Проверка дат публикаций")
         publications.fill_missing(
-            bank=job["target"] if job["target"] in registry(store.load()) else None
+            bank=job["target"]
+            if job["target"] in registry(store.load("sources"))
+            else None
         )
         update(jid, datesChecked=True)
-    if job["target"] in ["all", "news", *feeds(store.load())] and not job.get(
+    if job["target"] in ["all", "news", *feeds(store.load("sources"))] and not job.get(
         "classified"
     ):
         update(jid, stage="Классификация новостей")
         feed.enrich(int(os.getenv("NEWS_BATCH", "200")))
-        fresh = store.load()
+        fresh = store.load("news", "sources")
         for key in {
             n.get("bank")
             for n in fresh["news"]
@@ -204,7 +262,7 @@ def execute(jid):
         update(jid, prioritized=True)
     if not job.get("extracted") and (
         job["target"] in {"all", "extract", "drain", "portraits"}
-        or any(k in registry(store.load()) for k in job.get("done", []))
+        or any(k in registry(store.load("sources")) for k in job.get("done", []))
     ):
         update(jid, stage="Разбор тарифных условий")
         with store.LOCK:
@@ -224,7 +282,7 @@ def execute(jid):
                     else "Обработка всей очереди",
                     processed=total + previous.get("processed", 0),
                     pause=reason,
-                    cost=round(polza.report()["spent"] - spent, 6),
+                    **polza.cost_for(jid),
                 )
 
             count = extraction.process(
@@ -236,38 +294,75 @@ def execute(jid):
         else:
             count = extraction.process(batch)
         update(jid, extracted=True, processed=count)
-    final = update(jid, stage="Формирование обзора")
+    final = update(jid, stage="Формирование обзора", current=None)
     if (
         not job["scheduled"]
-        or store.now()[11:16] >= store.load()["schedule"]["publish"]
+        or job["scheduled"][:10] < store.now()[:10]
+        or store.now()[11:16] >= store.load("schedule")["schedule"]["publish"]
     ):
-        market.publish(partial=bool(final["errors"] or store.load()["queue"]))
-    partial = bool(final["errors"] or store.load()["queue"])
+        market.publish(partial=bool(final["errors"] or store.load("queue")["queue"]))
+    partial = bool(
+        final["errors"]
+        or store.load("queue")["queue"]
+        or any(r["pending"] for r in final.get("results", {}).values())
+    )
     if job["target"] == "portraits":
         partial = bool(final["errors"] or final.get("pause"))
     update(
         jid,
         status="partial" if partial else "done",
         partial=partial,
-        stage=final.get("pause") or "Завершено",
-        cost=round(polza.report()["spent"] - spent, 6),
+        stage=final.get("pause")
+        or ("Завершено с пробелами" if partial else "Завершено"),
+        **polza.cost_for(jid),
         finished=store.now(),
     )
 
 
 def tick(dt):
-    s = store.load()
+    dt = dt.astimezone(store.TZ)
+    s = store.defaults(store.LOCK.read("jobs", "schedule", "digests"))
     schedule = s["schedule"]
     today = dt.date().isoformat()
     if dt.weekday() not in schedule["days"]:
         return
-    if dt.strftime("%H:%M") >= schedule["time"] and schedule["last"] != today:
-        enqueue("all", today)
+    existing = {j.get("scheduled") for j in s["jobs"]}
+    for key, start in cadence.descriptors(schedule, dt):
+        if start > dt or key in existing:
+            continue
+        # After upgrading a scheduler with one date-based run, count that
+        # run against the first slot, not against the entire day.
+        if today in existing and start.strftime("%H:%M") == schedule["time"]:
+            continue
+        enqueue(
+            "all",
+            key,
+            planned=start.isoformat(),
+            created=dt.isoformat(timespec="seconds"),
+        )
     if dt.strftime("%H:%M") >= schedule["publish"] and not any(
-        d["day"] == today for d in s["digests"]
+        d["day"] == today and d.get("cutoff") for d in s["digests"]
     ):
-        run = next((j for j in s["jobs"] if j.get("scheduled") == today), {})
-        market.publish(dt, partial=run.get("status") != "done")
+        with store.LOCK:
+            current = store.load()
+            if any(d["day"] == today and d.get("cutoff") for d in current["digests"]):
+                return
+            runs = [
+                j
+                for j in current["jobs"]
+                if (j.get("scheduled") or "")[:10] == today
+                and cadence.scheduled_at(j, schedule)
+                <= cadence.slot(today, schedule["publish"])
+            ]
+            pending = list(
+                dict.fromkeys(k for j in runs for k in j["keys"] if k not in j["done"])
+            )
+            market.publish(
+                dt,
+                partial=not runs or any(j["status"] != "done" for j in runs),
+                cutoff=schedule["publish"],
+                outstanding=pending,
+            )
 
 
 def loop(stop):
@@ -302,14 +397,7 @@ def loop(stop):
         while not stop.is_set():
             if connection:
                 connection.execute("select 1")
-            job = next(
-                (
-                    j
-                    for j in reversed(store.load()["jobs"])
-                    if j["status"] in ["queued", "running"]
-                ),
-                None,
-            )
+            job = cadence.choose(store.LOCK.read("jobs").get("jobs", []))
             if not job:
                 stop.wait(4)
                 continue
@@ -317,7 +405,14 @@ def loop(stop):
                 execute(job["id"])
             except Exception as e:
                 logger.exception("Job failed")
-                update(job["id"], status="failed", stage="Ошибка · " + type(e).__name__)
+                update(
+                    job["id"],
+                    status="failed",
+                    finished=store.now(),
+                    partial=True,
+                    stage="Ошибка · " + type(e).__name__,
+                    **polza.cost_for(job["id"]),
+                )
     finally:
         scheduler.shutdown(wait=False)
         file.close()

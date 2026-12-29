@@ -42,6 +42,7 @@ jobs:
           python -m pip install uv==0.11.14
           uv sync --frozen --no-install-project
           uv sync --project qa/browser --frozen --no-install-project --python .venv/bin/python
+          .venv/bin/python -m app.ocr --install
           npm ci --no-audit --no-fund
       - name: Lint and test
         run: |
@@ -57,9 +58,17 @@ jobs:
         run: |
           .venv/bin/python scripts/check-db.py
           .venv/bin/python scripts/check-capture.py
-      - name: Web build and desktop / mobile browser tests
+      - name: Build both web entry points
+        run: npm run build
+      - name: Prepare Chromium
         run: |
-          npm run build
-          npx playwright install --with-deps chromium
-          npm run test:board
-          PYTHONPATH=. .venv/bin/python scripts/e2e.py
+          npx playwright install chromium
+          # Hosted runners ship Chrome libraries. Verify the actual pinned browser
+          # before fetching extra OS packages from the Ubuntu mirror.
+          if ! node --input-type=module -e 'import { chromium } from "playwright"; await (await chromium.launch()).close()'; then
+            npx playwright install-deps chromium
+          fi
+      - name: Check release board on desktop and mobile
+        run: npm run test:board
+      - name: Run Playwright and Browser Use end to end
+        run: PYTHONPATH=. .venv/bin/python scripts/e2e.py

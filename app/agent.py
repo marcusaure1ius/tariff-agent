@@ -5,13 +5,16 @@ from typing import Literal
 from pydantic import BaseModel
 
 from . import config, polza, semantic
+from .collect import SIGNAL_TOPICS
 from .documents import SERVICES
 from .sources import BANKS
 
 
 class Intent(BaseModel):
     section: Literal["rates", "history", "news", "unknown"]
-    service: Literal["monthly", "payment", "cash", "opening", "withdraw"] | None = None
+    service: (
+        Literal["monthly", "payment", "cash", "opening", "withdraw", "person"] | None
+    ) = None
     order: Literal["all", "cheaper", "higher", "min", "max"] = "all"
 
 
@@ -74,7 +77,7 @@ def route(question):
     if enabled():
         return structured(
             "Определи запрос аналитика рынка РФ. rates — цены, history — изменения тарифов, news — новости. "
-            "monthly — ведение счёта, payment — внешний платёж, cash — внесение, withdraw — выдача, opening — открытие. "
+            "monthly — ведение счёта, person — переводы физическим лицам, payment — внешний платёж юрлицу, cash — внесение, withdraw — выдача, opening — открытие. "
             "cheaper и higher относительно Альфы. Вне темы — unknown.",
             question,
             Intent,
@@ -87,6 +90,7 @@ def route(question):
                 ("withdraw", "сня|выдач"),
                 ("cash", "внес|пополн"),
                 ("opening", "откры"),
+                ("person", r"перевод\w* .{0,60}физ(?:ич|лиц|[.]? лиц)"),
                 ("payment", "платеж|перевод"),
                 ("monthly", "веден|обслуж|месяц"),
             ]
@@ -120,7 +124,7 @@ def route(question):
 def answer(question, data):
     intent = route(question)
     if intent.section == "news":
-        items = [n for n in data["news"] if n["topic"] in ("tariff", "product")][:6]
+        items = [n for n in data["news"] if n["topic"] in SIGNAL_TOPICS][:6]
         return dict(
             text="Новости ММБ" if items else "Подходящих новостей пока нет.", news=items
         )

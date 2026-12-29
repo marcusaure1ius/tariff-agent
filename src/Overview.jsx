@@ -10,6 +10,7 @@ import {
   Logo,
   money,
   date,
+  dayLabel,
   Btn,
   Select,
   Panel,
@@ -17,8 +18,9 @@ import {
   External,
 } from "./ui";
 
+import { Evidence, fileTarget } from "./Evidence";
 import { MarketBrief } from "./MarketBrief";
-import { NewsFilters, useNewsFilters } from "./NewsFilters";
+import { NewsFilters, useNewsFilters, adjacentEvents } from "./NewsFilters";
 
 export function Changes({ compact = false }) {
   const { data, go, show, db, bankName } = useApp();
@@ -64,11 +66,16 @@ export function Changes({ compact = false }) {
             <span className="grow">
               <span className="spread">
                 <b>{bankName(r.bank)}</b>
+                {r.attention && (
+                  <span className="tag amber">Резкое изменение</span>
+                )}
                 <small>{date(r.date, !compact)}</small>
               </span>
               <span className="sub">
                 {db.services[r.service][0]}
                 {!compact && " · " + r.plan}
+                {r.areas?.length > 1 &&
+                  " · " + r.areas.map((x) => x.region).join(", ")}
               </span>
               <span className="flex numbers">
                 {money(r.before, r.service, r.unit)}
@@ -85,7 +92,9 @@ export function Changes({ compact = false }) {
               {r.kind && (
                 <small>
                   {r.kind} ·{" "}
-                  {r.start ? "С " + r.start : "Дата действия не определена"}{" "}
+                  {r.start
+                    ? "С " + dayLabel(r.start)
+                    : "Дата действия не определена"}{" "}
                   {r.status === "scheduled" && " · Запланировано"}
                 </small>
               )}
@@ -137,7 +146,7 @@ export function News({ compact = false }) {
       {!compact && <NewsFilters {...controls} />}
       <section className={compact ? "card" : "card newsPage"}>
         <div className="spread">
-          <h2>{compact ? "Новости ММБ" : "Лента новостей"}</h2>
+          <h2>{compact ? "Market Watch" : "Лента Market Watch"}</h2>
           {compact ? (
             <button
               aria-label="Все новости"
@@ -174,11 +183,14 @@ export function News({ compact = false }) {
                 {n.bank && !n.rss && db.banks[n.bank]?.[0] === n.source && (
                   <Logo bank={n.bank} />
                 )}
+                {n.editorial ? "Редакция · " : ""}
                 {n.source}
               </span>
               {!compact && (
                 <>
-                  <span className={"tag " + n.topic}>{db.topics[n.topic]}</span>
+                  <span className={"tag " + n.topic}>
+                    {adjacentEvents[n.event] || db.topics[n.topic]}
+                  </span>
                   {n.category && n.category !== "other" && (
                     <span className="newsCategory">
                       {db.categories[n.category]}
@@ -193,6 +205,22 @@ export function News({ compact = false }) {
             ) : (
               <b>{n.title}</b>
             )}
+            {!compact && n.reason && (
+              <details className="method storyReason">
+                <summary>Почему в ленте</summary>
+                <p>
+                  {n.reason} {n.meaning}
+                </p>
+                {n.discoveredAt && (
+                  <External href={n.discoveredAt}>
+                    Страница, где агент нашёл публикацию
+                  </External>
+                )}
+                {n.observed && (
+                  <small>Найдено · {date(n.observed, true)} МСК</small>
+                )}
+              </details>
+            )}
             {!compact && n.summary && n.summary !== n.title && (
               <p>{n.summary}</p>
             )}
@@ -204,6 +232,7 @@ export function News({ compact = false }) {
 }
 export function Rate({ row: r }) {
   const { bankName, db, show } = useApp();
+  const original = r.source || db.docs.find((d) => d.id === r.doc)?.url;
   return (
     <Panel title={db.services[r.service][0]}>
       <div className="flex">
@@ -229,17 +258,69 @@ export function Rate({ row: r }) {
           {r.loc} {r.clause && "· п. " + r.clause}{" "}
           {r.revision && "· редакция " + r.revision}
         </small>
+        {r.attention && (
+          <div className="alert evidenceWarning">
+            <b>Резкое изменение тарифа</b>
+            {r.examples?.length > 0 && (
+              <>
+                <p>
+                  Как меняется комиссия за переводы физлицам при объёмах из
+                  стандартных портретов
+                </p>
+                {r.examples.map((x) => (
+                  <div key={x.id}>
+                    {x.segment} · {x.volume.toLocaleString("ru-RU")} ₽ в месяц ·{" "}
+                    <b>
+                      {Number(x.delta) > 0 ? "+" : ""}
+                      {Number(x.delta).toLocaleString("ru-RU")} ₽
+                    </b>
+                  </div>
+                ))}
+                <small>
+                  Расчёт по одной услуге. Итоговая стоимость пакета зависит от
+                  других операций.
+                </small>
+              </>
+            )}
+            <p>{r.impact}</p>
+          </div>
+        )}
+        {r.areas?.length > 1 && (
+          <details className="sourceContext" open>
+            <summary>
+              {r.previous
+                ? "Ставка изменилась в нескольких регионах"
+                : "Регионы с одинаковой ставкой"}
+            </summary>
+            {r.areas.map((a) => (
+              <div className="spread" key={a.eventKey || a.id}>
+                <b>{a.region}</b>
+                <div className="flex">
+                  {a.previous && (
+                    <External href={fileTarget(a.previous, a.beforeLoc)}>
+                      Было
+                    </External>
+                  )}
+                  <External href={fileTarget(a.doc, a.loc)}>
+                    {a.previous ? "Стало" : "Источник"}
+                  </External>
+                </div>
+              </div>
+            ))}
+          </details>
+        )}
         {r.previous && (
           <div className="versions">
             {[r.previous, r.doc].map((id, i) => (
               <div key={id}>
-                <External href={"/api/file/" + id}>
+                <External href={fileTarget(id, i ? r.loc : r.beforeLoc)}>
                   {i ? "Новая версия" : "Прежняя версия"}
                 </External>
                 <pre>
                   {i
                     ? r.quote
-                    : db.docs
+                    : r.beforeQuote ||
+                      db.docs
                         .find((x) => x.id === id)
                         ?.rows.find(
                           (x) =>
@@ -254,13 +335,68 @@ export function Rate({ row: r }) {
                               "currency",
                               "period",
                             ].every((k) => x[k] === r[k]),
-                        )?.quote || "Откройте оригинал"}
+                        )?.quote ||
+                      "Откройте оригинал"}
                 </pre>
               </div>
             ))}
           </div>
         )}
-        <pre>{r.quote}</pre>
+        {r.selectionReason && (
+          <p>
+            <b>{r.selectionReason}</b>
+          </p>
+        )}
+        <Evidence row={r} />
+        {r.doc && (
+          <div className="flex">
+            {" "}
+            <External href={fileTarget(r.doc, r.loc)}>
+              Открыть документ
+            </External>
+            {original?.startsWith("https://") && (
+              <External href={original}>На сайте банка</External>
+            )}
+          </div>
+        )}
+        {r.alternatives?.length > 0 && (
+          <div className="sourceContext">
+            {r.alternatives.map((alternative) => (
+              <div key={alternative.id}>
+                <b>
+                  {alternative.sourceType === "page"
+                    ? "На тарифной странице"
+                    : "В другом источнике"}{" "}
+                  ·{" "}
+                  {alternative.amount != null
+                    ? money(
+                        alternative.amount,
+                        alternative.service,
+                        alternative.unit,
+                      )
+                    : "Другие условия"}
+                </b>
+                <small>
+                  {alternative.loc} ·{" "}
+                  {alternative.start
+                    ? "с " + alternative.start
+                    : "начало действия не указано"}
+                </small>
+                <pre>{alternative.quote}</pre>
+                <div className="flex">
+                  {alternative.source && (
+                    <External href={alternative.source}>
+                      Источник расхождения
+                    </External>
+                  )}
+                  <External href={fileTarget(alternative.doc, alternative.loc)}>
+                    Копия на дату сбора
+                  </External>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {r.note && <p>{r.note}</p>}
         {r.doc && (
           <>
@@ -269,10 +405,15 @@ export function Rate({ row: r }) {
               {r.region || "Регион не указан"}
             </small>
             <small>
-              {r.start ? "С " + r.start : "Начало действия не указано"}{" "}
+              {r.start
+                ? "С " + dayLabel(r.start)
+                : "Начало действия не указано"}{" "}
               {r.end && "до " + r.end}
             </small>
-            {r.exception && <p>{r.exception}</p>}
+            {r.exception &&
+              r.exception !== r.footnotes?.map((x) => x.quote).join("\n") && (
+                <p>{r.exception}</p>
+              )}
             {["limit", "minimum", "maximum", "fixed", "percent"].map(
               (k, i) =>
                 r[k] != null && (
@@ -286,7 +427,7 @@ export function Rate({ row: r }) {
                         "Процент",
                       ][i]
                     }{" "}
-                    · {r[k]}
+                    · {r[k]} {k === "limit" && r.limitUnit}
                   </p>
                 ),
             )}
@@ -298,7 +439,15 @@ export function Rate({ row: r }) {
                 (x) =>
                   x.plan === r.plan &&
                   x.service === r.service &&
-                  x.bank === r.bank,
+                  x.bank === r.bank &&
+                  [
+                    "region",
+                    "segment",
+                    "unit",
+                    "period",
+                    "variant",
+                    "currency",
+                  ].every((k) => x[k] === r[k]),
               )
               .map((x) => (
                 <p key={x.id}>
@@ -310,11 +459,6 @@ export function Rate({ row: r }) {
       </div>
       {r.doc && (
         <>
-          <External
-            href={"/api/file/" + r.doc + "#page=" + r.loc.split(" ")[1]}
-          >
-            Открыть документ
-          </External>
           {r.previous && (
             <External href={"/api/file/" + r.previous}>
               Предыдущая версия

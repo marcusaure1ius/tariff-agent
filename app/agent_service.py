@@ -7,7 +7,7 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from . import agent, assistant, store
+from . import agent, assistant, snapshots
 
 
 def authorize(authorization: str = Header(default="")):
@@ -21,6 +21,9 @@ def authorize(authorization: str = Header(default="")):
 app = FastAPI(
     title="Radar internal agent", docs_url=None, redoc_url=None, openapi_url=None
 )
+
+
+app.add_middleware(snapshots.Capacity)
 
 
 class Question(BaseModel):
@@ -38,7 +41,7 @@ def health():
 
 @app.post("/internal/v1/ask", dependencies=[Depends(authorize)])
 def ask(payload: Question):
-    return assistant.ask(payload.text, store.load())
+    return assistant.ask(payload.text, snapshots.dashboard())
 
 
 @app.post("/internal/v1/suggest", dependencies=[Depends(authorize)])

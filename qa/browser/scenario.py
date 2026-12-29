@@ -76,7 +76,11 @@ async def main(profile):
             await page.set_viewport_size(1440, 920)
         await (await await_control('a[href="#matrix"]')).click()
         steps.append("Матрица")
-        await (await await_control("table.matrix tbody button")).click()
+        # The async scenario above the matrix can move the row during a click.
+        await await_control(".scenario .assumptions")
+        rate = await await_control("table.matrix tbody button")
+        await rate.scroll_into_view()
+        await rate.click()
         await await_control('dialog[open] a[href^="/api/file/"]')
         text = await page.evaluate(
             "() => document.querySelector('dialog[open]').innerText"

@@ -12,7 +12,7 @@ from pathlib import Path
 import bcrypt
 import uvicorn
 
-from app import config, store
+from app import config, market, official_pages, scenarios, store
 
 
 def seed():
@@ -29,6 +29,158 @@ def seed():
     )
     doc = store.load()["docs"][0]
     store.approve(doc["id"], doc["rows"][0]["id"], {})
+    table = "Ведение счёта 777 руб."
+    store.ingest(
+        "alfa",
+        "https://example.org/qa/page#table-1",
+        table.encode(),
+        "Тарифная страница",
+        "Эталон QA",
+        text={"Таблица 1": table},
+        profile=dict(segment="ЮЛ", region="Москва", start="2026-01-01"),
+    )
+    page = store.load()["docs"][0]
+    store.approve(page["id"], page["rows"][0]["id"], {})
+    for area, day, price in [
+        ("Россия", "2027-01-01", 30),
+        ("Казань", "2027-01-15", 25),
+    ]:
+        terms = f"Пакет «Тариф по региону»\nРегион: {area}\nСегмент: ИП\nДействует с {day}\nПлатёж в другой банк {price} руб."
+        store.ingest(
+            "bspb",
+            "https://example.org/qa/" + day + ".pdf",
+            terms.encode(),
+            "Зона",
+            text={"Стр. 1": terms},
+        )
+        document = store.load()["docs"][0]
+        store.approve(document["id"], document["rows"][0]["id"], {})
+    for slot, name, day, amount in [
+        (0, "Деловой", "01", "2"),
+        (1, "Деловой", "15", "0,2"),
+        (2, "Спорный", "10", "3"),
+        (3, "Спорный", "10", "4"),
+        (4, "По договору", "10", "5*"),
+    ]:
+        fee = amount.removesuffix("*") + " %" + ("*" if amount.endswith("*") else "")
+        body = f"Тарифный пакет «{name}»\nДействует с {day}.02.2026\nРегион: Россия\nСегмент: ИП\nПереводы физическим лицам {fee}"
+        link = "https://www.tbank.ru/business/tariffs/"
+        sample = official_pages.sample(
+            f"<h1>Условия для предпринимателя</h1><p>Срок акции в днях · {slot + 1}</p>",
+            {"kind": "terms", "url": link},
+            link,
+        )
+        market.save_check(
+            "tbank",
+            dict(
+                officialPages=[sample],
+                captureId="qa-" + str(slot),
+                date="2026-02-01T10:00:00+03:00",
+                count=0,
+                logs=[],
+                tables=[["https://www.tbank.ru/business/tariffs/", slot, body]],
+            ),
+        )
+    # Isolated test edition for the reference-only price. Never publish it as a dated observation.
+    ref = {
+        "Стр. 1": "Действует с 08.12.2026",
+        "Стр. 4": "Простой Продвинутый Профессиональный\nИП и юр. лицам в другие банки по номеру счета\nили через Систему Быстрых Платежей (СБП) 49 ₽ 29 ₽ 19 ₽",
+    }
+    store.ingest(
+        "tbank",
+        "https://example.org/qa/checked.pdf",
+        "\n".join(ref.values()).encode(),
+        "Образец",
+        text=ref,
+        capture=dict(observed=store.now(), id="qa-rates", revision="qa"),
+    )
+    scenarios.EDITIONS["tbank"] = store.load()["docs"][0]["hash"]
+    market.save_check(
+        "sber",
+        dict(
+            date="2026-12-18T06:04:00+03:00",
+            count=0,
+            logs=[],
+            press=[
+                dict(
+                    bank="sber",
+                    source="Сбер",
+                    url="https://www.sberbank.ru/ru/s_m_business/news/article?newsID=qa",
+                    title="15 декабря 2026 Изменения в тарифах",
+                    discoveredAt="https://www.sberbank.ru/ru/s_m_business/news",
+                ),
+                dict(
+                    title="Банк запустил подбор ставки по накопительному счёту с помощью ИИ для физлиц",
+                    url="https://example.org/news/innovation",
+                    source="Тестовое СМИ",
+                    rss=True,
+                    date="2026-12-16T13:20:00+03:00",
+                ),
+                dict(
+                    title="ЦБ изменил комиссии за переводы бизнеса в цифровых рублях",
+                    url="https://example.org/news/rules",
+                    source="Тестовое СМИ",
+                    rss=True,
+                    date="2026-12-18T16:40:00+03:00",
+                ),
+                dict(
+                    title="Банк и маркетплейс заключили соглашение о кредитовании",
+                    url="https://example.org/news/partner",
+                    source="Тестовое СМИ",
+                    rss=True,
+                    date="2026-12-17T17:20:00+03:00",
+                ),
+            ],
+        ),
+    )
+    address = "https://example.org/qa/terms.pdf"
+    market.save_check(
+        "tochka",
+        dict(
+            date="2026-12-14T18:06:37+03:00",
+            logs=[],
+            files=[dict(url=address)],
+            count=1,
+        ),
+    )
+    market.save_check(
+        "tochka",
+        dict(
+            date="2026-12-18T06:04:00+03:00",
+            logs=[[address, "HTTP 403"]],
+            count=0,
+            failed=[address],
+            skipped=1,
+            pending=[("file", "https://example.org/qa/next.pdf", "Следующий документ")],
+            attempts=[
+                dict(
+                    url="https://example.org/qa/news",
+                    kind="press",
+                    state="ok",
+                    method="HTTP",
+                )
+            ],
+        ),
+    )
+
+    with store.LOCK:
+        s = store.load()
+        s["events"] = [
+            dict(
+                id=code,
+                kind="Новое предложение",
+                bank="tbank",
+                date=store.now(),
+                title=title,
+                url="https://www.tbank.ru/business/" + code + "/",
+            )
+            for code, title in (
+                ("promo", "РЕКЛАМА Банковская карта"),
+                ("new-overdraft", "Овердрафт для ИП"),
+            )
+        ]
+        store.commit(s)
+    market.publish()
 
 
 def run():
@@ -44,7 +196,7 @@ def run():
     os.environ.update(
         RADAR_ENV="test",
         RADAR_BUILD="browser-ci",
-        RADAR_VERSION="0.5.0",
+        RADAR_VERSION="0.6.0",
         RADAR_WORKER="external",
         RADAR_HASH=bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
         POLZA_DAILY_LIMIT="0",

@@ -23,6 +23,7 @@ def request_for(job, key, state):
             if s.get("bank") == key or (s.get("kind") == "rss" and s.get("name") == key)
         ],
         pending=state["checks"].get(key, {}).get("pending", []),
+        regional_links=state["checks"].get(key, {}).get("regionalLinks", {}),
         known_urls=[i["url"] for i in state["news"]] if key in feeds(state) else [],
     )
 
@@ -42,7 +43,7 @@ def project(check, read):
     previous = next(
         (
             r
-            for r in reversed(store.load()["check_history"])
+            for r in reversed(store.load("check_history")["check_history"])
             if r.get("captureId") == check.request_id
         ),
         None,
@@ -72,6 +73,19 @@ def project(check, read):
                 timespec="seconds"
             ),
         )
+        if parent := result.get("fileOrigins", {}).get(item.url):
+            evidence["parent"] = parent
+        scope_proof = next(
+            (
+                v
+                for v in result.get("regionalLinks", {}).get(item.url, [])
+                if v.get("region") == item.region
+                and v.get("segment", "") == item.segment
+            ),
+            None,
+        )
+        if scope_proof:
+            evidence["areaEvidence"] = scope_proof
         try:
             message = store.ingest(
                 key, item.url, blob, item.title, profile=scope, capture=evidence
@@ -84,7 +98,7 @@ def project(check, read):
                 [item.url, type(exc).__name__]
             )
             message = "Файл получен, не разобран · " + type(exc).__name__
-        result["files"].append(dict(url=item.url, **evidence))
+        result["files"].append(dict(url=item.url, **scope, **evidence))
         result["logs"].append([item.url, message])
     if check.catalog:
         scan = catalog_scan.save_catalog(
@@ -131,7 +145,7 @@ def process_ready(conn, req):
 
 
 def run(job, key):
-    req = request_for(job, key, store.load())
+    req = request_for(job, key, store.load("sources", "checks", "news"))
     until = time.monotonic() + float(os.getenv("CAPTURE_TIMEOUT_SECONDS", "3600"))
     with db.connect() as conn:
         conn.autocommit = True

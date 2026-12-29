@@ -70,7 +70,9 @@ services:
     volumes: [test-files:/data]
     environment:
       <<: *core
+      MALLOC_ARENA_MAX: "2"
       RADAR_HOST: radar-test.aimolniya.ru
+      RADAR_SCHEDULER: ${TEST_SCHEDULER:-off}
       RADAR_HASH: ${TEST_LOGIN_HASH:?test account required}
       RADAR_AGENT_URL: http://radar-test-agent:8732
       RADAR_AGENT_TOKEN: ${TEST_AGENT_TOKEN:?internal key required}
@@ -134,6 +136,7 @@ services:
     volumes: [test-files:/data:ro]
     environment:
       <<: *core
+      MALLOC_ARENA_MAX: "2"
       HOME: /tmp
       DATABASE_URL: postgresql://radar_reader:${TEST_AGENT_DB_PASSWORD:?agent password required}@radar-test-db:5432/radar_test
       RADAR_AGENT_TOKEN: ${TEST_AGENT_TOKEN:?internal key required}

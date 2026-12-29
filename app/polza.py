@@ -6,6 +6,7 @@ import os
 import ssl
 import threading
 import time
+from contextvars import ContextVar, copy_context
 from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -16,6 +17,29 @@ import truststore
 from . import config, db
 
 batch = threading.local()
+run_id = ContextVar("run_id", default="")
+
+
+def tracked(fn):
+    """Propagate attribution when a single job uses multiple worker threads."""
+    ctx = copy_context()
+
+    def invoke(*args, **kwargs):
+        return ctx.copy().run(fn, *args, **kwargs)
+
+    return invoke
+
+
+def cost_for(jid):
+    prefix = "run:" + jid + ":"
+    with db.ledger() as run:
+        row = run(
+            "select coalesce(sum(actual),0),coalesce(sum(case when actual is null then reserved else 0 end),0) from spend where substr(id,1,?)=?",
+            (len(prefix), prefix),
+        ).fetchone()
+    return dict(cost=round(float(row[0]), 6), reserved=round(float(row[1]), 6))
+
+
 TZ = ZoneInfo("Europe/Moscow")
 
 
@@ -43,7 +67,7 @@ class BudgetError(Exception):
 def reserve(name, rub, purpose):
     if not math.isfinite(rub) or rub <= 0:
         raise ValueError("Invalid reservation")
-    request_id = uuid4().hex
+    request_id = ("run:" + run_id.get() + ":" if run_id.get() else "") + uuid4().hex
     with db.ledger() as run:
         today = day()
         if getattr(batch, "day", today) != today:

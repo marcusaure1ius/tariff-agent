@@ -31,6 +31,10 @@ class Fake:
                 )
             ],
             releases=[dict(tag_name="v0.5.0", draft=False)],
+            tags=[
+                dict(name="v0.6.0", commit={"sha": "a" * 40}),
+                dict(name="bad", commit={"sha": "x"}),
+            ],
         )
 
     def request(self, path, payload=None, method="POST"):
@@ -86,6 +90,7 @@ def test_offline_retry_no_duplicates_and_no_double_write():
     )
     assert cache["runs"][0]["result"] == "failure"
     assert cache["releases"] == [{"tag": "v0.5.0"}]
+    assert cache["tags"] == [dict(tag="v0.6.0", rev="a" * 40)]
     gh.sent = []
     sync.synchronize(gh, p, cache, "branch", True)
     assert not gh.sent

@@ -5,7 +5,7 @@ import hashlib
 import json
 from collections import defaultdict
 
-from . import config, extraction, knowledge, store, terms
+from . import batches, config, extraction, knowledge, store, terms
 from . import fingerprints as fp
 
 
@@ -14,6 +14,7 @@ def scope(d):
         [
             d["bank"],
             d["hash"],
+            d.get("textKey", d["hash"]),
             fp.context(d.get("plan"), d.get("profile")),
             d.get("start") or "",
             d.get("end") or "",
@@ -40,6 +41,7 @@ def merge_rows(d, rows):
 
 
 def merge_queue(s, group, primary):
+    s["queue"] = [part for t in s["queue"] for part in batches.expand(t)]
     ids = {d["id"] for d in group}
     mapped = defaultdict(lambda: defaultdict(list))
     for t in s["queue"]:
@@ -101,7 +103,12 @@ def recover_versions(s):
             raise ValueError(
                 "Невозможно однозначно восстановить последовательность разбора"
             )
-        current = [t for t in s["queue"] if t["doc"] == d["id"]]
+        current = [
+            part
+            for t in s["queue"]
+            if t["doc"] == d["id"]
+            for part in batches.expand(t)
+        ]
         s["queue"] = [t for t in s["queue"] if t["doc"] != d["id"]]
         before = list(extraction.chunks(d))
         count = len(d["rows"])
@@ -172,12 +179,13 @@ def migrate(s):
     groups = defaultdict(list)
     checked = {}
     for d in s["docs"]:
-        if d["hash"] not in checked:
+        text_id = d.get("textKey", d["hash"])
+        if text_id not in checked:
             blob = (store.ROOT / "files" / (d["hash"] + "." + d["kind"])).read_bytes()
             if hashlib.sha256(blob).hexdigest() != d["hash"]:
                 raise ValueError("Повреждён оригинал")
-            checked[d["hash"]] = fp.manifest(store.ROOT, d, store.pages(d), blob)
-        fp.describe(d, checked[d["hash"]])
+            checked[text_id] = fp.manifest(store.ROOT, d, store.pages(d), blob)
+        fp.describe(d, checked[text_id])
         if d["active"]:
             groups[scope(d)].append(d)
     merged = []
@@ -206,6 +214,9 @@ def migrate(s):
                 merged.append([d["id"], primary["id"]])
         merge_rows(primary, [dict(r) for d in group for r in d["rows"]])
     recovered = recover_versions(s)
+    batches.optimize(
+        s, {d["id"] for d in s["docs"] if d["active"] and d["kind"] in ("xlsx", "xls")}
+    )
     active = {d["id"] for d in s["docs"] if d["active"]}
     if any(t["doc"] not in active for t in s["queue"]):
         raise ValueError("Остались задания без активного сборника")

@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import TestBuild from "./TestBuild";
+import { PagePanel } from "./OfficialPages";
+import { SectionData } from "./SectionData";
+import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
 import { Input } from "@alfalab/core-components-input";
 import {
   RefreshCw,
@@ -41,75 +44,10 @@ import "./radar.css";
 import "./products.css";
 import "./portraits.css";
 
-function Schedule() {
-  const { db, submit, close } = useApp();
-  const [days, set] = useState(db.schedule.days);
-  return (
-    <Panel title="Расписание проверок">
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (
-            await submit("schedule", {
-              days,
-              time: e.target.time.value,
-              publish: e.target.publish.value,
-            })
-          )
-            close();
-        }}
-      >
-        <p>
-          Проверять тарифные сборники и RSS в выбранные дни по московскому
-          времени.
-        </p>
-        <div className="week">
-          {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((day, i) => (
-            <button
-              type="button"
-              key={day}
-              aria-pressed={days.includes(i)}
-              onClick={() =>
-                set(
-                  days.includes(i) ? days.filter((d) => d !== i) : [...days, i],
-                )
-              }
-            >
-              {day}
-            </button>
-          ))}
-        </div>
-        <label htmlFor="scanAt">Начало сбора</label>
-        <input
-          id="scanAt"
-          type="time"
-          required
-          name="time"
-          defaultValue={db.schedule.time}
-        />
-        <label htmlFor="publishAt">Публикация обзора</label>
-        <input
-          id="publishAt"
-          name="publish"
-          type="time"
-          required
-          defaultValue={db.schedule.publish}
-        />
-        <small>
-          {days.length
-            ? "Расписание работает, пока локальный сервер запущен. При позднем запуске проверка пройдёт в тот же день."
-            : "Автопроверка отключена. Выберите дни для включения."}
-        </small>
-        <Btn view="primary" type="submit">
-          Сохранить
-        </Btn>
-      </form>
-    </Panel>
-  );
-}
+import { Schedule } from "./RunSchedule";
 
 function Ask({ question = "" }) {
-  const { db, bankName, show } = useApp();
+  const { db, bankName, show, submit, busy } = useApp();
   const [q, set] = useState(question),
     [result, answer] = useState(),
     [loading, wait] = useState(false);
@@ -118,7 +56,7 @@ function Ask({ question = "" }) {
     set(text);
     wait(true);
     try {
-      answer(await api("ask", { text }));
+      answer({ ...(await api("ask", { text })), request: text.trim() });
     } catch (e) {
       answer({ text: e.message });
     } finally {
@@ -147,7 +85,7 @@ function Ask({ question = "" }) {
           rightAddons={
             <button
               className="send"
-              disabled={loading}
+              disabled={loading || busy}
               type="submit"
               aria-label="Спросить"
             >
@@ -163,6 +101,7 @@ function Ask({ question = "" }) {
           "Сколько стоит платёж в Т-Банке?",
           "Какие тарифы изменились?",
           "Какие продукты запустили?",
+          "Добавь банк Хлынов https://www.bank-hlynov.ru/business/rko-dlya-biznesa/",
         ].map((t) => (
           <button key={t} className="prompt" onClick={() => send(t)}>
             {t}
@@ -184,12 +123,47 @@ function Ask({ question = "" }) {
                   ),
                 )}
             </div>
+            {result.proposal && (
+              <div className="sourceProposal">
+                <small>
+                  {
+                    {
+                      page: "Страница тарифов",
+                      press: "Пресс-центр",
+                      catalog: "Каталог",
+                      file: "Сборник",
+                    }[result.proposal.kind]
+                  }
+                </small>
+                <External href={result.proposal.url}>
+                  {result.proposal.url}
+                </External>
+                <div className="flex">
+                  <Btn
+                    view="primary"
+                    disabled={busy || q.trim() !== result.request}
+                    onClick={async () => {
+                      if (await submit("sources", result.proposal))
+                        answer({
+                          text: "Источник есть в реестре. При следующем обходе агент его проверит.",
+                        });
+                    }}
+                  >
+                    Подтвердить источник
+                  </Btn>
+                  <Btn disabled={busy} onClick={() => answer(null)}>
+                    Отменить
+                  </Btn>
+                </div>
+              </div>
+            )}
             {result.warning && <small>{result.warning}</small>}
             {result.refs?.map((r) => (
               <p className="citation" key={r.n}>
                 <External href={r.url}>
                   [{r.n}] {r.bank && db.banks[r.bank] ? bankName(r.bank) : ""}{" "}
-                  {r.title} · {r.loc} {r.date}
+                  {r.title}
+                  {r.loc && " · " + r.loc} {r.date}
                 </External>
               </p>
             ))}
@@ -343,7 +317,9 @@ function Navigation({ page }) {
         <span>
           Расписание
           <small>
-            {db.schedule.days.length ? db.schedule.time + " МСК" : "Отключено"}
+            {db.monitoring?.next
+              ? db.monitoring.next.slice(11, 16) + " МСК"
+              : "Отключено"}
           </small>
         </span>
       </button>
@@ -351,18 +327,24 @@ function Navigation({ page }) {
   );
 }
 const panels = {
+  gap: GapPanel,
+  channel: ChannelPanel,
+  runtime: RuntimePanel,
   schedule: Schedule,
   source: SourceForm,
   archive: Archive,
   ask: Ask,
   product: ProductPanel,
   doc: DocumentPanel,
+  official: PagePanel,
   upload: UploadPanel,
   rate: Rate,
   map: Mapping,
   extraction: ExtractionPanel,
 };
 function App() {
+  const [activity, setActivity] = useState(null);
+  const refreshId = React.useRef(0);
   const [db, update] = useState(null),
     [notice, notify] = useState(""),
     [route, setRoute] = useState(location.hash),
@@ -374,10 +356,12 @@ function App() {
     window.scrollTo(0, 0);
   }
   async function refresh() {
+    const request = ++refreshId.current;
     try {
-      update(await api("state"));
+      const data = await api("state?view=desk");
+      if (request === refreshId.current) update(data);
     } catch {
-      notify("Нет связи с сервером");
+      if (request === refreshId.current) notify("Нет связи с сервером");
     }
   }
   useEffect(() => {
@@ -391,9 +375,38 @@ function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   useEffect(() => {
-    const timer = setInterval(refresh, db?.running ? 1800 : 30000);
-    return () => clearInterval(timer);
-  }, [db?.running]);
+    let disposed = false,
+      timer,
+      checkpoint,
+      fullAt = Date.now();
+    async function poll() {
+      let wait = 10000;
+      try {
+        const state = await api("overview/activity");
+        if (disposed) return;
+        setActivity(state);
+        const key = JSON.stringify(state.checkpoint);
+        if (
+          (checkpoint !== undefined && checkpoint !== key) ||
+          Date.now() - fullAt > 29000
+        ) {
+          await refresh();
+          fullAt = Date.now();
+        }
+        checkpoint = key;
+        wait = state.running ? 4000 : 10000;
+      } catch {
+        if (!disposed) setActivity({ error: true });
+      } finally {
+        if (!disposed) timer = setTimeout(poll, wait);
+      }
+    }
+    poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [db?.job?.id, db?.running]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => notify(""), 4500);
@@ -430,8 +443,13 @@ function App() {
     Dialog = panels[panel?.type];
   const ctx = {
     db,
+    activity,
     data: db,
-    initialBank: Object.hasOwn(db.banks, bank) ? bank : "",
+    initialBank:
+      Object.hasOwn(db.banks, bank) ||
+      (page === "sources" && Object.hasOwn(db.feeds, bank))
+        ? bank
+        : "",
     go,
     show,
     close,
@@ -479,7 +497,15 @@ function App() {
             </Btn>
           </div>
         </div>
-        <Page key={route} />
+        <SectionData
+          view={
+            { sources: "sources", knowledge: "records", products: "products" }[
+              page
+            ]
+          }
+        >
+          <Page key={route} />
+        </SectionData>
       </main>
       {Dialog && <Dialog {...panel} key={panel.type + panel.id} />}
       {notice && !panel && (

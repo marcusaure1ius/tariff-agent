@@ -24,6 +24,7 @@ def check():
         try:
             with store.LOCK:
                 s = store.load()
+                db.index(doc, {"rolled-back": "Вклад"})
                 s["docs"].clear()
                 store.commit(s)
                 raise ValueError("simulate a worker error")
@@ -31,6 +32,7 @@ def check():
             if str(err) != "simulate a worker error":
                 raise
         assert any(d["id"] == doc for d in store.load()["docs"])
+        assert not db.search("вклад", [doc])
         db.index(doc, {"1": "Ставка вклада"})
         db.index(doc, {"1": "Ставка вклада"})
         assert len(db.search("вклад", [doc])) == 1

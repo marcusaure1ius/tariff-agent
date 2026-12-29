@@ -26,6 +26,7 @@ const field = (name) => p.locator('dialog [name="' + name + '"]');
 const search = p.getByLabel("Поиск", { exact: true });
 try {
   await p.goto("http://127.0.0.1:8731/#review");
+  await button("Все предварительные строки");
   await lines.first().waitFor();
   const counts = await p
     .locator(".reviewTabs span")
@@ -36,7 +37,11 @@ try {
     counts[0],
     counts.slice(1).reduce((a, b) => a + b, 0),
   );
-  await p.locator(".reviewList .spread button").first().click();
+  await p
+    .locator(".reviewList .spread button")
+    .filter({ hasText: "Разбор документов" })
+    .first()
+    .click();
   await p.getByText("Остаток лимита").waitFor();
   await button("Вернуться к проверке");
   await button("Следующая страница");

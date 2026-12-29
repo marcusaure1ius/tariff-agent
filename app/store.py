@@ -2,19 +2,21 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import db, terms
+from . import db, ocr, reading, resolution, terms
 from . import fingerprints as fp
 from .documents import SERVICES, extract, read_file
-from .sources import SUPPORT
+from .sources import SUPPORT, placement_only, placement_topics
 
 ROOT = Path(os.getenv("TARIFF_DATA", "data"))
 TZ = ZoneInfo("Europe/Moscow")
 LOCK = db.LOCK
+READER = "reader-3"
 
 
 def now():
@@ -42,14 +44,35 @@ def defaults(s):
         s.setdefault(k, [])
     for k in ("checks", "preferences", "aliases", "custom_services"):
         s.setdefault(k, {})
-    s.setdefault(
-        "schedule", dict(time="06:00", publish="09:00", last="", days=list(range(7)))
-    )
+    from .cadence import DEFAULT
+
+    if "schedule" not in s:
+        s["schedule"] = dict(
+            time=DEFAULT[0],
+            times=list(DEFAULT),
+            publish="09:00",
+            last="",
+            days=list(range(7)),
+        )
+    config = s["schedule"]
+    if (
+        "times" not in config
+        and not config.get("custom")
+        and config.get("time") == DEFAULT[0]
+        and config.get("publish", "09:00") == "09:00"
+    ):
+        config["times"] = list(DEFAULT)
+    config.setdefault("publish", "09:00")
+    config.setdefault("last", "")
     return s
 
 
-def load():
-    return defaults(LOCK.read())
+def load(*collections):
+    """Read/update the named PG collections only. The file fallback always commits a whole snapshot."""
+    data = defaults(LOCK.read(*collections))
+    if db.url() and collections:
+        return {key: data[key] for key in collections if key in data}
+    return data
 
 
 def commit(s):
@@ -57,7 +80,27 @@ def commit(s):
 
 
 def pages(d):
-    return json.loads((ROOT / "files" / (d["hash"] + ".json")).read_text())
+    return json.loads(
+        (ROOT / "files" / (d.get("textKey", d["hash"]) + ".json")).read_text()
+    )
+
+
+def save_text(sha, content):
+    """Keep the first text layer immutable, including when a later OCR run reads more."""
+    folder = ROOT / "files"
+    data = json.dumps(content, ensure_ascii=False).encode()
+    key = sha
+    base = folder / f"{sha}.json"
+    if base.exists() and list(json.loads(base.read_bytes()).items()) != list(
+        content.items()
+    ):
+        key += "." + hashlib.sha256(data).hexdigest()
+    target = folder / f"{key}.json"
+    if not target.exists():
+        tmp = folder / uid()
+        tmp.write_bytes(data)
+        tmp.replace(target)
+    return key
 
 
 def initialize():
@@ -93,42 +136,30 @@ def source_key(url):
     return re.sub(r"/update-\d{8}/?$", "/", url)
 
 
-def active_rows(state, day=None):
-    return terms.projection(state, day or now()[:10])
+def active_rows(state, day=None, *, region="", segment=""):
+    return resolution.view(state, day or now()[:10], region, segment)[0]
 
 
 def remember(s, d, r, auto=False):
-    old = next(
-        (
-            x
-            for x in active_rows(s, r.get("start") or now()[:10])
-            if x["bank"] == d["bank"] and terms.signature(x) == terms.signature(r)
-        ),
-        None,
-    )
-    if old and old["doc"] == d["id"]:
+    if not resolution.source_type(d):
+        raise ValueError("Новость или справочная страница не подтверждает тариф")
+    key = resolution.scope(d["bank"], r)
+    if any(
+        a["approved"]
+        and resolution.scope(d["bank"], a) == key
+        and a.get("start") == r.get("start")
+        for a in d["rows"]
+    ):
         raise ValueError("Ставка уже подтверждена")
-    if old and next(t for t in s["docs"] if t["id"] == old["doc"])["key"] != d["key"]:
-        raise ValueError(
-            "Ставка подтверждена в другой серии. Уточните вариант или пакет"
-        )
+    prior = None
+    if resolution.source_type(d) == "upload":
+        prior = resolution.decide(
+            resolution.groups(s, key).get(key, []), r.get("start") or now()[:10]
+        )[0]
     r.update(approved=True, status="approved", auto=auto, verified=now())
     s["aliases"][terms.mapping_key(d["bank"], r)] = r["service"]
-    kind = terms.event(old, r)
-    if kind:
-        s["history"].insert(
-            0,
-            dict(
-                r,
-                bank=d["bank"],
-                date=now(),
-                before=old["amount"],
-                beforeRules={k: old.get(k) for k in (*terms.RULES, "note")},
-                doc=d["id"],
-                previous=old["doc"],
-                kind=kind,
-            ),
-        )
+    changes = resolution.refresh_history(s, d["bank"], r, prior_upload=prior)
+    resolution.notify(s, changes)
     s["audit"].append(
         dict(
             row=r["id"],
@@ -138,6 +169,29 @@ def remember(s, d, r, auto=False):
             service=r["service"],
         )
     )
+
+
+def prepare_rows(s, d, rows):
+    bank = d["bank"]
+    capture = d.get("capture")
+    profile = d.get("profile")
+    for row in rows:
+        row.update(id=uid(), **{k: v for k, v in (profile or {}).items() if v})
+        if not row.get("start"):
+            row["start"] = d["start"]
+        if capture and (proof := capture.get("areaEvidence")):
+            row.setdefault("context", []).append(
+                dict(
+                    field="region",
+                    loc="Раздел тарифов банка",
+                    quote=proof["caption"],
+                    source=proof["source"],
+                )
+            )
+        terms.prepare(row, d)
+        label = terms.mapped(s, bank, row)
+        if label and label in SERVICES:
+            row.update(service=label, matched="Подтверждённое соответствие")
 
 
 def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=None):
@@ -194,27 +248,61 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         return True
 
     with LOCK:
-        s = load()
+        if db.url():
+            for digest, stored, variant, fields in db.edition_headers(bank, series):
+                if fp.audience(variant, fields) != audience:
+                    continue
+                if (
+                    digest == sha
+                    and fp.context(variant, fields) == scope
+                    and stored == (url if url.startswith("https://") else "")
+                ):
+                    return "Без изменений"
+                break
+        s = load("docs")
         if already_known(s, previous(s)):
             return "Без изменений"
+    del s
     kind, content = ("txt", text) if text is not None else read_file(blob)
     content = {k: v.replace("\x00", "") for k, v in content.items()}
-    rows = extract(bank, content, plan)
+    scans = ocr.recognize(blob, content) if kind == "pdf" else {}
+    if kind == "pdf" and not any(value.strip() for value in content.values()):
+        raise ValueError("В PDF не удалось прочитать ни одной страницы")
+    placements = placement_only(dict(bank=bank, url=url))
+    rows = (
+        []
+        if placements or kind == "zip"
+        else reading.enrich(
+            bank, content, extract(bank, content, plan), plan, scans, profile
+        )
+    )
     folder = ROOT / "files"
     folder.mkdir(parents=True, exist_ok=True)
-    for ext, b in [
-        (kind, blob),
-        ("json", json.dumps(content, ensure_ascii=False).encode()),
-    ]:
-        target = folder / f"{sha}.{ext}"
-        if not target.exists():
-            tmp = folder / uid()
-            tmp.write_bytes(b)
-            tmp.replace(target)
-    index = fp.manifest(ROOT, dict(hash=sha, kind=kind), content, blob)
+    target = folder / f"{sha}.{kind}"
+    if not target.exists():
+        tmp = folder / uid()
+        tmp.write_bytes(blob)
+        tmp.replace(target)
     with LOCK:
-        s = load()
+        key = save_text(sha, content)
+    index = fp.manifest(ROOT, dict(hash=sha, kind=kind, textKey=key), content, blob)
+    with LOCK:
+        names = [
+            "docs",
+            "sources",
+            "audit",
+            "history",
+            "aliases",
+            "rulings",
+            "notifications",
+            "document_events",
+            "custom_services",
+        ]
+        # An existing revision may have in-flight work to transfer.
+        s = load(*names)
         prev = previous(s)
+        if prev and "queue" not in s:
+            s.update(load("queue"))
         if already_known(s, prev):
             return "Без изменений"
         d = dict(
@@ -222,6 +310,8 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             key=series,
             bank=bank,
             hash=sha,
+            textKey=key,
+            reader=READER,
             kind=kind,
             title=title[:220],
             url=url if url.startswith("https://") else "",
@@ -230,10 +320,15 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             active=True,
             previous=None,
             changed=[],
-            start=terms.effective("\n".join(list(content.values())[:2])),
+            start=""
+            if kind == "zip"
+            else terms.effective("\n".join(list(content.values())[:2])),
             profile=profile or {},
             plan=plan,
+            ocr=scans,
         )
+        if placements:
+            d["directions"] = list(placement_topics(bank, url))
         if capture:
             d["capture"] = capture
         # A mirror may start returning its own series. Retain the old address as provenance only.
@@ -247,7 +342,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                 for origin in item.get("origins", []):
                     if (origin["key"], origin["url"]) == (series, d["url"]):
                         origin["detached"] = True
-        if bank in SUPPORT and url == SUPPORT[bank][0]:
+        if kind == "zip" or (bank in SUPPORT and url == SUPPORT[bank][0]):
             d["referenceOnly"] = True
         fp.describe(d, index)
         d["changeType"] = "initial"
@@ -282,16 +377,12 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             # Preserve unfinished work, including split ranges, without reopening finished pages.
             from . import extraction
 
-            extraction.transfer(s, prev, d, diff)
-        for row in rows:
-            row.update(id=uid(), **(profile or {}))
-            if not row.get("start"):
-                row["start"] = d["start"]
-            terms.prepare(row, d)
-            label = terms.mapped(s, bank, row)
-            if label and label in SERVICES:
-                row.update(service=label, matched="Подтверждённое соответствие")
-        if prev:
+            if kind == "zip" or placements:
+                extraction.park_reference_tasks(s, prev)
+            else:
+                extraction.transfer(s, prev, d, diff)
+        prepare_rows(s, d, rows)
+        if prev and not placements and kind != "zip":
             fp.carry(prev, d, diff, content, uid)
         s["docs"].insert(0, d)
         if capture and prev and d["changeType"] != "layout":
@@ -323,21 +414,25 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                     kind="document.revised",
                 ),
             )
-        if prev:
+        if capture:
+            from .verification import approve_verified
+
+            approve_verified(s, d, content)
+        elif prev and not shared_change:
+            groups = resolution.groups(s)
+            counts = Counter(terms.signature(r) for r in rows)
             for r in rows:
-                old = [
-                    x
-                    for x in active_rows(s, r.get("start") or now()[:10])
-                    if x["bank"] == bank and terms.signature(x) == terms.signature(r)
-                ]
+                if not r.get("start") or r.get("needsContext"):
+                    continue
+                prior = groups.get(resolution.scope(bank, r), [])
+                old = resolution.decide(prior, r["start"], s.get("rulings"))[0]
                 if (
                     r.get("status") != "rejected"
                     and not r.get("reusedFrom")
-                    and not shared_change
-                    and len(old) == 1
-                    and old[0]["doc"] == prev["id"]
-                    and terms.automatic(old[0], r)
-                    and sum(terms.signature(x) == terms.signature(r) for x in rows) == 1
+                    and old
+                    and old["doc"] == prev["id"]
+                    and terms.automatic(old, r)
+                    and counts[terms.signature(r)] == 1
                 ):
                     remember(s, d, r, True)
         db.index(d["id"], content)
@@ -349,6 +444,10 @@ def approve(doc_id, row_id, fields):
     with LOCK:
         s = load()
         d = next(x for x in s["docs"] if x["id"] == doc_id and x["active"])
+        if d.get("kind") == "zip":
+            raise ValueError("Выберите отдельное издание из архива")
+        if placement_only(d):
+            raise ValueError("Условия накоплений нельзя подтвердить как комиссию РКО")
         if row_id:
             r = next(
                 x
@@ -394,7 +493,7 @@ def approve(doc_id, row_id, fields):
             raise ValueError("Неверные даты действия")
         if r.get("individual"):
             r["amount"] = None
-        if not terms.verified_numbers(r, r["quote"]):
+        if not terms.verified_numbers(r, reading.evidence_text(r)):
             raise ValueError("Все числовые значения должны присутствовать в цитате")
         if r["amount"] is None and not r["individual"] and not r.get("tiers"):
             raise ValueError("Укажите ставку или структуру комиссии")

@@ -1,3 +1,4 @@
+import { choose } from "./select-helper.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -50,6 +51,30 @@ try {
   await page.locator("h1").filter({ hasText: "Обзор рынка" }).waitFor();
   if (screenshots)
     await page.screenshot({ path: ".local/reports/overview.png" });
+  if (fixture) {
+    const digest = page.locator(".daily.digest");
+    await digest.getByText("Впервые замечены ссылки в каталогах · 1").click();
+    assert.equal(
+      await digest.getByText("РЕКЛАМА", { exact: false }).count(),
+      0,
+    );
+    assert.match(await digest.innerText(), /Овердрафт для ИП/);
+    assert.doesNotMatch(await digest.innerText(), /Новое предложение/);
+    await digest.locator(".discoveryLinks > summary").click();
+    const monitor = page.locator(".monitor");
+    await monitor.getByText("Тарифные материалы", { exact: true }).click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.getByText(/При ошибке запрос/).waitFor();
+    const tochka = dialog.locator(".channelLine").filter({ hasText: "Точка" });
+    assert.match(await tochka.innerText(), /14 дек/);
+    assert.match(await tochka.innerText(), /18 дек/);
+    assert.match(await tochka.innerText(), /Сайт ограничил доступ · 1/);
+    await page.keyboard.press("Escape");
+    await monitor.getByRole("button", { name: "Работа агента" }).click();
+    await dialog.getByText("Фоновые проверки").waitFor();
+    await dialog.getByText("Агент в приложении").waitFor();
+    await page.keyboard.press("Escape");
+  }
   await page.locator('a[href="#matrix"]').click();
   await page.locator(".matrix").waitFor();
   if (fixture) {
@@ -60,13 +85,22 @@ try {
     await cell.click();
     const detail = page.locator("dialog[open]");
     assert.match(await detail.innerText(), /2026-01-01/);
+    assert.match(await detail.innerText(), /сборник имеет приоритет/);
+    assert.match(await detail.innerText(), /Ведение счёта 777 руб/);
+    assert.equal(
+      await detail
+        .locator("a")
+        .filter({ hasText: "Источник расхождения" })
+        .getAttribute("href"),
+      "https://example.org/qa/page#table-1",
+    );
     assert.match(
       await detail.locator("pre").first().innerText(),
       /Ведение счёта 791 руб/,
     );
     const link = await detail
       .locator('a[href^="/api/file/"]')
-      .first()
+      .filter({ hasText: "Открыть документ" })
       .getAttribute("href");
     const rows = await (await page.request.get(url + "/api/tariffs")).json();
     const row = rows.find((r) => r.plan === "Эталон QA");
@@ -74,10 +108,124 @@ try {
     assert.equal(row.source, "https://example.org/qa/rko.xlsx");
     assert.equal(row.start, "2026-01-01");
     assert.equal(link, "/api/file/" + row.doc + "#page=1");
+    const proof = await (
+      await page.request.get(url + "/api/evidence/" + row.doc + "/" + row.id)
+    ).json();
+    assert.equal(proof.locator, row.loc);
+    assert.equal(proof.quote, row.quote);
+    assert.equal(proof.source, row.source);
+    assert.equal(proof.digest.length, 64);
+    assert.equal(
+      await detail.getByText("На сайте банка").getAttribute("href"),
+      row.source,
+    );
     const original = await page.request.get(url + link);
     assert.equal(original.status(), 200);
     assert.match(await original.text(), /Ведение счёта 791 руб/);
     await page.keyboard.press("Escape");
+    assert.equal(await page.locator("table.matrix thead th").count(), 6);
+    await page
+      .locator("table.matrix .gapButton")
+      .filter({ hasText: "Сбой загрузки" })
+      .first()
+      .click();
+    await detail.getByText("Почему нет ставки").waitFor();
+    await detail.getByText(/Последняя попытка/).waitFor();
+    await page.keyboard.press("Escape");
+    await choose(page, "Банки в матрице", "Все банки");
+    assert.equal(await page.locator("table.matrix thead th").count(), 21);
+    await page.screenshot({ path: ".local/reports/matrix-all.png" });
+    await choose(page, "Банки в матрице", "Альфа и 4 банка");
+    const reference = page
+      .locator("table.matrix .gapButton")
+      .filter({ hasText: "В калькуляторе" });
+    await reference.first().click();
+    await detail.locator("summary").filter({ hasText: "Простой · 49" }).click();
+    await detail
+      .locator("details[open] pre")
+      .filter({ hasText: /49 ₽ 29 ₽ 19 ₽/ })
+      .waitFor();
+    await detail.getByText(/В сравнении они не участвуют/).waitFor();
+    await page.keyboard.press("Escape");
+    const asOf = page.locator("#rates input[type=date]");
+    const regional = page
+      .locator("table.matrix tbody button")
+      .filter({ hasText: "Тариф по региону" });
+    const setArea = (city) => choose(page, "Все регионы", city);
+    await asOf.fill("2027-01-14");
+    await regional.filter({ hasText: "30 ₽" }).waitFor();
+    await setArea("Казань");
+    await regional.filter({ hasText: "30 ₽" }).waitFor();
+    await asOf.fill("2027-01-15");
+    await regional.filter({ hasText: "25 ₽" }).waitFor();
+    assert.equal(await regional.count(), 1);
+    await setArea("Москва");
+    await regional.filter({ hasText: "30 ₽" }).waitFor();
+    assert.equal(await regional.count(), 1);
+  }
+  if (fixture) {
+    await page
+      .getByRole("button", { name: "Спросить агента", exact: true })
+      .first()
+      .click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.getByRole("button", { name: /Добавь банк Хлынов/ }).click();
+    await dialog.getByText(/уже в реестре/).waitFor();
+    assert.equal(await dialog.getByText("Подтвердить источник").count(), 0);
+    await dialog
+      .locator("input")
+      .first()
+      .fill("Добавь банк Тест https://example.org/new-bank");
+    await dialog.getByRole("button", { name: "Спросить", exact: true }).click();
+    await dialog.getByText("Подтвердить источник").waitFor();
+    await dialog.getByText("Отменить").click();
+    await page.keyboard.press("Escape");
+    const state = await (await page.request.get(url + "/api/state")).json();
+    assert.equal(Object.keys(state.banks).length, 20);
+    assert.equal(state.review.total, 2);
+    await page.locator('a[href="#history"]').click();
+    await page
+      .locator(".change")
+      .filter({ hasText: "Резкое изменение" })
+      .first()
+      .click();
+    await dialog.getByText(/Как меняется комиссия/).waitFor();
+    await dialog.getByText("Как агент подтвердил условие").click();
+    assert.match(await dialog.innerText(), /15.02.2026/);
+    await page.keyboard.press("Escape");
+    await page.locator('a[href="#review"]').click();
+    const expert = page.locator(".expertQuestion");
+    await expert.nth(1).waitFor();
+    assert.match(await expert.nth(1).innerText(), /сноска/);
+    await expert
+      .nth(1)
+      .getByRole("button", { name: "Проверить условие" })
+      .click();
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(), /5 %\*/);
+    await page.keyboard.press("Escape");
+    const form = expert.first().locator("form");
+    const apply = form.getByRole("button", {
+      name: "Применить выбранное условие",
+    });
+    await form.getByRole("radio", { name: /3 %/ }).check();
+    assert.ok(await apply.isDisabled());
+    await form
+      .getByLabel("Основание решения")
+      .fill("Версия для ИП сверена с документом банка");
+    await page.screenshot({ path: ".local/reports/questions.png" });
+    await apply.click();
+    await page.getByText("Вопросы эксперту · 1", { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText("Вопросы эксперту · 1", { exact: true }).waitFor();
+    const verified = await (
+      await page.request.get(url + "/api/tariffs")
+    ).json();
+    assert.equal(verified.find((x) => x.plan === "Спорный").amount, 3);
+    await page
+      .getByRole("button", { name: "Все предварительные строки" })
+      .click();
+    await page.locator(".reviewItem").first().waitFor();
   }
   if (live) {
     const reply = await page.request.post(url + "/api/ask", {
@@ -89,6 +237,7 @@ try {
   }
   for (const section of [
     "history",
+    "docs",
     "products",
     "news",
     "sources",
@@ -96,11 +245,143 @@ try {
   ]) {
     await page.locator(`a[href="#${section}"]`).click();
     await page.waitForURL(url + "/#" + section);
+    if (section === "docs" && fixture) {
+      const detailLoaded = page.waitForResponse((r) =>
+        r.url().includes("/api/state?view=document&doc="),
+      );
+      await page.locator("main button.line").first().click();
+      assert.equal((await detailLoaded).status(), 200);
+      await page
+        .locator("dialog[open]")
+        .getByText(/SHA-256/)
+        .waitFor();
+      await page.keyboard.press("Escape");
+    }
+    if (section === "products") await page.locator(".rawCatalog").waitFor();
+    if (section === "sources") await page.locator(".sourcesLayout").waitFor();
+    if (section === "news" && fixture) {
+      const article = page
+        .locator(".newsPage .story")
+        .filter({ hasText: "Изменения в тарифах" });
+      await article.getByText("Почему в ленте").click();
+      assert.match(await article.innerText(), /изменении условий для бизнеса/);
+      assert.match(await article.innerText(), /15 декабря 2026/);
+      assert.match(
+        await article.locator("a").first().getAttribute("href"),
+        /newsID=qa/,
+      );
+      for (const [filter, title, reason, date] of [
+        [
+          "Рынок и регулирование",
+          "ЦБ изменил",
+          "правил Банка России",
+          "18 декабря 2026",
+        ],
+        ["Партнёрства", "соглашение", "сотрудничество", "17 декабря 2026"],
+        [
+          "Технологии и сервисы",
+          "подбор ставки",
+          "для розницы",
+          "16 декабря 2026",
+        ],
+      ]) {
+        await choose(page, "Тематика", filter);
+        const only = page.locator(".newsPage .story");
+        assert.equal(await only.count(), 1);
+        await only.getByText("Почему в ленте").click();
+        const body = await only.innerText();
+        for (const field of [title, reason, date, "Тестовое СМИ"])
+          assert.ok(body.includes(field), field);
+      }
+      await choose(page, "Тематика", "Сигналы рынка");
+    }
+    if (section === "sources" && fixture) {
+      const source = page.locator("#source-tbank");
+      if (!(await source.evaluate((e) => e.open)))
+        await source.locator(":scope > summary").click();
+      await source.getByText("Адреса реестра", { exact: true }).waitFor();
+      await source.locator(".pageVersions > summary").click();
+      await source
+        .getByRole("button", { name: "Условия для предпринимателя" })
+        .click();
+      const versions = page.locator("dialog[open]");
+      await versions
+        .locator(".currentText")
+        .getByText("Срок акции в днях · 5")
+        .waitFor();
+      await versions
+        .locator(".priorText")
+        .getByText("Срок акции в днях · 4")
+        .waitFor();
+      await versions
+        .getByRole("button", { name: /Предыдущая редакция/ })
+        .click();
+      await versions
+        .locator(".currentText")
+        .getByText("Срок акции в днях · 4")
+        .waitFor();
+      await versions.getByText("К новой редакции").click();
+      await versions
+        .locator(".currentText")
+        .getByText("Срок акции в днях · 5")
+        .waitFor();
+      await page.keyboard.press("Escape");
+      await source.locator(":scope > summary").click();
+      const timeline = page.getByRole("region", { name: "План на сегодня" });
+      await timeline.locator(".runSlot strong").nth(2).waitFor();
+      assert.deepEqual(
+        await timeline.locator(".runSlot strong").allTextContents(),
+        ["06:00", "12:00", "18:00"],
+      );
+      await timeline.getByText("Настроить").click();
+      const editor = page.locator("dialog[open]");
+      await editor.getByText("Добавить запуск").click();
+      await editor.locator(".runTimes input").nth(3).fill("12:00");
+      await editor
+        .getByRole("alert")
+        .filter({ hasText: /разное время/ })
+        .waitFor();
+      await editor.locator(".runTimes input").nth(3).fill("22:00");
+      await editor.getByText("Сохранить").click();
+      await timeline.getByText("22:00").waitFor();
+      const item = page.locator("#source-tochka");
+      await item.locator(":scope > summary").click();
+      await item
+        .getByText(/Ограничение не говорит об отсутствии продукта/)
+        .waitFor();
+      await item.getByRole("button", { name: "Не загружено · 1" }).click();
+      assert.match(
+        await item.locator(".sourceAttempts").innerText(),
+        /HTTP 403/,
+      );
+      await item.getByRole("button", { name: "Отложено · 1" }).click();
+      assert.match(
+        await item.locator(".sourceAttempts").innerText(),
+        /next.pdf/,
+      );
+      await item.getByRole("button", { name: "История проверок" }).click();
+      await item.locator(".sourceHistory article").nth(1).waitFor();
+      assert.match(await item.locator(".channelGrid").innerText(), /14 дек/);
+      assert.match(await item.locator(".channelGrid").innerText(), /18 дек/);
+      assert.equal(await item.locator(".sourceHistory article").count(), 2);
+    }
   }
   await page.setViewportSize({ width: 390, height: 840 });
+  if (fixture) {
+    await page.locator(".monitor").waitFor();
+    await page.screenshot({ path: ".local/reports/mobile-monitor.png" });
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  }
   await page.getByRole("button", { name: "Разделы", exact: true }).click();
   await page.locator('a[href="#matrix"]').click();
-  await page.locator("table.matrix").waitFor();
+  await page
+    .locator('table.matrix[aria-busy="false"] tbody button')
+    .first()
+    .waitFor();
   assert.ok(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

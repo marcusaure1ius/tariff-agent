@@ -11,7 +11,16 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from app import collector, process_capture, store
+from app import (
+    collector,
+    desk,
+    process_capture,
+    profiles,
+    recover_capture,
+    scenarios,
+    snapshots,
+    store,
+)
 from app import db as database
 
 
@@ -39,6 +48,19 @@ def test_cycle():
             process_capture.submit(processor, request)
             process_capture.submit(processor, request)
             assert process_capture.process_ready(processor, request) is None
+        with store.LOCK:
+            state = store.load()
+            state["jobs"] = [
+                dict(
+                    id=str(i),
+                    stage="Проверяю",
+                    status="running",
+                    done=[],
+                    keys=["alfa"],
+                )
+            ]
+            store.commit(state)
+        assert desk.activity()["pending"][0]["phase"] == "waiting"
         with database.connect() as worker:
             worker.autocommit = True
             if i == 0:
@@ -66,10 +88,53 @@ def test_cycle():
             restarted.autocommit = True
             assert collector.serve_one(restarted)
             assert not collector.serve_one(restarted)
+        assert desk.activity()["pending"][0]["phase"] == "processing"
         with database.connect() as processor:
             processor.autocommit = True
+            if i == 3:
+                os.environ["RADAR_ENV"] = "test"
+                with store.LOCK:
+                    state = store.load()
+                    job = state["jobs"][0]
+                    job.update(
+                        status="partial",
+                        done=["alfa"],
+                        errors={"alfa": "OSError"},
+                        results={"alfa": dict(error="OSError")},
+                    )
+                    store.commit(state)
+                assert recover_capture.replay(processor, str(i), "alfa")[
+                    "materials"
+                ] == {"xlsx": 1}
+                assert (
+                    recover_capture.replay(processor, str(i), "alfa", True)["unread"]
+                    == 0
+                )
+                assert (
+                    recover_capture.replay(processor, str(i), "alfa", True)["mode"]
+                    == "unchanged"
+                )
+                assert (
+                    store.load()["jobs"][0]["results"]["alfa"]["captureId"]
+                    == request.id
+                )
             assert process_capture.process_ready(processor, request) == 0
             assert process_capture.process_ready(processor, request) == 0
+        assert not desk.activity()["pending"]
+    from app import jobs, recheck
+
+    os.environ["RADAR_ENV"] = "test"
+    jobs.update(str(i), status="done")
+    with store.LOCK:
+        state = store.load()
+        for d in state["docs"]:
+            d.pop("reader")
+        store.commit(state)
+    assert set(store.LOCK.read("jobs")) == {"jobs"}
+    assert recheck.run()["checked"] == 2
+    report = recheck.run(apply=True)
+    assert not report["errors"] and report["kept"] >= 2, report
+    assert not recheck.run(apply=True).get("checked")
     state = store.load()
     assert len(state["docs"]) == 2
     assert len(state["check_history"]) == 4
@@ -81,6 +146,77 @@ def test_cycle():
         assert c.execute(
             "SELECT count(*) FROM capture_attempts WHERE error IS NOT NULL"
         ).fetchone() == (1,)
+    # A partial write must not erase the queue, credentials, audit or old events.
+    with store.LOCK:
+        s = store.load()
+        s["preserve"] = {"marker": "external"}
+        s["queue"] = [dict(doc="ignored", attempts=3)]
+        store.commit(s)
+    assert set(store.load("jobs")) == {"jobs"}
+    jid = jobs.enqueue("all")
+    assert jobs.enqueue("all") == jid
+    jobs.update(jid, status="done")
+    assert store.load()["queue"] == [dict(doc="ignored", attempts=3)]
+    assert jobs.enqueue("extract")
+    assert store.load()["queue"] == [dict(doc="ignored", attempts=0)]
+    assert store.load()["preserve"] == {"marker": "external"}
+    # The fast path distinguishes equal bytes with different regional scope.
+    path = "https://example.org/rates/table.xlsx"
+    assert (
+        store.ingest("alfa", path, second, "sample", profile={"region": "Москва"})
+        == "Загружен сборник"
+    )
+    assert (
+        store.ingest("alfa", path, second, "sample", profile={"region": "Москва"})
+        == "Без изменений"
+    )
+    assert (
+        store.ingest("alfa", path, second, "sample", profile={"region": "Казань"})
+        == "Загружен сборник"
+    )
+    assert store.load()["preserve"] == {"marker": "external"}
+    check_projections()
+
+
+def check_projections():
+    # The fast calculator may drop unconfirmed rows, never an explicit rejection.
+    base = dict(
+        id="book",
+        active=True,
+        hash=scenarios.EDITIONS["SP384"],
+        bank="alfa",
+        title="Версия 📝",
+        date="2025-01-01",
+        url="https://example.org/book",
+        rows=[
+            dict(status="candidate"),
+            dict(
+                status="rejected",
+                loc="Стр. 7",
+                plan=scenarios.DEFAULT,
+                service="monthly",
+            ),
+        ],
+    )
+    with store.LOCK:
+        s = store.load()
+        s["docs"].extend([base, dict(base, id="old", active=False)])
+        s["profile_days"] = {"test": [False, None, 1.5, "Казань"]}
+        s["check_history"].append({"key": "alfa", "attempts": [{"region": "Москва"}]})
+        store.commit(s)
+    full = store.load()
+    cal = snapshots.profiles()
+    assert cal["docs"] == [dict(base, rows=base["rows"][1:])]
+    assert cal["profile_days"] == full["profile_days"]
+    assert cal["queue"] == [] and full["queue"]
+    assert profiles.rejected_terms(cal) == profiles.rejected_terms(full)
+    q = scenarios.Scenario()
+    assert scenarios.calculate(cal, q, all_bases=True) == scenarios.calculate(
+        full, q, all_bases=True
+    )
+    assert snapshots.dashboard()["check_history"] == full["check_history"]
+    assert snapshots.read(*snapshots.TARIFFS)["docs"] == full["docs"]
+    assert store.load() == full
     print(
         "4 jobs, 2 editions, 1 retry after crash, 1 revision event and 1 notification OK"
     )

@@ -12,15 +12,16 @@ from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
-from . import publications, supplement
+from . import official_pages, publications, regions, supplement
 from .browser import Browser, valid_url
-from .catalog import category
+from .catalog import category, navigation
 from .collect import error_text, fetch, trusted
 from .documents import clean
-from .sources import CATALOGS, COLLECTIONS, DIRECT, EXTRA, PRESS, registry
+from .sources import EXTRA, inventory, registry
 
 DOC = re.compile(
-    r"\.(?:pdf|xlsx?)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs", re.I
+    r"/(?:documents?|file)/[a-f0-9-]{4,}$|\.(?:pdf|xlsx?|docx)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs",
+    re.I,
 )
 SKIP = re.compile(
     "архив|архивн|archive|прошлые редакции|политик|персональных данных|лицензи|кредитных организац|согласи[ея]|заявлени[яе]|cookie|анкета|анкет[ыу]|войти|инструкци|доверенност|реквизит|обработк[иа] данных|положени[ея] о",
@@ -38,6 +39,10 @@ PRODUCT = re.compile(
 
 
 def banking_links(html, base, domains, press=False, cards=None):
+    # HTMLParser otherwise decodes the "&reg" prefix in raw "&regionID=" as ®.
+    if isinstance(html, bytes):
+        html = html.decode("utf-8", "replace")
+    html = re.sub(r"&(?=[a-zA-Z0-9_-]{1,80}=)", "&amp;", html)
     soup = BeautifulSoup(html, "html.parser")
     if tag := soup.select_one("base[href]"):
         proposed = urljoin(base, tag["href"])
@@ -63,6 +68,8 @@ def banking_links(html, base, domains, press=False, cards=None):
         if SKIP.search(title + " " + path):
             continue
         if DOC.search(href) or a.has_attr("download"):
+            if press:
+                continue
             if (
                 TERMS.search(title + " " + path.split("/")[-1])
                 or "/links/tariffs/" in href
@@ -72,7 +79,7 @@ def banking_links(html, base, domains, press=False, cards=None):
                 yield "file", href, title or path.split("/")[-1]
         elif (
             NEWS.search(href)
-            and len(title) > 26
+            and (len(title) > 26 or (len(title) >= 8 and TERMS.search(title)))
             and not re.search("все новости|все статьи", title, re.I)
         ):
             if cards is not None:
@@ -98,34 +105,97 @@ def banking_links(html, base, domains, press=False, cards=None):
                     yield "product", href, title
 
 
+def file_queue(files, saved, priority, pending, scoped, origins, budget):
+    """Revisit primary books and regional editions while guaranteeing progress through deferred links."""
+    candidates = [u for u in files if u not in saved]
+    order = {v: i for i, (kind, v, _) in enumerate(pending) if kind == "file"}
+
+    def strength(u):
+        title = files[u].casefold()
+        is_tariff = "тариф" in title or "tarif" in urlsplit(u).path.casefold()
+        return (
+            u not in priority,
+            not (scoped.get(u) and is_tariff),
+            not (is_tariff and u in origins),
+            "полн" not in title,
+            not is_tariff,
+        )
+
+    strong = sorted(
+        (u for u in candidates if not all(strength(u)[:3])),
+        key=lambda u: (strength(u), order.get(u, 999999)),
+    )
+    # At a budget of one, rotate everything. More generally, reserve a slot for
+    # pending material even when all of the bank's direct links fill the batch.
+    head = strong[: max(0, min(budget - 1, max(len(priority), budget // 2)))]
+    chosen = set(head)
+    return head + sorted(
+        (u for u in candidates if u not in chosen),
+        key=lambda u: (order.get(u, 999999), strength(u)),
+    )
+
+
 def collect(bank, state, save, progress=lambda *a: None):
     label, roots = registry(state)[bank]
-    configured = [s for s in state.get("sources", []) if s["bank"] == bank]
+    configured = inventory(state, bank)
     domains = [urlsplit(u).hostname.removeprefix("www.") for u in roots] + EXTRA.get(
         bank, []
     )
 
-    files = {DIRECT[bank]: "Полный сборник"} if bank in DIRECT else {}
-    files.update(COLLECTIONS.get(bank, {}))
-    pages = {u: "page" for u in roots}
-    if bank in CATALOGS:
-        pages[CATALOGS[bank]] = "catalog"
-    if bank in PRESS:
-        pages[PRESS[bank]] = "press"
-    for s in configured:
-        if s["kind"] == "file":
-            files[s["url"]] = s["name"]
-            pages.pop(s["url"], None)
-        else:
-            pages[s["url"]] = s["kind"]
+    files = {s["url"]: s["title"] for s in configured if s["kind"] == "file"}
+    pages = {s["url"]: s["kind"] for s in configured if s["kind"] != "file"}
+    regular = set(pages)
+    filtered = set()
+
+    def outside(kind, url, title):
+        # Only incidental product navigation may be excluded. Registered
+        # pages, tariffs, press and documents follow their own queue.
+        if (
+            kind == "product"
+            and url not in files
+            and url not in regular
+            and navigation(url)
+            and not (
+                TERMS.search(title)
+                or re.search("депозит|накопительн|копилк|овернайт|ставк", title, re.I)
+            )
+        ):
+            filtered.add(url)
+            return True
+        return False
+
     pending = state.get("checks", {}).get(bank, {}).get("pending", [])
+    carried_titles = {u: title for kind, u, title in pending if kind != "file"}
     for kind, u, title in pending:
-        if not trusted(u, domains):
+        if not valid_url(u) or not trusted(u, domains) or u in regular or u in files:
+            continue
+        if outside(kind, u, title):
             continue
         if kind == "file":
             files.setdefault(u, title)
         else:
             pages.setdefault(u, kind)
+    # One download may be linked from multiple explicitly named tariff zones.
+    origins = {}
+    linked = {
+        u: v
+        for u, v in state.get("checks", {})
+        .get(bank, {})
+        .get("regionalLinks", {})
+        .items()
+        if u in files and u not in {item["url"] for item in configured}
+    }
+
+    def scopes(u):
+        explicit = [
+            s
+            for s in configured
+            if s["url"] == u
+            and s["kind"] == "file"
+            and (s.get("region") or s.get("segment"))
+        ]
+        return explicit or linked.get(u) or [{}]
+
     logs = []
     products = {}
     news = {}
@@ -135,19 +205,45 @@ def collect(bank, state, save, progress=lambda *a: None):
     found = {}
     htmltables = []
     references = {}
+    page_text = {}
 
-    def record(url, msg, error=False):
+    attempts = []
+    resolved = set()
+
+    def record(url, msg, error=False, *, kind="file", method="", profile=None):
+        scope = profile or {}
+        attempts.append(
+            dict(
+                url=url,
+                kind=kind,
+                method=method,
+                region=scope.get("region", ""),
+                segment=scope.get("segment", ""),
+                state="error" if error else "ok",
+                reason=msg,
+                at=datetime.now(ZoneInfo("Europe/Moscow")).isoformat(
+                    timespec="seconds"
+                ),
+            )
+        )
         logs.append([url, msg])
         if error:
             failed.append(url)
         progress(bank, msg)
 
-    def accept(u, body, title):
-        if u in saved:
+    def accept(u, body, title, method="HTTP", profile=None):
+        if not body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
+            raise ValueError("Вместо документа получен ответ другого формата")
+        scope = {
+            k: profile[k] for k in ("region", "segment") if profile and profile.get(k)
+        }
+        key = (u, scope.get("region", ""), scope.get("segment", ""))
+        if key in resolved:
             return
-        msg = save(bank, u, body, title)
+        msg = save(bank, u, body, title, **scope)
+        resolved.add(key)
         saved.add(u)
-        record(u, msg)
+        record(u, msg, method=method, profile=scope)
 
     def data(u):
         for attempt in range(2):
@@ -158,13 +254,31 @@ def collect(bank, state, save, progress=lambda *a: None):
                     raise
                 time.sleep(0.5)
 
-    def scan(html, u, kind):
+    def scan(html, u, kind, profile=None):
         if isinstance(html, bytes):
             html = html.decode("utf-8", "replace")
-        if item := supplement.extract(bank, u, html):
+        doc = BeautifulSoup(html, "html.parser")
+        for tag in doc.select("script,style,noscript,template"):
+            tag.decompose()
+        visible = clean(doc.get_text(" ", strip=True))
+        if not visible and not doc.select_one("a[href],iframe[src],embed[src]"):
+            raise ValueError("На странице нет доступного текста")
+        if re.search(
+            "проверяем браузер|access denied|antibot challenge|captcha|доступ ограничен",
+            visible[:320],
+            re.I,
+        ):
+            raise ValueError("Сайт ограничил доступ к странице")
+        if (
+            kind in ("page", "terms")
+            and profile
+            and (page := official_pages.sample(html, profile, u))
+        ):
+            page_text[profile["url"], page["region"], page["segment"]] = page
+        if kind != "press" and (item := supplement.extract(bank, u, html)):
             references[item["url"]] = item
         if kind in ("terms", "page") and "<table" in html.lower():
-            for i, t in enumerate(BeautifulSoup(html, "html.parser").select("table")):
+            for i, t in enumerate(doc.select("table")):
                 content = "\n".join(
                     " | ".join(
                         clean(td.get_text(" ", strip=True)) for td in tr.select("th,td")
@@ -176,7 +290,29 @@ def collect(bank, state, save, progress=lambda *a: None):
                     and TERMS.search(content)
                     and len(content) > 80
                 ):
-                    htmltables.append((u, i, content[:120000]))
+                    scope = profile or {}
+                    labels = []
+                    if t.caption:
+                        labels.append(clean(t.caption.get_text(" ", strip=True)))
+                    intro = t.find_previous_sibling(["h2", "h3", "h4"])
+                    if intro:
+                        labels.append(clean(intro.get_text(" ", strip=True)))
+                    for sibling in t.find_next_siblings(limit=3):
+                        note = clean(sibling.get_text(" ", strip=True))
+                        if not re.match(r"^(?:\*|\(\d+\)|лимит)", note, re.I):
+                            break
+                        content += "\n" + note[:1600]
+                    if labels:
+                        content = "\n".join([*labels, content])
+                    htmltables.append(
+                        (
+                            u,
+                            i,
+                            content[:120000],
+                            scope.get("region", ""),
+                            scope.get("segment", ""),
+                        )
+                    )
         cards = {}
         for typ, link, title in banking_links(html, u, domains, kind == "press", cards):
             if typ == "news":
@@ -184,10 +320,30 @@ def collect(bank, state, save, progress=lambda *a: None):
                     link, dict(url=link, title=title, source=label, bank=bank)
                 )
                 entry.update(cards[link])
+                if kind == "press" or not entry.get("discoveredAt"):
+                    entry["discoveredAt"] = u
             elif typ == "file":
                 files.setdefault(link, title)
+                if kind in ("terms", "page"):
+                    origins.setdefault(link, u)
+                areas = regions.declaration(title, heading=True)
+                selected = (profile or {}).get("region", "")
+                if not areas and selected:
+                    areas = [selected]
+                for region in areas:
+                    item = dict(
+                        region=region,
+                        segment=(profile or {}).get("segment", ""),
+                        source=u,
+                        caption=title,
+                    )
+                    if item not in linked.setdefault(link, []):
+                        linked[link].append(item)
             elif typ in ("product", "terms"):
-                found.setdefault(link, (typ, title))
+                if outside(typ, link, title):
+                    continue
+                if typ == "terms" or link not in found:
+                    found[link] = (typ, title)
                 if typ == "product" or category(title) not in ("rko", "other"):
                     products.setdefault(
                         link,
@@ -204,48 +360,85 @@ def collect(bank, state, save, progress=lambda *a: None):
         profile = profile or {}
         success = False
         message = ""
-        try:
-            body, final = data(u)
-            if body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
-                accept(u, body, "Документ")
-                return
-            scan(body, final, kind)
-            success = True
-        except Exception as e:
-            message = error_text(e)
-        if render or not success or profile.get("region") or profile.get("segment"):
+        method = "HTTP"
+        scoped = bool(profile.get("region") or profile.get("segment"))
+        if not scoped:
+            try:
+                body, final = data(u)
+                if body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
+                    if kind == "press":
+                        raise ValueError("Вместо пресс-центра получен файл")
+                    accept(u, body, "Документ")
+                    return
+                scan(body, final, kind, profile)
+                success = True
+            except Exception as e:
+                message = error_text(e)
+        if render or not success or scoped:
+            cause = message
             try:
                 html, final, attachments = browser.visit(
                     u, profile.get("region", ""), profile.get("segment", "")
                 )
-                scan(html, final, kind)
+                if kind == "press":
+                    attachments = {}
+                if html or not attachments:
+                    scan(html, final, kind, profile)
                 for link, content in attachments.items():
-                    accept(link, content, "Документ из браузера")
-                message = "Chromium"
+                    accept(link, content, "Документ из браузера", "Chromium", profile)
+                method = "Chromium"
+                message = (
+                    cause + " · " if cause else ""
+                ) + "страница получена в браузере"
                 success = True
             except Exception as e:
-                message = ("HTTP доступен · " if success else "") + error_text(e)
-                if profile.get("region") or profile.get("segment"):
+                method = (
+                    "HTTP" if success else "Chromium" if scoped else "HTTP + Chromium"
+                )
+                message = (
+                    "HTTP доступен · " if success else cause + " · " if cause else ""
+                ) + error_text(e)
+                if scoped:
                     success = False
             message += " " + " ".join(
                 filter(None, [profile.get("region"), profile.get("segment")])
             )
-        record(u, message.strip() or "HTTP · проверено", not success)
+        record(
+            u,
+            message.strip() or "HTTP · проверено",
+            not success,
+            kind=kind,
+            method=method,
+            profile=profile,
+        )
 
     with Browser(domains) as browser:
         initial = set(pages)
         maxpages = int(os.getenv("CRAWL_PAGES", "12"))
         maxfiles = int(os.getenv("CRAWL_FILES", "16"))
-        for i, (u, kind) in enumerate(pages.items()):
+        # Give old queued links a turn even if roots fill the entire budget.
+        # Keep all configured primary pages when they fit.
+        waiting = {u: n for n, (k, u, t) in enumerate(pending) if k != "file"}
+
+        def priority(pair):
+            url, kind = pair
+            rotate = len(regular) >= maxpages
+            if not rotate and url in regular:
+                return (0, 0)
+            if url in waiting:
+                return (1, waiting[url])
+            return (2, kind not in ("terms", "press"))
+
+        for i, (u, kind) in enumerate(sorted(pages.items(), key=priority)):
             if i >= maxpages:
-                deferred.append([kind, u, ""])
+                deferred.append([kind, u, carried_titles.get(u, "")])
                 continue
             profiles = [s for s in configured if s["url"] == u]
             for profile in profiles or [{}]:
                 process(
                     u,
                     kind,
-                    kind in ("catalog", "press", "page") or bank == "sber",
+                    kind in ("catalog", "press", "page", "terms") or bank == "sber",
                     profile,
                 )
         budget = max(0, maxpages - len(initial))
@@ -264,45 +457,61 @@ def collect(bank, state, save, progress=lambda *a: None):
                 break
             budget -= 1
             process(u, typ, False)
-        order = {v: i for i, (k, v, n) in enumerate(pending) if k == "file"}
+        priority_books = {s["url"] for s in configured if s["kind"] == "file"}
         for i, u in enumerate(
-            sorted(
-                files,
-                key=lambda u: (
-                    u != DIRECT.get(bank) and u not in COLLECTIONS.get(bank, {}),
-                    order.get(u, 9999),
-                    "полн" not in files[u].lower(),
-                    "тариф" not in files[u].lower(),
-                ),
-            )
+            file_queue(files, saved, priority_books, pending, linked, origins, maxfiles)
         ):
             if i >= maxfiles:
                 deferred.append(["file", u, files[u]])
                 continue
             try:
                 body, _ = data(u)
-                accept(u, body, files[u])
+                for profile in scopes(u):
+                    accept(u, body, profile.get("caption") or files[u], profile=profile)
             except Exception as e:
                 try:
                     html, final, attachments = browser.visit(u)
                     if not attachments:
                         raise ValueError("Нет документа")
                     for link, content in attachments.items():
-                        accept(link, content, files[u])
+                        for profile in scopes(u):
+                            accept(
+                                link,
+                                content,
+                                profile.get("caption") or files[u],
+                                "Chromium",
+                                profile,
+                            )
                 except Exception:
-                    record(u, error_text(e), True)
+                    for profile in scopes(u):
+                        record(
+                            u,
+                            error_text(e),
+                            True,
+                            method="HTTP + Chromium",
+                            profile=profile,
+                        )
+    filtered.difference_update(files, initial, pages, found)
     return dict(
-        count=len(saved),
+        filteredNavigation=len(filtered),
+        count=len(resolved),
+        attempts=attempts,
         logs=logs,
         failed=failed,
         skipped=len(deferred),
         pending=deferred,
         products=list(products.values()),
         press=list(news.values()),
-        tables=htmltables,
+        tables=list(
+            dict.fromkeys((u, i, t) for u, i, t, r, s in htmltables if not r and not s)
+        ),
+        scopedTables=list(dict.fromkeys(row for row in htmltables if row[3] or row[4])),
         references=list(references.values()),
+        officialPages=list(page_text.values()),
         found=list(files),
         downloaded=list(saved),
+        regionalLinks=linked,
+        fileOrigins=origins,
     )
 
 
@@ -318,7 +527,7 @@ if __name__ == "__main__":
     def probe(key):
         manifest = []
 
-        def save(bank, url, body, title):
+        def save(bank, url, body, title, **scope):
             if not body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
                 raise ValueError("Нет PDF или Excel")
             sha = hashlib.sha256(body).hexdigest()

@@ -7,6 +7,8 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 import feedparser
 import httpx
 from bs4 import BeautifulSoup
+from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from . import bank_tls
 from .browser import public
@@ -15,9 +17,22 @@ from .documents import MAX_BYTES, clean
 
 def trusted(url, domains):
     p = urlsplit(url)
+    # BSPB publishes dated workbooks on a multi-tenant object store.
+    # Only the exact public collection path is a tariff source.
+    if p.hostname == "s3.ru-msk.k2.cloud":
+        return bool(
+            "bspb.ru" in domains
+            and p.scheme == "https"
+            and p.netloc == p.hostname
+            and not p.query
+            and re.fullmatch(
+                r"/bucket-cms-prod/[a-zA-Z0-9_-]+\.(?:xlsx?|pdf)", p.path, re.I
+            )
+        )
     return (
         p.scheme == "https"
-        and not p.username
+        and p.username is None
+        and p.password is None
         and p.port in (None, 443)
         and any(
             p.hostname == domain or (p.hostname or "").endswith("." + domain)
@@ -53,7 +68,12 @@ def fetch(url, domains):
 
 
 def error_text(e):
-    if isinstance(e, httpx.TimeoutException):
+    if isinstance(e, BrowserTimeout):
+        return "Истекло время ожидания страницы в браузере"
+    if isinstance(e, BrowserError):
+        code = re.search(r"net::(ERR_[A-Z0-9_]+)", str(e))
+        return "Браузер не открыл страницу" + (" · " + code[1] if code else "")
+    if isinstance(e, (httpx.TimeoutException, TimeoutError)):
         return "Тайм-аут"
     if isinstance(e, httpx.RequestError):
         if "CERTIFICATE_VERIFY_FAILED" in str(e):
@@ -77,7 +97,7 @@ def discover(body, url, domains):
         if not re.search("тариф|сборник|tarif|рко|подробные условия", s):
             continue
         if re.search(
-            r"\.(pdf|xlsx?)($|\?)|/links/tariffs/|/documents/businesstariffs",
+            r"\.(pdf|xlsx?|docx)($|\?)|/links/tariffs/|/documents/businesstariffs",
             href,
             re.I,
         ):
@@ -88,9 +108,11 @@ def discover(body, url, domains):
             yield "page", href, label
 
 
+SIGNAL_TOPICS = frozenset(("tariff", "product", "market"))
 TOPICS = {
     "tariff": "Тарифы",
     "product": "Продукты",
+    "market": "Рынок и регулирование",
     "review": "На проверку",
     "ignore": "Вне темы",
 }

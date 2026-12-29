@@ -1,0 +1,47 @@
+.pageVersion,
+.pageVersions button {
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.pageVersion {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.pageVersion h3 {
+  margin: 5px 0 8px;
+}
+.pageVersion h4 {
+  margin: 20px 0 6px;
+  font-size: 16px;
+}
+.pageVersion pre {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.pageVersion button {
+  text-align: left;
+  margin-bottom: 10px;
+}
+.priorText,
+.currentText {
+  padding: 10px 12px;
+  margin: 6px 0;
+  border-left: 3px solid;
+}
+.priorText {
+  background: #fff1ed;
+  border-color: #b5442d;
+}
+.currentText {
+  background: #eef8f1;
+  border-color: #1a7851;
+}
+.pageVersion pre.termsText {
+  padding: 12px;
+  background: #f5f6f7;
+  margin: 10px 0;
+  border-radius: 8px;
+}

@@ -1,0 +1,162 @@
+.monitorLine,
+.monitorTitle,
+.monitor .link,
+.matrixChoices .link,
+.gapButton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.monitorLine,
+.monitorTitle {
+  flex-wrap: wrap;
+}
+.monitorTitle {
+  min-width: 0;
+}
+.monitorTitle > span,
+.monitorHint {
+  color: var(--muted);
+  font-size: 14px;
+}
+.monitorLine {
+  justify-content: space-between;
+}
+.monitor .link,
+.matrixChoices .link {
+  min-height: 32px;
+}
+.monitorWarn {
+  color: var(--negative);
+}
+.monitorActive {
+  color: var(--positive);
+}
+.monitorMetrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 18px 0 10px;
+  border-block: 1px solid var(--rule);
+}
+.monitorMetrics button {
+  text-align: left;
+  padding: 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.monitorMetrics button + button {
+  border-left: 1px solid var(--rule);
+}
+.monitorMetrics button:hover,
+.channelLine:hover {
+  background: var(--hover);
+}
+.monitorMetrics button > span {
+  font-size: 14px;
+  font-weight: 500;
+}
+.monitorMetrics strong {
+  font-variant-numeric: tabular-nums;
+  font-size: 28px;
+  line-height: 1.14;
+  letter-spacing: -0.035em;
+}
+.monitorMetrics strong span {
+  font-size: 16px;
+  color: var(--muted);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.monitor .monitorHint {
+  font-size: 13px;
+}
+button.channelLine {
+  display: block;
+  text-align: left;
+  width: 100%;
+}
+button.channelLine small {
+  display: block;
+  margin-top: 3px;
+}
+.ratesGrid .matrix td button.gapButton {
+  color: var(--muted);
+  display: flex;
+  gap: 3px;
+  padding: 6px 0;
+  font-size: 13px;
+  text-align: left;
+}
+.ratesGrid .matrix td button.gapButton:hover {
+  color: var(--action);
+}
+.ratesGrid .matrix td button.gapButton svg {
+  flex-shrink: 0;
+}
+.ratesGrid .matrix td,
+.ratesGrid .matrix th {
+  min-width: 159px;
+  max-width: 230px;
+  padding: 12px 9px;
+}
+.ratesGrid .matrix td {
+  overflow-wrap: anywhere;
+}
+.ratesGrid .matrix .select {
+  max-width: 158px;
+}
+.ratesGrid .matrix td button {
+  text-align: left;
+}
+#rates .matrixChoices {
+  justify-content: space-between;
+}
+@media (max-width: 1050px) {
+  .monitorMetrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .monitorMetrics button:nth-child(3) {
+    border-left: none;
+  }
+  .monitorMetrics button:nth-child(n + 3) {
+    border-top: 1px solid var(--rule);
+  }
+}
+@media (max-width: 680px) {
+  .monitorMetrics button {
+    padding: 12px 8px;
+  }
+  .monitorMetrics button > span {
+    min-height: 36px;
+  }
+  .monitorTitle {
+    align-items: start;
+    flex-wrap: nowrap;
+  }
+  .monitorTitle svg {
+    flex-shrink: 0;
+  }
+  .monitorMetrics strong {
+    font-size: 24px;
+  }
+  .monitorHint {
+    gap: 6px;
+  }
+  .ratesGrid .matrix tr > :first-child {
+    min-width: 110px;
+    max-width: 115px;
+    width: 110px;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+}
+
+button.channelLine .channelCause,
+.channelGrid .channelCause strong {
+  color: #8b5000;
+}
+.channelGrid .channelCause {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}

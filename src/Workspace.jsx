@@ -1,18 +1,22 @@
 import { Alerts, MonthlyCosts, usePortraits } from "./Insights";
+import { Gap, Monitor } from "./Monitoring";
 import { Scenario } from "./Scenario";
 import React, { useEffect, useState } from "react";
-import { ArrowRight, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, Plus } from "lucide-react";
 import {
   api,
   Btn,
   useApp,
   Logo,
   date,
+  dayLabel,
+  money,
   Select,
   Panel,
   Empty,
   External,
 } from "./ui";
+import { RunSchedule } from "./RunSchedule";
 import { News } from "./Overview";
 import { Sources, openSource } from "./Documents";
 import { ComparisonCoverage } from "./ComparisonCoverage";
@@ -45,9 +49,25 @@ export function Dashboard() {
     ...d.history,
     ...d.future.filter((x) => !d.history.some((y) => y.id === x.id)),
   ];
-  const [chosen, setChosen] = useState("monthly");
+  const [chosen, setChosen] = useState(() =>
+    db.rows.some((r) => r.service === "monthly")
+      ? "monthly"
+      : db.rows[0]?.service || "monthly",
+  );
   const list = db.rows.filter((r) => r.service === chosen);
-  const head = [...list].sort((a, b) => a.amount - b.amount);
+  const grouped = new Map();
+  for (const zone of db.tariffZones || [])
+    if (zone.service === chosen && zone.sources.length > 1) {
+      for (const source of zone.sources) grouped.set(source.id, zone.sources);
+    }
+  const head = list
+    .flatMap((row) => {
+      const areas = grouped.get(row.id);
+      if (!areas) return [row];
+      if (areas[0].id !== row.id) return [];
+      return [{ ...row, areas }];
+    })
+    .sort((a, b) => a.amount - b.amount);
   const current = d.created;
   const basePending = db.docs
     .filter((x) => x.bank === "alfa" && x.active)
@@ -66,6 +86,7 @@ export function Dashboard() {
     );
   return (
     <>
+      <Monitor />
       <Alerts />
       <div className="dashboard">
         <div className="dailyColumn">
@@ -82,26 +103,8 @@ export function Dashboard() {
             <small>
               {date(current, true)} МСК{d.partial ? " · Неполные данные" : ""}
             </small>
-            {!d.history.length && <p>Подтверждённых изменений тарифов нет.</p>}
-            {db.job && db.running && (
-              <div className="progress">
-                <RefreshCw size={15} />
-                {["drain", "portraits"].includes(db.job.target)
-                  ? "Разбор документов · обработано задач " +
-                    (db.job.processed || 0) +
-                    " · в очереди " +
-                    db.pending +
-                    " · " +
-                    fmt(db.budget.spent) +
-                    " ₽ из " +
-                    fmt(db.budget.limit) +
-                    " ₽"
-                  : db.job.stage +
-                    " · " +
-                    db.job.done.length +
-                    " из " +
-                    db.job.keys.length}
-              </div>
+            {!updates.length && (
+              <p>Подтверждённых изменений тарифов за сутки нет.</p>
             )}
             {!!updates.length &&
               updates.map((r, i) => (
@@ -111,8 +114,21 @@ export function Dashboard() {
                   onClick={() => show({ type: "rate", row: r })}
                 >
                   <Logo bank={r.bank} />
-                  {bankName(r.bank)} · {db.services[r.service][0]} · {r.before}{" "}
-                  → {amount(r)} · {r.start || r.date.slice(0, 10)}
+                  <span>
+                    {bankName(r.bank)} · {r.plan} ·{" "}
+                    {db.services[r.service]?.[0] || r.service}
+                    <small>
+                      {money(r.before, r.service, r.unit)} → {amount(r)} ·{" "}
+                      {r.start
+                        ? "с " + dayLabel(r.start)
+                        : "дата действия уточняется"}
+                      {r.areas?.length > 1
+                        ? " · " + r.areas.map((x) => x.region).join(", ")
+                        : r.region
+                          ? " · " + r.region
+                          : ""}
+                    </small>
+                  </span>
                 </button>
               ))}
             {d.comparisons?.map((r, i) => (
@@ -126,6 +142,22 @@ export function Dashboard() {
                 {fmt(r.delta)} {r.unit.includes("%") ? "п. п." : r.unit}
               </button>
             ))}
+            {d.news.slice(0, 5).map((n) => (
+              <div key={n.url} className="line">
+                <External href={n.url}>{n.title}</External>
+                <small className="digestSource">
+                  {n.editorial ? "Редакция · " : ""}
+                  {n.source ||
+                    (n.bank ? bankName(n.bank) : "Market Watch")} ·{" "}
+                  {db.topics[n.topic]} · {dayLabel(n.date)}
+                </small>
+              </div>
+            ))}
+            {d.news.length > 5 && (
+              <button className="link" onClick={() => go("news")}>
+                Все новости Market Watch <ArrowRight size={16} />
+              </button>
+            )}
             {d.events.slice(0, 5).map((p, i) => (
               <div key={i} className="line">
                 <External href={p.url}>{p.title}</External>
@@ -145,11 +177,32 @@ export function Dashboard() {
                 Перейти ко всем продуктам →
               </button>
             )}
-            {d.news.slice(0, 5).map((n) => (
-              <div key={n.url} className="line">
-                <External href={n.url}>{n.title}</External>
-              </div>
-            ))}
+            {d.pages?.length > 0 && (
+              <details className="method limitations discoveryLinks">
+                <summary>
+                  Впервые замечены ссылки в каталогах · {d.pages.length}
+                </summary>
+                <p>
+                  Дата появления ссылки у Радара может отличаться от даты
+                  запуска продукта.
+                </p>
+                <div>
+                  {d.pages.map((p) => (
+                    <div key={p.bank + p.url} className="line">
+                      <small>{bankName(p.bank)}</small>
+                      <External href={p.url}>{p.title}</External>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => go("products")}
+                >
+                  Сравнить продукты <ArrowRight size={16} />
+                </button>
+              </details>
+            )}
             {d.attention.length > 0 && (
               <details className="method limitations">
                 <summary>Что осталось проверить</summary>
@@ -231,7 +284,17 @@ export function Dashboard() {
                   <Logo bank={r.bank} />
                   {bankName(r.bank)}
                 </span>
-                <span>{r.plan}</span>
+                <span>
+                  {r.plan}
+                  <small>
+                    {[
+                      r.segment,
+                      r.areas?.map((a) => a.region).join(", ") || r.region,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
                 <b>{amount(r)}</b>
               </button>
             ))}
@@ -250,20 +313,28 @@ export function Dashboard() {
 export function Matrix() {
   return (
     <>
-      <Scenario />
       <RatesMatrix />
+      <Scenario />
     </>
   );
 }
 function RatesMatrix() {
-  const { db, bankName, show } = useApp();
+  const { db, bankName, show, go, initialBank } = useApp();
+  const [peer, setPeer] = useState(
+    initialBank && initialBank !== "alfa" ? initialBank : "auto",
+  );
+  const [missing, setMissing] = useState({});
+  const [references, setReferences] = useState({});
+  const [loading, setLoading] = useState(true);
   const [filters, set] = useState({
     segment: "",
-    region: "",
+    region: "Москва",
     category: "",
     as_of: db.today,
   });
   const [confirmed, update] = useState([]),
+    [issues, setIssues] = useState([]),
+    [zones, setZones] = useState([]),
     [error, fail] = useState(""),
     [prefs, save] = useState(db.preferences);
   const key = [filters.segment, filters.region, filters.category].join("|"),
@@ -272,51 +343,92 @@ function RatesMatrix() {
   const selection = { ...plans, alfa: plan };
   useEffect(() => {
     let stale = false;
+    setLoading(true);
     update([]);
+    setIssues([]);
+    setMissing({});
+    setReferences({});
+    setZones([]);
     fail("");
-    api("compare", { ...filters, plan })
+    api("compare", { ...filters, plan, detail: true })
       .then((r) => {
-        if (!stale) update(r);
+        if (!stale) {
+          update(r.rows);
+          setMissing(r.missing);
+          setReferences(r.references || {});
+          setIssues(r.issues);
+          setZones(r.zones.filter((z) => z.regions.length > 1));
+        }
       })
-      .catch((e) => fail(e.message));
+      .catch((e) => {
+        if (!stale) fail(e.message);
+      })
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
     return () => {
       stale = true;
     };
-  }, [key, filters.as_of, plan, db.rows.length]);
+  }, [key, filters.as_of, plan, db.desk.asOf]);
   const filter = (id, label, opts) => (
     <Select
       label={label}
       options={filterOptions(label, opts)}
       value={filters[id]}
-      onChange={(v) => set({ ...filters, [id]: v })}
+      onChange={(v) => set((previous) => ({ ...previous, [id]: v }))}
     />
   );
   const [preview, toggle] = useState(false);
+  const expertIds = new Set(
+    db.review.questions
+      .filter((q) => q.kind === "exception")
+      .flatMap((q) => q.members.map((m) => m.row)),
+  );
   const proposed = db.docs
-    .filter((d) => d.active)
+    .filter((d) => d.active && !d.referenceOnly)
     .flatMap((d) =>
       d.rows
         .filter(
           (r) =>
-            !r.approved &&
-            r.status !== "rejected" &&
-            r.plan &&
-            !/^\d+(?:\.\d+)+\.?$/.test(r.plan.trim()) &&
-            (r.amount != null || r.individual || r.tiers?.length) &&
+            expertIds.has(r.id) &&
             (!filters.category || filters.category === r.category) &&
             (!filters.segment ||
               [filters.segment, "Все"].includes(r.segment)) &&
             (!filters.region ||
               [filters.region, "Россия"].includes(r.region)) &&
-            (r.start || d.date.slice(0, 10)) <= filters.as_of &&
+            r.start <= filters.as_of &&
             (!r.end || r.end >= filters.as_of),
         )
         .map((r) => ({ ...r, bank: d.bank, doc: d.id, candidate: true })),
     );
   const rows = preview ? [...confirmed, ...proposed] : confirmed;
-  const ids = Object.keys(db.banks);
-  const services = Object.keys(db.services).filter((k) =>
-    rows.some((r) => r.service === k),
+  const peers = Object.keys(db.banks).filter((b) => b !== "alfa");
+  const covered = new Set(confirmed.map((r) => r.bank));
+  const ids = [
+    "alfa",
+    ...(peer === "all"
+      ? peers
+      : peer === "auto"
+        ? peers
+            .toSorted((a, b) => Number(covered.has(b)) - Number(covered.has(a)))
+            .slice(0, 4)
+        : [peer]),
+  ];
+  const services = Object.keys(db.services).filter(
+    (k) =>
+      rows.some((r) => r.service === k) ||
+      issues.some((i) => i.service === k) ||
+      (filters.category
+        ? Object.values(missing).some((v) => v[k])
+        : [
+            "monthly",
+            "payment",
+            "person",
+            "own",
+            "withdraw",
+            "cash",
+            "subscription",
+          ].includes(k)),
   );
   async function pick(bank, v) {
     if (bank === "alfa") {
@@ -342,36 +454,129 @@ function RatesMatrix() {
         {filter(
           "region",
           "Все регионы",
-          unique(db.docs.flatMap((d) => d.rows.map((r) => r.region))),
+          unique([
+            "Москва",
+            ...(db.knownAreas ||
+              db.docs.flatMap((d) => d.rows.map((r) => r.region))),
+            ...db.sources.map((s) => s.region),
+            ...Object.values(db.checks).flatMap(
+              (c) => c.attempts?.map((x) => x.region) || [],
+            ),
+          ]),
         )}
         {filter("category", "Все направления", db.categories)}
+        <Select
+          label="Банки в матрице"
+          options={{
+            auto: "Альфа и 4 банка",
+            all: "Все банки",
+            ...Object.fromEntries(
+              peers.map((k) => [k, "Альфа и " + bankName(k)]),
+            ),
+          }}
+          value={peer}
+          onChange={setPeer}
+        />
         <input
           type="date"
           aria-label="На дату"
           value={filters.as_of}
-          onChange={(e) =>
-            e.target.value && set({ ...filters, as_of: e.target.value })
-          }
+          onChange={(e) => {
+            const day = e.target.value;
+            if (day) set((previous) => ({ ...previous, as_of: day }));
+          }}
         />
       </div>
       <p className="hint">
-        Для сравнения выберите пакет Альфы. Прочерк означает, что данных нет.
+        {loading ? (
+          <span role="status">Загружаю ставки…</span>
+        ) : error ? null : (
+          <>
+            Сверенные ставки есть у {covered.size} из {peers.length + 1} банков.{" "}
+            {!plan && "Выберите пакет Альфы для расчёта разницы. "}Нажмите
+            ячейку, чтобы увидеть источник или причину пропуска.
+          </>
+        )}
       </p>
-      <label className="pendingChoice">
-        <input
-          type="checkbox"
-          checked={preview}
-          onChange={(e) => toggle(e.target.checked)}
-        />{" "}
-        Показать условия на проверке · {proposed.length}
-      </label>
-      <p className="hint">
-        {preview &&
-          "Предварительные значения отмечены цветом и не участвуют в расчёте разницы."}
-      </p>
+      <div className="flex matrixChoices">
+        {proposed.length > 0 && (
+          <label className="pendingChoice">
+            <input
+              type="checkbox"
+              checked={preview}
+              onChange={(e) => toggle(e.target.checked)}
+            />
+            Показать спорные условия · {proposed.length}
+          </label>
+        )}
+        <button className="link" onClick={() => go("review")}>
+          Разбор условий · вопросов {db.review.total} <ArrowRight size={14} />
+        </button>
+      </div>
+      {preview && (
+        <p className="hint">
+          Спорные условия выделены цветом и не участвуют в расчёте разницы.
+        </p>
+      )}
       {error && <p>{error}</p>}
-      <div className="scroll">
-        <table className="matrix">
+      {issues.length > 0 && (
+        <details className="sourceContext">
+          <summary>Вне сравнения · {issues.length}</summary>
+          {issues.map((issue) => (
+            <div key={issue.id}>
+              <b>
+                {bankName(issue.bank)} · {issue.plan} · {issue.region}
+              </b>
+              <p>{issue.reason}</p>
+              {issue.source && (
+                <External href={issue.source}>Местные условия</External>
+              )}
+              {issue.options?.map((option) => (
+                <button
+                  className="link"
+                  key={option.id}
+                  onClick={() => show({ type: "doc", id: option.doc })}
+                >
+                  {option.loc} · {option.quote}
+                </button>
+              ))}
+            </div>
+          ))}
+        </details>
+      )}
+      {zones.length > 0 && (
+        <details className="sourceContext">
+          <summary>
+            Одинаковые условия в нескольких регионах · {zones.length}
+          </summary>
+          {zones.map((z) => (
+            <div key={z.sources[0].id}>
+              <b>
+                {bankName(z.bank)} · {z.plan} · {db.services[z.service]?.[0]} ·{" "}
+                {amount(z)}
+              </b>
+              <div className="flex">
+                {z.sources.map((source) => (
+                  <button
+                    className="link"
+                    key={source.id}
+                    onClick={() =>
+                      show({
+                        type: "rate",
+                        row: confirmed.find((r) => r.id === source.id),
+                      })
+                    }
+                  >
+                    {source.region}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
+      <div className="scroll ratesGrid">
+        <table className="matrix" aria-busy={loading}>
           <thead>
             <tr>
               <th>Услуга</th>
@@ -397,21 +602,45 @@ function RatesMatrix() {
             </tr>
           </thead>
           <tbody>
-            {services.map((k) => (
-              <tr key={k}>
-                <th>{db.services[k][0]}</th>
-                {ids.map((b) => {
-                  const values = rows.filter(
-                    (r) =>
-                      r.service === k &&
-                      r.bank === b &&
-                      (!selection[b] || selection[b] === r.plan),
-                  );
-                  return (
-                    <td key={b}>
-                      {!values.length
-                        ? "—"
-                        : values.map((r) => (
+            {!loading &&
+              !error &&
+              services.map((k) => (
+                <tr key={k}>
+                  <th>{db.services[k][0]}</th>
+                  {ids.map((b) => {
+                    const values = rows.filter(
+                      (r) =>
+                        r.service === k &&
+                        r.bank === b &&
+                        (!selection[b] || selection[b] === r.plan),
+                    );
+                    return (
+                      <td key={b}>
+                        {!values.length ? (
+                          <Gap
+                            references={(references[b]?.[k] || []).filter(
+                              (x) => !selection[b] || x.plan === selection[b],
+                            )}
+                            bank={b}
+                            service={k}
+                            filters={filters}
+                            plan={selection[b]}
+                            counts={missing[b]?.[k]}
+                            issue={issues.find(
+                              (i) =>
+                                i.bank === b &&
+                                i.service === k &&
+                                (!selection[b] || selection[b] === i.plan),
+                            )}
+                            other={
+                              !!selection[b] &&
+                              confirmed.some(
+                                (r) => r.bank === b && r.service === k,
+                              )
+                            }
+                          />
+                        ) : (
+                          values.map((r) => (
                             <button
                               key={r.id}
                               onClick={() =>
@@ -424,6 +653,16 @@ function RatesMatrix() {
                             >
                               {r.candidate && (
                                 <span className="tag amber">На проверке</span>
+                              )}
+                              {r.warning && (
+                                <span className="tag amber">
+                                  Обновление не удалось
+                                </span>
+                              )}
+                              {r.alternatives?.length > 0 && (
+                                <span className="tag amber">
+                                  Источники расходятся
+                                </span>
                               )}
                               <b>{amount(r)}</b>
                               <small>
@@ -440,16 +679,17 @@ function RatesMatrix() {
                                 </span>
                               )}
                             </button>
-                          ))}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+                          ))
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>
-      {!services.length && (
+      {!loading && !services.length && (
         <Empty>Для этого профиля нет сверенных ставок.</Empty>
       )}
     </section>
@@ -460,7 +700,7 @@ function BankBooks() {
   const { db, go } = useApp();
   const c = db.coverage;
   const verified = c.filter((x) => x.documents);
-  const review = c.reduce((a, x) => a + x.reviews, 0);
+  const review = db.review.total;
   return (
     <section className="card bankCoverage">
       <div className="spread">
@@ -495,7 +735,7 @@ function BankBooks() {
         {[
           ["Документы", db.docs.filter((x) => x.active).length, "docs"],
           ["Сверенные ставки", db.rows.length, "matrix"],
-          ["Условия на проверке", review, "review"],
+          ["Вопросы эксперту", review, "review"],
         ].map(([label, n, key]) => (
           <button key={key} className="spread" onClick={() => go(key)}>
             <span>{label}</span>
@@ -521,6 +761,7 @@ export function Manage() {
               Добавить источник
             </Btn>
           </div>
+          <RunSchedule />
           <p>
             {j?.target === "drain"
               ? j.stage +
@@ -536,7 +777,18 @@ export function Manage() {
                   j.keys.length +
                   " · " +
                   date(j.created, true)
-                : "Последняя проверка · " + date(db.digest.created, true)}
+                : db.coverage.some((x) => x.date)
+                  ? "Последняя попытка · " +
+                    date(
+                      db.coverage
+                        .filter((x) => x.date)
+                        .map((x) => x.date)
+                        .sort()
+                        .at(-1),
+                      true,
+                    ) +
+                    " МСК"
+                  : "Банки ещё не проверяли"}
           </p>
           {j &&
             Object.entries(j.errors).map(([k, v]) => (
@@ -550,7 +802,10 @@ export function Manage() {
               ["Резерв", fmt(b.reserved) + " ₽"],
               ["Лимит", fmt(b.limit) + " ₽"],
               ["Очередь", fmt(db.pending)],
-              ["Оценка остатка", fmt(b.estimate) + " ₽"],
+              [
+                "Прогноз на разбор",
+                b.enabled ? "≈ " + fmt(b.estimate) + " ₽" : "Модель отключена",
+              ],
             ].map(([label, v]) => (
               <div key={label}>
                 <small>{label}</small>
@@ -561,6 +816,8 @@ export function Manage() {
           <p className="hint">
             С учётом резерва доступно{" "}
             {fmt(Math.max(0, b.limit - b.spent - b.reserved))} ₽.{" "}
+            {b.groups > 0 &&
+              "Строки Excel объединены в группы. Повторные запросы могут увеличить стоимость разбора. "}
             {b.incomplete > 0 &&
               "Частично обработано страниц — " + b.incomplete + "."}
           </p>

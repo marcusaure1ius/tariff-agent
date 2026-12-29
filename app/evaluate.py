@@ -10,6 +10,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import config, store
+from .collect import SIGNAL_TOPICS
 
 
 def generate(folder):
@@ -98,10 +99,10 @@ def score(folder):
                 pred, method = predictions[r["id"]]
                 c["labeled"] += 1
                 if name == "news":
-                    if expected not in ("tariff", "product", "ignore"):
+                    if expected not in (*SIGNAL_TOPICS, "ignore"):
                         raise ValueError("Invalid label")
                     yes = expected != "ignore"
-                    hit = pred in ("tariff", "product")
+                    hit = pred in SIGNAL_TOPICS
                     c[
                         "tp" if yes and hit else "fn" if yes else "fp" if hit else "tn"
                     ] += 1

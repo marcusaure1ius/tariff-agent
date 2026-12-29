@@ -7,8 +7,10 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { Btn, Logo, Panel, Select, useApp } from "./ui";
+import { Btn, External, Logo, Panel, Select, useApp } from "./ui";
+import { fileTarget } from "./Evidence";
 import "./review.css";
+import { SectionData } from "./SectionData";
 
 const format = (v) =>
   Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 8 });
@@ -56,14 +58,20 @@ export function ExtractionPanel() {
   return (
     <Panel title="Разбор документов">
       <p>
-        Агент извлекает условия из документов и добавляет их в список для ручной
-        проверки. Решения по уже найденным условиям остаются за вами.
+        Агент ищет условия в документах и сверяет их с источником. Вы увидите
+        вопросы, если данные расходятся или нужно уточнить исключение.
       </p>
       <dl className="extractStats">
         <div>
           <dt>Задач в очереди</dt>
           <dd>{format(db.pending)}</dd>
         </div>
+        {b.groups > 0 && (
+          <div>
+            <dt>Строк Excel в {format(b.groups)} группах</dt>
+            <dd>{format(b.groupRows)}</dd>
+          </div>
+        )}
         {b.stalled > 0 && (
           <div>
             <dt>Из них отложено после ошибок</dt>
@@ -93,6 +101,13 @@ export function ExtractionPanel() {
           </dd>
         </div>
       </dl>
+      {b.groups > 0 && (
+        <p>
+          Агент читает соседние строки одного листа вместе. Для каждой ставки
+          сохраняет ссылку на точную строку. Если ответ неполный, разделяет
+          группу и проверяет её по частям.
+        </p>
+      )}
       <p>
         {reason ||
           "Запуск всей очереди использует платные запросы к Polza.ai в пределах дневного лимита."}
@@ -112,7 +127,7 @@ export function ExtractionPanel() {
   );
 }
 
-export function Review() {
+function Fragments() {
   const { db, show, bankName, initialBank } = useApp();
   const [bank, setBank] = useState(initialBank);
   const [category, setCategory] = useState("");
@@ -123,7 +138,7 @@ export function Review() {
   const queue = useMemo(() => {
     const buckets = { check: [], fill: [], match: [] };
     for (const doc of db.docs) {
-      if (!doc.active) continue;
+      if (!doc.active || doc.referenceOnly || doc.duplicateOf) continue;
       for (const row of doc.rows) {
         if (row.approved || row.status === "rejected") continue;
         const task = taskFor(row, db.services);
@@ -213,7 +228,7 @@ export function Review() {
   return (
     <section className="card reviewList">
       <div className="spread">
-        <h2>Ручная проверка условий</h2>
+        <h2>Предварительные строки</h2>
         <button className="link" onClick={() => show({ type: "extraction" })}>
           <Files size={16} />
           Разбор документов · {format(db.pending)}{" "}
@@ -359,5 +374,308 @@ export function Review() {
         </div>
       )}
     </section>
+  );
+}
+
+function Question({ item }) {
+  const { db, bankName, submit, show, busy } = useApp();
+  const [choice, choose] = useState("");
+  const [reason, explain] = useState("");
+  const doc = db.docs.find((d) => d.id === item.doc);
+  const row = doc?.rows.find((r) => r.id === item.row);
+  const decision = item.kind === "conflict";
+  const detail = decision ? item : row;
+  if (!detail) return null;
+  return (
+    <article className="expertQuestion">
+      <div className="reviewBank">
+        <Logo bank={item.bank} />
+        <span>
+          <b>
+            {bankName(item.bank)} · {detail.plan}
+          </b>
+          <small>
+            {[
+              item.members?.length > 1
+                ? item.members.map((m) => m.region).join(", ")
+                : detail.region,
+              detail.segment,
+              detail.start && "с " + detail.start,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </small>
+        </span>
+      </div>
+      <div>
+        <b>{db.services[detail.service]?.[0] || detail.name}</b>
+        {detail.variant && detail.variant !== "Стандарт" && (
+          <small>{detail.variant}</small>
+        )}
+        <p>{item.reason}</p>
+        {decision ? (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (choice && reason.trim())
+                await submit("review/" + item.id + "/resolve", {
+                  row: choice,
+                  reason: reason.trim(),
+                });
+            }}
+          >
+            <fieldset>
+              <legend>Какое условие применять?</legend>
+              {item.options.map((option) => (
+                <div className="rulingOption" key={option.id}>
+                  <label>
+                    <input
+                      type="radio"
+                      name={"option-" + item.id}
+                      value={option.id}
+                      checked={choice === option.id}
+                      onChange={() => choose(option.id)}
+                    />
+                    <span>
+                      <b>{rate(option)}</b> · {option.loc} {option.cell}
+                      <span>{option.quote}</span>
+                      {option.exception && <small>{option.exception}</small>}
+                      {option.end && <small>По {option.end}</small>}
+                    </span>
+                  </label>
+                  <div className="flex">
+                    <External href={fileTarget(option.doc, option.loc)}>
+                      Документ
+                    </External>
+                    {option.source?.startsWith("https://") && (
+                      <External href={option.source}>На сайте банка</External>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </fieldset>
+            <label className="reasonField">
+              Основание решения
+              <textarea
+                value={reason}
+                onChange={(e) => explain(e.target.value)}
+                maxLength={2000}
+                rows={2}
+                required
+              />
+            </label>
+            <Btn
+              type="submit"
+              loading={busy}
+              disabled={busy || !choice || !reason.trim()}
+              view="primary"
+            >
+              Применить выбранное условие
+            </Btn>
+          </form>
+        ) : (
+          <>
+            <blockquote>{row.quote}</blockquote>
+            {row.footnotes?.map((n) => (
+              <small key={n.loc + n.quote}>
+                {n.marker} {n.quote}
+              </small>
+            ))}
+            <div className="flex">
+              {item.members.map((m) => (
+                <button
+                  key={m.row}
+                  className="link"
+                  onClick={() =>
+                    show({
+                      type: "map",
+                      id: m.doc,
+                      row: db.docs
+                        .find((d) => d.id === m.doc)
+                        .rows.find((r) => r.id === m.row),
+                      fromReview: true,
+                    })
+                  }
+                >
+                  {item.members.length > 1
+                    ? "Проверить · " + m.region
+                    : "Проверить условие"}
+                </button>
+              ))}
+              <External href={fileTarget(doc.id, row.loc)}>{row.loc}</External>
+              {item.count > 1 && (
+                <small>Одинаковых строк · {format(item.count)}</small>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export function Review() {
+  const { db, initialBank, show, bankName } = useApp();
+  const [page, setPage] = useState(0);
+  const [bank, filter] = useState(initialBank);
+  const { questions, counts, pageSize, missing, total } = db.review;
+  const list = questions.filter((q) => !bank || q.bank === bank);
+  const start =
+    Math.min(page, Math.max(Math.ceil(list.length / pageSize) - 1, 0)) *
+    pageSize;
+  const [details, setDetails] = useState(false);
+  return (
+    <>
+      <section className="card reviewList" id="decisions">
+        <div className="spread">
+          <h2>Вопросы эксперту · {format(total)}</h2>
+          <Select
+            label="Вопросы по банку"
+            value={bank}
+            onChange={(v) => {
+              filter(v);
+              setPage(0);
+            }}
+            options={{
+              "": "Все банки",
+              ...Object.fromEntries(
+                [
+                  ...new Set(
+                    questions
+                      .map((q) => q.bank)
+                      .concat(initialBank || [])
+                      .filter(Boolean),
+                  ),
+                ].map((k) => [k, bankName(k)]),
+              ),
+            }}
+          />
+        </div>
+        <p className="hint">
+          Здесь собраны противоречия и исключения. До решения спорные условия
+          остаются вне сравнения.
+        </p>
+        {list.slice(start, start + pageSize).map((q) => (
+          <Question key={q.id} item={q} />
+        ))}
+        {!list.length && (
+          <p role="status">
+            {bank
+              ? "По этому банку вопросов нет."
+              : "Сейчас нет вопросов, которые требуют вашего решения."}
+          </p>
+        )}
+        {list.length > pageSize && (
+          <div className="reviewPaging">
+            <span role="status">
+              {format(start + 1)}–
+              {format(Math.min(start + pageSize, list.length))} из{" "}
+              {format(list.length)}
+            </span>
+            {[-1, 1].map((step) => (
+              <button
+                key={step}
+                aria-label={
+                  step > 0 ? "Следующие вопросы" : "Предыдущие вопросы"
+                }
+                disabled={step > 0 ? start + pageSize >= list.length : !start}
+                onClick={() => {
+                  setPage(start / pageSize + step);
+                  document.getElementById("decisions")?.scrollIntoView();
+                }}
+              >
+                {step > 0 ? (
+                  <ChevronRight size={18} />
+                ) : (
+                  <ChevronLeft size={18} />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+      <section className="card reviewList">
+        <div className="spread">
+          <h2>Разбор документов</h2>
+          <button className="link" onClick={() => show({ type: "extraction" })}>
+            <Files size={16} />
+            Задания на разбор · {format(db.pending)}
+          </button>
+        </div>
+        <p className="hint">
+          В активных документах агент подтвердил {format(counts.auto)} условий,
+          сотрудники — {format(counts.manual)}.
+          {db.review.decisions.total > 0 && (
+            <>
+              {" "}
+              За всё время доля ручных решений по журналу составляет{" "}
+              {format(db.review.decisions.humanPercent)}% (
+              {format(db.review.decisions.human)} из{" "}
+              {format(db.review.decisions.total)}).
+            </>
+          )}
+        </p>
+        <dl className="reviewTotals">
+          {[
+            ["Нужны дополнительные данные", counts.research],
+            ["Ошибки извлечения", counts.error],
+            ["Повторы", counts.duplicate],
+            ["Старые редакции и истёкшие условия", counts.obsolete],
+          ].map(([name, n]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{format(n)}</dd>
+            </div>
+          ))}
+        </dl>
+        {counts.reference > 0 && (
+          <p className="hint">
+            В справочных материалах ещё {format(counts.reference)} строк. Они
+            используются отдельно от сравнения тарифов.
+          </p>
+        )}
+        {counts.error > 0 && (
+          <details className="sourceContext">
+            <summary>Какие строки нужно разобрать заново</summary>
+            {Object.entries(db.review.errors).map(([k, n]) => (
+              <div key={k} className="spread">
+                <span>{k}</span>
+                <b>{format(n)}</b>
+              </div>
+            ))}
+          </details>
+        )}
+        {counts.research > 0 && (
+          <details className="sourceContext">
+            <summary>Что осталось выяснить</summary>
+            <p className="hint">
+              У одной строки может быть несколько пробелов.
+            </p>
+            {Object.entries(missing)
+              .sort((a, b) => b[1] - a[1])
+              .map(([k, n]) => (
+                <div className="spread" key={k}>
+                  <span>{k}</span>
+                  <b>{format(n)}</b>
+                </div>
+              ))}
+          </details>
+        )}
+        <button
+          className="link"
+          aria-expanded={details}
+          onClick={() => setDetails(!details)}
+        >
+          {details
+            ? "Скрыть предварительные строки"
+            : "Все предварительные строки"}
+        </button>
+      </section>
+      {details && (
+        <SectionData view="records">
+          <Fragments />
+        </SectionData>
+      )}
+    </>
   );
 }

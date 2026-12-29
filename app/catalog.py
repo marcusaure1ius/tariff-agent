@@ -1,6 +1,6 @@
 import re
 from difflib import SequenceMatcher
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 CATEGORIES = {
     "sellers": ("Селлеры", "селлер|маркетплейс|seller|marketplace"),
@@ -59,6 +59,68 @@ def similar(a, b):
     )
 
 
+NAVIGATION = re.compile(
+    r"/(?:chastnym-klientam|chastnym-litsam|individuals|personal|private|retail|"
+    r"logo-generator|qr-generator|site-generator|vidy-deyatelnosti|contacts-hotline[^/]*)(?:/|$)"
+    r"|/leasing/catalog/.+|/registration-(?:ip|ooo)/v(?:o)?-[^/]+"
+)
+BANNER = re.compile(
+    r"\bреклама\b|^\.?\s*url\b|потребительск\w* кредит|^горячая линия|"
+    r"^(?:акции и спецпредложения|все акции|все предложения|все продукты)\W*$",
+    re.I,
+)
+
+
+def navigation(url):
+    return bool(NAVIGATION.search(unquote(urlsplit(url).path).casefold()))
+
+
+def listing(p):
+    """Exclude individual ads, navigation and retail from the business product index only."""
+    return not (
+        navigation(p.get("url", "")) or BANNER.search(p.get("title", "").strip())
+    )
+
+
+def new_pages(events):
+    """Keep the discovery trail without announcing each link as a new product."""
+    seen = set()
+    for p in events:
+        url = p.get("url", "")
+        key = (p.get("bank"), url.split("#")[0].rstrip("/"))
+        if (
+            p.get("kind") != "Новое предложение"
+            or not url.startswith("https://")
+            or key in seen
+            or not listing(p)
+        ):
+            continue
+        seen.add(key)
+        yield {k: p.get(k) for k in ("bank", "url", "title", "id")}
+
+
+def daily_events(events, highlights):
+    """Distinguish first discovery in the catalogue from a documented launch in the press."""
+    from .product_catalog import family
+
+    found = {p["id"] for p in highlights if p["kind"] == "found"}
+    emitted = set()
+    for p in events:
+        if not listing(p):
+            continue
+        label = p.get("kind", "")
+        if label == "Новое предложение":
+            if p.get("id") not in found:
+                continue
+            label = "Впервые в каталоге · дата запуска не подтверждена"
+        key = family(p.get("title", ""))
+        group = (p.get("bank"), key, label)
+        if not key or group in emitted:
+            continue
+        emitted.add(group)
+        yield dict(p, kind=label)
+
+
 def products(state, rows=None):
     """Expose the matrix's evidence without writing curated links to crawl history."""
     from . import store
@@ -68,6 +130,8 @@ def products(state, rows=None):
         rows = matrix(state, msk(store.now()))
     raw = {}
     for item in state["products"]:
+        if not listing(item):
+            continue
         raw_key = item["bank"], item["url"].rstrip("/")
         raw[raw_key] = dict(
             item, segments=segments(item["title"]), analog=None, gap=False, families=[]

@@ -12,6 +12,13 @@ export const money = (n, k, unit) =>
     : Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 4 }) +
       " " +
       (unit || (["cash", "withdraw"].includes(k) ? "%" : "₽"));
+const calendar = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Europe/Moscow",
+});
+export const dayLabel = (v) => calendar.format(new Date(v)).replace(" г.", "");
 export const date = (v, long = false) =>
   new Date(v)
     .toLocaleString("ru-RU", {

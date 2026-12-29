@@ -12,14 +12,16 @@ from . import (
     polza,
     portrait_advice,
     profiles,
+    regions,
     scenarios,
     semantic,
+    source_request,
     store,
     terms,
 )
 from .documents import SERVICES
 from .product_catalog import normalize
-from .sources import COLLECTIONS, DIRECT, registry
+from .sources import inventory, registry
 
 
 def find_text(s, query, bank=""):
@@ -100,10 +102,12 @@ def tools_for(s, references):
         as_of: str = "",
     ) -> str:
         """Подтверждённые ставки. service — код, segment — ИП или ЮЛ, plan — пакет Альфы, as_of — YYYY-MM-DD. delta=конкурент минус Альфа. Без delta вывод о разнице недопустим."""
-        rows = store.active_rows(s, terms.valid_day(as_of))
+        rows = store.active_rows(
+            s, terms.valid_day(as_of), region=region, segment=segment
+        )
         return cite(
             terms.compare(
-                [r for r in rows if terms.matches(r, segment, region, service=service)],
+                [r for r in rows if terms.matches(r, service=service)],
                 plan,
             )
         )
@@ -347,10 +351,7 @@ def tools_for(s, references):
     @tool
     def discover_sources(bank: str) -> str:
         """Список официальных источников из реестра банка."""
-        urls = list(registry(s)[bank][1]) + list(COLLECTIONS.get(bank, {}))
-        if bank in DIRECT:
-            urls.append(DIRECT[bank])
-        return cite([dict(bank=bank, url=u) for u in urls])
+        return cite([dict(bank=bank, **row) for row in inventory(s, bank)])
 
     @tool
     def fetch_documents(bank: str) -> str:
@@ -449,6 +450,8 @@ def tools_for(s, references):
 
 
 def ask(q, s):
+    if proposal := source_request.request(q, s):
+        return proposal
     from strands import Agent
 
     if not config.key():
@@ -586,7 +589,29 @@ def fallback(q, s):
 
     if answer := product_answer(q, s):
         return answer
-    rows = [r for r in store.active_rows(s) if r["amount"] is not None]
+    when = None
+    if m := re.search(
+        r"\b(?:на|за|от)\s+(\d{1,2}\.\d{1,2}\.20\d\d|20\d\d-\d\d-\d\d|\d{1,2} [а-я]+ 20\d\d)\b",
+        q,
+        re.I,
+    ):
+        try:
+            when = terms.parse_day(m[1])
+        except ValueError:
+            return dict(text="Уточните дату сравнения, например 19.01.2027.")
+    area = regions.question_area(q, s)
+    segment = (
+        "ИП"
+        if re.search(r"\bип\b", q, re.I)
+        else "ЮЛ"
+        if re.search(r"\b(?:юл|ооо)\b", q, re.I)
+        else ""
+    )
+    rows = [
+        r
+        for r in store.active_rows(s, when, region=area, segment=segment)
+        if r["amount"] is not None
+    ]
     if re.search("дешев|дороже|ниже|выше", q, re.I):
         rows = [r for r in terms.compare(rows) if r["delta"] is not None]
     answer = agent.answer(q, dict(s, rows=rows))
@@ -597,7 +622,13 @@ def fallback(q, s):
         answer["refs"] = [
             dict(
                 n=i + 1,
-                url="/api/file/" + r["doc"] + "#page=" + r["loc"].split(" ")[-1],
+                url="/api/file/"
+                + r["doc"]
+                + (
+                    "#page=" + r["loc"].split(" ")[-1]
+                    if r["loc"].startswith("Стр. ")
+                    else ""
+                ),
                 loc=r["loc"],
                 title=r["plan"],
                 bank=r["bank"],

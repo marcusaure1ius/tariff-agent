@@ -1,0 +1,474 @@
+import React from "react";
+import { ArrowRight, ChevronRight, Activity } from "lucide-react";
+import { Btn, date, External, Logo, Panel, useApp } from "./ui";
+import { fileTarget } from "./Evidence";
+import "./monitoring.css";
+
+const channels = {
+  tariffs: "Тарифные материалы",
+  news: "Пресс-центры банков",
+  feeds: "Новостные ленты",
+};
+const statuses = {
+  checked: "Проверено",
+  partial: "Частично",
+  failed: "Ошибка",
+  empty: "Без материалов",
+  queued: "В очереди",
+  never: "Нет проверки",
+};
+const phases = {
+  waiting: "Ожидает загрузки",
+  collecting: "Скачиваю документы и страницы",
+  processing: "Разбираю материалы",
+};
+const agentLabel = {
+  local: "Агент в приложении",
+  ready: "Агент на связи",
+  unconfigured: "Агент не настроен",
+  unavailable: "Агент недоступен",
+};
+const when = (v) => (v ? date(v, true) + " МСК" : "нет данных");
+
+export function Monitor() {
+  const { db, go, show, activity } = useApp();
+  const { desk, job, monitoring } = db;
+  const action = activity?.pending?.[0];
+  const active = activity?.running ?? db.running;
+  const last = monitoring.runs[0];
+  const name = action && (db.banks[action.key]?.[0] || action.key);
+  const issue =
+    activity?.processor?.state === "late" ||
+    activity?.agent === "unavailable" ||
+    activity?.error;
+  const message = activity?.error
+    ? "Связь с Радаром прервана"
+    : active
+      ? action
+        ? phases[action.phase] + " · " + name
+        : activity?.stage || job?.stage || "Начинаю проверку"
+      : activity?.processor?.state === "late"
+        ? "Нет сигнала от обработчика"
+        : last?.status === "failed"
+          ? "Проверка прервана"
+          : last?.status === "partial"
+            ? "Обход завершён с пропусками"
+            : last?.finished
+              ? "Обход завершён"
+              : "Сейчас нет активных проверок";
+  return (
+    <section className="card monitor" aria-label="Состояние мониторинга">
+      <div className="monitorLine">
+        <div className="monitorTitle">
+          <Activity
+            size={20}
+            aria-hidden="true"
+            className={issue ? "monitorWarn" : active ? "monitorActive" : ""}
+          />
+          <h2>{message}</h2>
+          {active && job?.keys?.length > 0 && (
+            <span>
+              {job.done.length} из {job.keys.length}
+            </span>
+          )}
+        </div>
+        <button className="link" onClick={() => show({ type: "runtime" })}>
+          Работа агента <ChevronRight size={16} />
+        </button>
+      </div>
+      <small>
+        {activity?.error
+          ? "Последние данные · " + when(desk.asOf)
+          : active && action?.since
+            ? "Текущий этап с " + when(action.since)
+            : last?.finished
+              ? when(last.finished)
+              : "Состояние на " + when(desk.asOf)}
+        {" · "}
+        {monitoring.next
+          ? "Следующий обход " + when(monitoring.next)
+          : "Расписание отключено"}
+      </small>
+      <div className="monitorMetrics">
+        {Object.entries(channels).map(([key, title]) => {
+          const item = desk[key];
+          return (
+            <button
+              key={key}
+              onClick={() => show({ type: "channel", channel: key })}
+            >
+              <span>{title}</span>
+              <strong>
+                {item.fresh} <span>из {item.total}</span>
+              </strong>
+              <small>
+                {item.errors
+                  ? "Ошибок · " + item.errors
+                  : item.unknown === item.total
+                    ? "Ещё не проверяли"
+                    : item.old
+                      ? "Старше суток · " + item.old
+                      : "Без ошибок"}
+                {item.deferred > 0 && " · Отложено " + item.deferred}
+              </small>
+            </button>
+          );
+        })}
+        <button onClick={() => go("matrix")}>
+          <span>Сверенные ставки</span>
+          <strong>{desk.confirmed}</strong>
+          <small>
+            Банков · {desk.banks} из {desk.tariffs.total}
+            {desk.warnings > 0 && " · С предупреждением " + desk.warnings}
+          </small>
+        </button>
+      </div>
+      <div className="monitorLine monitorHint">
+        <span>
+          Первые три показателя учитывают и частичные проверки за 24 часа.
+        </span>
+        <button className="link" onClick={() => go("review")}>
+          Вопросы эксперту · {db.review.total} <ArrowRight size={16} />
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function ChannelPanel({ channel }) {
+  const { db, go, close } = useApp();
+  const summary = db.desk[channel];
+  return (
+    <Panel title={channels[channel]}>
+      <p>
+        За сутки проверено {summary.fresh} из {summary.total}. Частично —{" "}
+        {summary.partial}.
+      </p>
+      <p className="hint">
+        {channel === "tariffs"
+          ? "Успешный разбор файла или таблицы обновляет дату получения материалов. Ставки входят в матрицу только после сверки."
+          : "Успешная проверка источника учитывается и тогда, когда новых публикаций нет."}
+      </p>
+      <p className="hint">
+        При ошибке запрос завершился неудачно. Для отложенной ссылки запрос ещё
+        не отправляли.
+      </p>
+      {summary.rows.map((r) => (
+        <button
+          className="line channelLine"
+          key={r.key}
+          onClick={() => {
+            close();
+            go("sources", r.key);
+          }}
+        >
+          <span className="spread">
+            <b>{db.banks[r.key]?.[0] || r.key}</b>
+            <span className={"tag " + (r.fresh ? "" : "amber")}>
+              {statuses[r.status]}
+            </span>
+          </span>
+          <small>Попытка · {when(r.attemptedAt)}</small>
+          <small>Успешная проверка · {when(r.lastSuccess)}</small>
+          {!!r.causes?.length && (
+            <small className="channelCause">
+              {r.causes.map((c) => c.label + " · " + c.count).join(" / ")}
+            </small>
+          )}
+          {(r.errors > 0 || r.deferred > 0) && (
+            <small>
+              Ошибок · {r.errors} &nbsp; Отложено · {r.deferred}
+            </small>
+          )}
+        </button>
+      ))}
+    </Panel>
+  );
+}
+
+export function RuntimePanel() {
+  const { db, go, show, close, activity } = useApp();
+  const { monitoring, job } = db;
+  const processor = activity?.processor;
+  return (
+    <Panel title="Работа агента">
+      <h3>
+        {activity?.error
+          ? "Не удалось получить статус"
+          : agentLabel[activity?.agent] || "Проверяю связь"}
+      </h3>
+      <p>
+        {db.model
+          ? "Языковая модель настроена."
+          : "Подключены поиск в собранных данных и разбор по правилам. Языковая модель отключена."}
+      </p>
+      <Btn view="primary" onClick={() => show({ type: "ask" })}>
+        Спросить агента
+      </Btn>
+      <h3>Фоновые проверки</h3>
+      <p>
+        {processor?.state === "current"
+          ? "Обработчик на связи"
+          : processor?.state === "late"
+            ? "Сигнал от обработчика задерживается"
+            : "Нет отметки от обработчика"}
+      </p>
+      {processor?.at && <small>Сигнал · {when(processor.at)}</small>}
+      <p>
+        {activity?.running || db.running
+          ? activity?.stage || job?.stage
+          : "Активных заданий нет"}
+      </p>
+      {activity?.pending?.map((p) => (
+        <div className="line" key={p.key}>
+          <b>{db.banks[p.key]?.[0] || p.key}</b> · {phases[p.phase]}
+          <small>С {when(p.since)}</small>
+        </div>
+      ))}
+      {job && (
+        <small>
+          Последняя отметка задания ·{" "}
+          {when(job.updated || job.finished || job.created)}
+        </small>
+      )}
+      <p>
+        Обновлено документов за сутки · {db.desk.revisions}. Новых публикаций за
+        сутки · {db.desk.newArticles}.
+      </p>
+      <p>
+        В очереди на разбор · {db.pending}. Расходы на модель за день ·{" "}
+        {Number(db.budget.spent).toLocaleString("ru-RU")} ₽.
+      </p>
+      <p>
+        {monitoring.next
+          ? "Следующая проверка · " + when(monitoring.next)
+          : "Запуск по расписанию отключён"}
+      </p>
+      <Btn
+        onClick={() => {
+          close();
+          go("sources");
+        }}
+      >
+        История запусков и источники
+      </Btn>
+    </Panel>
+  );
+}
+
+const reasons = {
+  conflict: [
+    "Спор",
+    "У источников одного приоритета разные условия. До решения ставка не участвует в сравнении.",
+  ],
+  area: [
+    "Местные условия",
+    "Не удалось подтвердить ставку для региона. Общая ставка может быть неприменима.",
+  ],
+  unverified: [
+    "На сверке",
+    "В документах есть условие. Его ещё нужно подтвердить.",
+  ],
+  research: [
+    "Нужны данные",
+    "В источнике пока не подтверждены все параметры услуги.",
+  ],
+  scope: [
+    "Нет привязки",
+    "В найденных строках не подтверждён регион или сегмент.",
+  ],
+  elsewhere: [
+    "Другой профиль",
+    "Строки не подходят под выбранный регион или сегмент.",
+  ],
+  future: ["Позже", "На эту дату условие ещё не вступило в силу."],
+  expired: [
+    "Срок истёк",
+    "Не найдено действующее продолжение предыдущей редакции.",
+  ],
+  selected: [
+    "Нет в пакете",
+    "В других пакетах есть данные. Для выбранного пакета ставка не подтверждена.",
+  ],
+  missing: [
+    "Нет ставки",
+    "В собранных документах нет подтверждённой ставки по этой услуге.",
+  ],
+  failed: [
+    "Сбой загрузки",
+    "Не удалось получить тарифные материалы в последней проверке.",
+  ],
+  unknown: [
+    "Нет проверки",
+    "Источник ещё не проверяли для сбора тарифных документов.",
+  ],
+};
+
+export function gapKey(counts, check, other) {
+  if (other) return "selected";
+  for (const key of Object.keys(reasons)) if (counts?.[key]) return key;
+  if (check?.status === "failed") return "failed";
+  return check?.attemptedAt ? "missing" : "unknown";
+}
+export function Gap({
+  bank,
+  service,
+  counts,
+  filters,
+  issue,
+  other,
+  plan,
+  references = [],
+}) {
+  const { db, show, bankName } = useApp();
+  const check = db.checks[bank]?.freshness?.tariffs;
+  const kind = gapKey(counts, check, other);
+  return (
+    <button
+      className="gapButton"
+      aria-label={
+        bankName(bank) +
+        " · " +
+        db.services[service][0] +
+        " · " +
+        reasons[kind][0]
+      }
+      onClick={() =>
+        show({
+          type: "gap",
+          bank,
+          service,
+          counts,
+          filters,
+          issue,
+          kind,
+          plan,
+          references,
+        })
+      }
+    >
+      <span>
+        {reasons[kind][0]}
+        {references.length > 0 && (
+          <small>В калькуляторе · {references.length}</small>
+        )}
+      </span>
+      <ChevronRight size={14} />
+    </button>
+  );
+}
+export function GapPanel({
+  references = [],
+  bank,
+  service,
+  counts,
+  filters,
+  issue,
+  kind,
+  plan,
+}) {
+  const { db, go, close, bankName, show } = useApp();
+  const check = db.checks[bank]?.freshness?.tariffs;
+  return (
+    <Panel title="Почему нет ставки">
+      <div className="flex">
+        <Logo bank={bank} />
+        <b>
+          {bankName(bank)} · {db.services[service][0]}
+        </b>
+      </div>
+      <small>
+        {[plan, filters.as_of, filters.region, filters.segment]
+          .filter(Boolean)
+          .join(" · ")}
+      </small>
+      <h3>{reasons[kind][0]}</h3>
+      <p>{issue?.reason || reasons[kind][1]}</p>
+      {issue?.source && (
+        <External href={issue.source}>Региональный источник</External>
+      )}
+      {issue?.options?.map((o) => (
+        <button
+          className="line"
+          key={o.id}
+          onClick={() => show({ type: "doc", id: o.doc })}
+        >
+          {o.loc} · {o.quote}
+        </button>
+      ))}
+      {counts &&
+        Object.entries(counts)
+          .filter(([key]) => !["area", "conflict"].includes(key))
+          .map(([k, n]) => (
+            <div key={k} className="spread line">
+              <span>{reasons[k]?.[0]}</span>
+              <b>{n}</b>
+            </div>
+          ))}
+      {references.length > 0 && (
+        <>
+          <h3>Условия в калькуляторе</h3>
+          <p className="hint">
+            Сценарий для Москвы, {references[0].segment}, активный месяц без
+            аванса и дополнительных опций. Эти цифры взяты из сверенной редакции
+            для расчёта. Применимость к выбранному профилю на дату не
+            подтверждена. В сравнении они не участвуют.
+          </p>
+          {references.map((x) => (
+            <details key={x.plan} className="sourceContext">
+              <summary>
+                {x.plan} · {Number(x.amount).toLocaleString("ru-RU")} {x.unit}
+              </summary>
+              {x.limit != null && x.limit > 0 && (
+                <p>Сверх {x.limit} включённых платежей в месяц</p>
+              )}
+              {x.note && <p>{x.note}</p>}
+              {x.warning && <p>{x.warning.reason}</p>}
+              <small>
+                {x.start
+                  ? "В документе указано начало действия " + x.start
+                  : "Дата начала действия не установлена"}
+              </small>
+              <pre>{x.quote}</pre>
+              <div className="flex">
+                <External href={fileTarget(x.doc, x.loc)}>{x.loc}</External>
+                <External href={x.source}>Сборник банка</External>
+              </div>
+            </details>
+          ))}
+        </>
+      )}
+      <h3>Проверки банка</h3>
+      <p>
+        Последняя попытка · {when(check?.attemptedAt)}
+        <br />
+        Последний успешный разбор · {when(check?.lastSuccess)}
+      </p>
+      {check && (
+        <p>
+          Ошибок · {check.errors}. Отложенных ссылок · {check.deferred}.
+        </p>
+      )}
+      <div className="flex">
+        <Btn
+          onClick={() => {
+            close();
+            go("sources", bank);
+          }}
+        >
+          Источники банка
+        </Btn>
+        {["conflict", "unverified", "research", "scope"].includes(kind) && (
+          <Btn
+            onClick={() => {
+              close();
+              go("review", bank);
+            }}
+          >
+            Проверка условий
+          </Btn>
+        )}
+      </div>
+    </Panel>
+  );
+}
