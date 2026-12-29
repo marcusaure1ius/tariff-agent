@@ -1,0 +1,131 @@
+import copy
+
+import pytest
+
+from planning import board, sync
+
+
+class Fake:
+    def __init__(self):
+        self.issues = []
+        self.labels = []
+        self.fault = False
+        self.sent = []
+
+    def fetch(self, branch):
+        return dict(
+            issues=copy.deepcopy(self.issues),
+            labels=self.labels,
+            pulls=[
+                dict(title="[PM-002] Sync", body=None, head={"sha": "abc"}, number=2)
+            ],
+            commits=[dict(sha="abc", commit={"message": "PM-002 link"})],
+            runs=[
+                dict(
+                    id=55,
+                    pull_requests=[dict(number=2)],
+                    name="Basic",
+                    head_sha="abc",
+                    head_branch=branch,
+                    conclusion="failure",
+                )
+            ],
+            releases=[dict(tag_name="v0.5.0", draft=False)],
+        )
+
+    def request(self, path, payload=None, method="POST"):
+        if payload is not None:
+            self.sent.append(path)
+        if path == "/labels":
+            self.labels.append(payload)
+            return
+        if path == "/issues":
+            item = dict(
+                payload,
+                number=len(self.issues) + 1,
+                state="open",
+                updated_at="yesterday",
+            )
+            item["labels"] = [dict(name=n) for n in payload["labels"]]
+            self.issues.append(item)
+            if self.fault:
+                self.fault = False
+                raise TimeoutError()
+            return item
+        item = self.issues[int(path.split("/")[-1]) - 1]
+        if method == "PATCH":
+            item["labels"] = [dict(name=n) for n in payload["labels"]]
+            item["state"] = payload["state"]
+        return item
+
+
+def setup_plan():
+    plan = board.read()
+    plan["tasks"] = [
+        dict(
+            board.validate(plan)["PM-002"],
+            status="doing",
+            requires=[],
+            blocker="",
+            evidence="",
+        )
+    ]
+    return plan
+
+
+def test_offline_retry_no_duplicates_and_no_double_write():
+    gh = Fake()
+    p = setup_plan()
+    gh.fault = True
+    with pytest.raises(TimeoutError):
+        sync.synchronize(gh, p, {}, "branch", True)
+    cache = sync.synchronize(gh, p, {}, "branch", True)
+    assert len(gh.issues) == 1
+    assert cache["tasks"]["PM-002"] == dict(
+        issue=1, base="doing", remote="doing", prs=[2], commits=["abc"], runs=[55]
+    )
+    assert cache["runs"][0]["result"] == "failure"
+    assert cache["releases"] == [{"tag": "v0.5.0"}]
+    gh.sent = []
+    sync.synchronize(gh, p, cache, "branch", True)
+    assert not gh.sent
+    gh.issues.append(dict(gh.issues[0], number=2))
+    both = sync.synchronize(gh, p, cache, "branch", True)
+    assert "#1, #2" in both["tasks"]["PM-002"]["conflict"]
+    assert not gh.sent
+
+
+def test_sync_conflict_and_manual_changes():
+    gh = Fake()
+    p = setup_plan()
+    old = sync.synchronize(gh, p, {}, "main", True)
+    gh.issues[0]["labels"] = [dict(name="radar:review"), dict(name="user")]
+    board.update(p, "PM-002", "ready", "local change")
+    conflict = sync.synchronize(gh, p, old, "main", True)
+    assert "ready" in conflict["tasks"]["PM-002"]["conflict"]
+    assert "review" in conflict["tasks"]["PM-002"]["conflict"]
+    assert p["tasks"][0]["status"] == "ready"
+    board.update(p, "PM-002", "doing", "back to base")
+    sync.synchronize(gh, p, old, "main", False)
+    assert p["tasks"][0]["status"] == "doing"
+    pulled = sync.synchronize(gh, p, old, "main", True)
+    assert p["tasks"][0]["status"] == "review"
+    gh.issues[0]["state"] = "closed"
+    blocked = sync.synchronize(gh, p, pulled, "main", True)
+    assert "conflict" in blocked["tasks"]["PM-002"]
+    assert p["tasks"][0]["status"] == "review"
+    board.update(p, "PM-002", "done", "tested")
+    done = sync.synchronize(gh, p, blocked, "main", True)
+    assert done["tasks"]["PM-002"]["remote"] == "done"
+    assert gh.issues[0]["labels"] == [dict(name="user"), dict(name="radar:done")]
+
+
+def test_remote_may_not_remove_a_blocker_or_evidence():
+    gh = Fake()
+    p = setup_plan()
+    board.update(p, "PM-002", "review", "waiting", "Needs evidence")
+    old = sync.synchronize(gh, p, {}, "main", True)
+    gh.issues[0]["labels"] = [dict(name="radar:doing")]
+    conflict = sync.synchronize(gh, p, old, "main", True)
+    assert "conflict" in conflict["tasks"]["PM-002"]
+    assert p["tasks"][0]["blocker"]

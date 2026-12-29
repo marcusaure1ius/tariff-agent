@@ -46,6 +46,10 @@ const date = (t) =>
 const link = (path, label) =>
   `<a href="https://github.com/${esc(data.repo)}${esc(path)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`;
 const task = (id) => data.tasks.find((t) => t.id === id);
+function pending(t) {
+  const ref = data.github.tasks?.[t.id];
+  return !ref?.conflict && (!ref?.issue || ref.remote !== t.status);
+}
 const done = (list) => list.filter((t) => t.status === "done").length;
 const pill = (s, txt) =>
   `<span class="pill ${esc(s)}"><i class="dot"></i>${esc(txt || labels[s] || results[s] || s)}</span>`;
@@ -208,6 +212,7 @@ function detail(id) {
  <h3>Зависит от</h3>${t.requires.map((x) => item(task(x))).join("") || "<p>Можно начать независимо</p>"}
  <h3>Открывает работу над</h3>${down.map(item).join("") || "<p>Завершает ветку</p>"}
  <h3>Связи с GitHub</h3>
+ ${pending(t) ? '<p class="note">Ожидает синхронизации с GitHub</p>' : ""}
  <div class="line">${gh.issue ? link("/issues/" + gh.issue, "Issue #" + gh.issue) : "<p>Issue пока не связан</p>"}
  ${(gh.prs || []).map((n) => link("/pull/" + n, "PR #" + n)).join(" ")}
  ${(gh.commits || []).map((s) => link("/commit/" + s, s.slice(0, 7))).join(" ")}
@@ -263,9 +268,15 @@ function render() {
   const conflicts = Object.entries(data.github.tasks || {}).filter(
     ([, v]) => v.conflict,
   );
+  const delayed = data.tasks.filter(pending);
   $("#alert").innerHTML = conflicts.length
     ? "Расхождения с GitHub · " + conflicts.map(([id]) => dep(id)).join(" ")
     : "";
+  if (data.github.offline)
+    $("#alert").insertAdjacentHTML(
+      "beforeend",
+      "<div>GitHub недоступен. Локальные изменения сохранены.</div>",
+    );
   $("#stamp").textContent =
     (location.protocol === "file:"
       ? "Снимок · обновите страницу после сборки"
@@ -274,7 +285,8 @@ function render() {
     date(data.asOf) +
     (sync
       ? " · Последняя сверка GitHub " + date(sync)
-      : " · GitHub ещё не синхронизирован");
+      : " · GitHub ещё не синхронизирован") +
+    (delayed.length ? " · Ожидают сверки " + delayed.length : "");
 }
 function go(next, v = "") {
   view = next;
