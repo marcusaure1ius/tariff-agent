@@ -49,6 +49,7 @@ FAST = frozenset(
         "/api/overview/activity",
         "/api/login",
         "/api/logout",
+        "/api/research",
         "/api/watch",
         "/api/schedule",
         "/api/suggest",
@@ -69,9 +70,18 @@ class Capacity:
         path = scope.get("path", "").rstrip("/")
         if (
             scope["type"] == "http"
-            and (path.startswith("/api/") or path == "/internal/v1/ask")
+            and (
+                path.startswith("/api/")
+                or path
+                in (
+                    "/internal/v1/ask",
+                    "/internal/v1/lookup",
+                    "/internal/v1/research",
+                    "/internal/v1/skill",
+                )
+            )
             and path not in FAST
-            and not path.startswith(("/api/jobs/", "/api/access/"))
+            and not path.startswith(("/api/jobs/", "/api/access/", "/api/research/"))
             and not (path == "/api/ask" and os.getenv("RADAR_AGENT_URL"))
         ):
             async with self.slot:
@@ -120,3 +130,18 @@ def profiles():
 
 def dashboard():
     return read(*DASHBOARD)
+
+
+def book_index(bank):
+    """Scan metadata for one bank only. The reader loads saved text by content hash."""
+    if not db.url():
+        return read("docs")
+    with db.connect() as connection, connection.cursor() as cursor:
+        set_json_loads(decode, cursor)
+        rows = cursor.stream(
+            """SELECT d - 'rows' - 'changed'
+            FROM radar r CROSS JOIN LATERAL jsonb_array_elements(r.payload) d
+            WHERE collection = 'docs' AND d->>'bank'=%s""",
+            (bank,),
+        )
+        return {"docs": [r[0] for r in rows]}

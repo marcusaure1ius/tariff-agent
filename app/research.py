@@ -1,0 +1,577 @@
+"""Durable, leased agent loop. No network operations inside a database transaction."""
+
+import json
+import logging
+import os
+import re
+
+import httpx
+
+from . import (
+    agent_service,
+    book_skills,
+    connectors,
+    identity,
+    model_gateway,
+    model_settings,
+    snapshots,
+    sources,
+)
+from . import identity_db as repo
+from . import research_plan as plan
+from . import research_tools as tools
+from .public_http import RemoteFailure
+
+logger = logging.getLogger(__name__)
+LEASE = 180
+ACTIVE = ("queued", "running")
+MAX_OPEN = 5
+MAX_ATTEMPTS = 3
+NOT_FOUND = "Исследование недоступно"
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def outputs(c, key):
+    rows = [
+        dict(json.loads(r["evidence"]), tool=r["tool"], at=r["collected"])
+        for r in c.all(
+            "SELECT * FROM research_outputs WHERE run=? ORDER BY step", (key,)
+        )
+    ]
+
+    # Earlier PostgreSQL headline options could leave markers in saved excerpts.
+    # Correct only the presentation. The collected document remains immutable.
+    for row in rows:
+        if row["tool"] == "documents":
+            for item in row["items"]:
+                if item.get("kind") == "fragment" and ",StopSel=" in item["text"]:
+                    item["text"] = re.sub(
+                        r",StopSel=([^<>]*?)</b>", lambda m: m.group(1), item["text"]
+                    ).replace(",StopSel=", "")
+    return rows
+
+
+def present(row, c=None):
+    args = json.loads(row["args"])
+    state = json.loads(row["progress"])
+    active = state["active"] or {}
+    info = dict(
+        id=row["id"],
+        question=args["question"],
+        status=row["status"],
+        team=row["team"],
+        created=row["created"],
+        updated=row["updated"],
+        operation=state["operation"],
+        partial=state.get("partial", False),
+        spent=state["spent"],
+        reserved=state["reserved"],
+        tokens=args["tokens"],
+        model=state["model"],
+        local=state["local"],
+        note=state["note"],
+        recoveries=state["recoveries"],
+        done=len(state["steps"]),
+        limit=min(args["steps"], len(state["plan"])),
+        attempts=active.get("attempts", 0),
+    )
+    if c is not None:
+        info.update(
+            parameters={k: v for k, v in args.items() if k != "requestId"},
+            steps=[{k: v for k, v in s.items() if k != "call"} for s in state["steps"]],
+            outputs=outputs(c, row["id"]),
+            report=state.get("report"),
+        )
+        if state.get("skillBank") and not args.get("banks"):
+            info["parameters"]["banks"] = [state["skillBank"]]
+        hidden = {}
+        if args.get("connector") and not connector_for(
+            c, row, args["connector"], viewer=True
+        ):
+            hidden["mcp"] = connectors.unavailable()["summary"]
+            info["parameters"]["connector"] = ""
+        if args.get("skill"):
+            viewer = identity.current.get()
+            try:
+                book_skills.active(
+                    c,
+                    identity.lookup(c, viewer.id if viewer else row["owner"]),
+                    args["skill"],
+                    row["team"],
+                )
+            except identity.AccessError:
+                hidden["skill"] = (
+                    "Доступ к навыку отозван. Его материалы исключены из отчёта."
+                )
+                info["parameters"]["skill"] = ""
+        if hidden:
+            for step, output in zip(info["steps"], info["outputs"], strict=True):
+                tool = output["tool"]
+                if tool in hidden:
+                    at = output["at"]
+                    output.clear()
+                    output.update(
+                        tool=tool,
+                        at=at,
+                        summary=hidden[tool],
+                        items=[],
+                        count=0,
+                        unavailable=True,
+                    )
+                    step.update(count=0, sources=0, summary=hidden[tool])
+                    info["note"] = hidden[tool]
+                    info["partial"] = True
+            if info.get("report"):
+                info["report"] = plan.report(info["outputs"])
+    return info
+
+
+def connector_for(c, row, connector, *, viewer=False):
+    if not row:
+        return None
+    actor = identity.lookup(c, row["owner"])
+    link = connectors.item(c, actor, connector, row["team"])
+    principal = identity.current.get()
+    if (
+        viewer
+        and principal
+        and not connectors.accessible(
+            identity.lookup(c, principal.id), link, row["team"]
+        )
+    ):
+        return None
+    return link
+
+
+def get_owned(c, key):
+    actor = identity.lookup(c, identity.user().id)
+    row = c.one(
+        "SELECT * FROM research WHERE id=? AND owner=? AND team IS NULL",
+        (key, actor.id),
+    )
+    if not row:
+        raise identity.AccessError(NOT_FOUND, 404)
+    return row
+
+
+def details(key):
+    with repo.connect() as c:
+        return present(get_owned(c, key), c)
+
+
+def can_browse(actor):
+    return os.getenv("RADAR_BROWSER_ENABLED") == "1" and (
+        actor.admin or bool({"lead", "editor"} & set(actor.teams.values()))
+    )
+
+
+def recent():
+    with repo.connect() as c:
+        actor = identity.lookup(c, identity.user().id)
+        rows = c.all(
+            """SELECT * FROM research WHERE owner=? AND team IS NULL
+                   ORDER BY CASE WHEN status IN ('queued','running') THEN 0 ELSE 1 END,
+                   created DESC, id DESC LIMIT 50""",
+            (actor.id,),
+        )
+        model = model_settings.current(c)
+        return dict(
+            items=[present(r) for r in rows],
+            browser=can_browse(actor),
+            connectors=connectors.options(c, actor),
+            skills=book_skills.choices(c, actor),
+            model=model["model"]
+            if model and model["enabled"] and model["verified"]
+            else "",
+        )
+
+
+def check_capacity(c, owner):
+    count = c.one(
+        "SELECT count(*) AS n FROM research WHERE owner=? AND status IN ('queued','running')",
+        (owner,),
+    )["n"]
+    if count >= MAX_OPEN:
+        raise identity.AccessError(
+            "Уже выполняется пять исследований. Дождитесь завершения или остановите одно.",
+            429,
+        )
+
+
+def enqueue(c, req, owner, *, origin=None, team=None):
+    args = encode(req.model_dump(mode="json"))
+    if origin:
+        prior = c.one("SELECT * FROM research WHERE origin=?", (origin,))
+        if prior:
+            if (
+                plan.Request.model_validate_json(prior["args"]) != req
+                or prior["owner"] != owner
+                or prior["team"] != team
+            ):
+                raise identity.AccessError(
+                    "Этот запрос уже использован с другими параметрами", 409
+                )
+            return present(prior, c)
+    if req.connector and not connectors.item(
+        c, identity.lookup(c, owner), req.connector, team
+    ):
+        raise identity.AccessError("Нет доступа к источнику MCP")
+    if req.browser and (
+        not can_browse(identity.lookup(c, owner)) or req.banks[0] not in sources.BANKS
+    ):
+        raise identity.AccessError("Нет доступа к поиску в браузере для этого банка")
+    check_capacity(c, owner)
+    profile = model_settings.current(c) if req.model else None
+    if req.model and not (profile and profile["enabled"] and profile["verified"]):
+        raise identity.AccessError("Модель отключена. Выберите локальный поиск.", 409)
+    state = plan.prepare(req, profile)
+    if req.skill:
+        skill = book_skills.active(c, identity.lookup(c, owner), req.skill, team)
+        if req.banks and req.banks != [skill["bank"]]:
+            raise identity.AccessError(
+                "Выбранный навык относится к другому банку.", 422
+            )
+        state["edition"] = skill["active"]
+        state["skill"] = req.skill
+        state["skillBank"] = skill["bank"]
+    key = identity.uid()
+    now = identity.now()
+    c.run(
+        """INSERT INTO research(id,owner,team,origin,created,updated,status,args,progress)
+             VALUES(?,?,?,?,?,?,'queued',?,?)""",
+        (key, owner, team, origin, now, now, args, encode(state)),
+    )
+    identity.trail(c, owner, "research.start", key, team)
+    return present(c.one("SELECT * FROM research WHERE id=?", (key,)), c)
+
+
+def create(req):
+    if (
+        req.banks
+        and set(req.banks) - sources.registry(snapshots.read("sources")).keys()
+    ):
+        raise identity.AccessError("Выберите банки из реестра", 422)
+    with repo.connect(write=True) as c:
+        actor = identity.lookup(c, identity.user().id)
+        origin = f"personal:{actor.id}:{req.requestId}" if req.requestId else None
+        return enqueue(c, req, actor.id, origin=origin)
+
+
+def save(c, key, state, status, lease=None):
+    now = identity.now()
+    c.run(
+        "UPDATE research SET progress=?,status=?,updated=?,lease=?,expires=? WHERE id=?",
+        (encode(state), status, now, lease, now + LEASE if lease else None, key),
+    )
+
+
+def settle(c, state):
+    """Charge once from the provider ledger. An uncertain call is never reissued."""
+    active = state.get("active") or {}
+    op = active.pop("modelRequest", None)
+    if not op:
+        return
+    usage = c.one(
+        "SELECT reserved,charged,result FROM model_usage WHERE id=? AND scope='research'",
+        (op,),
+    )
+    if not usage:
+        return
+    active["cost"] = usage["charged"] or usage["reserved"]
+    state["spent"] += active["cost"]
+    if usage["result"] != "actual":
+        state["reserved"] += active["cost"]
+
+
+def change(key, *, resume):
+    with repo.connect(write=True) as c:
+        row = get_owned(c, key)
+        state = json.loads(row["progress"])
+        if resume:
+            if row["status"] != "failed":
+                raise identity.AccessError("Повтор доступен после ошибки чтения", 409)
+            check_capacity(c, row["owner"])
+            state.update(
+                active=None,
+                operation="Повтор в очереди",
+                recoveries=state["recoveries"] + 1,
+            )
+            status = "queued"
+        else:
+            if row["status"] not in ACTIVE:
+                return present(row, c)
+            settle(c, state)
+            state.update(operation="Остановлено сотрудником", active=None)
+            status = "cancelled"
+        save(c, key, state, status)
+        identity.trail(c, identity.user().id, "research." + status, key, row["team"])
+        return present(get_owned(c, key), c)
+
+
+def allowed(c, row, state):
+    try:
+        actor = identity.lookup(c, row["owner"])
+        if state.get("skill"):
+            skill = book_skills.active(c, actor, state["skill"], row["team"])
+            if skill["active"] != state["edition"]:
+                raise identity.AccessError("Выбрана другая версия навыка")
+        if "browser" in state["plan"] and not can_browse(actor):
+            raise identity.AccessError("Доступ к браузеру отозван")
+        if row["team"] and row["team"] not in actor.teams:
+            raise identity.AccessError()
+        return True
+    except identity.AccessError:
+        settle(c, state)
+        state.update(operation="Доступ отозван", active=None)
+        save(c, row["id"], state, "cancelled")
+        return False
+
+
+def claim():
+    now = identity.now()
+    # Cheap idle poll. Acquire the writer lock only if there may be work.
+    sql = """SELECT * FROM research WHERE status IN ('queued','running') AND coalesce(expires,0)<=?
+           ORDER BY updated,created,id LIMIT 1"""
+    with repo.connect() as c:
+        if not c.one(sql, (now,)):
+            return None
+    with repo.connect(write=True) as c:
+        row = c.one(sql, (now,))
+        if not row:
+            return None
+        key = row["id"]
+        state = json.loads(row["progress"])
+        if not allowed(c, row, state):
+            return None
+        req = plan.Request.model_validate_json(row["args"])
+        if row["status"] == "running":
+            state["recoveries"] += 1
+        active = state["active"]
+        if active and active.get("modelRequest"):
+            settle(c, state)
+            state.update(
+                local=True,
+                note="Ответ модели прерван. Продолжили локально без повтора запроса.",
+            )
+        if not active:
+            active = state["active"] = dict(started=now, attempts=0)
+        if active["attempts"] >= MAX_ATTEMPTS:
+            state.update(
+                operation="Чтение было прервано. Можно продолжить с этого шага."
+            )
+            save(c, key, state, "failed")
+            return None
+        if not active.get("tool"):
+            if state["local"] or plan.available(state)[0] in state.get("forced", []):
+                active["tool"] = plan.available(state)[0]
+            else:
+                active["modelRequest"] = identity.uid()
+        if "tool" in active:
+            state["operation"] = tools.TOOLS[active["tool"]]
+            active["attempts"] += 1
+        else:
+            state["operation"] = "Модель выбирает следующий источник"
+        lease = identity.uid()
+        save(c, key, state, "running", lease)
+        return key, lease, req, state
+
+
+def held(c, key, lease):
+    row = c.one(
+        "SELECT * FROM research WHERE id=? AND status='running' AND lease=?",
+        (key, lease),
+    )
+    if not row:
+        return None
+    state = json.loads(row["progress"])
+    if not allowed(c, row, state):
+        return None
+    return state
+
+
+def route(key, lease, req, prior):
+    problem = None
+    try:
+        output = model_settings.complete(
+            prior["revision"],
+            plan.instruction(req, prior),
+            "research",
+            limit=req.tokens - prior["spent"],
+            operation=prior["active"]["modelRequest"],
+            permitted=lambda c: held(c, key, lease) is not None,
+        )
+        choice, call = plan.choose(output.message, prior)
+    except RemoteFailure as exc:
+        problem = model_gateway.ERRORS.get(exc.code, model_gateway.ERRORS["provider"])
+        choice, call = plan.available(prior)[0], ""
+    with repo.connect(write=True) as c:
+        state = held(c, key, lease)
+        if not state:
+            return None
+        settle(c, state)
+        if problem:
+            state.update(local=True, note=problem + " Продолжили локально.")
+        state["active"].update(tool=choice, call=call, attempts=1)
+        state["operation"] = tools.TOOLS[choice]
+        save(c, key, state, "running", lease)
+        return state
+
+
+def read(request):
+    if os.getenv("RADAR_AGENT_URL"):
+        return agent_service.call("research", request)
+    return tools.execute(request)
+
+
+def external(key, lease, req):
+    with repo.connect() as c:
+        row = c.one(
+            "SELECT * FROM research WHERE id=? AND status='running' AND lease=?",
+            (key, lease),
+        )
+        link = connector_for(c, row, req.connector)
+    if not link:
+        return connectors.unavailable()
+    return connectors.read(link)
+
+
+def apply_skill(key, lease, req, state):
+    with repo.connect() as c:
+        row = c.one(
+            "SELECT * FROM research WHERE id=? AND status='running' AND lease=?",
+            (key, lease),
+        )
+        if not row:
+            raise identity.AccessError()
+        actor = identity.lookup(c, row["owner"])
+        skill = book_skills.active(c, actor, req.skill, row["team"])
+        check = book_skills.run(c, actor, skill, state["edition"])
+    result = book_skills.execute(check)
+    if result.get("problem"):
+        raise ValueError("skill")
+    return result
+
+
+def complete(key, lease, req, result):
+    with repo.connect(write=True) as c:
+        state = held(c, key, lease)
+        if not state:
+            return
+        active = state["active"]
+        step = len(state["steps"]) + 1
+        tool = active["tool"]
+        if tool == "skill":
+            book_skills.remember(c, req.skill, state["edition"], result)
+        if tool == "mcp":
+            row = c.one("SELECT * FROM research WHERE id=?", (key,))
+            if not connector_for(c, row, req.connector):
+                result = connectors.unavailable()
+            if result.get("unavailable"):
+                state["note"] = result["summary"]
+                if req.requireConnector:
+                    state.update(
+                        active=None,
+                        operation="Требуется доступ к обязательному источнику MCP.",
+                    )
+                    save(c, key, state, "failed")
+                    return
+        now = identity.now()
+        c.run(
+            "INSERT INTO research_outputs(run,step,tool,collected,evidence) VALUES(?,?,?,?,?)",
+            (key, step, tool, now, encode(result)),
+        )
+        state["steps"].append(plan.compact(step, tool, result, active, now))
+        state["active"] = None
+        if result.get("unavailable"):
+            state["partial"] = True
+        if step >= req.steps or not plan.available(state):
+            state.update(
+                report=plan.report(outputs(c, key)),
+                operation="Отчёт с пробелами"
+                if state.get("partial")
+                else "Отчёт готов",
+            )
+            save(c, key, state, "done")
+        else:
+            state["operation"] = "Выбор следующего шага"
+            save(c, key, state, "queued")
+
+
+def failed(key, lease):
+    with repo.connect(write=True) as c:
+        state = held(c, key, lease)
+        if not state:
+            return
+        if state["active"].get("modelRequest"):
+            settle(c, state)
+            state.update(local=True, note="Модель недоступна. Продолжили локально.")
+        if state["active"]["attempts"] >= MAX_ATTEMPTS:
+            state["operation"] = (
+                "Не удалось прочитать данные. Выполненные шаги сохранены."
+            )
+            save(c, key, state, "failed")
+        else:
+            delay = 5 if state["active"]["attempts"] < 2 else 20
+            state["operation"] = f"Чтение прервано. Повтор через {delay} с"
+            save(c, key, state, "queued")
+            c.run(
+                "UPDATE research SET expires=? WHERE id=?",
+                (identity.now() + delay, key),
+            )
+
+
+def once():
+    job = claim()
+    if not job:
+        return False
+    key, lease, req, state = job
+    try:
+        if state["active"].get("modelRequest"):
+            state = route(*job)
+            if not state:
+                return True
+        if state["active"]["tool"] == "mcp":
+            result = external(key, lease, req)
+        elif state["active"]["tool"] == "skill":
+            result = apply_skill(key, lease, req, state)
+        else:
+            result = read(plan.read_request(req, state, state["active"]["tool"]))
+        complete(key, lease, req, result)
+    except Exception as exc:
+        # Neither question text nor external payloads belong in a shared log.
+        logger.warning(
+            "Research %s stopped at a checkpoint (%s)", key, type(exc).__name__
+        )
+        failed(key, lease)
+    return True
+
+
+def ready():
+    address = os.environ.get("RADAR_AGENT_URL", "").rstrip("/")
+    if not address:
+        return True
+    try:
+        with httpx.Client(timeout=3, trust_env=False) as client:
+            health = client.get(address + "/health")
+            return health.status_code == 200 and health.json().get("ok") is True
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return False
+
+
+def loop(stop):
+    # The web process becomes available before the agent on cold starts.
+    # A readiness poll never claims a job or reserves model credits.
+    for _ in range(38):
+        if stop.is_set() or ready():
+            break
+        stop.wait(2)
+    while not stop.is_set():
+        try:
+            delay = 0.15 if once() else 2
+        except Exception as exc:
+            logger.error("Research queue unavailable (%s)", type(exc).__name__)
+            delay = 6
+        stop.wait(delay)

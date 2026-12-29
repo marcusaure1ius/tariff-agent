@@ -43,6 +43,59 @@ CREATE TABLE IF NOT EXISTS trail (
     id TEXT PRIMARY KEY, at BIGINT NOT NULL, actor TEXT NOT NULL REFERENCES accounts(id),
     event TEXT NOT NULL, subject TEXT NOT NULL, team TEXT, detail TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS model_runtime (
+    id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL, endpoint TEXT NOT NULL,
+    model TEXT NOT NULL, secret TEXT NOT NULL, daily BIGINT NOT NULL,
+    enabled INTEGER NOT NULL, verified INTEGER NOT NULL,
+    updated BIGINT NOT NULL, changed_by TEXT NOT NULL REFERENCES accounts(id)
+);
+CREATE TABLE IF NOT EXISTS model_usage (
+    id TEXT PRIMARY KEY, day TEXT NOT NULL, revision TEXT NOT NULL,
+    scope TEXT NOT NULL, created BIGINT NOT NULL, reserved BIGINT NOT NULL,
+    charged BIGINT, result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS model_usage_day ON model_usage(day);
+CREATE TABLE IF NOT EXISTS book_skills (
+    id TEXT PRIMARY KEY, team TEXT NOT NULL REFERENCES teams(id),
+    bank TEXT NOT NULL, name TEXT NOT NULL, expected TEXT NOT NULL, sample TEXT NOT NULL,
+    active INTEGER, disabled INTEGER NOT NULL DEFAULT 0, changed BIGINT NOT NULL,
+    UNIQUE(team,bank,name)
+);
+CREATE TABLE IF NOT EXISTS skill_editions (
+    skill TEXT NOT NULL REFERENCES book_skills(id), edition INTEGER NOT NULL,
+    rule TEXT NOT NULL, trial TEXT NOT NULL, base INTEGER, actor TEXT NOT NULL REFERENCES accounts(id),
+    created BIGINT NOT NULL, accepted BIGINT, PRIMARY KEY(skill,edition)
+);
+CREATE TABLE IF NOT EXISTS skill_replays (
+    skill TEXT NOT NULL, edition INTEGER NOT NULL, reference INTEGER NOT NULL,
+    replay TEXT NOT NULL, checked BIGINT NOT NULL, actor TEXT NOT NULL REFERENCES accounts(id),
+    PRIMARY KEY(skill,edition,reference),
+    FOREIGN KEY(skill,edition) REFERENCES skill_editions(skill,edition),
+    FOREIGN KEY(skill,reference) REFERENCES skill_editions(skill,edition)
+);
+CREATE TABLE IF NOT EXISTS skill_memory (
+    skill TEXT NOT NULL, edition INTEGER NOT NULL, stamp TEXT NOT NULL, location TEXT NOT NULL,
+    readings INTEGER NOT NULL, at BIGINT NOT NULL, PRIMARY KEY(skill,edition,stamp),
+    FOREIGN KEY(skill,edition) REFERENCES skill_editions(skill,edition)
+);
+CREATE TABLE IF NOT EXISTS agent_links (
+    id TEXT PRIMARY KEY, team TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL,
+    kind TEXT NOT NULL, secret TEXT NOT NULL, creator TEXT NOT NULL REFERENCES accounts(id),
+    created BIGINT NOT NULL, revoked BIGINT
+);
+CREATE TABLE IF NOT EXISTS research (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id),
+    team TEXT REFERENCES teams(id), origin TEXT UNIQUE, created BIGINT NOT NULL,
+    updated BIGINT NOT NULL, status TEXT NOT NULL, lease TEXT, expires BIGINT,
+    args TEXT NOT NULL, progress TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS research_ready ON research(status,expires,updated);
+CREATE INDEX IF NOT EXISTS research_owner ON research(owner,created);
+CREATE TABLE IF NOT EXISTS research_outputs (
+    run TEXT NOT NULL REFERENCES research(id), step INTEGER NOT NULL, tool TEXT NOT NULL,
+    collected BIGINT NOT NULL, evidence TEXT NOT NULL,
+    PRIMARY KEY(run,step), UNIQUE(run,tool)
+);
 CREATE TABLE IF NOT EXISTS migration_archive (
     id TEXT PRIMARY KEY, at BIGINT NOT NULL, payload TEXT NOT NULL
 );

@@ -1,0 +1,476 @@
+"""Read-only tools shared by interactive, scheduled and background research."""
+
+import re
+from datetime import datetime
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import (
+    agent,
+    assistant,
+    browser_grants,
+    change_notes,
+    feed,
+    observations,
+    placements,
+    regions,
+    snapshots,
+    sources,
+    store,
+)
+from .collect import SIGNAL_TOPICS
+from .documents import SERVICES
+from .placement_data import PRODUCTS
+from .savings import Scenario
+from .source_map import TOPIC
+
+TOOLS = {
+    "skill": "Применение навыка к сборнику",
+    "mcp": "Чтение источника MCP",
+    "browser": "Поиск сборника через Browser Use",
+    "changes": "Изменения тарифов",
+    "rates": "Подтверждённые ставки РКО",
+    "news": "События Market Watch",
+    "coverage": "Состояние источников",
+    "documents": "Поиск в сборниках",
+    "placement": "Сценарий накоплений",
+}
+ALIASES = {
+    "alfa": r"\bальф[аеуы]|alfa",
+    "tbank": r"\bт[- ]?банк|\bтинькоф",
+    "tochka": r"\bточк[еиау]",
+    "sber": r"\bсбер",
+    "bspb": r"\bбспб\b|банк .?санкт[- ]петербург",
+    "modul": r"\bмодульбанк",
+    "ozon": r"\b(?:озон|ozon)",
+    "wb": r"\bвб банк|\bwb[- ]?банк",
+    "vtb": r"\bвтб\b",
+    "psb": r"\bпсб\b",
+}
+
+
+class Read(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool: Literal[
+        "browser", "changes", "rates", "news", "coverage", "documents", "placement"
+    ]
+    question: str = Field(min_length=1, max_length=2400)
+    banks: list[str] = Field(default_factory=list, max_length=20)
+    product: Literal["rko", "savings", "deposit", "overnight", "tax", ""] = ""
+    query: str = Field(default="", max_length=150)
+    scenario: Scenario | None = None
+
+
+def public_url(url):
+    if not isinstance(url, str) or len(url) > 2100 or re.search(r"[\x00-\x20\\]", url):
+        return ""
+    if re.fullmatch(r"/api/file/[a-fA-F0-9]{32}(?:#page=\d+)?", url):
+        return url
+    try:
+        match = urlsplit(url)
+        return (
+            url
+            if match.scheme == "https"
+            and match.hostname
+            and not (match.username or match.password)
+            else ""
+        )
+    except ValueError:
+        return ""
+
+
+def banks_for(text, banks):
+    text = text.casefold().replace("ё", "е")
+    return [
+        k
+        for k, (name, _) in banks.items()
+        if re.search(
+            ALIASES.get(k, r"\b" + re.escape(name.casefold().replace("ё", "е"))), text
+        )
+    ]
+
+
+def product_for(text):
+    for key in ("tax", "overnight", "savings", "deposit"):
+        if re.search(TOPIC[key], text, re.I):
+            return key
+    return "rko" if re.search(r"\bрко\b|расч[её]тн\w+ сч[её]т", text, re.I) else ""
+
+
+def plan(text, product="", scenario=False):
+    q = text.lower().replace("ё", "е")
+    result = []
+    if re.search(r"источник|провер[еия]|свеж|загруз|охват|досту[пн]", q):
+        result.append("coverage")
+    if re.search(
+        r"новост|рынк|market|партнер|технолог|инновац|запуск|анонс|акци[июя]", q
+    ):
+        result.append("news")
+    if re.search(r"измен|поменя|динамик|подорож|повыс|снизи|истори", q):
+        result.append("changes")
+    if re.search(r"документ|сборник|фрагмент|в тексте", q):
+        result.append("documents")
+    if scenario or (product or product_for(q)) not in {"", "rko"}:
+        result.extend(["placement", "coverage", "news"])
+    elif re.search(r"тариф|сравн|снят|ставк|рко|платеж|перевод|наличн", q):
+        result.extend(["rates", "changes"])
+    return list(dict.fromkeys(result + ["coverage", "changes", "news"]))
+
+
+def cite(bank, title, text, url, kind, date="", loc="", **fields):
+    return dict(
+        bank=bank,
+        title=str(title or "Источник")[:180],
+        text=" ".join(str(text).split())[:540],
+        url=public_url(url),
+        kind=kind,
+        date=str(date or "")[:10],
+        location=str(loc or "")[:160],
+        **fields,
+    )
+
+
+def result(entries, caption, empty="По выбранным условиям доказательств нет.", **extra):
+    return dict(
+        summary=(caption if entries else empty),
+        items=entries[:12],
+        count=len(entries),
+        **extra,
+    )
+
+
+def execute(request: Read):
+    tool = request.tool
+    keys = {
+        "browser": ("docs", "sources"),
+        "changes": ("history", "sources", "docs", "checks", "check_history"),
+        "rates": snapshots.TARIFFS,
+        "news": ("news", "sources"),
+        "coverage": ("checks", "sources"),
+        "documents": ("docs", "sources"),
+        "placement": (
+            *snapshots.TARIFFS,
+            "official_pages",
+            "products",
+            "catalog_scans",
+        ),
+    }[tool]
+    data = snapshots.read(*keys)
+    banks = sources.registry(data)
+    selected = request.banks or banks_for(request.question, banks)
+    if set(selected) - banks.keys():
+        raise ValueError("Банк не входит в реестр")
+    selected = selected or list(banks)
+    query = request.question
+    product = request.product or product_for(query)
+    items = []
+    if tool == "browser":
+        if len(selected) != 1 or selected[0] not in sources.BANKS:
+            raise ValueError("Выберите один банк из реестра")
+        bank = selected[0]
+        try:
+            log = []
+            candidates, visited = browser_grants.recover(data, bank, product, log)
+        except (ValueError, KeyError, httpx.HTTPError):
+            return result(
+                [],
+                "",
+                "Браузер не смог открыть разрешённые страницы. Проверьте доступность раздела документов.",
+                unavailable=True,
+            )
+        for row in candidates:
+            text = (
+                "Содержимое совпало с предыдущей редакцией. Документ доступен по другому адресу."
+                if row["moved"]
+                else "Такая редакция уже сохранена. Сверьте ссылку и срок действия."
+                if row.get("archived")
+                else "Файл уже есть в реестре. Проверьте срок действия."
+                if row["known"]
+                else "Найден доступный файл. Содержимое и применимость должен проверить сборщик."
+            )
+            items.append(
+                cite(
+                    bank,
+                    row["title"],
+                    text,
+                    row["url"],
+                    "relocated" if row["moved"] else "discovered",
+                    store.now(),
+                    "Скачать файл",
+                    via=public_url(row["via"]),
+                    digest=row["digest"],
+                    filename=urlsplit(row["url"]).path.split("/")[-1][:210],
+                    known=row["known"],
+                    previous=public_url(row["previous"]),
+                )
+            )
+        errors = [x for x in log if not x["ok"]]
+        why = " " + errors[0]["reason"] if errors else ""
+        return result(
+            items,
+            f"Проверено страниц · {visited}. Доступных файлов · {len(items)}." + why,
+            f"Проверено страниц · {visited}. Подходящий сборник не найден." + why
+            if visited
+            else "Раздел документов банка не открылся." + why,
+            visited=visited,
+            attempts=log,
+            unavailable=bool(errors or not visited),
+        )
+    if tool == "coverage":
+        missed = 0
+        recent = 0
+        for b in selected:
+            check = data["checks"].get(b, {})
+            rows = check.get("attempts", [])
+            ok = [v for v in rows if v.get("state") == "ok" and not v.get("deferredAt")]
+            errors = [v for v in rows if v.get("state") in ("error", "parse_error")]
+            fresh = [
+                v
+                for v in ok
+                if v.get("at") and not observations.age(v["at"], datetime.now(store.TZ))
+            ]
+            missed += len(errors)
+            recent += len(fresh)
+            sample = (errors or ok or rows or sources.inventory(data, b) or [{}])[0]
+            when = check.get("date", "")
+            desc = f"Успешных проверок за сутки · {len(fresh)}. Ошибок загрузки · {len(errors)}. В журнале · {len(rows)}."
+            if not rows:
+                desc = "В журнале ещё нет проверки этого банка."
+            items.append(
+                cite(
+                    b,
+                    banks[b][0],
+                    desc,
+                    sample.get("url", ""),
+                    "monitoring",
+                    when,
+                    "Пример ошибки" if errors else "Источник",
+                    errors=len(errors),
+                    recent=len(fresh),
+                )
+            )
+        items.sort(key=lambda x: (-x["errors"], x["recent"]))
+        return result(
+            items,
+            f"Банков в выборке · {len(selected)}. Успешных проверок за сутки · {recent}. Ошибок · {missed}.",
+            totalErrors=missed,
+            totalRead=recent,
+        )
+    if tool == "news":
+        for n in feed.current_context(data["news"], banks):
+            if (
+                n.get("topic") not in SIGNAL_TOPICS
+                or n.get("duplicate")
+                or (product and product not in n.get("directions", []))
+            ):
+                continue
+            if (n.get("bank") or len(selected) != len(banks)) and n.get(
+                "bank"
+            ) not in selected:
+                continue
+            if not public_url(n.get("url")):
+                continue
+            items.append(
+                cite(
+                    n.get("bank", ""),
+                    n.get("title"),
+                    n.get("meaning") or n.get("reason") or n.get("summary", ""),
+                    n["url"],
+                    "news",
+                    "" if n.get("undated") else n.get("date", ""),
+                    n.get("source") or "Публикация",
+                    reason=(n.get("reason") or "")[:250],
+                    event=n.get("event", ""),
+                )
+            )
+        items.sort(key=lambda x: x["date"], reverse=True)
+        return result(
+            items,
+            f"Сигналов рынка · {len(items)}. Публикации сами по себе не подтверждают ставку.",
+            "В выбранной части ленты нет сигналов с подходящими источниками.",
+        )
+    if tool == "documents":
+        term = request.query or next(
+            iter(re.findall(r"[«\"]([^»\"]{2,90})[»\"]", query)), ""
+        )
+        if not term:
+            term = next(
+                iter(
+                    re.findall(
+                        r"(?:перевод|сняти|овернайт|ставк|комисси|налог|депозит|остат[ко]|обслуживани)\w*",
+                        query,
+                        re.I,
+                    )
+                ),
+                "тариф",
+            )
+        approved = {
+            d["id"]
+            for d in data["docs"]
+            if d.get("bank") in selected
+            and d.get("active")
+            and d.get("kind") != "upload"
+            and not d.get("referenceOnly")
+            and public_url(d.get("url"))
+        }
+        docs = {"docs": [d for d in data["docs"] if d["id"] in approved]}
+        if approved:
+            for x in assistant.find_text(docs, term):
+                items.append(
+                    cite(
+                        x["bank"],
+                        f"Фрагмент по запросу «{term}»",
+                        x["text"],
+                        "/api/file/" + x["doc"],
+                        "fragment",
+                        x.get("date"),
+                        x["loc"],
+                    )
+                )
+        return result(
+            items,
+            f"Фрагментов в доступных документах · {len(items)}. Применимость ещё нужно сверить.",
+        )
+    if tool == "placement":
+        category = request.scenario.product if request.scenario else product
+        if category not in sources.DIRECTIONS:
+            return result([], "", "Уточните продукт накоплений.")
+        scenario = request.scenario or Scenario(
+            product=category,
+            amount=1000000,
+            start=store.now()[:10],
+            days=1 if category == "overnight" else 30,
+            share=6 if category == "tax" else None,
+        )
+        comparison = placements.comparison(
+            data, placements.Comparison(scenario=scenario, banks=tuple(selected))
+        )
+        for x in comparison["rows"]:
+            o = x["offer"]
+            if not o["proof"] or not public_url(o["proof"][0].get("url")):
+                continue
+            proof = o["proof"][0]
+            usable = o["comparable"] and x["result"]["availableForPlacement"]
+            reason = x["insight"]["summary"]
+            items.append(
+                cite(
+                    o["bank"],
+                    o["title"],
+                    reason,
+                    proof["url"],
+                    "quote" if usable else "estimate",
+                    o.get("validFrom") or proof.get("date"),
+                    proof.get("loc"),
+                    rank=x.get("rank") if usable else None,
+                    comparable=usable,
+                    income=str(x["result"]["income"])
+                    if usable and x["result"].get("income") is not None
+                    else None,
+                    rate=str(x["result"]["rate"])
+                    if usable and x["result"].get("rate") is not None
+                    else None,
+                )
+            )
+        title = (
+            PRODUCTS[category]
+            + f". Сопоставимых банков · {comparison['compared']} из {len(selected)}."
+        )
+        return result(
+            items,
+            title,
+            "Условия для расчёта не подтверждены.",
+            compared=comparison["compared"],
+            scenario=scenario.model_dump(mode="json"),
+            example=request.scenario is None,
+        )
+    if product not in ("", "rko"):
+        return result(
+            [],
+            "",
+            "Цены РКО исключены из исследования накоплений. Смотрите редакции условий выбранного продукта.",
+        )
+    service = agent.route(query, local=True).service
+    area = regions.question_area(query, data)
+    segment = (
+        "ИП"
+        if re.search(r"\bип\b", query, re.I)
+        else "ЮЛ"
+        if re.search(r"\b(?:юл|ооо)\b", query, re.I)
+        else ""
+    )
+    if tool == "changes":
+        scoped = [
+            r
+            for r in data["history"]
+            if r.get("bank") in selected
+            and (not service or service == r.get("service"))
+            and (not segment or r.get("segment") in (segment, "Все"))
+            and (not area or r.get("region") in (area, "Россия"))
+        ]
+        rows = change_notes.annotate(data, regions.group_events(scoped))
+    else:
+        rows = store.active_rows(data, region=area, segment=segment)
+    for r in rows:
+        if (
+            r.get("bank") not in selected
+            or not r.get("approved")
+            or r.get("amount") is None
+            or r.get("sourceType") == "upload"
+            or not public_url(r.get("source"))
+        ):
+            continue
+        if service and service != r.get("service"):
+            continue
+        if tool == "changes" and not r.get("analysis"):
+            continue
+        ref = public_url(r.get("source")) or public_url(
+            "/api/file/" + str(r.get("doc", ""))
+        )
+        if not ref:
+            continue
+        title = SERVICES.get(r.get("service"), [r.get("service", "Услуга")])[0]
+        places = ", ".join(a["region"] for a in r.get("areas", []))
+        dimension = " · ".join(
+            x
+            for x in (
+                r.get("plan"),
+                r.get("segment"),
+                r.get("variant") if r.get("variant") != "Стандарт" else "",
+                places or r.get("region"),
+            )
+            if x
+        )
+        value = f"{r['amount']} {r.get('unit', '')}"
+        if tool == "changes" and r.get("before") is not None:
+            value = f"{r['before']} {r.get('unit', '')} → " + value
+        scheduled = bool(r.get("start") and r["start"] > store.now()[:10])
+        items.append(
+            cite(
+                r["bank"],
+                title,
+                f"{dimension} · {value}",
+                ref,
+                "scheduled" if scheduled else "change" if tool == "changes" else "rate",
+                r.get("start") or r.get("date"),
+                r.get("cell") or r.get("loc"),
+                effective=r.get("start") or "",
+                end=r.get("end") or "",
+                warning=bool(
+                    r.get("warning") or (r.get("analysis") or {}).get("warning")
+                ),
+                **({"analysis": r["analysis"]} if r.get("analysis") else {}),
+            )
+        )
+    items.sort(key=lambda x: x["date"], reverse=True)
+    return result(
+        items,
+        (
+            "Событий РКО с датами и основанием"
+            if tool == "changes"
+            else "Подтверждённых условий РКО"
+        )
+        + f" · {len(items)}.",
+    )

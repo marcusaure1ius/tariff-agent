@@ -73,8 +73,8 @@ def suggest(quote):
     return result
 
 
-def route(question):
-    if enabled():
+def route(question, *, local=False):
+    if not local and enabled():
         return structured(
             "Определи запрос аналитика рынка РФ. rates — цены, history — изменения тарифов, news — новости. "
             "monthly — ведение счёта, person — переводы физическим лицам, payment — внешний платёж юрлицу, cash — внесение, withdraw — выдача, opening — открытие. "
@@ -121,8 +121,9 @@ def route(question):
     return Intent(section=section, service=key, order=order)
 
 
-def answer(question, data):
-    intent = route(question)
+def answer(question, data, *, intent=None):
+    if intent is None:
+        intent = route(question)
     if intent.section == "news":
         items = [n for n in data["news"] if n["topic"] in SIGNAL_TOPICS][:6]
         return dict(

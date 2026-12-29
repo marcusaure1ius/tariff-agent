@@ -8,6 +8,8 @@ import {
   Link2Off,
 } from "lucide-react";
 import { api, Panel, Btn, date } from "./ui";
+import ConnectorSettings from "./ConnectorSettings";
+import ModelSettings from "./ModelSettings";
 import "./account.css";
 
 function InviteForm({ team, roles, admin, busy, issue, link }) {
@@ -364,6 +366,8 @@ export function AccountPanel() {
             )}
             {data.user.admin && (
               <>
+                <ModelSettings />
+                <ConnectorSettings teams={data.teams} />
                 <details className="acBlock">
                   <summary>Создать пространство</summary>
                   <form

@@ -649,9 +649,13 @@ function Watch({ initial, groups }) {
   );
 }
 
-export function Alerts() {
+export function Alerts({ featured = [] }) {
   const { db, bankName, go } = useApp();
-  const items = db.alerts || [];
+  const items = (db.alerts || []).filter(
+    (item) =>
+      item.type !== "rate" ||
+      !featured.some((f) => f.eventKey === item.eventKey),
+  );
   if (!items.length) return null;
   return (
     <section className="card alertBox">

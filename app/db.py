@@ -193,7 +193,7 @@ def search(text, ids, limit=8):
         return []
     with connect() as c:
         return c.execute(
-            """select doc,loc,ts_headline('russian',content,q,'StartSel=,StopSel=,MaxWords=55,MinWords=15') from fragments,plainto_tsquery('russian',%s) q where terms @@ q and doc=ANY(%s) order by ts_rank(terms,q) desc limit %s""",
+            """select doc,loc,ts_headline('russian',content,q,'StartSel="", StopSel="", MaxWords=55,MinWords=15') from fragments,plainto_tsquery('russian',%s) q where terms @@ q and doc=ANY(%s) order by ts_rank(terms,q) desc, doc, loc limit %s""",
             (text, ids, limit),
         ).fetchall()
 

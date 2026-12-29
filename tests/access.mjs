@@ -63,7 +63,89 @@ try {
   await admin.locator("[name=username]").fill("owner");
   await admin.locator("[name=password]").fill(password);
   await admin.locator("form button[type=submit]").click();
+  await admin.locator("#content").waitFor();
+  await admin.getByRole("link", { name: "Исследования", exact: true }).click();
+  await admin.getByLabel("Новое исследование").fill("Какие источники у Сбера?");
+  await admin.getByRole("button", { name: "Запустить в фоне" }).click();
+  await admin.locator(".rsFocus").waitFor();
+  await admin.reload();
+  await admin.locator(".rsFocus .rsState.done").waitFor({ timeout: 18000 });
+  assert.equal(await admin.locator(".rsStep").count(), 3);
+  await admin.locator(".rsStep").first().locator("summary").click();
+  await admin.locator(".rsStep .rsSource").first().waitFor();
+  await capture(admin, "research");
+  const skills = admin.locator(".bkBox");
+  await skills.locator("summary").click();
+  await skills.getByText("Создать навык").click();
+  await skills.locator("[name=bank]").selectOption("alfa");
+  await skills.locator("[name=name]").fill("Переводы сверх лимита");
+  await skills.locator("[name=phrases]").fill("Переводы физическим лицам");
+  await skills.locator("[name=expected]").fill("сверх лимита");
+  await skills.getByText("Проверить версию").click();
+  await skills.getByRole("button", { name: "Принять версию 1" }).waitFor();
+  await capture(admin, "skill");
+  await skills.getByRole("button", { name: "Принять версию 1" }).click();
+  await skills.getByText("Действует версия 1.").waitFor();
+  await skills.getByRole("button", { name: "Изменить правило" }).click();
+  await skills.locator("[name=phrases]").fill("физическим лицам сверх лимита");
+  await skills.getByText("Проверить версию").click();
+  await skills.getByRole("button", { name: "Принять версию 2" }).click();
+  await skills.getByText("Действует версия 2.").waitFor();
+  await skills.locator(".bkExpand").filter({ hasText: "v1" }).click();
+  await skills
+    .getByRole("button", { name: "Сравнить с v2 на текущих документах" })
+    .click();
+  await skills
+    .getByText("Сравнение на текущих документах", { exact: true })
+    .waitFor();
+  await skills.getByRole("button", { name: "Вернуть версию 1" }).click();
+  await skills.getByText("Действует версия 1.").waitFor();
+  await skills.locator("summary").click();
+  await admin.locator(".rsSettings summary").click();
+  await admin
+    .getByLabel("Навык чтения", { exact: true })
+    .selectOption({ index: 1 });
+  await admin.getByLabel("Лимит шагов", { exact: true }).selectOption("1");
+  await admin
+    .getByLabel("Новое исследование")
+    .fill("Проверь переводы по правилу команды");
+  await admin.getByRole("button", { name: "Запустить в фоне" }).click();
+  await admin
+    .locator(".rsResults")
+    .getByText("Переводы физическим лицам сверх лимита по пакету Контроль")
+    .waitFor({ timeout: 12000 });
   await openProfile(admin);
+  const connector = admin.locator(".acConnector");
+  await connector.locator("summary").click();
+  await connector.locator("input[name=name]").fill("Сводка отдела");
+  await connector.locator("select[name=team]").selectOption("savings");
+  await connector
+    .locator("input[name=endpoint]")
+    .fill("https://mock.example.org/mcp");
+  await connector.locator("input[name=key]").fill("fixture-mcp-only");
+  await connector.locator("input[name=target]").fill("radar://test/forecast");
+  await connector.getByText("Дать доступ команде").click();
+  await connector.locator(".acRow").waitFor();
+  assert.ok(!(await admin.content()).includes("fixture-mcp-only"));
+  await connector.locator("summary").click();
+  const model = admin.locator(".acModel");
+  await model.locator("summary").click();
+  await model.locator("[name=endpoint]").fill("https://mock.example.org/v1");
+  await model.locator("[name=model]").fill("test-model");
+  await model.locator("[name=key]").fill("fixture-model-key");
+  await model.locator("[name=daily]").fill("5000");
+  await model.getByText("Сохранить", { exact: true }).click();
+  await model.getByText("Проверить подключение", { exact: true }).click();
+  await model.getByText("Инструмент вызван.", { exact: false }).waitFor();
+  await model.getByText("Включить модель", { exact: true }).click();
+  await model.getByText("Выключить модель", { exact: true }).waitFor();
+  assert.equal(await model.locator("[name=key]").inputValue(), "");
+  assert.ok(!(await admin.content()).includes("fixture-model-key"));
+  await capture(admin, "model");
+  admin.once("dialog", (dialog) => dialog.accept());
+  await model.getByText("Удалить ключ", { exact: true }).click();
+  await model.getByText("Ключ и настройки удалены.", { exact: true }).waitFor();
+  await model.locator("summary").click();
   await admin
     .getByLabel("Рабочее пространство", { exact: true })
     .selectOption("savings");
@@ -88,6 +170,7 @@ try {
     await guest.getByText("Создать ссылку", { exact: true }).count(),
     0,
   );
+  assert.equal(await guest.locator(".acModel").count(), 0);
   await capture(guest, "mobile");
   assert.equal(
     await guest.evaluate(
@@ -117,6 +200,54 @@ try {
   await admin.getByText("Изменения сохранены").waitFor();
   const result = await (await guest.request.get(url + "/api/access")).json();
   assert.deepEqual(result.user.teams, { savings: "observer" });
+  await guest.goto(url + "/#research");
+  await guest.reload();
+  await guest.getByLabel("Новое исследование").waitFor();
+  assert.equal(
+    (await (await guest.request.get(url + "/api/research")).json()).items
+      .length,
+    0,
+  );
+  await guest.locator(".rsSettings summary").click();
+  await guest.getByLabel("Продукт", { exact: true }).selectOption("overnight");
+  await guest.getByLabel("Задать сумму и срок").check();
+  await guest
+    .getByLabel("Источник MCP", { exact: true })
+    .selectOption({ index: 1 });
+  await guest.getByLabel("Новое исследование").fill("Овернайт в ВТБ");
+  await guest.getByRole("button", { name: "Запустить в фоне" }).click();
+  await guest.locator(".rsFocus .rsState.done").waitFor({ timeout: 18000 });
+  await guest
+    .locator(".rsResults .rsNote")
+    .filter({ hasText: "Сценарий" })
+    .waitFor();
+  await guest.locator(".rsSettings summary").click();
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await capture(guest, "research-mobile");
+  await guest
+    .locator(".rsResults")
+    .getByText("Сводка команды для тестовой проверки доступа")
+    .waitFor();
+  await connector.locator("summary").click();
+  admin.once("dialog", (dialog) => dialog.accept());
+  await connector.getByText("Отозвать", { exact: true }).click();
+  await connector.locator(".acRow").waitFor({ state: "detached" });
+  await guest.reload();
+  await guest
+    .locator(".rsFocus")
+    .getByText(/Доступ к источнику MCP отозван/)
+    .first()
+    .waitFor();
+  assert.ok(
+    !(await guest.content()).includes(
+      "Сводка команды для тестовой проверки доступа",
+    ),
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Доступ · приглашение, мобильная активация, повторный вход по ссылке и смена прав OK",

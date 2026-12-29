@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import Research from "./Research";
 import { AccountPanel } from "./AccountPanel";
 import { Savings, CoveragePanel } from "./Savings";
 import TestBuild from "./TestBuild";
@@ -9,6 +10,7 @@ import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
 import { Input } from "@alfalab/core-components-input";
 import {
   RefreshCw,
+  FileSearch,
   MessageSquare,
   ArrowUp,
   Menu,
@@ -51,10 +53,26 @@ import "./portraits.css";
 import { Schedule } from "./RunSchedule";
 
 function Ask({ question = "" }) {
-  const { db, bankName, show, submit, busy } = useApp();
+  const { db, bankName, go, close, show, submit, busy } = useApp();
   const [q, set] = useState(question),
     [result, answer] = useState(),
     [loading, wait] = useState(false);
+  async function background() {
+    if (loading || q.trim().length < 2) return;
+    wait(true);
+    try {
+      const row = await api("research", {
+        question: q.trim(),
+        requestId: crypto.randomUUID(),
+      });
+      close();
+      go("research?study=" + row.id);
+    } catch (e) {
+      answer({ text: e.message });
+    } finally {
+      wait(false);
+    }
+  }
   async function send(text) {
     if (!text.trim() || loading) return;
     set(text);
@@ -98,6 +116,16 @@ function Ask({ question = "" }) {
           }
         />
       </form>
+      {db.account && (
+        <Btn
+          icon={FileSearch}
+          view="outlined"
+          disabled={loading || busy || q.trim().length < 2}
+          onClick={background}
+        >
+          Исследовать в фоне локально
+        </Btn>
+      )}
       {!loading &&
         !result &&
         [
@@ -166,6 +194,12 @@ function Ask({ question = "" }) {
               </div>
             )}
             {result.warning && <small>{result.warning}</small>}
+            {result.model && (
+              <small>
+                {result.model}
+                {result.tokens ? " · учтено токенов " + result.tokens : ""}
+              </small>
+            )}
             {result.refs?.map((r) => (
               <p className="citation" key={r.n}>
                 <External href={r.url}>
@@ -210,6 +244,7 @@ const pages = {
   knowledge: ["База знаний", Knowledge],
   matrix: ["Матрица", Matrix],
   savings: ["Накопления", Savings],
+  research: ["Исследования", Research],
   history: ["Изменения", Changes],
   products: ["Продукты", Products],
   news: ["Новости", News],
@@ -218,6 +253,8 @@ const pages = {
   sources: ["Источники", Manage],
 };
 function SectionIcon({ name }) {
+  if (name === "research")
+    return <FileSearch className="sectionIcon" size={22} aria-hidden="true" />;
   return (
     <img
       alt=""
@@ -282,27 +319,29 @@ function Navigation({ page }) {
         className={open ? "expanded" : ""}
         aria-label="Разделы радара"
       >
-        {Object.entries(pages).map(([k, [name]]) => {
-          return (
-            <a
-              key={k}
-              href={"#" + k}
-              aria-current={page === k ? "page" : undefined}
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                e.preventDefault();
-                toggle(false);
-                go(k);
-                document
-                  .getElementById("content")
-                  .focus({ preventScroll: true });
-              }}
-            >
-              <SectionIcon name={k} />
-              {name}
-            </a>
-          );
-        })}
+        {Object.entries(pages)
+          .filter(([k]) => k !== "research" || db.account)
+          .map(([k, [name]]) => {
+            return (
+              <a
+                key={k}
+                href={"#" + k}
+                aria-current={page === k ? "page" : undefined}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  toggle(false);
+                  go(k);
+                  document
+                    .getElementById("content")
+                    .focus({ preventScroll: true });
+                }}
+              >
+                <SectionIcon name={k} />
+                {name}
+              </a>
+            );
+          })}
         {db.account && (
           <button
             className="logout accountNav"
@@ -485,7 +524,10 @@ function App() {
   }
   if (!db) return <div className="empty">{notice || "Загружаю данные…"}</div>;
   const [key, query] = route.slice(1).split("?");
-  const page = Object.hasOwn(pages, key) ? key : "overview";
+  const page =
+    Object.hasOwn(pages, key) && (key !== "research" || db.account)
+      ? key
+      : "overview";
   const bank = new URLSearchParams(query).get("bank");
   const [name, Page] = pages[page],
     Dialog = panels[panel?.type];

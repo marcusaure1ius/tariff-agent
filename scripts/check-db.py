@@ -35,7 +35,7 @@ def check():
         assert not db.search("вклад", [doc])
         db.index(doc, {"1": "Ставка вклада"})
         db.index(doc, {"1": "Ставка вклада"})
-        assert len(db.search("вклад", [doc])) == 1
+        assert db.search("вклад", [doc]) == [(doc, "1", "Ставка вклада")]
         with db.connect() as c:
             assert (
                 c.execute("SELECT '[1,2]'::vector <-> '[1,2]'::vector").fetchone()[0]

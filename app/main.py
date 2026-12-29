@@ -22,18 +22,25 @@ from . import (
     agent_service,
     assistant,
     auth,
+    book_skills,
     briefing,
     browser,
     cadence,
     catalog,
+    change_notes,
     config,
+    connectors,
     desk,
     extraction,
     feed,
     identity,
+    identity_db,
     jobs,
     knowledge,
     market,
+    model_api,
+    model_gateway,
+    model_settings,
     observations,
     official_pages,
     placements,
@@ -42,6 +49,8 @@ from . import (
     profiles,
     reading,
     regions,
+    research,
+    research_api,
     resolution,
     reviewed,
     scenarios,
@@ -63,9 +72,14 @@ async def lifespan(app):
     store.initialize()
     if identity.enabled():
         access_transition.check()
+        identity_db.initialize()
     elif store.LOCK.read("personal_access").get("personal_access"):
         raise RuntimeError("Общий вход закрыт. Установите персональный режим.")
     stop = threading.Event()
+    if identity.enabled() and not os.getenv("PYTEST_CURRENT_TEST"):
+        threading.Thread(
+            target=research.loop, args=(stop,), daemon=True, name="research"
+        ).start()
     if (
         not os.getenv("PYTEST_CURRENT_TEST")
         and os.getenv("RADAR_WORKER", "embedded") == "embedded"
@@ -92,6 +106,10 @@ app.add_middleware(snapshots.Capacity)
 
 app.add_exception_handler(identity.AccessError, access_api.problem)
 app.include_router(access_api.router)
+app.include_router(model_api.router)
+app.include_router(connectors.router)
+app.include_router(book_skills.router)
+app.include_router(research_api.router)
 
 
 @app.middleware("http")
@@ -109,7 +127,10 @@ async def local(request, call_next):
     expected = request.headers.get("x-radar-account")
     if expected and (not actor or expected != actor.id):
         response = auth.denied()
-    elif not personal and (path.startswith("/api/access") or path == "/api/activate"):
+    elif not personal and (
+        path.startswith(("/api/access", "/api/research", "/api/skills"))
+        or path == "/api/activate"
+    ):
         response = JSONResponse({"detail": "Личный вход не подключён"}, 404)
     elif auth.required() and not signed:
         private_health = (
@@ -298,7 +319,7 @@ def state(*, compact=False):
         products=[] if compact else list(catalog.products(s, intelligence["rows"])),
         catalogScans=s.get("catalog_scans", {}),
         intelligence=intelligence,
-        history=regions.group_events(history(s)),
+        history=change_notes.annotate(s, regions.group_events(history(s))),
         rows=rows,
         conflicts=conflicts,
         desk=desk.summary(s, rows),
@@ -310,7 +331,7 @@ def state(*, compact=False):
         sourceMap={bank: inventory(s, bank) for bank in registry(s)},
         feeds=feeds(s),
         topics=TOPICS,
-        model=bool(config.key() or agent.enabled()),
+        model=bool(config.key() or agent.enabled() or model_settings.active()),
         canLogout=auth.required(),
         personalSettings=s.get("personalSettings", {}),
         account=identity.user().public() if identity.enabled() else None,
@@ -980,6 +1001,25 @@ class Query(BaseModel):
 
 @app.post("/api/ask")
 def ask(q: Query):
+    # Proposals and source URLs stay on the explicit, local confirmation path.
+    if "://" not in q.text and (profile := model_settings.active()):
+        meta = {}
+        try:
+            intent, used = model_settings.route(q.text, profile)
+            meta.update(model=profile["model"], tokens=used)
+        except model_gateway.RemoteFailure as exc:
+            intent = agent.route(q.text, local=True)
+            meta["warning"] = (
+                model_gateway.ERRORS.get(exc.code, model_gateway.ERRORS["provider"])
+                + " Использован локальный поиск."
+            )
+        routed = agent_service.Routed(text=q.text, intent=intent)
+        answer = (
+            agent_service.call("lookup", routed)
+            if os.getenv("RADAR_AGENT_URL")
+            else agent_service.lookup(routed)
+        )
+        return {**answer, **meta}
     if os.getenv("RADAR_AGENT_URL"):
         return agent_service.call("ask", q)
     return assistant.ask(q.text, snapshots.dashboard())

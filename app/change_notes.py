@@ -1,0 +1,143 @@
+"""Reproducible implications of an official tariff transition, shared by desk and agent."""
+
+import re
+from decimal import Decimal, InvalidOperation
+
+from . import observations, resolution, terms
+
+
+def display(number):
+    integer, _, fraction = format(number, ",f").partition(".")
+    fraction = fraction.rstrip("0")
+    return integer.replace(",", " ") + ("," + fraction if fraction else "")
+
+
+def evidence(doc, row_id, loc):
+    if not doc or not row_id or resolution.source_type(doc) not in {"book", "page"}:
+        return None
+    if not re.fullmatch("[a-f0-9]{32}", doc.get("id", "")):
+        return None
+    found = next(
+        (
+            r
+            for r in doc.get("rows", [])
+            if r.get("id") == row_id
+            and r.get("approved")
+            and r.get("status") not in {"rejected", "superseded"}
+        ),
+        None,
+    )
+    if not found:
+        return None
+    return dict(
+        doc=doc["id"],
+        loc=loc or found.get("loc", ""),
+        cell=found.get("cell", ""),
+        start=found.get("start", ""),
+        amount=found.get("amount"),
+        unit=found.get("unit", ""),
+    )
+
+
+def implication(event):
+    """Only give a RUB illustration for one flat unqualified published operation."""
+    unit = event.get("unit") or ""
+    try:
+        delta = Decimal(str(event.get("amount"))) - Decimal(str(event.get("before")))
+    except (ValueError, InvalidOperation):
+        delta = None
+    defaults = "Сверьте условия обеих редакций, включая сноски и доступность пакета."
+    if delta is None or not delta.is_finite() or not delta or not unit:
+        if event.get("kind") == "Лимит":
+            return (
+                "Изменился лимит. Расходы зависят от объёма операций сверх него.",
+                "Найдите клиентов, чьи операции попадают между старым и новым лимитами.",
+            )
+        return "Изменились условия применения тарифа.", defaults
+    if unit.startswith("%"):
+        label = "Ставка"
+        suffix = "п. п."
+    else:
+        label = "Значение"
+        suffix = unit
+    how = "выше" if delta > 0 else "ниже"
+    text = f"{label} на {display(abs(delta))} {suffix} {how}."
+    if not isinstance(event.get("beforeRules"), dict):
+        return text, defaults
+    old = dict(event, amount=event["before"], **event["beforeRules"])
+    if (
+        not event.get("service")
+        or event.get("beforeVariant") != event.get("variant")
+        or not terms.comparable(event, old)
+    ):
+        return text, defaults
+    service = event.get("service")
+    if service == "person":
+        volume = Decimal(100000)
+        prefix = "При одном переводе на 100 000 ₽ по этой ставке"
+        action = "Проверьте объём таких переводов у клиентов с этим пакетом и сопоставьте комиссию с вашим тарифом."
+    elif service == "payment":
+        volume = Decimal(100)
+        prefix = "За 100 платежей сверх лимита"
+        action = (
+            "Проверьте, сколько платежей остаётся у клиента после бесплатного лимита."
+        )
+    else:
+        return text, defaults
+    a, b = terms.charge_for(old, volume), terms.charge_for(event, volume)
+    if a is not None and b is not None:
+        effect = Decimal(b) - Decimal(a)
+        if effect:
+            text += f" {prefix} комиссия на {display(abs(effect))} ₽ {how}."
+    return text, action
+
+
+def explain(state, docs, event):
+    if not event.get("approved") or not event.get("eventKey") or not event.get("start"):
+        return None
+    old, new = docs.get(event.get("previous")), docs.get(event.get("doc"))
+    if (
+        not old
+        or not new
+        or old.get("bank") != new.get("bank")
+        or new.get("bank") != event.get("bank")
+    ):
+        return None
+    prior = evidence(old, event.get("previousRow"), event.get("beforeLoc"))
+    next_ = evidence(new, event.get("id"), event.get("loc"))
+    if (
+        not prior
+        or not next_
+        or prior["amount"] != event.get("before")
+        or next_["amount"] != event.get("amount")
+        or prior["unit"] != next_["unit"]
+        or next_["unit"] != event.get("unit")
+    ):
+        return None
+    warning = bool(observations.document_warning(state, new))
+    impact, action = implication(event)
+    if warning:
+        action = "Проверить новую редакцию повторно не удалось. Перед решением откройте сборник на сайте банка."
+    return dict(
+        before=prior,
+        after=next_,
+        scope=" · ".join(
+            i
+            for i in (
+                event.get("segment"),
+                event.get("variant") if event.get("variant") != "Стандарт" else "",
+            )
+            if i
+        ),
+        impact=impact,
+        action=action,
+        warning=warning,
+    )
+
+
+def annotate(state, grouped):
+    docs = {d["id"]: d for d in state["docs"] if d.get("id")}
+    return [
+        dict(item, analysis=note) if (note := explain(state, docs, item)) else item
+        for item in grouped
+    ]

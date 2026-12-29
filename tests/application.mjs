@@ -52,6 +52,19 @@ try {
   await page.getByRole("button", { name: "Войти", exact: true }).click();
   assert.equal((await request).status(), 200);
   await page.locator("h1").filter({ hasText: "Обзор рынка" }).waitFor();
+  if (fixture) {
+    const lead = page.locator(".dailyFindings article").first();
+    await lead.waitFor();
+    assert.equal(await lead.locator(".changeEditions a").count(), 2);
+    for (const url of await lead
+      .locator(".changeEditions a")
+      .evaluateAll((links) => links.map((a) => a.getAttribute("href")))) {
+      assert.match(url, /^\/api\/file\/[0-9a-f]{32}/);
+    }
+    await lead.locator(".findingRate").click();
+    await page.locator("dialog[open] .changeEvidence").waitFor();
+    await page.keyboard.press("Escape");
+  }
   if (screenshots)
     await page.screenshot({ path: ".local/reports/overview.png" });
   if (fixture) {

@@ -1,5 +1,6 @@
 """Run a personal migration and two simultaneous invitation claims on disposable PostgreSQL."""
 
+import hashlib
 import os
 import secrets
 import tempfile
@@ -36,6 +37,90 @@ def check_accounts():
     session = identity.authenticate("owner", password)
     owner = identity.verify_session(session)
     identity.current.set(owner)
+    from cryptography.fernet import Fernet
+
+    from app import model_settings
+
+    os.environ["RADAR_VAULT_KEY"] = Fernet.generate_key().decode()
+    sample = uuid4().hex
+    model_settings.update(
+        model_settings.Setup(
+            action="save",
+            revision="",
+            endpoint="https://test.example.org/v1",
+            model="demo/local",
+            key=sample,
+            daily=15000,
+        )
+    )
+    with identity_db.connect() as c:
+        row = model_settings.current(c)
+        assert (
+            sample not in str(row)
+            and model_settings.decode(row).key.get_secret_value() == sample
+        )
+    assert sample not in str(model_settings.describe())
+    identity_db.initialize()
+    assert model_settings.describe()["configured"]
+    model_settings.update(
+        model_settings.Setup(action="delete", revision=row["revision"])
+    )
+    from app import research
+    from app.research_plan import Request
+
+    task = research.create(Request(question="Новости и источники Т-Банка", steps=2))
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        assert sum(
+            bool(claim) for claim in workers.map(lambda _: research.once(), range(3))
+        ) in (1, 2)
+    identity_db.initialize()
+    while research.once():
+        pass
+    finished = research.details(task["id"])
+    assert finished["status"] == "done" and len(finished["outputs"]) == 2
+    assert {r["tool"] for r in finished["outputs"]} == {"news", "coverage"}
+    from app import book_skills as skills
+
+    target = "Переводы физическим лицам"
+    doc = dict(
+        id=store.uid(),
+        url="https://alfabank.ru/business/test.pdf",
+        bank="alfa",
+        hash=hashlib.sha256(target.encode()).hexdigest(),
+        date=store.now(),
+        title="Сборник",
+        kind="pdf",
+        active=True,
+        rows=[],
+    )
+    with store.LOCK:
+        state = store.load()
+        (store.ROOT / "files").mkdir(parents=True, exist_ok=True)
+        store.save_text(doc["hash"], {"Стр. 1": "Условия", "Стр. 2": target})
+        state["docs"].append(doc)
+        store.commit(state)
+    result = skills.trial(
+        skills.Trial(
+            team="rko",
+            bank="alfa",
+            name="Переводы",
+            expected=target,
+            rule={"phrases": ["переводы"]},
+        )
+    )
+    key = result["skill"]
+    skills.activate(skills.Pick(skill=key, edition=1))
+    pages = []
+    for _ in range(2):
+        task = research.create(
+            Request(question="Где комиссия за перевод?", skill=key, steps=1)
+        )
+        while research.once():
+            pass
+        pages.append(research.details(task["id"])["outputs"][0]["measured"]["pages"])
+        identity_db.initialize()
+    assert pages == [2, 1], pages
+    assert skills.directory()["items"][0]["versions"][0]["memory"]["readings"] == 2
     secret = identity.invitation("rko", "lead")["path"].split("=")[-1]
 
     def claim(i):
