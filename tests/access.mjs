@@ -74,6 +74,32 @@ try {
   await admin.locator(".rsStep").first().locator("summary").click();
   await admin.locator(".rsStep .rsSource").first().waitFor();
   await capture(admin, "research");
+  const skills = admin.locator(".bkBox");
+  await skills.locator("summary").click();
+  await skills.getByText("Создать навык").click();
+  await skills.locator("[name=bank]").selectOption("alfa");
+  await skills.locator("[name=name]").fill("Переводы сверх лимита");
+  await skills.locator("[name=phrases]").fill("Переводы физическим лицам");
+  await skills.locator("[name=expected]").fill("сверх лимита");
+  await skills.getByText("Проверить версию").click();
+  await skills.getByRole("button", { name: "Принять версию 1" }).waitFor();
+  await capture(admin, "skill");
+  await skills.getByRole("button", { name: "Принять версию 1" }).click();
+  await skills.getByText("Действует версия 1.").waitFor();
+  await skills.locator("summary").click();
+  await admin.locator(".rsSettings summary").click();
+  await admin
+    .getByLabel("Навык чтения", { exact: true })
+    .selectOption({ index: 1 });
+  await admin.getByLabel("Лимит шагов", { exact: true }).selectOption("1");
+  await admin
+    .getByLabel("Новое исследование")
+    .fill("Проверь переводы по правилу команды");
+  await admin.getByRole("button", { name: "Запустить в фоне" }).click();
+  await admin
+    .locator(".rsResults")
+    .getByText("Переводы физическим лицам сверх лимита по пакету Контроль")
+    .waitFor({ timeout: 12000 });
   await openProfile(admin);
   const connector = admin.locator(".acConnector");
   await connector.locator("summary").click();

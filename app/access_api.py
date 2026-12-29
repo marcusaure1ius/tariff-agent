@@ -29,6 +29,9 @@ PERSONAL_POSTS = {
     "/api/research",
     "/api/research/cancel",
     "/api/research/resume",
+    "/api/skills/trial",
+    "/api/skills/activate",
+    "/api/skills/disable",
 }
 LEAD_POSTS = {
     "/api/access/invitations",
@@ -40,6 +43,7 @@ LEAD_POSTS = {
 PERSONAL_GETS = {
     "access",
     "research",
+    "skills",
     "health",
     "overview/activity",
     "build",

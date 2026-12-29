@@ -3,11 +3,13 @@
 import json
 import logging
 import os
+import re
 
 import httpx
 
 from . import (
     agent_service,
+    book_skills,
     connectors,
     identity,
     model_gateway,
@@ -33,12 +35,23 @@ def encode(value):
 
 
 def outputs(c, key):
-    return [
+    rows = [
         dict(json.loads(r["evidence"]), tool=r["tool"], at=r["collected"])
         for r in c.all(
             "SELECT * FROM research_outputs WHERE run=? ORDER BY step", (key,)
         )
     ]
+
+    # Earlier PostgreSQL headline options could leave markers in saved excerpts.
+    # Correct only the presentation. The collected document remains immutable.
+    for row in rows:
+        if row["tool"] == "documents":
+            for item in row["items"]:
+                if item.get("kind") == "fragment" and ",StopSel=" in item["text"]:
+                    item["text"] = re.sub(
+                        r",StopSel=([^<>]*?)</b>", lambda m: m.group(1), item["text"]
+                    ).replace(",StopSel=", "")
+    return rows
 
 
 def present(row, c=None):
@@ -72,14 +85,44 @@ def present(row, c=None):
             outputs=outputs(c, row["id"]),
             report=state.get("report"),
         )
+        if state.get("skillBank") and not args.get("banks"):
+            info["parameters"]["banks"] = [state["skillBank"]]
+        hidden = {}
         if args.get("connector") and not connector_for(
             c, row, args["connector"], viewer=True
         ):
+            hidden["mcp"] = connectors.unavailable()["summary"]
+            info["parameters"]["connector"] = ""
+        if args.get("skill"):
+            viewer = identity.current.get()
+            try:
+                book_skills.active(
+                    c,
+                    identity.lookup(c, viewer.id if viewer else row["owner"]),
+                    args["skill"],
+                    row["team"],
+                )
+            except identity.AccessError:
+                hidden["skill"] = (
+                    "Доступ к навыку отозван. Его материалы исключены из отчёта."
+                )
+                info["parameters"]["skill"] = ""
+        if hidden:
             for step, output in zip(info["steps"], info["outputs"], strict=True):
-                if output["tool"] == "mcp":
-                    output.update(connectors.unavailable())
-                    step.update(count=0, sources=0, summary=output["summary"])
-                    info["note"] = output["summary"]
+                tool = output["tool"]
+                if tool in hidden:
+                    at = output["at"]
+                    output.clear()
+                    output.update(
+                        tool=tool,
+                        at=at,
+                        summary=hidden[tool],
+                        items=[],
+                        count=0,
+                        unavailable=True,
+                    )
+                    step.update(count=0, sources=0, summary=hidden[tool])
+                    info["note"] = hidden[tool]
                     info["partial"] = True
             if info.get("report"):
                 info["report"] = plan.report(info["outputs"])
@@ -139,6 +182,7 @@ def recent():
             items=[present(r) for r in rows],
             browser=can_browse(actor),
             connectors=connectors.options(c, actor),
+            skills=book_skills.choices(c, actor),
             model=model["model"]
             if model and model["enabled"] and model["verified"]
             else "",
@@ -184,6 +228,15 @@ def enqueue(c, req, owner, *, origin=None, team=None):
     if req.model and not (profile and profile["enabled"] and profile["verified"]):
         raise identity.AccessError("Модель отключена. Выберите локальный поиск.", 409)
     state = plan.prepare(req, profile)
+    if req.skill:
+        skill = book_skills.active(c, identity.lookup(c, owner), req.skill, team)
+        if req.banks and req.banks != [skill["bank"]]:
+            raise identity.AccessError(
+                "Выбранный навык относится к другому банку.", 422
+            )
+        state["edition"] = skill["active"]
+        state["skill"] = req.skill
+        state["skillBank"] = skill["bank"]
     key = identity.uid()
     now = identity.now()
     c.run(
@@ -261,6 +314,10 @@ def change(key, *, resume):
 def allowed(c, row, state):
     try:
         actor = identity.lookup(c, row["owner"])
+        if state.get("skill"):
+            skill = book_skills.active(c, actor, state["skill"], row["team"])
+            if skill["active"] != state["edition"]:
+                raise identity.AccessError("Выбрана другая версия навыка")
         if "browser" in state["plan"] and not can_browse(actor):
             raise identity.AccessError("Доступ к браузеру отозван")
         if row["team"] and row["team"] not in actor.teams:
@@ -381,6 +438,23 @@ def external(key, lease, req):
     return connectors.read(link)
 
 
+def apply_skill(key, lease, req, state):
+    with repo.connect() as c:
+        row = c.one(
+            "SELECT * FROM research WHERE id=? AND status='running' AND lease=?",
+            (key, lease),
+        )
+        if not row:
+            raise identity.AccessError()
+        actor = identity.lookup(c, row["owner"])
+        skill = book_skills.active(c, actor, req.skill, row["team"])
+        check = book_skills.run(c, actor, skill, state["edition"])
+    result = book_skills.execute(check)
+    if result.get("problem"):
+        raise ValueError("skill")
+    return result
+
+
 def complete(key, lease, req, result):
     with repo.connect(write=True) as c:
         state = held(c, key, lease)
@@ -389,6 +463,8 @@ def complete(key, lease, req, result):
         active = state["active"]
         step = len(state["steps"]) + 1
         tool = active["tool"]
+        if tool == "skill":
+            book_skills.remember(c, req.skill, state["edition"], result)
         if tool == "mcp":
             row = c.one("SELECT * FROM research WHERE id=?", (key,))
             if not connector_for(c, row, req.connector):
@@ -459,6 +535,8 @@ def once():
                 return True
         if state["active"]["tool"] == "mcp":
             result = external(key, lease, req)
+        elif state["active"]["tool"] == "skill":
+            result = apply_skill(key, lease, req, state)
         else:
             result = read(plan.read_request(req, state, state["active"]["tool"]))
         complete(key, lease, req, result)

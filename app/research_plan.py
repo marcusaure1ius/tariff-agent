@@ -22,6 +22,7 @@ class Request(gateway.Strict):
     tokens: int = Field(default=18000, ge=1, le=100000, strict=True)
     model: bool = Field(default=False, strict=True)
     browser: bool = Field(default=False, strict=True)
+    skill: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
     connector: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
     requireConnector: bool = Field(default=False, strict=True)
     # Optional request key is scoped to the account, never a global lookup.
@@ -39,7 +40,10 @@ class Request(gateway.Strict):
     def validate_request(self):
         if self.requireConnector and not self.connector:
             raise ValueError("Нужен источник MCP")
-        if int(self.browser) + int(bool(self.connector)) > self.steps:
+        if (
+            int(self.browser) + int(bool(self.connector)) + int(bool(self.skill))
+            > self.steps
+        ):
             raise ValueError("Увеличьте число шагов")
         if self.browser and len(self.banks) != 1:
             raise ValueError("Для Browser Use выберите один банк")
@@ -63,7 +67,11 @@ def prepare(req: Request, profile):
         else ["rates", "changes", "coverage", "news", "documents"]
     )
     order = list(dict.fromkeys(t for t in primary + candidates if t in candidates))
-    forced = (["mcp"] if req.connector else []) + (["browser"] if req.browser else [])
+    forced = (
+        (["skill"] if req.skill else [])
+        + (["mcp"] if req.connector else [])
+        + (["browser"] if req.browser else [])
+    )
     return dict(
         plan=forced + order,
         forced=forced,
@@ -145,7 +153,7 @@ def read_request(req, state, tool):
     return tools.Read(
         tool=tool,
         question=req.question,
-        banks=req.banks,
+        banks=req.banks or ([state["skillBank"]] if state.get("skillBank") else []),
         product=state["product"],
         query=req.query,
         scenario=req.scenario,
@@ -169,6 +177,7 @@ def compact(step, tool, output, active, now):
 
 
 ACTION = {
+    "skill": "Сверьте найденную строку с датой и сносками в действующем сборнике.",
     "mcp": "Сопоставьте наблюдение команды с официальной редакцией продукта.",
     "browser": "Проверьте найденную редакцию и добавьте новый адрес в реестр источников, если он относится к вашему продукту.",
     "rates": "Сопоставьте пакет, регион и лимиты с вашим портретом клиента в матрице.",

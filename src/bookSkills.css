@@ -1,0 +1,135 @@
+.bkBox {
+  background: white;
+  padding: 16px 24px;
+  border-radius: 14px;
+  scroll-margin-top: 80px;
+}
+.bkBox > summary,
+.bkActions,
+.bkExpand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bkBox > summary {
+  font-weight: 500;
+  font-size: 15px;
+}
+.bkBox > summary > svg:last-child {
+  margin-left: auto;
+}
+.bkContent,
+.bkSkill,
+.bkEdit,
+.bkDetail {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bkContent {
+  margin-top: 16px;
+}
+.bkEdit,
+.bkSkill {
+  border-top: 1px solid var(--rule);
+  padding: 16px 0 4px;
+}
+.bkEdit label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.bkEdit input,
+.bkEdit textarea,
+.bkEdit select {
+  font: inherit;
+  color: var(--ink);
+  padding: 9px 12px;
+  border: 1px solid #dce0e6;
+  border-radius: 9px;
+  width: 100%;
+  min-width: 0;
+  background: #fff;
+}
+.bkEdit textarea {
+  resize: vertical;
+}
+.bkEdit input[readonly] {
+  background: var(--bg);
+}
+.bkEdit .rsFields {
+  margin: 0;
+}
+.bkActions {
+  flex-wrap: wrap;
+}
+.bkExpand {
+  width: 100%;
+  font-size: 14px;
+  border-radius: 9px;
+  padding: 12px;
+  background: #f4f6f9;
+  text-align: left;
+}
+.bkExpand > span:nth-child(3) {
+  margin-left: auto;
+  color: #535f73;
+}
+.bkExpand[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.bkDetail {
+  padding: 14px;
+  gap: 6px;
+}
+.bkMetrics {
+  max-width: 680px;
+  margin: 7px 0;
+  display: grid;
+  gap: 6px;
+}
+.bkMetrics > div {
+  display: grid;
+  grid-template-columns: 1.75fr 1fr 1fr;
+  text-align: right;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.bkMetrics > div:first-child {
+  font-weight: 500;
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 8px;
+}
+.bkMetrics > div > :first-child {
+  text-align: left;
+}
+.bkMetrics blockquote {
+  margin: 6px 0;
+  padding: 10px 14px;
+  border-left: 2px solid #8ea3de;
+  background: #f7f8fc;
+}
+.bkBox a {
+  display: block;
+  margin-top: 4px;
+  color: #2356b9;
+}
+@media (max-width: 680px) {
+  .bkBox {
+    padding: 14px;
+  }
+  .bkDetail {
+    padding: 8px 1px;
+  }
+  .bkExpand {
+    padding: 10px 7px;
+    flex-wrap: wrap;
+  }
+  .bkMetrics {
+    font-size: 13px;
+  }
+  .bkMetrics > div {
+    grid-template-columns: 1.5fr 0.8fr 1fr;
+  }
+}

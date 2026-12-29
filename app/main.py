@@ -22,6 +22,7 @@ from . import (
     agent_service,
     assistant,
     auth,
+    book_skills,
     briefing,
     browser,
     cadence,
@@ -106,6 +107,7 @@ app.add_exception_handler(identity.AccessError, access_api.problem)
 app.include_router(access_api.router)
 app.include_router(model_api.router)
 app.include_router(connectors.router)
+app.include_router(book_skills.router)
 app.include_router(research_api.router)
 
 
@@ -125,7 +127,8 @@ async def local(request, call_next):
     if expected and (not actor or expected != actor.id):
         response = auth.denied()
     elif not personal and (
-        path.startswith(("/api/access", "/api/research")) or path == "/api/activate"
+        path.startswith(("/api/access", "/api/research", "/api/skills"))
+        or path == "/api/activate"
     ):
         response = JSONResponse({"detail": "Личный вход не подключён"}, 404)
     elif auth.required() and not signed:

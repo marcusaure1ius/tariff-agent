@@ -73,7 +73,12 @@ class Capacity:
             and (
                 path.startswith("/api/")
                 or path
-                in ("/internal/v1/ask", "/internal/v1/lookup", "/internal/v1/research")
+                in (
+                    "/internal/v1/ask",
+                    "/internal/v1/lookup",
+                    "/internal/v1/research",
+                    "/internal/v1/skill",
+                )
             )
             and path not in FAST
             and not path.startswith(("/api/jobs/", "/api/access/", "/api/research/"))

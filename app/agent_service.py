@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from . import (
     agent,
     assistant,
+    book_rules,
     browser_grants,
     mcp_reader,
     model_gateway,
@@ -83,7 +84,7 @@ def suggest(payload: Fragment):
 def call(method, payload):
     url = os.environ["RADAR_AGENT_URL"].rstrip("/")
     token = os.environ.get("RADAR_AGENT_TOKEN")
-    if not token or method not in ("ask", "suggest", "lookup", "research"):
+    if not token or method not in ("ask", "suggest", "lookup", "research", "skill"):
         raise HTTPException(503, "Агент не настроен")
     try:
         with httpx.Client(
@@ -105,6 +106,11 @@ def call(method, payload):
 @app.post("/internal/v1/research", dependencies=[Depends(authorize)])
 def read_for_research(payload: research_tools.Read):
     return research_tools.execute(payload)
+
+
+@app.post("/internal/v1/skill", dependencies=[Depends(authorize)])
+def apply_skill(payload: book_rules.Check):
+    return book_rules.execute(payload)
 
 
 @app.post("/internal/v1/connector", dependencies=[Depends(authorize)])

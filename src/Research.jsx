@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api, Btn, date, dayLabel, useApp } from "./ui";
 import "./research.css";
+import BookSkills from "./BookSkills";
 
 const status = {
   queued: "В очереди",
@@ -52,9 +53,17 @@ const active = (item) => item && ["queued", "running"].includes(item.status);
 const count = (n) => Number(n).toLocaleString("ru-RU");
 const when = (time) => date(time * 1000, true);
 
-export function ResearchForm({ model, browser, connectors = [], busy, start }) {
+export function ResearchForm({
+  model,
+  browser,
+  connectors = [],
+  skills = [],
+  busy,
+  start,
+}) {
   const { db } = useApp();
   const [text, question] = useState("");
+  const [skill, setSkill] = useState("");
   const [connection, setConnection] = useState("");
   const [browse, setBrowse] = useState(false);
   const [remote, choose] = useState(false);
@@ -70,12 +79,17 @@ export function ResearchForm({ model, browser, connectors = [], busy, start }) {
     if (!key.current) key.current = crypto.randomUUID();
     const input = {
       question: text.trim(),
-      banks: p.bank ? [p.bank] : [],
+      banks: p.bank
+        ? [p.bank]
+        : skill && skills.some((s) => s.id === skill)
+          ? [skills.find((s) => s.id === skill).bank]
+          : [],
       product,
       query: p.query.trim(),
       steps: Number(p.steps),
       model: !!model && remote,
       browser: !!browser && browse,
+      skill,
       connector: connection,
       requireConnector: !!connection && !!p.requiredMcp,
       requestId: key.current,
@@ -169,6 +183,23 @@ export function ResearchForm({ model, browser, connectors = [], busy, start }) {
                 placeholder="Например, выдача"
               />
             </label>
+            {skills.length > 0 && (
+              <label>
+                Навык чтения
+                <select
+                  aria-label="Навык чтения"
+                  value={skill}
+                  onChange={(e) => setSkill(e.target.value)}
+                >
+                  <option value="">Обычный поиск</option>
+                  {skills.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {db.banks[s.bank]?.[0] || s.bank} · {s.name} v{s.edition}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {connectors.length > 0 && (
               <label>
                 Источник MCP
@@ -467,6 +498,14 @@ function Timeline({ row }) {
               <ChevronDown size={18} />
             </summary>
             <Scenario data={data} />
+            {data.measured && (
+              <p>
+                Просмотрено страниц · {data.measured.pages}. Использована память
+                по редакциям · {data.measured.reused}. Время чтения ·{" "}
+                {data.measured.elapsedMs} мс.
+              </p>
+            )}
+            {data.suggestion && <p className="rsNote">{data.suggestion}</p>}
             {data.attempts?.map((item, j) => (
               <div className="rsSource" key={"attempt" + j}>
                 <a target="_blank" rel="noreferrer" href={item.url}>
@@ -658,6 +697,7 @@ export default function Research() {
   return (
     <div className="rsDesk">
       <ResearchForm
+        skills={list?.skills}
         connectors={list?.connectors}
         browser={list?.browser}
         model={list?.model}
@@ -675,6 +715,7 @@ export default function Research() {
           <button onClick={() => refresh((r) => r + 1)}>Обновить</button>
         </div>
       )}
+      <BookSkills onChange={() => refresh((r) => r + 1)} />
       <div className="rsGrid">
         <aside className="rsList">
           <h2>

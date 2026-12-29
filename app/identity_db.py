@@ -55,6 +55,22 @@ CREATE TABLE IF NOT EXISTS model_usage (
     charged BIGINT, result TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS model_usage_day ON model_usage(day);
+CREATE TABLE IF NOT EXISTS book_skills (
+    id TEXT PRIMARY KEY, team TEXT NOT NULL REFERENCES teams(id),
+    bank TEXT NOT NULL, name TEXT NOT NULL, expected TEXT NOT NULL, sample TEXT NOT NULL,
+    active INTEGER, disabled INTEGER NOT NULL DEFAULT 0, changed BIGINT NOT NULL,
+    UNIQUE(team,bank,name)
+);
+CREATE TABLE IF NOT EXISTS skill_editions (
+    skill TEXT NOT NULL REFERENCES book_skills(id), edition INTEGER NOT NULL,
+    rule TEXT NOT NULL, trial TEXT NOT NULL, base INTEGER, actor TEXT NOT NULL REFERENCES accounts(id),
+    created BIGINT NOT NULL, accepted BIGINT, PRIMARY KEY(skill,edition)
+);
+CREATE TABLE IF NOT EXISTS skill_memory (
+    skill TEXT NOT NULL, edition INTEGER NOT NULL, stamp TEXT NOT NULL, location TEXT NOT NULL,
+    readings INTEGER NOT NULL, at BIGINT NOT NULL, PRIMARY KEY(skill,edition,stamp),
+    FOREIGN KEY(skill,edition) REFERENCES skill_editions(skill,edition)
+);
 CREATE TABLE IF NOT EXISTS agent_links (
     id TEXT PRIMARY KEY, team TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL,
     kind TEXT NOT NULL, secret TEXT NOT NULL, creator TEXT NOT NULL REFERENCES accounts(id),

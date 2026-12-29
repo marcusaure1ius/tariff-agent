@@ -1,5 +1,6 @@
 """Run a personal migration and two simultaneous invitation claims on disposable PostgreSQL."""
 
+import hashlib
 import os
 import secrets
 import tempfile
@@ -78,6 +79,48 @@ def check_accounts():
     finished = research.details(task["id"])
     assert finished["status"] == "done" and len(finished["outputs"]) == 2
     assert {r["tool"] for r in finished["outputs"]} == {"news", "coverage"}
+    from app import book_skills as skills
+
+    target = "Переводы физическим лицам"
+    doc = dict(
+        id=store.uid(),
+        url="https://alfabank.ru/business/test.pdf",
+        bank="alfa",
+        hash=hashlib.sha256(target.encode()).hexdigest(),
+        date=store.now(),
+        title="Сборник",
+        kind="pdf",
+        active=True,
+        rows=[],
+    )
+    with store.LOCK:
+        state = store.load()
+        (store.ROOT / "files").mkdir(parents=True, exist_ok=True)
+        store.save_text(doc["hash"], {"Стр. 1": "Условия", "Стр. 2": target})
+        state["docs"].append(doc)
+        store.commit(state)
+    result = skills.trial(
+        skills.Trial(
+            team="rko",
+            bank="alfa",
+            name="Переводы",
+            expected=target,
+            rule={"phrases": ["переводы"]},
+        )
+    )
+    key = result["skill"]
+    skills.activate(skills.Pick(skill=key, edition=1))
+    pages = []
+    for _ in range(2):
+        task = research.create(
+            Request(question="Где комиссия за перевод?", skill=key, steps=1)
+        )
+        while research.once():
+            pass
+        pages.append(research.details(task["id"])["outputs"][0]["measured"]["pages"])
+        identity_db.initialize()
+    assert pages == [2, 1], pages
+    assert skills.directory()["items"][0]["versions"][0]["memory"]["readings"] == 2
     secret = identity.invitation("rko", "lead")["path"].split("=")[-1]
 
     def claim(i):

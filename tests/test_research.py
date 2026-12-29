@@ -17,6 +17,7 @@ from app import (
     store,
 )
 from app import research as runs
+from app import research_tools as tools
 from app.research_plan import Request
 
 
@@ -384,3 +385,18 @@ def test_cold_start_preserves_attempts_and_queued_work_until_ready(monkeypatch):
     runs.loop(Stop())
     assert seen == [(2, 0), (2, 0), (2, 0), (0.15, 1)]
     assert runs.details(key)["steps"][0]["attempts"] == 1
+
+
+def test_old_postgres_headlines_are_cleaned_only_in_the_display(monkeypatch):
+    raw = "Изменения по ,StopSel=переводам</b> и ,StopSel=перевод</b> средств"
+    evidence = tools.cite(
+        "sber", "Сборник", raw, "https://example.org/a.pdf", "fragment"
+    )
+    monkeypatch.setattr(runs, "read", lambda _: tools.result([evidence], "Найдено"))
+    r = run(question="Поищи в сборнике", steps=1)
+    assert (
+        r["outputs"][0]["items"][0]["text"]
+        == "Изменения по переводам и перевод средств"
+    )
+    with identity_db.connect() as c:
+        assert ",StopSel=" in c.one("SELECT evidence FROM research_outputs")["evidence"]

@@ -253,6 +253,14 @@ def run(personal=False):
 
             os.environ.update(RADAR_ACCESS="personal", RADAR_BUILD="personal-ci")
             access_transition.migrate("owner", "Администратор", password)
+            content = "Переводы физическим лицам сверх лимита по пакету Контроль"
+            store.ingest(
+                "alfa",
+                "https://alfabank.ru/sme/fixture/skills.pdf",
+                content.encode(),
+                "Сборник для контрольной задачи",
+                text={"Стр. 1": "Оглавление", "Стр. 2": content},
+            )
         else:
             seed()
         from app.main import app
