@@ -1,0 +1,51 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Проверка разметки · Тарифный радар</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f0f3f5;color:#193244;font:16px/1.45 system-ui,sans-serif}main{max-width:800px;padding:26px 20px;margin:auto}header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{font-size:24px;margin:0}p{margin:6px 0}h2{font-size:21px;line-height:1.3}small,summary{color:#4e6271}button,a{color:#12615b;font:inherit;cursor:pointer}button{border:1px solid #becbd4;background:white;border-radius:9px;padding:9px 14px}button:disabled{opacity:.42;cursor:default}button.primary{color:#fff;background:#12615b;border-color:#12615b}
+progress{width:100%;height:9px;accent-color:#12615b;margin:14px 0}section{background:#fff;padding:24px;border-radius:16px;border:1px solid #d6e0e6}blockquote{margin:16px 0 6px;padding:15px;background:#f3f6f7;border-left:3px solid #409c8b;line-height:1.65}input,textarea{width:100%;padding:10px 12px;border-radius:7px;border:1px solid #9db1bf;font:inherit;color:inherit;resize:vertical}label{display:block;margin:14px 0 6px;font-weight:600}footer{margin-top:16px}summary{cursor:pointer}details{margin-top:20px}a{font-size:14px}.muted{font-size:14px;color:#526875}#note{min-height:1.5em}#context{overflow-wrap:anywhere}#proposals{font-size:14px}
+</style></head><body><main>
+<header><h1>Проверка разметки</h1><small>Тарифный радар · Пилот</small></header><p class="muted">Проверьте ответ по фрагменту. Эта серия служит для настройки и не участвует в приёмке релиза.</p>
+<progress></progress>
+<section>
+<nav><strong id="where"></strong><a id="url" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Страница банка ↗</a></nav>
+<h2 id="question"></h2>
+<blockquote id="context"></blockquote><small id="ref"></small>
+<label for="answer">Значение и единица</label><input id="answer" maxlength="260" placeholder="Если данных нет, укажите, чего не хватает">
+<label for="why">Цитата и пояснение</label><textarea rows="2" id="why" maxlength="2000" placeholder="Выделите текст мышью в отрывке, чтобы перенести цитату"></textarea>
+<details><summary>Открыть предложения моделей</summary><div id="proposals"></div></details>
+</section>
+<footer><button id="back">Назад</button><b id="pos"></b><button id="next">Далее</button><button id="save" class="primary">Скачать ответы</button></footer>
+<p id="note" class="muted" role="status"></p>
+<small>Ответы остаются в этой вкладке до скачивания. Перед закрытием сохраните файл. На сервер ничего не отправляется.</small>
+</main><script>
+const data=/*SAMPLES*/, rows=data.questions, answers={}, el=id=>document.getElementById(id);
+let index=0;
+const products={deposit:"Депозит",rko:"РКО",tax:"Копилка",overnight:"Овернайт",savings:"Накопительный счёт"};
+function count() {
+ const n=Object.values(answers).filter(a=>a.answer.trim()&&a.why.trim()).length;
+ const bar=document.querySelector("progress");bar.max=rows.length;bar.value=n;
+ el("note").textContent=`Проверено ${n} из ${rows.length}.${n<rows.length?" Можно сохранить промежуточный результат.":""}`;
+}
+function update(){answers[rows[index].id]={answer:el("answer").value,why:el("why").value};count()}
+function show(i) {
+ index=i;
+ const q=rows[i],a=answers[q.id]||{};
+ el("pos").textContent=`${i+1} из ${rows.length}`;
+ el("back").disabled=i===0;el("next").disabled=i===rows.length-1;
+ el("where").textContent=products[q.product]+" · "+new URL(q.url).hostname;
+ el("url").href=q.url;
+ el("question").textContent=q.question;el("context").textContent=q.source;
+ el("ref").textContent="Получено "+new Date(q.at).toLocaleDateString("ru-RU")+" · Редакция "+q.revision.slice(0,12);
+ el("answer").value=a.answer||"";el("why").value=a.why||"";
+ document.querySelector("details").open=false;
+ el("proposals").replaceChildren(...q.proposals.map((v,j)=>{
+  const p=document.createElement("p");p.textContent=(j+1)+". "+(v?.quote?v.value+" · "+v.quote:v?.absent?"Нет ответа в тексте":"Нет подтверждённой цитаты");return p;
+ }));count();
+}
+el("answer").oninput=el("why").oninput=update;
+el("context").onmouseup=()=>{const s=window.getSelection();if(s&&el("context").contains(s.anchorNode)&&el("context").contains(s.focusNode)&&s.toString().trim()&&!el("why").value){el("why").value=s.toString().slice(0,2000);update()}};
+el("back").onclick=()=>show(index-1);el("next").onclick=()=>show(index+1);
+el("save").onclick=()=>{
+ const link=document.createElement("a");link.href=URL.createObjectURL(new Blob([JSON.stringify({batch:data.batch,split:"tuning",answers},null,2)],{type:"application/json"}));link.download="review-"+data.batch.slice(0,10)+".json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1500)
+};show(0);
+</script></body></html>
