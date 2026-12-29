@@ -28,6 +28,7 @@ PERSONAL_POSTS = {
     "/api/ask",
     "/api/tasks",
     "/api/inbox",
+    "/api/audio/transcriptions",
     "/api/tasks/draft",
     "/api/research",
     "/api/research/cancel",

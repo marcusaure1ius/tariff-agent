@@ -46,8 +46,8 @@ jobs:
           npm ci --no-audit --no-fund
       - name: Lint and test
         run: |
-          .venv/bin/ruff check app tests planning scripts qa
-          .venv/bin/ruff format --check app tests planning scripts qa
+          .venv/bin/ruff check app tests planning scripts qa asr
+          .venv/bin/ruff format --check app tests planning scripts qa asr
           npm run lint
           .venv/bin/python planning/board.py check
           .venv/bin/python -m pytest -q

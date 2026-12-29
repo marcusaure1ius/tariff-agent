@@ -1,3 +1,4 @@
+import Dictation from "./Dictation";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Research from "./Research";
@@ -58,11 +59,12 @@ import { Schedule } from "./RunSchedule";
 
 function Ask({ question = "" }) {
   const { db, bankName, go, close, show, submit, busy } = useApp();
+  const [voice, talk] = useState(false);
   const [q, set] = useState(question),
     [result, answer] = useState(),
     [loading, wait] = useState(false);
   async function background() {
-    if (loading || q.trim().length < 2) return;
+    if (loading || voice || q.trim().length < 2) return;
     wait(true);
     try {
       const row = await api("research", {
@@ -78,7 +80,7 @@ function Ask({ question = "" }) {
     }
   }
   async function send(text) {
-    if (!text.trim() || loading) return;
+    if (!text.trim() || loading || voice) return;
     set(text);
     wait(true);
     try {
@@ -111,7 +113,7 @@ function Ask({ question = "" }) {
           rightAddons={
             <button
               className="send"
-              disabled={loading || busy}
+              disabled={voice || loading || busy}
               type="submit"
               aria-label="Спросить"
             >
@@ -121,10 +123,19 @@ function Ask({ question = "" }) {
         />
       </form>
       {db.account && (
+        <Dictation
+          max={800}
+          value={q}
+          change={set}
+          disabled={busy || loading}
+          onBusy={talk}
+        />
+      )}
+      {db.account && (
         <Btn
           icon={FileSearch}
           view="outlined"
-          disabled={loading || busy || q.trim().length < 2}
+          disabled={voice || loading || busy || q.trim().length < 2}
           onClick={background}
         >
           Исследовать в фоне локально

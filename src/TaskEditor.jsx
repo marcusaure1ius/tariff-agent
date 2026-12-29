@@ -1,3 +1,4 @@
+import Dictation from "./Dictation";
 import React, { useRef, useState } from "react";
 import {
   CalendarClock,
@@ -170,6 +171,7 @@ function Checks({ label, items, selected, change }) {
 
 export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
   const { db } = useApp();
+  const [voice, talk] = useState(false);
   const [value, change] = useState(seed.task);
   const [owner, setOwner] = useState(team);
   const stamp = useRef(crypto.randomUUID());
@@ -212,7 +214,7 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
   function submit(e) {
     e.preventDefault();
     const action = e.nativeEvent.submitter?.value;
-    if (busy || !action) return;
+    if (busy || voice || !action) return;
     if (
       action === "draft" &&
       seed.status === "active" &&
@@ -298,6 +300,12 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
           />
         </label>
       </div>
+      <Dictation
+        value={value.goal}
+        change={(goal) => set({ goal })}
+        onBusy={talk}
+        disabled={busy}
+      />
       <fieldset className="taskBlock">
         <legend>
           <CalendarClock size={18} /> Когда запускать
@@ -749,7 +757,7 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
           <Btn
             type="submit"
             value="draft"
-            disabled={busy}
+            disabled={busy || voice}
             view="outlined"
             icon={Save}
           >
@@ -758,7 +766,7 @@ export default function TaskEditor({ seed, team, list, busy, save, cancel }) {
           <Btn
             type="submit"
             value="confirm"
-            disabled={busy}
+            disabled={busy || voice}
             view="primary"
             icon={Play}
           >

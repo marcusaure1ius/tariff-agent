@@ -1,3 +1,4 @@
+import Dictation from "./Dictation";
 import React, { useEffect, useState } from "react";
 import {
   Archive,
@@ -396,6 +397,7 @@ export default function Tasks() {
   const [selected, select] = useState(params.get("task") || "");
   const [list, update] = useState(null),
     [row, setRow] = useState(null);
+  const [voice, talk] = useState(false);
   const [prompt, type] = useState(""),
     [seed, edit] = useState(null),
     [error, fail] = useState("");
@@ -587,6 +589,12 @@ export default function Tasks() {
                 onChange={(e) => type(e.target.value)}
                 placeholder="Например, каждое утро в 9:00 сравни депозиты Сбера и ВТБ на 2 млн рублей на 30 дней"
               />
+              <Dictation
+                value={prompt}
+                change={type}
+                onBusy={talk}
+                disabled={busy}
+              />
               <div className="taskHeading">
                 <small>
                   Сначала проверьте параметры. Агент начнёт работу после
@@ -596,7 +604,7 @@ export default function Tasks() {
                   <Btn
                     view="outlined"
                     icon={FilePlus2}
-                    disabled={busy}
+                    disabled={busy || voice}
                     onClick={() => {
                       fail("");
                       tell("");
@@ -608,7 +616,7 @@ export default function Tasks() {
                   <Btn
                     view="primary"
                     icon={ArrowRight}
-                    disabled={busy || prompt.trim().length < 2}
+                    disabled={busy || voice || prompt.trim().length < 2}
                     onClick={parse}
                   >
                     Заполнить из текста
@@ -664,7 +672,7 @@ export default function Tasks() {
                 key={row.id}
                 row={row}
                 runId={params.get("run")}
-                busy={busy}
+                busy={busy || voice}
                 change={execute}
                 edit={() => {
                   fail("");

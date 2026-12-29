@@ -1,3 +1,4 @@
+import Dictation from "./Dictation";
 import { ResearchSpace, ShareReport, Report, studyLink } from "./ResearchSpace";
 import { ChangeEvidence } from "./ChangeNotes";
 import React, { useEffect, useRef, useState } from "react";
@@ -65,6 +66,7 @@ export function ResearchForm({
   start,
 }) {
   const { db } = useApp();
+  const [voice, talk] = useState(false);
   const [text, question] = useState("");
   const [skill, setSkill] = useState("");
   const [connection, setConnection] = useState("");
@@ -77,7 +79,7 @@ export function ResearchForm({
   async function submit(e) {
     e.preventDefault();
     const form = e.currentTarget;
-    if (busy || text.trim().length < 2) return;
+    if (busy || voice || text.trim().length < 2) return;
     const p = Object.fromEntries(new FormData(form));
     if (!key.current) key.current = crypto.randomUUID();
     const input = {
@@ -131,6 +133,15 @@ export function ResearchForm({
         required
         maxLength={2400}
         placeholder="Какие тарифы и источники нужно проверить?"
+      />
+      <Dictation
+        value={text}
+        change={(v) => {
+          key.current = "";
+          question(v);
+        }}
+        onBusy={talk}
+        disabled={busy}
       />
       <div className="rsToolbar">
         <details className="rsSettings">
@@ -355,7 +366,7 @@ export function ResearchForm({
           icon={Play}
           view="primary"
           loading={busy}
-          disabled={busy || text.trim().length < 2}
+          disabled={busy || voice || text.trim().length < 2}
         >
           Запустить в фоне
         </Btn>

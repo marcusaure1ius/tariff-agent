@@ -49,6 +49,7 @@ FAST = frozenset(
         "/api/overview/activity",
         "/api/login",
         "/api/logout",
+        "/api/audio/transcriptions",
         "/api/research",
         "/api/watch",
         "/api/schedule",

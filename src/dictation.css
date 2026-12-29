@@ -1,0 +1,71 @@
+.voiceControl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 14px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.voiceControl button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  letter-spacing: normal;
+  font-size: 14px;
+  font-weight: 500;
+}
+.voiceControl button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.voiceControl .voiceStart {
+  background: #edf2ff;
+  color: var(--action);
+}
+.voiceControl .voiceStop {
+  background: #a93226;
+  color: #fff;
+}
+.voiceControl .voiceStop span {
+  font-variant-numeric: tabular-nums;
+}
+.voiceControl .voiceCancel {
+  color: #465269;
+  background: var(--hover);
+}
+.voiceControl small {
+  flex: 1 1 210px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.45;
+  margin: 0;
+}
+.voiceControl small[role="alert"] {
+  color: var(--negative);
+}
+.voiceControl .voiceOverflow {
+  width: 100%;
+}
+.voiceControl textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  display: block;
+  margin-bottom: 10px;
+}
+@media (max-width: 520px) {
+  .voiceControl button {
+    min-height: 40px;
+  }
+  .voiceControl small {
+    flex-basis: 100%;
+  }
+}

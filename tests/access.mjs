@@ -6,6 +6,10 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
   throw Error("Только одноразовый локальный стенд");
 const password = process.env.RADAR_QA_PASSWORD;
 const browser = await chromium.launch({
+  args: [
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
+  ],
   executablePath: process.env.CHROMIUM || undefined,
 });
 const errors = [];
@@ -298,11 +302,51 @@ try {
   await guest.goto(url + "/#tasks");
   const taskAction = (name) =>
     guest.getByRole("button", { name, exact: true }).click();
+  let audioCount = 0;
+  guest.on("request", (r) => {
+    if (r.url() === url + "/api/audio/transcriptions") audioCount++;
+  });
+  const prompt = guest.locator("#taskPrompt");
+  await prompt.fill("Исходный текст");
+  await taskAction("Диктовать");
+  await guest.locator(".voiceStop").waitFor();
+  await taskAction("Отменить диктовку");
+  assert.equal(await prompt.inputValue(), "Исходный текст");
+  assert.equal(audioCount, 0);
+  await prompt.fill("");
+  await taskAction("Диктовать");
   await guest
-    .locator("#taskPrompt")
-    .fill(
-      "Каждое утро в 08:30 сравни депозиты Сбера и ВТБ на 2,5 млн рублей на 45 дней в таблице",
-    );
+    .locator(".voiceStop span")
+    .filter({ hasText: /0:0[1-9]/ })
+    .waitFor();
+  await capture(guest, "voice");
+  await guest.locator(".voiceStop").click();
+  await guest.getByRole("button", { name: "Отменить вставку" }).waitFor();
+  const recognized = await prompt.inputValue();
+  assert.match(recognized, /на 45 дней/);
+  assert.equal(
+    (await (await guest.request.get(url + "/api/tasks")).json()).items.length,
+    0,
+  );
+  await taskAction("Отменить вставку");
+  assert.equal(await prompt.inputValue(), "");
+  await prompt.fill(recognized.replace("Сбера", "Сбербанка"));
+  await taskAction("Диктовать");
+  await guest
+    .locator(".voiceStop span")
+    .filter({ hasText: /0:0[1-9]/ })
+    .waitFor();
+  await guest.locator(".voiceStop").click();
+  await guest
+    .locator(".voiceControl [role=alert]")
+    .filter({ hasText: "Речь не распознана" })
+    .waitFor();
+  assert.equal(audioCount, 2);
+  assert.equal(
+    await prompt.inputValue(),
+    recognized.replace("Сбера", "Сбербанка"),
+  );
+
   await taskAction("Заполнить из текста");
   assert.equal(
     Number(await guest.getByLabel("Сумма размещения").inputValue()),

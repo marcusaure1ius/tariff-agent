@@ -62,14 +62,15 @@ export const settingsStore = {
   },
 };
 
-export async function api(path, body) {
+export async function api(path, body, signal) {
   const binding = accountId ? { "X-Radar-Account": accountId } : {};
-  const isForm = body instanceof FormData;
+  const isForm = body instanceof FormData || body instanceof Blob;
   const resp = await fetch(
     "/api/" + path,
     body
       ? {
           method: "POST",
+          signal,
           headers: {
             ...binding,
             "X-Tariff": "local",

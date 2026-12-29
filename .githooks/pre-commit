@@ -5,8 +5,8 @@ if git diff --cached --name-only --diff-filter=ACMR | grep -E '(^|/)(\.env($|\.[
   exit 1
 fi
 if git diff --cached --name-only | grep -Eq '(\.py$|\.jsx?$|\.mjs$|\.css$|\.json$|\.toml$|uv.lock|\.github/)'; then
-  .venv/bin/ruff check app tests planning scripts qa
-  .venv/bin/ruff format --check app tests planning scripts qa
+  .venv/bin/ruff check app tests planning scripts qa asr
+  .venv/bin/ruff format --check app tests planning scripts qa asr
   npm run lint
   .venv/bin/python planning/board.py check
   .venv/bin/python -m pytest -q
