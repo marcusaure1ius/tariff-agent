@@ -74,3 +74,26 @@ def test_reconstruct_known_addresses_only_against_deployed_roster():
     with pytest.raises(ValueError):
         ops.coverage([[record]], manifests)
     assert ops.coverage([[record]], [])[0]["total"] == 2
+
+
+def test_versioned_registry_manifest_includes_own_rss_and_territories():
+    from qa.monitoring_snapshot import manifest
+
+    region = dict(
+        url="https://qa.example.org/rates",
+        name="Пример",
+        kind="terms",
+        bank="sample",
+        region="Казань",
+    )
+    rss = dict(
+        url="https://qa.example.org/news",
+        name="Новости примера",
+        kind="rss",
+        bank="rss",
+    )
+    profiles = manifest(dict(sources=[region, rss]), "123456789abc")["profiles"]
+    assert profiles["sample"][0]["region"] == "Казань"
+    assert profiles["Новости примера"] == [dict(url=rss["url"], kind="rss")]
+    with pytest.raises(ValueError):
+        manifest({}, "release-unsafe")

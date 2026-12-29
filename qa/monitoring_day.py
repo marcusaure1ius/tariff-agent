@@ -5,18 +5,21 @@ import json
 from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from app import cadence, regions, roster, store, triage
 from app.observations import instant
 from app.sources import feeds, registry
 
 
-def summarize_run(job, checks, banks, wires, state=None):
+def summarize_run(job, checks, banks, wires, profiles=None):
     start = instant(job.get("started"))
     end = instant(job.get("finished"))
     if not start or not end or end < start:
         raise ValueError("Запуск не завершён или у него нет корректных отметок времени")
     keys = set(banks) | set(wires)
+    if profiles is not None and set(profiles) != keys:
+        raise ValueError("Реестр не совпадает с составом запуска")
     totals = Counter()
     registry_counts = []
     reconstructed = False
@@ -41,9 +44,12 @@ def summarize_run(job, checks, banks, wires, state=None):
             continue
         c = candidates[0]
         profile = c.get("roster")
-        if profile is None and state is not None:
-            profile = roster.coverage(state, key, c)
-            reconstructed = True
+        if profiles is not None:
+            measured = roster.measure(profiles[key], c)
+            if profile is not None and measured != profile:
+                raise ValueError("Реестр при запуске отличался от указанного")
+            reconstructed |= profile is None
+            profile = measured
         registry_counts.append(profile)
         totals["webPages"] += len(c.get("pageIds", []))
         totals["failedLinks"] += len(c.get("failed", []))
@@ -136,22 +142,48 @@ def model_day(runs, day, times):
     )
 
 
-def report(s, day):
+def report(s, day, manifests=None):
     day = datetime.fromisoformat(day).date().isoformat()
-    runs = [
-        summarize_run(j, s["check_history"], registry(s), feeds(s), s)
+    jobs = [
+        j
         for j in s["jobs"]
         if j["target"] == "all"
         and j["status"] in ("done", "partial", "failed")
         and (j.get("scheduled") or j.get("started") or "")[:10] == day
         and j.get("finished")
     ]
-    runs.sort(key=lambda r: r["started"])
-    times = cadence.times(s["schedule"])
+    jobs.sort(key=lambda r: r["started"])
+    if manifests is not None and len(jobs) != len(manifests):
+        raise ValueError("Передайте снимок реестра для каждого завершённого запуска")
+    runs = []
+    for i, j in enumerate(jobs):
+        profiles = manifests[i]["profiles"] if manifests is not None else None
+        if profiles is None:
+            # A current address list says nothing about an earlier build. Without
+            # contemporaneous measurements leave the coverage fields unknown.
+            banks, wires = registry(s), feeds(s)
+        else:
+            wires = [
+                key
+                for key, values in profiles.items()
+                if values and all(v.get("kind") == "rss" for v in values)
+            ]
+            banks = set(profiles) - set(wires)
+        run = summarize_run(j, s["check_history"], banks, wires, profiles)
+        run["build"] = manifests[i]["build"] if manifests is not None else None
+        runs.append(run)
+    saved = [j.get("scheduleAtCreation") for j in jobs if j.get("scheduled")]
+    snapshot_ok = bool(saved and saved[0]) and all(item == saved[0] for item in saved)
+    schedule = saved[0] if snapshot_ok else s["schedule"]
+    changed = any(saved) and not snapshot_ok
+    times = cadence.times(schedule)
     actual = [r for r in runs if r["scheduled"]]
-    expected = [day + "T" + t for t in times] if s["schedule"].get("times") else [day]
-    slots_met = [r["scheduled"] for r in actual] == expected and all(
-        r["covered"] for r in actual
+    expected = [day + "T" + t for t in times] if schedule.get("times") else [day]
+    slots_met = (
+        not changed
+        and datetime.fromisoformat(day).weekday() in schedule["days"]
+        and [r["scheduled"] for r in actual] == expected
+        and all(r["covered"] for r in actual)
     )
     digest = next(
         (d for d in s["digests"] if d.get("cutoff") and d.get("day") == day), {}
@@ -181,7 +213,13 @@ def report(s, day):
     return dict(
         day=day,
         runs=runs,
+        scheduleSource="atCreation"
+        if snapshot_ok
+        else "mixed"
+        if changed
+        else "current",
         scheduledSlotsMet=slots_met,
+        plannedTimes=times if not changed else None,
         allAddressesAttempted=bool(targets)
         and all(
             r["registered"]
@@ -202,7 +240,7 @@ def report(s, day):
         if targets and all(r["cost"] is not None for r in targets)
         else None,
         reserved=str(sum(Decimal(str(r["reserved"])) for r in targets)),
-        scenario=model_day(targets, day, times),
+        scenario=model_day(targets, day, times) if not changed else None,
         snapshot=snapshot,
     )
 
@@ -210,5 +248,9 @@ def report(s, day):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--day", default=store.now()[:10])
+    parser.add_argument("--rosters", type=Path, nargs="+")
     args = parser.parse_args()
-    print(json.dumps(report(store.load(), args.day), ensure_ascii=False))
+    manifests = (
+        [json.loads(x.read_text()) for x in args.rosters] if args.rosters else None
+    )
+    print(json.dumps(report(store.load(), args.day, manifests), ensure_ascii=False))

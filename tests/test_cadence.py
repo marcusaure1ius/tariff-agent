@@ -21,6 +21,9 @@ def test_regular_day_catchup_and_concurrent_ticks():
         "2026-12-29T18:00",
     ]
     assert all(len(set(j["keys"])) == 23 for j in s["jobs"])
+    assert all(
+        j["scheduleAtCreation"]["times"] == list(cadence.DEFAULT) for j in s["jobs"]
+    )
     assert len(s["digests"]) == 1
     assert cadence.choose(s["jobs"])["scheduled"].endswith("06:00")
     assert [j["delay"] // 3600 for j in cadence.timeline(s, at(19))["slots"]] == [

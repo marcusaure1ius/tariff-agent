@@ -85,6 +85,11 @@ def enqueue(target, scheduled=None, *, planned=None, created=None):
                     t["attempts"] = 0
         s["jobs"].insert(0, job)
         if scheduled:
+            job["scheduleAtCreation"] = {
+                k: s["schedule"][k]
+                for k in ("days", "time", "times", "publish")
+                if k in s["schedule"]
+            }
             s["schedule"]["last"] = scheduled
         store.commit(s)
         return job["id"]

@@ -1,3 +1,5 @@
+import pytest
+
 from app import cadence, store
 from qa import monitoring_day as qa
 
@@ -99,7 +101,46 @@ def test_a_manual_run_is_not_a_scheduled_day_or_a_cutoff(monkeypatch):
     for job in state["jobs"]:
         job["scheduled"] = job["started"][:16]
     assert qa.report(state, "2026-12-29")["scheduledSlotsMet"]
+    for j in state["jobs"]:
+        j["scheduleAtCreation"] = dict(state["schedule"])
+    state["schedule"].update(times=["13:00"], days=[])
+    measured = qa.report(state, "2026-12-29")
+    assert measured["scheduleSource"] == "atCreation" and measured["scheduledSlotsMet"]
+    state["jobs"][1]["scheduleAtCreation"]["times"] = ["13:00"]
+    ambiguous = qa.report(state, "2026-12-29")
+    assert ambiguous["scheduleSource"] == "mixed"
+    assert not ambiguous["scheduledSlotsMet"] and ambiguous["scenario"] is None
+    state["jobs"][1]["scheduleAtCreation"] = state["jobs"][0]["scheduleAtCreation"]
     state["jobs"][0]["results"] = {}
     data = qa.report(state, "2026-12-29")
     assert not data["scheduledSlotsMet"] and data["scenario"] is None
     assert data["runs"][0]["unlinked"] == ["a"]
+
+
+def test_old_days_cannot_be_scored_using_a_later_address_book(monkeypatch):
+    monkeypatch.setattr(qa, "registry", lambda _: ["a"])
+    monkeypatch.setattr(qa, "feeds", lambda _: [])
+    state = store.defaults({})
+    first = dict(url="https://a.test/terms", kind="terms")
+    when = "2026-12-29T06:00:00+03:00"
+    job = dict(
+        target="all", keys=["a"], done=["a"], status="done", started=when, finished=when
+    )
+    record = dict(date=when, key="a", attempts=[dict(url=first["url"], state="ok")])
+    state.update(jobs=[job], check_history=[record])
+    unknown = qa.report(state, "2026-12-29")
+    assert (
+        unknown["runs"][0]["registered"] is None
+        and not unknown["allAddressesAttempted"]
+    )
+    one = [dict(build="a1", profiles={"a": [first]})]
+    restored = qa.report(state, "2026-12-29", one)
+    assert restored["allAddressesAttempted"] and restored["runs"][0]["reconstructed"]
+    assert restored["runs"][0]["build"] == "a1"
+    with pytest.raises(ValueError):
+        qa.report(state, "2026-12-29", one * 2)
+    record["roster"] = qa.roster.measure([first], record)
+    assert qa.report(state, "2026-12-29")["allAddressesAttempted"]
+    one[0]["profiles"]["a"].append(dict(url="https://a.test/deposit", kind="page"))
+    with pytest.raises(ValueError):
+        qa.report(state, "2026-12-29", one)
