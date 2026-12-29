@@ -2,13 +2,14 @@
 
 from collections import defaultdict
 from datetime import datetime
+from decimal import Decimal
 from statistics import median
 
 from pydantic import Field
 
+from . import observations, profiles, sources, store
 from . import placement_data as coverage
 from . import placement_terms as terms
-from . import profiles, sources, store
 from .operating_days import REFERENCES
 from .savings import Model, Rules, Scenario, calculate, money
 
@@ -51,7 +52,100 @@ def overview(s, now=None):
 
 
 def money_label(value):
-    return str(money(value)).replace(".", ",")
+    return f"{money(value):,.2f}".replace(",", "\u00a0").replace(".", ",")
+
+
+def day_label(days):
+    if 11 <= days % 100 <= 14:
+        return "дней"
+    return {1: "день", 2: "дня", 3: "дня", 4: "дня"}.get(days % 10, "дней")
+
+
+def observation_log(versions):
+    rows = []
+    for offer in versions:
+        for m in offer.sources:
+            rows.append(
+                dict(
+                    first=m.first,
+                    last=m.last,
+                    id=m.item["id"],
+                    kind=m.kind,
+                    url=m.url,
+                    hash=m.item["hash"],
+                    title=m.item.get("title") or m.url,
+                    active=m.item["active"],
+                    validFrom=offer.start,
+                    validTo=offer.end,
+                )
+            )
+    unique = {(row["id"], row["hash"]): row for row in rows}
+    return sorted(
+        unique.values(),
+        key=lambda row: observations.instant(row["first"]),
+        reverse=True,
+    )
+
+
+def sensitivity(o, s, base):
+    if not base.get("availableForPlacement"):
+        return None
+    if s.product == "deposit":
+        if s.early:
+            change = dict(early=None)
+            title = "Если оставить депозит до конца срока"
+        else:
+            options = [t.days for t in o.rules.terms if t.days != s.days]
+            if not options:
+                return None
+            days = min(options, key=lambda d: (abs(d - s.days), d))
+            change = dict(days=days)
+            title = f"Если выбрать срок {days} {day_label(days)}"
+    elif s.product == "savings":
+        amount = money(s.amount * Decimal("1.10"))
+        if amount == s.amount:
+            return None
+        change = dict(amount=amount)
+        title = "Если увеличить начальную сумму на 10%"
+    elif s.product == "overnight":
+        windows = [w for w in o.rules.windows if not w.start <= s.time <= w.end]
+        if not windows:
+            return None
+        alternative = windows[0]
+        when = alternative.start if s.time < alternative.start else alternative.end
+        change = dict(time=when)
+        title = f"Если зарегистрировать заявку в {when} МСК"
+    else:
+        inc = 1 if s.share + 1 <= o.rules.share_max else -1
+        value = s.share + inc
+        if value < o.rules.share_min or value <= 0:
+            return None
+        change = dict(share=value)
+        title = (
+            f"Если изменить долю отчислений до {format(value, 'f').replace('.', ',')}%"
+        )
+    try:
+        other = Scenario(**(s.model_dump() | change))
+    except ValueError:
+        return None
+    candidate = calculate(other, o.rules)
+    if not candidate["availableForPlacement"]:
+        return dict(title=title, reason=candidate["reason"])
+
+    def change_in(field):
+        if candidate.get(field) is not None and base.get(field) is not None:
+            return candidate[field] - base[field]
+
+    return dict(
+        title=title,
+        days=candidate["days"],
+        returned=candidate["returned"],
+        income=candidate.get("income"),
+        rate=candidate.get("rate"),
+        incomeDelta=change_in("income"),
+        availableDelta=change_in("available"),
+        reserveDelta=change_in("transferred"),
+    )
 
 
 def history(versions, s, now):
@@ -82,19 +176,18 @@ def explain(o, s, calc, changes, reason, eligible):
             action="Сверьте сумму, срок и время регистрации заявки с условиями банка.",
         )
     income = calc["income"]
+    unit = {"RUB": "₽", "EUR": "€", "CNY": "¥", "USD": "$"}[s.currency]
     if s.product == "tax":
-        summary = f"Из поступлений в резерв переведено {money_label(calc['transferred'])} {s.currency}. На расчётном счёте осталось {money_label(calc['available'])} {s.currency}."
+        summary = f"Из поступлений в резерв переведено {money_label(calc['transferred'])} {unit}. На расчётном счёте осталось {money_label(calc['available'])} {unit}."
         action = "Проверьте исключённые поступления и переводы, которые ожидают следующего рабочего дня."
         if calc["unfunded"]:
-            summary += f" Из-за нехватки средств пропущено {money_label(calc['unfunded'])} {s.currency}."
+            summary += f" Из-за нехватки средств пропущено {money_label(calc['unfunded'])} {unit}."
         if income is None:
             action += " " + (
                 calc.get("incomeIssue") or "Для дохода нужна отдельная шкала ставок."
             )
     else:
-        summary = (
-            f"За {calc['days']} дн. доход составит {money_label(income)} {s.currency}."
-        )
+        summary = f"За {calc['days']} {day_label(calc['days'])} доход составит {money_label(income)} {unit}."
         action = "Проверьте, как меняется результат при другой сумме и сроке."
         if calc.get("shifted"):
             summary += " Дата возврата сдвигается на рабочий день."
@@ -142,7 +235,7 @@ def evaluate(o, versions, conflict, issues, query, now, group_status):
     elif (
         permitted
         and o.code == "sber-demand"
-        and s.start.month != s.end.month
+        and (s.start.year, s.start.month) != (s.end.year, s.end.month)
         and len(calculation.get("periods", [])) > 1
     ):
         permitted = False
@@ -168,6 +261,8 @@ def evaluate(o, versions, conflict, issues, query, now, group_status):
         offer=meta,
         result=calculation,
         history=periods,
+        observations=observation_log(versions),
+        alternative=sensitivity(o, s, calculation),
         insight=explain(o, s, calculation, periods, caution, permitted),
         rank=None,
     )
@@ -254,6 +349,7 @@ def comparison(s, query: Comparison, now=None):
             not row["result"]["availableForPlacement"],
             row["result"].get("returned") or scenario.end,
             row["rank"] or 0,
+            row["offer"]["status"] == "example",
             row["bankName"],
         )
     )

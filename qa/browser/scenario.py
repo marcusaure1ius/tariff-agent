@@ -91,6 +91,54 @@ async def main(profile):
         )
         assert re.fullmatch(r"/api/file/[a-f0-9]{32}#page=1", href)
         steps.append("Ставка, дата и ссылка на документ")
+        await (await await_control('dialog[open] [aria-label="Закрыть"]')).click()
+        await page.set_viewport_size(1440, 920)
+        await page.goto(url + "/#savings")
+        await await_control("table.savTable tbody button")
+        steps.append("Карта условий")
+
+        async def fill_field(label, value):
+            control = await await_control('input[aria-label="' + label + '"]')
+            await control.scroll_into_view()
+            await control.fill(str(value))
+
+        for product, expected in (
+            ("savings", "700,00"),
+            ("deposit", "700,00"),
+            ("overnight", "70,00"),
+            ("tax", "6000,00"),
+        ):
+            tab = await await_control('.plTabs button[data-product="' + product + '"]')
+            await tab.scroll_into_view()
+            await tab.click()
+            await await_control(
+                '.plTabs button[aria-pressed="true"][data-product="' + product + '"]'
+            )
+            await await_control(".plResult")
+            # Native date fields depend on the browser locale. Dispatch a controlled ISO date.
+            await page.evaluate("""() => {
+              const e=document.querySelector('.plForm input[type="date"]');
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-29');
+              e.dispatchEvent(new Event('input',{bubbles:true}));
+            }""")
+            if product != "tax":
+                await fill_field("Сумма размещения", "365000")
+            if product != "overnight":
+                await fill_field("Срок", "10")
+            toggle = await await_control(".plTrial input[type=checkbox]")
+            await toggle.scroll_into_view()
+            await toggle.click()
+            if product != "tax":
+                await fill_field("Своя ставка годовых", "7")
+            submit = await await_control(".plForm button[type=submit]")
+            await submit.scroll_into_view()
+            await submit.click()
+            await await_control(".plOwn .plStats")
+            detail = await page.evaluate(
+                "() => document.querySelector('.plOwn .plStats').innerText"
+            )
+            assert expected in re.sub(r"\s+", "", detail), (product, detail)
+            steps.append(product)
         print("Browser Use · " + " → ".join(steps) + " OK")
     except Exception:
         print("Последний успешный шаг", steps[-1] if steps else "нет")

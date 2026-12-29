@@ -420,6 +420,7 @@ export function Savings() {
           ([key, label]) => (
             <button
               key={key}
+              data-product={key}
               aria-pressed={tab === key}
               onClick={() => {
                 pick(key);

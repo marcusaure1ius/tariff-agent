@@ -138,6 +138,8 @@ def test_proof_and_inputs_survive_comparison_without_writing_user_changes(monkey
     assert [r["rank"] for r in result["rows"]] == [1, 2, None, None, None]
     top = result["rows"][0]
     assert top["offer"]["proof"][0]["hash"] == offers[1].sources[0].item["hash"]
+    assert top["alternative"]["incomeDelta"] == 110
+    assert len(top["observations"]) == 2
     assert top["delta"] == 100 and top["insight"]["changes"][0]["difference"] == 400
     assert [x["income"] for x in top["history"]] == [700, 1100, 700]
     assert top["history"][-1]["future"]
@@ -227,3 +229,56 @@ def test_tax_report_prioritizes_receipts_and_exclusions_over_yield(monkeypatch):
     assert row["result"]["income"] is None
     assert row["result"]["transferred"] == Decimal(30)
     assert "30,00" in row["insight"]["summary"] and "ставок" in row["insight"]["action"]
+
+
+def test_explore_only_changes_one_parameter_and_never_saves_the_case():
+    today = date(2026, 12, 29)
+    original = offer("sber", 7)
+    for product, params, scenario, change in [
+        (
+            "deposit",
+            dict(terms=[dict(days=7, rate=8), dict(days=30, rate=9)]),
+            dict(days=7),
+            30,
+        ),
+        (
+            "overnight",
+            dict(
+                windows=[
+                    dict(start="09:00", end="16:59", rate=9),
+                    dict(start="17:00", end="19:00", rate=7),
+                ]
+            ),
+            dict(days=1),
+            1,
+        ),
+        (
+            "tax",
+            dict(transfer="each"),
+            dict(
+                days=1,
+                amount=0,
+                share=6,
+                flows=[dict(day=today, amount=10000, kind="sales")],
+            ),
+            1,
+        ),
+    ]:
+        s = request(product=product, start=today, **scenario).scenario
+        rule = Rules(product=product, **params)
+        captured = s.model_dump()
+        base = service.calculate(s, rule)
+        other = service.sensitivity(replace(original, rules=rule), s, base)
+        assert s.model_dump() == captured and other["days"] == change
+        if product == "tax":
+            assert other["availableDelta"] == -100 and other["reserveDelta"] == 100
+        if product == "overnight":
+            assert other["incomeDelta"] == -20 and other["rate"] == 7
+    assert [service.day_label(i) for i in [1, 2, 11, 31, 42, 113]] == [
+        "день",
+        "дня",
+        "дней",
+        "день",
+        "дня",
+        "дней",
+    ]

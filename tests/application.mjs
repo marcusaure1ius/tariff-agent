@@ -336,6 +336,16 @@ try {
         }
         const details = page.locator(".plDetail");
         if (await details.count()) {
+          if (
+            key === "overnight" &&
+            (await details.locator(".plThesis").count()) &&
+            (await details.locator(".plVariant").count())
+          ) {
+            assert.match(
+              await details.locator(".plVariant").innerText(),
+              /МСК/,
+            );
+          }
           for (const [section, control] of [
             ["Расчёт", ".plStatement"],
             ["История", ".plHistory"],

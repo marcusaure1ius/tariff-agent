@@ -668,7 +668,8 @@ function Proof({ p, excerpt = true }) {
   );
 }
 
-function History({ rows, unit }) {
+function History({ rows, unit, observations }) {
+  const { show } = useApp();
   const graph = rows.length > 1 && rows.every((x) => x.rate != null);
   const values = rows.map((x) => Number(x.rate));
   const yMin = Math.min(...values),
@@ -764,6 +765,72 @@ function History({ rows, unit }) {
           />
         </>
       )}
+      <h3>Наблюдения за источниками</h3>
+      <p className="savMeta">
+        Сохраняем каждую редакцию один раз. Повторная загрузка того же файла
+        обновляет время наблюдения.
+      </p>
+      <Table
+        headers={[
+          "Редакция",
+          "Впервые получена, МСК",
+          "Последняя загрузка, МСК",
+          "Состояние",
+        ]}
+        rows={observations.map((x) => [
+          <button
+            className="link"
+            key={x.id}
+            onClick={() =>
+              show({ type: x.kind === "page" ? "official" : "doc", id: x.id })
+            }
+          >
+            {x.kind === "page" ? "Сайт" : "Документ"} · {x.hash.slice(0, 10)}
+          </button>,
+          date(x.first, true),
+          date(x.last, true),
+          x.active ? "Сохранена" : "В архиве",
+        ])}
+      />
+    </div>
+  );
+}
+
+function Variation({ v, unit }) {
+  if (!v) return null;
+  const delta = (n) => (n == null ? "—" : (+n > 0 ? "+" : "") + value(n, unit));
+  return (
+    <div className="plVariant">
+      <h3>{v.title}</h3>
+      {v.reason ? (
+        <p>{v.reason}</p>
+      ) : (
+        <>
+          <p>
+            {v.reserveDelta != null ? (
+              <>
+                Изменение резерва · <b>{delta(v.reserveDelta)}</b>. Изменение
+                доступной суммы · <b>{delta(v.availableDelta)}</b>.
+              </>
+            ) : (
+              <>
+                Доход · <b>{value(v.income, unit)}</b>. Дата возврата ·{" "}
+                {day(v.returned)}.
+              </>
+            )}
+            {v.incomeDelta != null && (
+              <>
+                {" "}
+                Разница в доходе · <b>{delta(v.incomeDelta)}</b>.
+              </>
+            )}
+          </p>
+          <small>
+            Меняем один параметр. Все остальные вводные и редакция условий
+            остаются прежними.
+          </small>
+        </>
+      )}
     </div>
   );
 }
@@ -814,6 +881,7 @@ function Evidence({ row, unit }) {
               </b>
             </p>
           ))}
+          <Variation v={row.alternative} unit={unit} />
           <div className="plNext">
             <h3>Что проверить</h3>
             <p>{insight.action}</p>
@@ -859,7 +927,13 @@ function Evidence({ row, unit }) {
           )}
         </>
       )}
-      {tab === "history" && <History rows={row.history} unit={unit} />}
+      {tab === "history" && (
+        <History
+          rows={row.history}
+          unit={unit}
+          observations={row.observations}
+        />
+      )}
       {tab === "proof" && (
         <>
           <p>{o.reason}</p>

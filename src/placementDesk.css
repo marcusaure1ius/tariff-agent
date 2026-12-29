@@ -375,12 +375,30 @@
   color: #545d6b;
   font-weight: 500;
 }
-.plHistory svg {
+.plHistory > svg {
   display: block;
   width: 100%;
   max-height: 180px;
   margin: 16px 0;
   font-size: 12px;
+}
+.plHistory > svg text {
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.plHistory h3:not(:first-child) {
+  margin-top: 20px;
+}
+.plVariant {
+  margin: 18px 0;
+  border-top: 1px solid #e5e8ef;
+  padding-top: 16px;
+}
+.plVariant small {
+  color: #58657a;
+  line-height: 1.45;
 }
 .plDesk a {
   color: #2455ad;
