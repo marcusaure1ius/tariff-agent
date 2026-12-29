@@ -136,18 +136,43 @@ def collect(bank, state, save, progress=lambda *a: None):
     htmltables = []
     references = {}
 
-    def record(url, msg, error=False):
+    attempts = []
+    resolved = set()
+
+    def record(url, msg, error=False, *, kind="file", method="", profile=None):
+        scope = profile or {}
+        attempts.append(
+            dict(
+                url=url,
+                kind=kind,
+                method=method,
+                region=scope.get("region", ""),
+                segment=scope.get("segment", ""),
+                state="error" if error else "ok",
+                reason=msg,
+                at=datetime.now(ZoneInfo("Europe/Moscow")).isoformat(
+                    timespec="seconds"
+                ),
+            )
+        )
         logs.append([url, msg])
         if error:
             failed.append(url)
         progress(bank, msg)
 
-    def accept(u, body, title):
-        if u in saved:
+    def accept(u, body, title, method="HTTP", profile=None):
+        if not body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
+            raise ValueError("Вместо документа получен ответ другого формата")
+        scope = {
+            k: profile[k] for k in ("region", "segment") if profile and profile.get(k)
+        }
+        key = (u, scope.get("region", ""), scope.get("segment", ""))
+        if key in resolved:
             return
-        msg = save(bank, u, body, title)
+        msg = save(bank, u, body, title, **scope)
+        resolved.add(key)
         saved.add(u)
-        record(u, msg)
+        record(u, msg, method=method, profile=scope)
 
     def data(u):
         for attempt in range(2):
@@ -158,13 +183,25 @@ def collect(bank, state, save, progress=lambda *a: None):
                     raise
                 time.sleep(0.5)
 
-    def scan(html, u, kind):
+    def scan(html, u, kind, profile=None):
         if isinstance(html, bytes):
             html = html.decode("utf-8", "replace")
+        doc = BeautifulSoup(html, "html.parser")
+        for tag in doc.select("script,style,noscript,template"):
+            tag.decompose()
+        visible = clean(doc.get_text(" ", strip=True))
+        if not visible and not doc.select_one("a[href],iframe[src],embed[src]"):
+            raise ValueError("На странице нет доступного текста")
+        if re.search(
+            "проверяем браузер|access denied|antibot challenge|captcha|доступ ограничен",
+            visible[:320],
+            re.I,
+        ):
+            raise ValueError("Сайт ограничил доступ к странице")
         if item := supplement.extract(bank, u, html):
             references[item["url"]] = item
         if kind in ("terms", "page") and "<table" in html.lower():
-            for i, t in enumerate(BeautifulSoup(html, "html.parser").select("table")):
+            for i, t in enumerate(doc.select("table")):
                 content = "\n".join(
                     " | ".join(
                         clean(td.get_text(" ", strip=True)) for td in tr.select("th,td")
@@ -176,7 +213,16 @@ def collect(bank, state, save, progress=lambda *a: None):
                     and TERMS.search(content)
                     and len(content) > 80
                 ):
-                    htmltables.append((u, i, content[:120000]))
+                    scope = profile or {}
+                    htmltables.append(
+                        (
+                            u,
+                            i,
+                            content[:120000],
+                            scope.get("region", ""),
+                            scope.get("segment", ""),
+                        )
+                    )
         cards = {}
         for typ, link, title in banking_links(html, u, domains, kind == "press", cards):
             if typ == "news":
@@ -204,33 +250,53 @@ def collect(bank, state, save, progress=lambda *a: None):
         profile = profile or {}
         success = False
         message = ""
-        try:
-            body, final = data(u)
-            if body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
-                accept(u, body, "Документ")
-                return
-            scan(body, final, kind)
-            success = True
-        except Exception as e:
-            message = error_text(e)
-        if render or not success or profile.get("region") or profile.get("segment"):
+        method = "HTTP"
+        scoped = bool(profile.get("region") or profile.get("segment"))
+        if not scoped:
+            try:
+                body, final = data(u)
+                if body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
+                    accept(u, body, "Документ")
+                    return
+                scan(body, final, kind)
+                success = True
+            except Exception as e:
+                message = error_text(e)
+        if render or not success or scoped:
+            cause = message
             try:
                 html, final, attachments = browser.visit(
                     u, profile.get("region", ""), profile.get("segment", "")
                 )
-                scan(html, final, kind)
+                if html or not attachments:
+                    scan(html, final, kind, profile)
                 for link, content in attachments.items():
-                    accept(link, content, "Документ из браузера")
-                message = "Chromium"
+                    accept(link, content, "Документ из браузера", "Chromium", profile)
+                method = "Chromium"
+                message = (
+                    cause + " · " if cause else ""
+                ) + "страница получена в браузере"
                 success = True
             except Exception as e:
-                message = ("HTTP доступен · " if success else "") + error_text(e)
-                if profile.get("region") or profile.get("segment"):
+                method = (
+                    "HTTP" if success else "Chromium" if scoped else "HTTP + Chromium"
+                )
+                message = (
+                    "HTTP доступен · " if success else cause + " · " if cause else ""
+                ) + error_text(e)
+                if scoped:
                     success = False
             message += " " + " ".join(
                 filter(None, [profile.get("region"), profile.get("segment")])
             )
-        record(u, message.strip() or "HTTP · проверено", not success)
+        record(
+            u,
+            message.strip() or "HTTP · проверено",
+            not success,
+            kind=kind,
+            method=method,
+            profile=profile,
+        )
 
     with Browser(domains) as browser:
         initial = set(pages)
@@ -267,7 +333,7 @@ def collect(bank, state, save, progress=lambda *a: None):
         order = {v: i for i, (k, v, n) in enumerate(pending) if k == "file"}
         for i, u in enumerate(
             sorted(
-                files,
+                (url for url in files if url not in saved),
                 key=lambda u: (
                     u != DIRECT.get(bank) and u not in COLLECTIONS.get(bank, {}),
                     order.get(u, 9999),
@@ -281,25 +347,36 @@ def collect(bank, state, save, progress=lambda *a: None):
                 continue
             try:
                 body, _ = data(u)
-                accept(u, body, files[u])
+                profiles = [
+                    s for s in configured if s["url"] == u and s["kind"] == "file"
+                ]
+                for profile in profiles or [{}]:
+                    accept(u, body, files[u], profile=profile)
             except Exception as e:
                 try:
                     html, final, attachments = browser.visit(u)
                     if not attachments:
                         raise ValueError("Нет документа")
                     for link, content in attachments.items():
-                        accept(link, content, files[u])
+                        for profile in [
+                            s
+                            for s in configured
+                            if s["url"] == u and s["kind"] == "file"
+                        ] or [{}]:
+                            accept(link, content, files[u], "Chromium", profile)
                 except Exception:
-                    record(u, error_text(e), True)
+                    record(u, error_text(e), True, method="HTTP + Chromium")
     return dict(
-        count=len(saved),
+        count=len(resolved),
+        attempts=attempts,
         logs=logs,
         failed=failed,
         skipped=len(deferred),
         pending=deferred,
         products=list(products.values()),
         press=list(news.values()),
-        tables=htmltables,
+        tables=[(u, i, t) for u, i, t, r, s in htmltables if not r and not s],
+        scopedTables=[row for row in htmltables if row[3] or row[4]],
         references=list(references.values()),
         found=list(files),
         downloaded=list(saved),

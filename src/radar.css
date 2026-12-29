@@ -1213,3 +1213,75 @@ details[id^="source-"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+.sourceStatus,
+.sourceHistory,
+.sourceAttempts,
+.channelGrid {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.channelGrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
+.channelGrid > div,
+.sourceAttempts article,
+.sourceHistory article {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  background: var(--color-light-bg-primary, #fff);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  min-width: 0;
+}
+.sourceAttempts a {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.channelGrid span,
+.sourceFilters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.channelGrid span {
+  justify-content: space-between;
+}
+.channelGrid em {
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 600;
+}
+.sourceFilters button {
+  color: inherit;
+  background: white;
+  border: 1px solid var(--rule);
+  padding: 7px 12px;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.sourceFilters button[aria-pressed="true"] {
+  background: #202124;
+  border-color: #202124;
+  color: white;
+}
+.sourceStatus .link {
+  justify-self: start;
+  margin-block: 4px;
+}
+.sourceStatus [data-state="ok"] b,
+.sourceStatus [data-state="checked"] em {
+  color: #16704a;
+}
+.sourceStatus [data-state="error"] b,
+.sourceStatus [data-state="failed"] em {
+  color: #b42519;
+}
+.sourceStatus [data-state="parse_error"] b,
+.sourceStatus [data-state="partial"] em,
+.checkDetails .dataOld {
+  color: #8b5000;
+}

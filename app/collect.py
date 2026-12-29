@@ -7,6 +7,8 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 import feedparser
 import httpx
 from bs4 import BeautifulSoup
+from playwright.sync_api import Error as BrowserError
+from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from . import bank_tls
 from .browser import public
@@ -53,7 +55,12 @@ def fetch(url, domains):
 
 
 def error_text(e):
-    if isinstance(e, httpx.TimeoutException):
+    if isinstance(e, BrowserTimeout):
+        return "Истекло время ожидания страницы в браузере"
+    if isinstance(e, BrowserError):
+        code = re.search(r"net::(ERR_[A-Z0-9_]+)", str(e))
+        return "Браузер не открыл страницу" + (" · " + code[1] if code else "")
+    if isinstance(e, (httpx.TimeoutException, TimeoutError)):
         return "Тайм-аут"
     if isinstance(e, httpx.RequestError):
         if "CERTIFICATE_VERIFY_FAILED" in str(e):

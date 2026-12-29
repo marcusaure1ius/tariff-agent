@@ -96,6 +96,25 @@ try {
   ]) {
     await page.locator(`a[href="#${section}"]`).click();
     await page.waitForURL(url + "/#" + section);
+    if (section === "sources" && fixture) {
+      const item = page.locator("#source-tochka");
+      await item.locator(":scope > summary").click();
+      await item.getByRole("button", { name: "Не загружено · 1" }).click();
+      assert.match(
+        await item.locator(".sourceAttempts").innerText(),
+        /HTTP 403/,
+      );
+      await item.getByRole("button", { name: "Отложено · 1" }).click();
+      assert.match(
+        await item.locator(".sourceAttempts").innerText(),
+        /next.pdf/,
+      );
+      await item.getByRole("button", { name: "История проверок" }).click();
+      await item.locator(".sourceHistory article").nth(1).waitFor();
+      assert.match(await item.locator(".channelGrid").innerText(), /14 дек/);
+      assert.match(await item.locator(".channelGrid").innerText(), /18 дек/);
+      assert.equal(await item.locator(".sourceHistory article").count(), 2);
+    }
   }
   await page.setViewportSize({ width: 390, height: 840 });
   await page.getByRole("button", { name: "Разделы", exact: true }).click();

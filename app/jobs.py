@@ -103,7 +103,11 @@ def run_one(key):
                 failed=[],
             )
         else:
-            result = crawl.collect(key, s, store.ingest)
+
+            def save(bank, url, body, title, **scope):
+                return store.ingest(bank, url, body, title, profile=scope)
+
+            result = crawl.collect(key, s, save)
     except Exception as e:
         logger.warning("source=%s error=%s", key, type(e).__name__)
         result = dict(

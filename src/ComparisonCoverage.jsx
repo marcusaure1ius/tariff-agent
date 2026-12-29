@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { ArrowRight, ChevronRight } from "lucide-react";
-import { Logo, Select, date, useApp } from "./ui";
+import { Timings } from "./SourceStatus";
+import { Logo, Select, useApp } from "./ui";
 
 const checkLabel = {
   checked: "Проверено",
   partial: "Частично",
-  failed: "Ошибка",
-  empty: "Нет файлов",
+  failed: "Не обновлено",
+  empty: "Нет документов",
   never: "Нет проверки",
   running: "Проверяем",
   queued: "В очереди",
@@ -197,17 +198,7 @@ function BankComparison({ row, filter, portraits }) {
           )}
         </div>
         <div className="checkDetails">
-          {row.date && (
-            <small>Последняя проверка · {date(row.date, true)} МСК</small>
-          )}
-          {row.stale && <small>Проверка старше суток</small>}
-          {!!row.errors && <small>Ошибки при загрузке · {row.errors}</small>}
-          {!!row.pending && <small>Пропущено ссылок · {row.pending}</small>}
-          {row.lastSuccess && row.lastSuccess !== row.date && (
-            <small>
-              Последнее получение · {date(row.lastSuccess, true)} МСК
-            </small>
-          )}
+          <Timings row={row} />
           <button className="link" onClick={() => go("sources", bank)}>
             Источники банка <ArrowRight size={14} />
           </button>

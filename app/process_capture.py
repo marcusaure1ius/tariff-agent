@@ -84,7 +84,7 @@ def project(check, read):
                 [item.url, type(exc).__name__]
             )
             message = "Файл получен, не разобран · " + type(exc).__name__
-        result["files"].append(dict(url=item.url, **evidence))
+        result["files"].append(dict(url=item.url, **scope, **evidence))
         result["logs"].append([item.url, message])
     if check.catalog:
         scan = catalog_scan.save_catalog(

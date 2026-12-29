@@ -12,7 +12,7 @@ from pathlib import Path
 import bcrypt
 import uvicorn
 
-from app import config, store
+from app import config, market, store
 
 
 def seed():
@@ -29,6 +29,35 @@ def seed():
     )
     doc = store.load()["docs"][0]
     store.approve(doc["id"], doc["rows"][0]["id"], {})
+    address = "https://example.org/qa/terms.pdf"
+    market.save_check(
+        "tochka",
+        dict(
+            date="2026-12-14T18:06:37+03:00",
+            logs=[],
+            files=[dict(url=address)],
+            count=1,
+        ),
+    )
+    market.save_check(
+        "tochka",
+        dict(
+            date="2026-12-18T06:04:00+03:00",
+            logs=[[address, "HTTP 403"]],
+            count=0,
+            failed=[address],
+            skipped=1,
+            pending=[("file", "https://example.org/qa/next.pdf", "Следующий документ")],
+            attempts=[
+                dict(
+                    url="https://example.org/qa/news",
+                    kind="press",
+                    state="ok",
+                    method="HTTP",
+                )
+            ],
+        ),
+    )
 
 
 def run():

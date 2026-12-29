@@ -1,9 +1,10 @@
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
-from . import extraction, feed, knowledge, store, supplement, terms
+from . import extraction, feed, knowledge, observations, store, supplement, terms
 from .catalog import CATEGORIES
 from .sources import BANKS, CATALOGS, PRESS, feeds, registry
 
@@ -38,13 +39,29 @@ def save_check(key, result):
     items = result.pop("products", [])
     press = result.pop("press", [])
     tables = result.pop("tables", [])
-    for u, i, t in {tuple(x) for x in tables}:
+    unique_tables = list(
+        dict.fromkeys(
+            [(*x, "", "") for x in tables]
+            + [tuple(x) for x in result.pop("scopedTables", [])]
+        )
+    )
+    for u, i, t, region, segment in unique_tables:
         store.ingest(
             key,
             u + "#table-" + str(i),
             t.encode(),
             "Открытая таблица условий",
             text={"Таблица " + str(i + 1): t},
+            profile={
+                k: v for k, v in dict(region=region, segment=segment).items() if v
+            },
+            capture=dict(
+                id=result["captureId"],
+                revision=hashlib.sha256(t.encode()).hexdigest(),
+                observed=stamp,
+            )
+            if result.get("captureId")
+            else None,
         )
     with store.LOCK:
         s = store.load()
@@ -55,15 +72,11 @@ def save_check(key, result):
             return
         supplement.merge(s, result.pop("references", []), stamp)
         previous = s["checks"].get(key, {})
-        result["lastSuccess"] = (
-            stamp
-            if result["count"] or (key in feeds(s) and not result.get("failed"))
-            else previous.get(
-                "lastSuccess", previous.get("date") if previous.get("count") else None
-            )
-        )
         result["discovered"] = len(items)
         result["pressCount"] = len(press)
+        observations.update(
+            result, previous, is_feed=key in feeds(s), tables=len(unique_tables)
+        )
         s["checks"][key] = result
         s["check_history"].append(dict(result, key=key))
         feed.merge(s, press)
@@ -191,7 +204,24 @@ def coverage(s):
                 categories=categories,
                 status=status,
                 count=c.get("count", 0),
-                lastSuccess=c.get("lastSuccess"),
+                lastSuccess=c.get("lastSuccess")
+                or (
+                    c.get("date")
+                    if c.get("count") and not c.get("processingErrors")
+                    else None
+                ),
+                freshness=c.get("freshness", {}),
+                reasons=observations.explain(c),
+                tableCount=c.get("tableCount", 0),
+                parseErrors=len(c.get("processingErrors", [])),
+                lastVerified=observations.latest(
+                    *(
+                        r.get("verified")
+                        for d in docs
+                        for r in d["rows"]
+                        if r["approved"]
+                    )
+                ),
                 date=c.get("date"),
                 errors=len(failed),
                 pending=c.get("skipped", 0),
@@ -210,7 +240,7 @@ def coverage(s):
 def live_coverage(s):
     rows = coverage(s)
     stats = knowledge.comparison_coverage(s, [r["bank"] for r in rows])
-    cutoff = datetime.fromisoformat(store.now()) - timedelta(days=1)
+    now = observations.instant(store.now())
     pending = {
         key: job["status"]
         for job in s.get("jobs", [])
@@ -224,15 +254,19 @@ def live_coverage(s):
             status = pending[r["bank"]]
         elif not r["date"]:
             status = "never"
-        elif not r["count"]:
-            status = "failed" if r["errors"] else "empty"
+        elif not r["count"] and not r["tableCount"]:
+            status = "failed" if r["errors"] or r["parseErrors"] else "empty"
+        elif r["parseErrors"] >= r["count"] + r["tableCount"]:
+            status = "failed"
         else:
-            status = "partial" if r["errors"] or r["pending"] else "checked"
+            status = (
+                "partial"
+                if r["errors"] or r["pending"] or r["parseErrors"]
+                else "checked"
+            )
         r["update"] = status
-        stamp = datetime.fromisoformat(r["date"]) if r["date"] else None
-        if stamp and not stamp.tzinfo:
-            stamp = stamp.replace(tzinfo=store.TZ)
-        r["stale"] = bool(stamp and stamp <= cutoff)
+        r["stale"] = observations.age(r["lastSuccess"], now)
+        r["attemptStale"] = observations.age(r["date"], now)
     return rows
 
 
@@ -257,7 +291,11 @@ def digest(s, at=None, partial=False):
     missing = [
         c["name"]
         for c in cov
-        if not c["count"] or not c["date"] or not recent(c["date"]) or c["errors"]
+        if not (c["count"] or c["tableCount"])
+        or not c["lastSuccess"]
+        or not recent(c["lastSuccess"])
+        or c["errors"]
+        or c["parseErrors"]
     ]
     attention = []
     if not any(r["bank"] == "alfa" for r in store.active_rows(s)):

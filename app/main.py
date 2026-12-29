@@ -25,6 +25,7 @@ from . import (
     jobs,
     knowledge,
     market,
+    observations,
     polza,
     portrait_advice,
     profiles,
@@ -306,8 +307,22 @@ def digests():
 
 
 @app.get("/api/sources/{key}/history")
-def check_history(key: str):
-    return [r for r in store.load()["check_history"] if r["key"] == key][::-1]
+def check_history(key: str, summary: bool = False):
+    rows = [r for r in reversed(store.load()["check_history"]) if r["key"] == key]
+    if not summary:
+        return rows
+    return [
+        dict(
+            date=r["date"],
+            count=r.get("count", 0),
+            tables=r.get("tableCount", 0),
+            errors=len(r.get("failed", [])),
+            parseErrors=len(r.get("processingErrors", [])),
+            deferred=r.get("skipped", 0),
+            reason=(observations.explain(r) or [{}])[0].get("reason"),
+        )
+        for r in rows
+    ]
 
 
 @app.get("/api/changes")

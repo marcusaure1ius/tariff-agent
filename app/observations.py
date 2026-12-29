@@ -1,0 +1,200 @@
+"""Source attempts, successful downloads and parsed material are distinct observations."""
+
+from collections import Counter
+from datetime import datetime, timedelta
+from urllib.parse import urldefrag
+
+from . import store
+
+
+def instant(value):
+    if not value:
+        return None
+    dt = datetime.fromisoformat(value)
+    return dt if dt.tzinfo else dt.replace(tzinfo=store.TZ)
+
+
+def latest(*values):
+    return max((v for v in values if v), key=instant, default=None)
+
+
+def age(value, now, limit=timedelta(days=1)):
+    parsed = instant(value)
+    return bool(parsed and parsed <= now - limit)
+
+
+def channel(kind):
+    return (
+        "news"
+        if kind in ("rss", "press")
+        else "catalog"
+        if kind in ("catalog", "product")
+        else "tariffs"
+    )
+
+
+def sources(result, is_feed):
+    """Collapse transports only for the same URL, scope and purpose."""
+    records = {}
+
+    def add(url, kind, state, reason, region="", segment="", method="", time=None):
+        row = dict(
+            url=url,
+            kind=kind,
+            channel=channel(kind),
+            state=state,
+            reason=reason,
+            region=region,
+            segment=segment,
+            method=method,
+            at=time or result["date"],
+        )
+        records[(url, kind, region, segment)] = row
+
+    for item in result.get("attempts", []):
+        add(
+            item["url"],
+            item["kind"],
+            item["state"],
+            item.get("reason", ""),
+            item.get("region", ""),
+            item.get("segment", ""),
+            item.get("method", ""),
+            item.get("at"),
+        )
+    logs = dict(result.get("logs", []))
+    if is_feed and logs:
+        url = next(iter(logs))
+        add(url, "rss", "error" if result.get("failed") else "ok", logs[url])
+    known = {r["url"] for r in records.values()}
+    for url in result.get("failed", []):
+        if url not in known:
+            add(
+                url,
+                "rss" if is_feed else "page",
+                "error",
+                logs.get(url, "Ошибка получения"),
+            )
+    for kind, url, _title in result.get("pending", []):
+        if url not in known:
+            add(
+                url,
+                kind,
+                "deferred",
+                "Ссылка ожидает следующего обхода. Запрос не отправляли.",
+            )
+    for item in result.get("files", []):
+        url = item["url"]
+        region, segment = item.get("region", ""), item.get("segment", "")
+        previous = records.get((url, "file", region, segment), {})
+        add(
+            url,
+            "file",
+            "ok",
+            "Документ получен",
+            region,
+            segment,
+            previous.get("method", ""),
+            time=item.get("observed"),
+        )
+    for url, reason in result.get("processingErrors", []):
+        for record in records.values():
+            if record["url"] == url or record["url"] == urldefrag(url).url:
+                record.update(
+                    state="parse_error",
+                    reason="Не удалось разобрать документ · " + reason,
+                )
+    return list(records.values())
+
+
+def update(result, previous, *, is_feed, tables):
+    records = sources(result, is_feed)
+    stamp = result["date"]
+    result["attempts"] = records
+    old = previous.get("freshness", {})
+    entries = {}
+    for name in ("tariffs", "news", "catalog"):
+        group = [r for r in records if r["channel"] == name]
+        counts = Counter(r["state"] for r in group)
+        prior = old.get(name, {})
+        attempted = any(r["state"] != "deferred" for r in group)
+        success = latest(*(r["at"] for r in group if r["state"] == "ok"))
+        concrete = counts["ok"] > 0
+        received = latest(
+            *(
+                r["at"]
+                for r in group
+                if r["kind"] == "file" and r["state"] in ("ok", "parse_error")
+            )
+        )
+        if name == "tariffs" and not is_feed:
+            # A page may be readable while its document is unavailable. A
+            # successfully downloaded but unparseable file isn't a fresh rate.
+            parsed = max(
+                0, result["count"] + tables - len(result.get("processingErrors", []))
+            )
+            concrete = parsed > 0
+            success = stamp if concrete else None
+            if result["count"] > 0 or tables:
+                received = received or stamp
+                attempted = True
+        elif name == "news" and (
+            result.get("pressCount") or (is_feed and not result.get("failed"))
+        ):
+            concrete = True
+            success = stamp
+            attempted = True
+        old_success = prior.get("lastSuccess")
+        if name == ("news" if is_feed else "tariffs"):
+            old_success = (
+                old_success
+                or previous.get("lastSuccess")
+                or (
+                    previous.get("date")
+                    if previous.get("count") and not previous.get("processingErrors")
+                    else None
+                )
+            )
+        errors = counts["error"] + counts["parse_error"]
+        pending = counts["deferred"]
+        if not records and not is_feed and name == "tariffs":
+            errors += len(result.get("failed", []))
+            pending += result.get("skipped", 0)
+        state = (
+            ("partial" if errors or pending else "checked")
+            if concrete
+            else "failed"
+            if errors
+            else "empty"
+            if attempted
+            else "queued"
+            if pending
+            else "never"
+        )
+        entries[name] = dict(
+            status=state,
+            attemptedAt=stamp if attempted else prior.get("attemptedAt"),
+            lastReceived=latest(prior.get("lastReceived"), received),
+            lastSuccess=latest(old_success, success),
+            checked=counts["ok"],
+            errors=errors,
+            deferred=pending,
+            parseErrors=counts["parse_error"],
+        )
+    result["freshness"] = entries
+    result["lastSuccess"] = entries["news" if is_feed else "tariffs"]["lastSuccess"]
+    result["tableCount"] = tables
+    result["attempted"] = sum(v["state"] != "deferred" for v in records)
+    return entries
+
+
+def explain(check):
+    reasons = Counter(
+        row["reason"]
+        for row in check.get("attempts", [])
+        if row["state"] in ("error", "parse_error")
+    )
+    if not reasons:
+        failed = set(check.get("failed", []))
+        reasons.update(msg for url, msg in check.get("logs", []) if url in failed)
+    return [dict(reason=reason, count=n) for reason, n in reasons.most_common(4)]

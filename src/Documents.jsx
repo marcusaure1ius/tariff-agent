@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { SourceStatus } from "./SourceStatus";
 import { Input } from "@alfalab/core-components-input";
 import { ChevronRight, RefreshCw, Plus, Check, Upload } from "lucide-react";
 import {
@@ -731,7 +732,13 @@ export function Sources() {
                   ))}
                 </details>
               )}
-              {check?.lastSuccess && (
+              <SourceStatus
+                bank={k}
+                check={check}
+                feed={feed}
+                key={check?.date || k}
+              />
+              {!check?.freshness && check?.lastSuccess && (
                 <small>
                   Последнее успешное получение · {date(check.lastSuccess, true)}
                 </small>
@@ -743,16 +750,17 @@ export function Sources() {
                     {s.url}
                   </External>
                 ))}
-              {(
-                check?.logs ||
-                (feed ? [db.feeds[k]] : db.banks[k][1]).map((u) => [u, ""])
-              ).map(([u, msg], i) => (
-                <div key={i}>
-                  <External href={u}>{u}</External>
-                  <small>{msg}</small>
-                </div>
-              ))}
-              {!!check?.skipped && (
+              {!check?.attempts?.length &&
+                (
+                  check?.logs ||
+                  (feed ? [db.feeds[k]] : db.banks[k][1]).map((u) => [u, ""])
+                ).map(([u, msg], i) => (
+                  <div key={i}>
+                    <External href={u}>{u}</External>
+                    <small>{msg}</small>
+                  </div>
+                ))}
+              {!check?.attempts?.length && !!check?.skipped && (
                 <small>Ссылок сверх лимита · {check.skipped}</small>
               )}
               <div className="flex">
