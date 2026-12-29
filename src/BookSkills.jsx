@@ -215,7 +215,7 @@ function Editor({ teams, busy, save, source, cancel }) {
   );
 }
 
-export default function BookSkills({ onChange }) {
+export default function BookSkills({ onChange, team }) {
   const { db } = useApp();
   const [data, update] = useState();
   const [busy, toggle] = useState(false);
@@ -254,8 +254,17 @@ export default function BookSkills({ onChange }) {
           );
         onChange();
       }
-      update(await api("skills"));
+      const current = await api("skills");
+      update(
+        team
+          ? {
+              teams: current.teams.filter((t) => t.id === team),
+              items: current.items.filter((item) => item.team === team),
+            }
+          : current,
+      );
     } catch (e) {
+      update(null);
       fail(e.message);
     } finally {
       toggle(false);

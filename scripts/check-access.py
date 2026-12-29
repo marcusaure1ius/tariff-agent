@@ -135,11 +135,64 @@ def check_accounts():
     cookie = next(x for x in values if x != 410)
     user = identity.verify_session(cookie)
     assert user.teams == {"rko": "lead"}
+    from app import workspaces
+
+    share = workspaces.publish(
+        workspaces.Publication(run=task["id"], team="rko", title="Условия переводов")
+    )
+    token = identity.current.set(user)
+    try:
+        assert workspaces.report(share["id"])["evidence"][0]["text"] == target
+        queued = research.create(
+            Request(question="Проверка команды", skill=key, steps=1), team="rko"
+        )
+    finally:
+        identity.current.reset(token)
     identity.membership("rko", user.id, None)
     assert identity.verify_session(cookie).teams == {}
     identity.set_active(user.id, False)
     assert not identity.verify_session(cookie)
     assert identity.verify_session(session) == owner
+    identity_db.initialize()
+    assert research.once()
+    assert research.details(queued["id"])["status"] == "done"
+    assert research.recent("rko", "ПРОВЕРКА КОМАНДЫ")["items"][0]["id"] == queued["id"]
+    workspaces.withdraw(workspaces.Removal(id=share["id"]))
+    assert not research.recent("rko")["publications"]
+    from app import assignments, task_runner
+    from app.task_spec import Task
+
+    spec = Task(
+        title="Проверка источников",
+        goal="Какие источники удалось получить?",
+        sources=["coverage"],
+        banks=["alfa"],
+    )
+    cmd = assignments.Save(action="confirm", task=spec, requestId="one-dispatch")
+    task = assignments.update(cmd)
+    assert assignments.update(cmd)["id"] == task["id"]
+    identity_db.initialize()
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(lambda _: task_runner.dispatch(), range(2))) == 1
+    assert research.once()
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(lambda _: task_runner.reconcile(), range(2))) == 1
+    report = assignments.get(task["id"])
+    assert report["status"] == "completed"
+    assert len(report["history"]) == 1
+    assert (
+        report["history"][0]["status"] in ("done", "partial")
+        and report["history"][0]["alert"]
+    )
+    assert len(report["history"][0]["studies"]) == 1
+    from app import inbox
+
+    notification = next(
+        item for item in inbox.view()["items"] if item["kind"] == "task"
+    )
+    assert notification["task"] == task["id"]
+    inbox.mark(inbox.Mark(events=[notification["id"]], read=True))
+    assert any(item.get("readAt") for item in inbox.view()["items"])
 
 
 def check():

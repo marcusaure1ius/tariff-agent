@@ -84,3 +84,34 @@ def test_projection_declarations_and_file_fallback():
     assert snapshots.profiles()["docs"] == state["docs"]
     assert store.load()["untouched"] == state["untouched"]
     assert store.load()["preferences"] == {"ИП": "Пакет"}
+
+
+def test_same_application_limits_inbox_reads_after_server_restarts():
+    """scripts/e2e runs two uvicorn loops against the same imported app."""
+
+    busy = 0
+    completed = 0
+
+    async def handler(scope, receive, send):
+        nonlocal busy, completed
+        busy += 1
+        try:
+            assert busy == 1
+            await asyncio.sleep(0)
+            completed += 1
+        finally:
+            busy -= 1
+
+    wrapped = snapshots.Capacity(handler)
+
+    async def run():
+        await asyncio.gather(
+            *(
+                wrapped({"type": "http", "path": "/api/inbox"}, None, None)
+                for _ in range(5)
+            )
+        )
+
+    asyncio.run(run())
+    asyncio.run(run())
+    assert completed == 10

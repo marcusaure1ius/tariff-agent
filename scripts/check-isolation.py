@@ -4,7 +4,7 @@ import json
 import subprocess
 
 PROJECT = "tariff-radar-test"
-ROLES = ("web", "collector", "processor", "agent", "db", "browser")
+ROLES = ("web", "collector", "processor", "agent", "db", "browser", "speech")
 PREFIX = PROJECT + "-radar-test-"
 
 
@@ -25,21 +25,23 @@ def check():
         expected = {PROJECT + "_private"}
         if role == "web":
             expected.add(PROJECT + "_edge")
+            expected.add(PROJECT + "_speech")
             assert "api" not in (v["networks"][PROJECT + "_edge"].get("Aliases") or [])
         if role in ("collector", "processor"):
             expected.add(PROJECT + "_outbound")
         if role == "agent":
             expected.add(PROJECT + "_agent-egress")
             expected.add(PROJECT + "_browsing")
-        if role == "browser":
-            expected = {PROJECT + "_browsing"}
+        if role in ("browser", "speech"):
+            net = "_browsing" if role == "browser" else "_speech"
+            expected = {PROJECT + net}
             assert (
                 docker(
                     "network",
                     "inspect",
                     "--format",
                     "{{.Internal}}",
-                    PROJECT + "_browsing",
+                    PROJECT + net,
                 )
                 == "true"
             )

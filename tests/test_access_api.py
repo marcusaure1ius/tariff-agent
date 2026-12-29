@@ -541,3 +541,57 @@ def test_connector_setup_is_admin_only_and_does_not_echo_secrets(ready, monkeypa
         ready.post(uri, json=dict(action="revoke", id=response.json()[0]["id"])).json()
         == []
     )
+
+
+def test_audio_single_private_recognition_preserves_no_session_or_filename(
+    ready, monkeypatch
+):
+    import httpx
+
+    from app import dictation
+
+    path = "/api/audio/transcriptions"
+    data = b"\x00\x01" * 16000
+    headers = {"Content-Type": "application/octet-stream"}
+    assert ready.post(path, content=data, headers=headers).status_code == 401
+    signin(ready)
+    assert ready.post(path, content=data, headers=headers).status_code == 503
+    monkeypatch.setenv("RADAR_ASR_URL", "http://speech.test:8736")
+    key = "x" * 36
+    monkeypatch.setenv("RADAR_ASR_TOKEN", key)
+    assert ready.post(path, content=data).status_code == 415
+    assert ready.post(path, content=b"\0", headers=headers).status_code == 422
+    assert (
+        ready.post(
+            path, content=b"x" * (dictation.MAX_BYTES + 1), headers=headers
+        ).status_code
+        == 413
+    )
+    requests = []
+    code = 200
+
+    async def receive(self, url, headers, content):
+        assert url == "http://speech.test:8736/internal/v1/transcriptions"
+        assert content == data
+        assert headers == {
+            "Authorization": "Bearer " + key,
+            "Content-Type": "application/octet-stream",
+        }
+        requests.append(url)
+        return httpx.Response(
+            code,
+            request=httpx.Request("POST", url),
+            json={"text": "Сравни условия", "token": key},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", receive)
+    result = ready.post(path, content=data, headers=headers)
+    assert result.status_code == 200 and result.json() == {"text": "Сравни условия"}
+    assert "no-store" in result.headers["cache-control"]
+    for code, expected in [(500, 503), (401, 503), (422, 422), (429, 429)]:
+        response = ready.post(path, content=data, headers=headers)
+        assert response.status_code == expected and key not in response.text
+    monkeypatch.setattr(dictation, "_PENDING", dictation.CAPACITY)
+    assert ready.post(path, content=data, headers=headers).status_code == 429
+    assert len(requests) == 5
+    assert not ready.get("/api/research").json()["items"]

@@ -1,0 +1,214 @@
+"""Event monitoring compares like-for-like observations. A missing rank is unknown."""
+
+from collections import defaultdict
+from decimal import Decimal
+
+from .fingerprints import digest
+
+
+def measurements(items, selected):
+    """Only an equal-date, complete group yields ranks, before the 12-item display cap."""
+    pool = defaultdict(dict)
+    signals = {}
+    for item in items:
+        if not item.get("comparable"):
+            continue
+        bank = item["bank"]
+        rate = item.get("rate")
+        row = signals.setdefault(bank, {})
+        if rate is not None and (
+            "rate" not in row or Decimal(rate) > Decimal(row["rate"])
+        ):
+            row.update(rate=rate, rateSource=item["url"])
+        if item.get("returned") and item.get("rank"):
+            day = item["returned"]
+            other = pool[day].get(bank)
+            if not other or other["rank"] > item["rank"]:
+                pool[day][bank] = item
+    groups = [rows for rows in pool.values() if set(rows) == set(selected)]
+    if len(groups) == 1:
+        cohort = digest(sorted(selected))
+        for bank, item in groups[0].items():
+            signals[bank].update(
+                rank=item["rank"], cohort=cohort, rankSource=item["url"]
+            )
+    return signals
+
+
+def threshold(condition, old, steps):
+    label = "место" if condition.kind == "rank" else "ставка"
+    key = "rank" if condition.kind == "rank" else "rate"
+    record = next(
+        (
+            s.get("measurements", {}).get(condition.bank)
+            for s in steps
+            if s["tool"] == "placement"
+        ),
+        None,
+    )
+    if (
+        not record
+        or record.get(key) is None
+        or not record.get(key + "Source")
+        or (key == "rank" and not record.get("cohort"))
+    ):
+        return (
+            old,
+            False,
+            "Не хватает сопоставимых данных. Изменение не определено.",
+            True,
+        )
+    value = Decimal(str(record[key]))
+    previous = old and old.get("value")
+    if key == "rank" and old and old.get("cohort") != record["cohort"]:
+        previous = None
+
+    def crossed(v):
+        return (
+            v < condition.threshold
+            if condition.kind == "rate_below"
+            else v > condition.threshold
+        )
+
+    alarm = previous is not None and crossed(value) and not crossed(Decimal(previous))
+    stamp = dict(value=str(value), cohort=record.get("cohort"))
+
+    def formatted(x):
+        return str(x).replace(".", ",") + (" %" if key == "rate" else "")
+
+    if previous is None:
+        return stamp, False, f"Первое наблюдение · {label} {formatted(value)}.", False
+    change = f"{formatted(previous)} → {formatted(value)}"
+    if alarm and key == "rank":
+        text = (
+            f"Банк вышел из топ-{int(condition.threshold)} по доходу. Место {change}."
+        )
+    elif alarm:
+        text = f"Лучшая сопоставимая ставка пересекла порог {formatted(condition.threshold)}. Ставка {change}."
+    else:
+        text = f"{label.capitalize()} · {change}."
+    return stamp, alarm, text, False
+
+
+def identity(tool, item):
+    if tool == "news":
+        return digest([tool, item.get("url")])
+    if tool == "placement":
+        return digest(
+            [
+                tool,
+                item["bank"],
+                item["title"],
+                item["url"],
+                item.get("rate"),
+                item.get("income"),
+                item.get("rank"),
+            ]
+        )
+    return digest(
+        [
+            tool,
+            item.get("bank"),
+            item.get("title"),
+            item.get("url"),
+            item.get("location"),
+            item.get("text"),
+        ]
+    )
+
+
+def page_metric(key, old, steps):
+    from .task_page import LABELS
+
+    label = LABELS[key]
+    rows = [
+        i
+        for s in steps
+        if s["tool"] == "page" and not s.get("unavailable")
+        for i in s["items"]
+    ]
+    candidates = {v for item in rows for v in item.get("metrics", {}).get(key, [])}
+    if len(candidates) != 1:
+        reason = (
+            "Несколько значений на странице. Уточните фразу для поиска."
+            if candidates
+            else "На странице не удалось найти значение."
+        )
+        return old, False, f"{label}. {reason}", True
+    value = candidates.pop()
+    stamp = dict(value=value, source=rows[0]["url"])
+    if not old or old.get("source") != stamp["source"]:
+        return stamp, False, f"Первое наблюдение. {label} · {value}.", False
+    if old["value"] == value:
+        return stamp, False, f"{label} · {value}. Изменений нет.", False
+    return stamp, True, f"{label} · {old['value']} → {value}.", False
+
+
+def evaluate(condition, old, steps):
+    if condition.kind in ("page_minimum", "page_rate"):
+        return page_metric(condition.kind.removeprefix("page_"), old, steps)
+    if condition.kind in ("rank", "rate_above", "rate_below"):
+        return threshold(condition, old, steps)
+    values = []
+    # A feed is append-only. Prices, however, can move A → B → A and must
+    # be compared against the last observed value for the same series.
+    current = defaultdict(list)
+    available = False
+    for step in steps:
+        if condition.kind == "news" and step["tool"] != "news":
+            continue
+        if step.get("unavailable"):
+            continue
+        if step["tool"] == "news":
+            available = True
+        for item in step.get("items", []):
+            if condition.bank and item.get("bank") != condition.bank:
+                continue
+            if item.get("warning") or item.get("comparable") is False:
+                continue
+            if step["tool"] == "coverage" and len(steps) > 1:
+                continue
+            tool = step["tool"]
+            fingerprint = identity(tool, item)
+            if tool in ("news", "changes"):
+                values.append(fingerprint)
+            else:
+                series = digest(
+                    [
+                        tool,
+                        item.get("bank"),
+                        item.get("title"),
+                        item.get("url"),
+                        item.get("location"),
+                    ]
+                )
+                current[series].append(fingerprint)
+            available = True
+    if not available:
+        return old, False, "Пока нет данных для проверки условия.", True
+    keys = list(dict.fromkeys(values))
+    known = (old or {}).get("seen", [])
+    new = set(keys) - set(known)
+    series = (old or {}).get("current", {})
+    for key, observed in current.items():
+        new.update(set(observed) - set(series.get(key, [])))
+    merged = {**current, **{k: v for k, v in series.items() if k not in current}}
+    stamp = {
+        "seen": list(dict.fromkeys(keys + known))[:600],
+        "current": dict(list(merged.items())[:600]),
+    }
+    if old is None:
+        return (
+            stamp,
+            False,
+            f"Первое наблюдение. Найдено материалов · {len(keys) + sum(map(len, current.values()))}.",
+            False,
+        )
+    if not new:
+        return stamp, False, "Новых совпадений нет.", False
+    kind = (
+        "Новых публикаций"
+        if condition.kind == "news"
+        else "Новых или изменившихся материалов"
+    )
+    return stamp, True, f"{kind} · {len(new)}.", False

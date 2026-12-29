@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import Field
 
 from . import research
@@ -18,13 +18,16 @@ class Target(Strict):
 
 
 @router.get("")
-def list_studies():
-    return research.recent()
+def list_studies(
+    team: str = Query(default="", max_length=64),
+    q: str = Query(default="", max_length=150),
+):
+    return research.recent(team or None, q)
 
 
 @router.post("", status_code=202)
-def start_study(request: Request):
-    return research.create(request)
+def start_study(request: Request, team: str = Query(default="", max_length=64)):
+    return research.create(request, team=team or None)
 
 
 @router.get("/{key}")

@@ -62,14 +62,15 @@ export const settingsStore = {
   },
 };
 
-export async function api(path, body) {
+export async function api(path, body, signal) {
   const binding = accountId ? { "X-Radar-Account": accountId } : {};
-  const isForm = body instanceof FormData;
+  const isForm = body instanceof FormData || body instanceof Blob;
   const resp = await fetch(
     "/api/" + path,
     body
       ? {
           method: "POST",
+          signal,
           headers: {
             ...binding,
             "X-Tariff": "local",
@@ -88,7 +89,13 @@ export async function api(path, body) {
     throw Error(
       typeof data.detail === "string"
         ? data.detail
-        : "Проверьте введённые данные",
+        : data.detail
+            ?.find?.(
+              (entry) =>
+                entry.type === "value_error" &&
+                /^Value error, [А-ЯЁ]/u.test(entry.msg),
+            )
+            ?.msg.slice(13) || "Проверьте введённые данные",
     );
   return data;
 }

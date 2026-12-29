@@ -196,7 +196,7 @@ def run(personal=False):
     os.environ.update(
         RADAR_ENV="test",
         RADAR_BUILD="browser-ci",
-        RADAR_VERSION="0.8.0-dev",
+        RADAR_VERSION="0.9.0-dev",
         RADAR_WORKER="external",
         RADAR_HASH=bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
         POLZA_DAILY_LIMIT="0",
@@ -210,6 +210,24 @@ def run(personal=False):
             from cryptography.fernet import Fernet
 
             from app import access_transition, mcp_reader, model_gateway
+            from asr.server import Service
+
+            class FakeSpeech:
+                calls = 0
+
+                def transcribe(self, pcm):
+                    self.calls += 1
+                    if not any(pcm) or self.calls > 1:
+                        return ""
+                    return "Каждое утро в 08:30 сравни депозиты Сбера и ВТБ на 2,5 млн рублей на 45 дней в таблице"
+
+            voice_key = secrets.token_hex(32)
+            speech = Service(("127.0.0.1", 0), FakeSpeech(), voice_key)
+            threading.Thread(target=speech.serve_forever, daemon=True).start()
+            os.environ.update(
+                RADAR_ASR_URL=f"http://127.0.0.1:{speech.server_port}",
+                RADAR_ASR_TOKEN=voice_key,
+            )
 
             def synthetic(url, key, body):
                 if (
@@ -303,6 +321,11 @@ def run(personal=False):
         finally:
             server.should_exit = True
             thread.join(timeout=10)
+            if personal:
+                speech.shutdown()
+                speech.server_close()
+        if personal:
+            assert speech.decoder.calls == 2
 
 
 if __name__ == "__main__":

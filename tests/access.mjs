@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { speechHints } from "../src/speechHints.js";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 const url = process.env.RADAR_QA_URL;
@@ -6,6 +7,10 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
   throw Error("Только одноразовый локальный стенд");
 const password = process.env.RADAR_QA_PASSWORD;
 const browser = await chromium.launch({
+  args: [
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
+  ],
   executablePath: process.env.CHROMIUM || undefined,
 });
 const errors = [];
@@ -74,6 +79,15 @@ try {
   await admin.locator(".rsStep").first().locator("summary").click();
   await admin.locator(".rsStep .rsSource").first().waitFor();
   await capture(admin, "research");
+  const sharing = admin.locator(".spaceSharing");
+  await sharing.locator("summary").click();
+  await sharing.locator("select").selectOption("savings");
+  await sharing.locator("[name=title]").fill("Источники для планёрки");
+  await sharing.getByRole("button", { name: "Передать команде" }).click();
+  const sharedLink = await sharing.locator("a").getAttribute("href");
+  assert(sharedLink.includes("team=savings&share="));
+  const sharedId = sharedLink.split("share=")[1];
+  await sharing.locator("summary").click();
   const skills = admin.locator(".bkBox");
   await skills.locator("summary").click();
   await skills.getByText("Создать навык").click();
@@ -186,6 +200,27 @@ try {
     ).status(),
     403,
   );
+  await guest.goto(url + "/" + sharedLink);
+  await guest
+    .locator(".spaceReport")
+    .getByText("Источники для планёрки")
+    .waitFor();
+  assert(!(await guest.content()).includes("Какие источники у Сбера?"));
+  assert.equal(await guest.locator(".spaceReport .rsLog").count(), 0);
+  await guest.getByLabel("Новое исследование").fill("Обзор сводки для команды");
+  await guest.getByRole("button", { name: "Запустить в фоне" }).click();
+  await guest.locator(".rsFocus .rsState.done").waitFor({ timeout: 18000 });
+  const teamId = new URL(guest.url()).hash.split("study=")[1];
+  assert(teamId);
+  await guest.getByLabel("Поиск в исследованиях").fill("планёрки");
+  await guest.locator(".spaceReport").waitFor();
+  await capture(guest, "workspace");
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
   await signup(replay, link, "replay");
   await replay
     .getByRole("alert")
@@ -200,6 +235,23 @@ try {
   await admin.getByText("Изменения сохранены").waitFor();
   const result = await (await guest.request.get(url + "/api/access")).json();
   assert.deepEqual(result.user.teams, { savings: "observer" });
+  await guest.goto(url + "/#research?team=savings&study=" + teamId);
+  await guest.reload();
+  await guest
+    .locator(".rsFocus")
+    .getByText("Обзор сводки для команды", { exact: true })
+    .waitFor();
+  assert.equal(await guest.getByLabel("Новое исследование").count(), 0);
+  assert.equal(
+    (
+      await guest.request.post(url + "/api/research?team=savings", {
+        headers: { "x-tariff": "local" },
+        data: { question: "Открой сборник" },
+      })
+    ).status(),
+    403,
+  );
+  await capture(guest, "observer");
   await guest.goto(url + "/#research");
   await guest.reload();
   await guest.getByLabel("Новое исследование").waitFor();
@@ -248,6 +300,211 @@ try {
       "Сводка команды для тестовой проверки доступа",
     ),
   );
+  await guest.goto(url + "/#tasks");
+  const taskAction = (name) =>
+    guest.getByRole("button", { name, exact: true }).click();
+  let audioCount = 0;
+  guest.on("request", (r) => {
+    if (r.url() === url + "/api/audio/transcriptions") audioCount++;
+  });
+  const prompt = guest.locator("#taskPrompt");
+  let voiceExample =
+    "Каждый будний день в 9 часов 30 минут, сравнивая вернейт на 50 миллионов рублей у основных конкурентов. Сообщай, если Альфа выпадет из стройки.";
+  assert.equal(
+    speechHints("Комиссия 0,2% или 2%? Удали значение из строки").length,
+    0,
+  );
+  assert.equal(speechHints(voiceExample).length, 2);
+  voiceExample = speechHints(speechHints(voiceExample)[0].next)[0].next;
+  assert.match(voiceExample, /овернайт на 50 миллионов/);
+  assert.match(voiceExample, /из тройки/);
+  await prompt.fill(voiceExample);
+  await taskAction("Заполнить из текста");
+  const group = guest.getByLabel("Группа сравнения", { exact: true });
+  assert.equal(await group.inputValue(), "key");
+  const field = guest.getByLabel("Время запуска");
+  assert.equal(await field.inputValue(), "09:30");
+  await field.fill("10:00");
+  assert.equal(await group.inputValue(), "key");
+  assert.equal(
+    await guest.getByLabel("Условие", { exact: true }).inputValue(),
+    "rank",
+  );
+  assert.equal(
+    Number(await guest.getByLabel("Сумма размещения").inputValue()),
+    50000000,
+  );
+  await guest
+    .getByLabel("Уведомлять в Радаре", { exact: true })
+    .selectOption("always");
+  assert.equal(await field.inputValue(), "10:00");
+  await guest
+    .locator(".taskEditor")
+    .getByRole("button", { name: "Отменить", exact: true })
+    .click();
+  await prompt.fill("Исходный текст");
+  await taskAction("Диктовать");
+  await guest.locator(".voiceStop").waitFor();
+  await taskAction("Отменить диктовку");
+  assert.equal(await prompt.inputValue(), "Исходный текст");
+  assert.equal(audioCount, 0);
+  await prompt.fill("");
+  await taskAction("Диктовать");
+  await guest
+    .locator(".voiceStop span")
+    .filter({ hasText: /0:0[1-9]/ })
+    .waitFor();
+  await capture(guest, "voice");
+  await guest.locator(".voiceStop").click();
+  await guest.getByRole("button", { name: "Отменить вставку" }).waitFor();
+  const recognized = await prompt.inputValue();
+  assert.match(recognized, /на 45 дней/);
+  assert.equal(
+    (await (await guest.request.get(url + "/api/tasks")).json()).items.length,
+    0,
+  );
+  await taskAction("Отменить вставку");
+  assert.equal(await prompt.inputValue(), "");
+  await prompt.fill(recognized.replace("Сбера", "Сбербанка"));
+  await taskAction("Диктовать");
+  await guest
+    .locator(".voiceStop span")
+    .filter({ hasText: /0:0[1-9]/ })
+    .waitFor();
+  await guest.locator(".voiceStop").click();
+  await guest
+    .locator(".voiceControl [role=alert]")
+    .filter({ hasText: "Речь не распознана" })
+    .waitFor();
+  assert.equal(audioCount, 2);
+  assert.equal(
+    await prompt.inputValue(),
+    recognized.replace("Сбера", "Сбербанка"),
+  );
+
+  await taskAction("Заполнить из текста");
+  assert.equal(
+    Number(await guest.getByLabel("Сумма размещения").inputValue()),
+    2500000,
+  );
+  assert.equal(await guest.getByLabel("Срок, дней").inputValue(), "45");
+  assert.equal(await guest.getByLabel("Время запуска").inputValue(), "08:30");
+  const future = new Date(Date.now() + 6 * 3600000).toISOString().slice(11, 16);
+  await guest.getByLabel("Время запуска").fill(future);
+  await guest
+    .getByLabel("Название задания")
+    .fill("Утреннее сравнение депозитов");
+  const notify = guest.getByLabel("Уведомлять в Радаре", { exact: true });
+  await notify.selectOption("condition");
+  await guest
+    .getByLabel("Условие", { exact: true })
+    .selectOption("page_minimum");
+  await guest
+    .getByLabel("Открытая страница для анализа")
+    .fill("https://example.org/business/");
+  assert.equal(await guest.getByLabel("Время запуска").inputValue(), future);
+  await guest.getByLabel("Открытая страница для анализа").fill("");
+  await notify.selectOption("silent");
+  await capture(guest, "task-draft");
+  await taskAction("Сохранить черновик");
+  await guest.locator(".taskSummary .taskState.draft").waitFor();
+  const taskUrl =
+    url +
+    "/api/tasks/" +
+    new URLSearchParams(guest.url().split("?")[1]).get("task");
+  const savedDraft = await (await guest.request.get(taskUrl)).json();
+  assert.equal(savedDraft.task.notify, "silent");
+  assert.equal(savedDraft.next, null);
+  assert.deepEqual(savedDraft.history, []);
+  assert.equal((await admin.request.get(taskUrl)).status(), 404);
+  await taskAction("Открыть черновик");
+  assert.equal(await guest.getByLabel("Время запуска").inputValue(), future);
+  await taskAction("Подтвердить расписание");
+  await taskAction("Приостановить");
+  await taskAction("Возобновить");
+  await taskAction("Приостановить");
+  await guest.locator(".taskSummary .taskState.paused").waitFor();
+  await taskAction("Пустая форма");
+  await guest.getByLabel("Название задания").fill("События банка");
+  await guest.getByLabel("Цель исследования").fill("Какие новости у Сбера?");
+  await taskAction("Подтвердить и запустить");
+  await guest
+    .locator(".taskSummary h2")
+    .filter({ hasText: "События банка" })
+    .waitFor();
+  await guest.reload();
+  await guest
+    .locator(".taskSummary .taskState.completed")
+    .waitFor({ timeout: 25000 });
+  await guest.locator(".taskDelivery .rsNext").waitFor();
+  await guest
+    .locator(".taskDelivery")
+    .getByText(/в доступных источниках нет публикаций/)
+    .waitFor();
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await guest.locator(".taskHistory").scrollIntoViewIfNeeded();
+  await capture(guest, "tasks");
+  await guest
+    .locator(".taskDelivery")
+    .getByRole("link", { name: "Открыть исследование" })
+    .click();
+  await guest.locator(".rsFocus .rsState.done").waitFor();
+  await guest.goto(url + "/#inbox");
+  const message = guest
+    .locator(".inboxItem")
+    .filter({ hasText: "События банка" });
+  await message
+    .getByRole("button", { name: "Отметить прочитанным", exact: true })
+    .waitFor();
+  await guest.getByLabel("Поиск по уведомлениям").fill("События банка");
+  assert.equal(await guest.locator(".inboxItem").count(), 1);
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await capture(guest, "inbox");
+  await message
+    .getByRole("button", { name: "Отметить прочитанным", exact: true })
+    .click();
+  await message
+    .getByRole("button", { name: "Вернуть в непрочитанные" })
+    .waitFor();
+  await guest.reload();
+  await message
+    .getByRole("button", { name: "Вернуть в непрочитанные" })
+    .click();
+  await guest.getByLabel("Только непрочитанные").check();
+  await message.getByRole("button", { name: "Открыть результат" }).click();
+  await guest.locator(".taskDelivery .rsNext").waitFor();
+  assert.match(guest.url(), /run=[0-9a-f]{32}/);
+  const afterOpen = await (await guest.request.get(url + "/api/inbox")).json();
+  assert.ok(afterOpen.items.find((x) => x.title === "События банка").readAt);
+  const remove = await admin.request.post(url + "/api/access/membership", {
+    headers: { "x-tariff": "local" },
+    data: { team: "savings", account: result.user.id, role: null },
+  });
+  assert.equal(remove.status(), 200);
+  for (const path of [
+    "research/shared/" + sharedId,
+    "research/" + teamId,
+    "research?team=savings&q=test",
+  ]) {
+    assert.equal((await guest.request.get(url + "/api/" + path)).status(), 404);
+  }
+  await guest.goto(url + "/" + sharedLink);
+  await guest
+    .getByRole("alert")
+    .filter({ hasText: "недоступен" })
+    .first()
+    .waitFor();
+  assert(!(await guest.content()).includes("Источники для планёрки"));
   assert.deepEqual(errors, []);
   console.log(
     "Доступ · приглашение, мобильная активация, повторный вход по ссылке и смена прав OK",

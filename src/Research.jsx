@@ -1,3 +1,5 @@
+import Dictation from "./Dictation";
+import { ResearchSpace, ShareReport, Report, studyLink } from "./ResearchSpace";
 import { ChangeEvidence } from "./ChangeNotes";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -23,6 +25,7 @@ const status = {
   failed: "Нужен повтор",
 };
 const category = {
+  page: "Открытая страница",
   mcp: "MCP · материал команды",
   relocated: "Сборник перемещён",
   discovered: "Найден файл",
@@ -63,6 +66,7 @@ export function ResearchForm({
   start,
 }) {
   const { db } = useApp();
+  const [voice, talk] = useState(false);
   const [text, question] = useState("");
   const [skill, setSkill] = useState("");
   const [connection, setConnection] = useState("");
@@ -75,7 +79,7 @@ export function ResearchForm({
   async function submit(e) {
     e.preventDefault();
     const form = e.currentTarget;
-    if (busy || text.trim().length < 2) return;
+    if (busy || voice || text.trim().length < 2) return;
     const p = Object.fromEntries(new FormData(form));
     if (!key.current) key.current = crypto.randomUUID();
     const input = {
@@ -129,6 +133,15 @@ export function ResearchForm({
         required
         maxLength={2400}
         placeholder="Какие тарифы и источники нужно проверить?"
+      />
+      <Dictation
+        value={text}
+        change={(v) => {
+          key.current = "";
+          question(v);
+        }}
+        onBusy={talk}
+        disabled={busy}
       />
       <div className="rsToolbar">
         <details className="rsSettings">
@@ -353,7 +366,7 @@ export function ResearchForm({
           icon={Play}
           view="primary"
           loading={busy}
-          disabled={busy || text.trim().length < 2}
+          disabled={busy || voice || text.trim().length < 2}
         >
           Запустить в фоне
         </Btn>
@@ -385,7 +398,7 @@ export function ResearchForm({
   );
 }
 
-function Evidence({ item: x }) {
+export function Evidence({ item: x, readOnly = false }) {
   const { db, submit, busy } = useApp();
   const [added, setAdded] = useState(false);
   const bank = db.banks[x.bank]?.[0] || "";
@@ -429,7 +442,7 @@ function Evidence({ item: x }) {
             </a>
           )}
           {x.digest && <small>SHA-256 · {x.digest.slice(0, 12)}</small>}
-          {db.account?.admin && !x.known && x.digest && (
+          {!readOnly && db.account?.admin && !x.known && x.digest && (
             <Btn
               view="outlined"
               disabled={busy || added}
@@ -550,7 +563,7 @@ function Timeline({ row }) {
   );
 }
 
-function ResearchDetail({ row, change, busy }) {
+export function ResearchDetail({ row, change, busy, spaces = [], refresh }) {
   const report = row.report;
   return (
     <article
@@ -563,7 +576,7 @@ function ResearchDetail({ row, change, busy }) {
           <span className={"rsState " + tone(row)}>{labelFor(row)}</span> ·{" "}
           {when(row.created)} МСК
         </div>
-        {active(row) && (
+        {row.canEdit !== false && active(row) && (
           <Btn
             icon={Square}
             view="outlined"
@@ -573,7 +586,7 @@ function ResearchDetail({ row, change, busy }) {
             Остановить
           </Btn>
         )}
-        {row.status === "failed" && (
+        {row.canEdit !== false && row.status === "failed" && (
           <Btn
             icon={RotateCw}
             view="outlined"
@@ -584,6 +597,7 @@ function ResearchDetail({ row, change, busy }) {
           </Btn>
         )}
       </header>
+      {row.team && row.author && <small>Автор · {row.author}</small>}
       <h2>{row.question}</h2>
       <div className="rsProgress">
         <div style={{ width: (100 * row.done) / row.limit + "%" }} />
@@ -643,12 +657,31 @@ function ResearchDetail({ row, change, busy }) {
           </p>
         </section>
       )}
+      {refresh && <ShareReport row={row} spaces={spaces} refresh={refresh} />}
       <Timeline row={row} />
     </article>
   );
 }
 
 export default function Research() {
+  const query = new URLSearchParams(location.hash.split("?")[1]);
+  const team = query.get("team") || "";
+  const [shared, publish] = useState(query.get("share") || "");
+  const [report, receive] = useState(null);
+  const [search, filter] = useState("");
+  const [needle, setNeedle] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setNeedle(search), 200);
+    return () => clearTimeout(timer);
+  }, [search]);
+  function choose(key, isReport = false) {
+    publish(isReport ? key : "");
+    receive(null);
+    select(isReport ? "" : key);
+    setRow(null);
+    history.replaceState(null, "", studyLink(team, key, isReport));
+    refresh((r) => r + 1);
+  }
   const [list, setList] = useState(null);
   const [selected, select] = useState(
     () => new URLSearchParams(location.hash.split("?")[1]).get("study") || "",
@@ -664,20 +697,47 @@ export default function Research() {
     async function update() {
       let wait = 15000;
       try {
-        const latest = await api("research");
+        const params = new URLSearchParams();
+        if (team) params.set("team", team);
+        if (needle) params.set("q", needle);
+        const latest = await api(
+          "research" + (params.size ? "?" + params : ""),
+        );
         if (disposed) return;
         setList(latest);
-        const key = selected || latest.items[0]?.id;
+        const sharedKey =
+          shared ||
+          (!selected && !latest.items.length && latest.publications[0]?.id);
+        const key = sharedKey ? "" : selected || latest.items[0]?.id;
+        const published =
+          sharedKey && /^[a-f0-9]{32}$/.test(sharedKey)
+            ? await api("research/shared/" + sharedKey)
+            : null;
+        if (disposed) return;
         const data =
           key && /^[a-f0-9]{32}$/.test(key)
             ? await api("research/" + key)
             : null;
         if (disposed) return;
+        const target = published || data;
+        if (target && (target.team || "") !== team) {
+          if (!team && target.team) {
+            location.hash = studyLink(target.team, target.id, !!published);
+            return;
+          }
+          throw new Error("Материал недоступен в этом пространстве.");
+        }
+        receive(published);
         setRow(data);
         fail("");
         if (latest.items.some(active) || active(data)) wait = 1200;
       } catch (e) {
-        if (!disposed) fail(e.message);
+        if (!disposed) {
+          receive(null);
+          setRow(null);
+          if (team) setList(null);
+          fail(e.message);
+        }
       } finally {
         if (!disposed) timer = setTimeout(update, wait);
       }
@@ -687,15 +747,19 @@ export default function Research() {
       disposed = true;
       clearTimeout(timer);
     };
-  }, [revision, selected, busy]);
+  }, [revision, selected, busy, team, shared, needle]);
   async function request(path, params) {
     if (busy) return false;
     toggle(true);
     alertUser("");
     try {
       const r = await api(path, params);
+      receive(null);
+      publish("");
       setRow(r);
       select(r.id);
+      filter("");
+      history.replaceState(null, "", studyLink(team, r.id));
       return true;
     } catch (e) {
       alertUser(e.message);
@@ -706,14 +770,29 @@ export default function Research() {
   }
   return (
     <div className="rsDesk">
-      <ResearchForm
-        skills={list?.skills}
-        connectors={list?.connectors}
-        browser={list?.browser}
-        model={list?.model}
-        busy={busy}
-        start={(params) => request("research", params)}
+      <ResearchSpace
+        team={team}
+        list={list}
+        change={(t) => {
+          location.hash = studyLink(t);
+        }}
+        refresh={() => refresh((r) => r + 1)}
       />
+      {list?.canEdit && (
+        <ResearchForm
+          skills={list?.skills}
+          connectors={list?.connectors}
+          browser={list?.browser}
+          model={list?.model}
+          busy={busy}
+          start={(params) =>
+            request(
+              "research" + (team ? "?team=" + encodeURIComponent(team) : ""),
+              params,
+            )
+          }
+        />
+      )}
       {warning && (
         <p role="alert" className="rsError">
           {warning}
@@ -722,26 +801,62 @@ export default function Research() {
       {error && (
         <div role="alert" className="rsError">
           {error}
+          <a href={studyLink("")}>К личным исследованиям</a>
           <button onClick={() => refresh((r) => r + 1)}>Обновить</button>
         </div>
       )}
-      <BookSkills onChange={() => refresh((r) => r + 1)} />
+      {list && (
+        <BookSkills
+          key={list.spaces.map((t) => t.id + t.role).join("|")}
+          team={team}
+          onChange={() => refresh((r) => r + 1)}
+        />
+      )}
       <div className="rsGrid">
         <aside className="rsList">
           <h2>
             <ClipboardList size={19} />
-            Мои исследования
+            {team ? "Исследования команды" : "Мои исследования"}
           </h2>
+          <input
+            type="search"
+            className="spaceSearch"
+            aria-label="Поиск в исследованиях"
+            placeholder="Поиск в этом пространстве"
+            maxLength={150}
+            value={search}
+            onChange={(e) => {
+              filter(e.target.value);
+              choose("");
+            }}
+          />
+          {!!list?.publications.length && (
+            <>
+              <h3 className="spaceHeading">От коллег</h3>
+              <div>
+                {list.publications.map((p) => (
+                  <button
+                    key={p.id}
+                    className="sharedResult"
+                    disabled={busy}
+                    onClick={() => choose(p.id, true)}
+                    aria-current={report?.id === p.id ? "true" : undefined}
+                  >
+                    <b>{p.title}</b>
+                    <small>{p.author}</small>
+                    <span className="rsMeta">{when(p.created)}</span>
+                  </button>
+                ))}
+              </div>
+              {!!list.items.length && <h3 className="spaceHeading">Запуски</h3>}
+            </>
+          )}
           <div>
             {list?.items.map((x) => (
               <button
                 key={x.id}
                 aria-current={row?.id === x.id ? "true" : undefined}
-                onClick={() => {
-                  select(x.id);
-                  setRow(null);
-                  refresh((r) => r + 1);
-                }}
+                onClick={() => choose(x.id)}
                 disabled={busy}
               >
                 <b>{x.question}</b>
@@ -752,12 +867,28 @@ export default function Research() {
               </button>
             ))}
           </div>
-          {!list?.items.length && (
-            <p>{list ? "Здесь будут последние 50 заданий." : "Загружаем…"}</p>
+          {!list?.items.length && !list?.publications.length && (
+            <p>
+              {needle
+                ? "Совпадений нет."
+                : list
+                  ? "Здесь будут последние 50 исследований."
+                  : error
+                    ? "Нет доступа."
+                    : "Загружаем…"}
+            </p>
           )}
         </aside>
-        {row ? (
+        {report ? (
+          <Report
+            report={report}
+            Evidence={Evidence}
+            refresh={() => choose("")}
+          />
+        ) : row ? (
           <ResearchDetail
+            spaces={list?.spaces}
+            refresh={() => refresh((r) => r + 1)}
             row={row}
             busy={busy}
             change={(action) => request("research/" + action, { id: row.id })}
@@ -766,9 +897,15 @@ export default function Research() {
           <div className="rsBlank">
             <FileSearch size={34} />
             <h2>
-              {list?.items.length
-                ? "Открываем исследование…"
-                : "Начните с вопроса о рынке"}
+              {error
+                ? "Откройте доступное исследование"
+                : needle
+                  ? "Поиск по материалам"
+                  : list?.canEdit === false
+                    ? "Пока нет результатов"
+                    : list?.items.length
+                      ? "Открываем исследование…"
+                      : "Начните с вопроса о рынке"}
             </h2>
             <p>
               Агент сохранит ход работы и ссылки на документы. Вкладку можно

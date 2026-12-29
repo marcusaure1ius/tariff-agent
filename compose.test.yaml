@@ -66,7 +66,7 @@ services:
     <<: *runtime
     mem_limit: 350m
     cpus: 0.45
-    networks: [private, edge]
+    networks: [private, edge, speech]
     volumes: [test-files:/data]
     environment:
       <<: *core
@@ -77,6 +77,8 @@ services:
       RADAR_SCHEDULER: ${TEST_SCHEDULER:-off}
       RADAR_HASH: ${TEST_LOGIN_HASH:?test account required}
       RADAR_BROWSER_ENABLED: "1"
+      RADAR_ASR_URL: http://radar-test-speech:8736
+      RADAR_ASR_TOKEN: ${TEST_ASR_TOKEN:?speech token required}
       RADAR_AGENT_URL: http://radar-test-agent:8732
       RADAR_AGENT_TOKEN: ${TEST_AGENT_TOKEN:?internal key required}
     healthcheck:
@@ -173,6 +175,26 @@ services:
       retries: 4
       start_period: 12s
 
+  radar-test-speech:
+    <<: *runtime
+    image: tariff-radar-test-speech:${TEST_ASR_BUILD:-0625985ae4fb}
+    depends_on: {}
+    networks: [speech]
+    mem_limit: 300m
+    memswap_limit: 300m
+    cpus: 0.45
+    pids_limit: 28
+    tmpfs: []
+    environment:
+      ASR_TOKEN: ${TEST_ASR_TOKEN:?speech token required}
+      RADAR_ENV: test
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request,json; assert json.load(urllib.request.urlopen('http://127.0.0.1:8736/health',timeout=4))['ok']"]
+      interval: 30s
+      timeout: 6s
+      retries: 4
+      start_period: 10s
+
 volumes:
   test-db:
   test-files:
@@ -183,4 +205,6 @@ networks:
   outbound: {}
   agent-egress: {}
   browsing:
+    internal: true
+  speech:
     internal: true

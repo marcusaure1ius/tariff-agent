@@ -10,6 +10,7 @@ from . import model_gateway as gateway
 from . import research_tools as tools
 from .public_http import RemoteFailure
 from .savings import Scenario
+from .task_page import Page
 
 
 class Request(gateway.Strict):
@@ -17,10 +18,18 @@ class Request(gateway.Strict):
     banks: list[str] = Field(default_factory=list, max_length=20)
     product: Literal["rko", "savings", "deposit", "overnight", "tax", ""] = ""
     query: str = Field(default="", max_length=150)
+    area: str = Field(default="", max_length=90)
+    segment: Literal["", "ИП", "ЮЛ"] = ""
+    independent: bool = Field(default=False, strict=True)
+    market: bool = Field(default=False, strict=True)
+    readers: list[
+        Literal["changes", "rates", "news", "placement", "coverage", "documents"]
+    ] = Field(default_factory=list, max_length=6)
     scenario: Scenario | None = None
     steps: int = Field(default=3, ge=1, le=6, strict=True)
     tokens: int = Field(default=18000, ge=1, le=100000, strict=True)
     model: bool = Field(default=False, strict=True)
+    page: Page = ""
     browser: bool = Field(default=False, strict=True)
     skill: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
     connector: str = Field(default="", pattern=r"^(?:[a-f0-9]{32})?$")
@@ -41,10 +50,16 @@ class Request(gateway.Strict):
         if self.requireConnector and not self.connector:
             raise ValueError("Нужен источник MCP")
         if (
-            int(self.browser) + int(bool(self.connector)) + int(bool(self.skill))
+            int(self.browser)
+            + int(bool(self.page))
+            + int(bool(self.connector))
+            + int(bool(self.skill))
+            + len(self.readers)
             > self.steps
         ):
             raise ValueError("Увеличьте число шагов")
+        if len(self.readers) != len(set(self.readers)):
+            raise ValueError("Источники повторяются")
         if self.browser and len(self.banks) != 1:
             raise ValueError("Для Browser Use выберите один банк")
         if self.scenario and self.product and self.product != self.scenario.product:
@@ -67,8 +82,15 @@ def prepare(req: Request, profile):
         else ["rates", "changes", "coverage", "news", "documents"]
     )
     order = list(dict.fromkeys(t for t in primary + candidates if t in candidates))
+    if req.readers:
+        order = [name for name in req.readers if name in candidates]
+        if not order:
+            from .identity import AccessError
+
+            raise AccessError("Нет подходящих источников для этого продукта.", 422)
     forced = (
-        (["skill"] if req.skill else [])
+        (["page"] if req.page else [])
+        + (["skill"] if req.skill else [])
         + (["mcp"] if req.connector else [])
         + (["browser"] if req.browser else [])
     )
@@ -156,6 +178,11 @@ def read_request(req, state, tool):
         banks=req.banks or ([state["skillBank"]] if state.get("skillBank") else []),
         product=state["product"],
         query=req.query,
+        area=req.area,
+        segment=req.segment,
+        independent=req.independent,
+        market=req.market,
+        page=req.page if tool == "page" else "",
         scenario=req.scenario,
     )
 
@@ -177,6 +204,7 @@ def compact(step, tool, output, active, now):
 
 
 ACTION = {
+    "page": "Сверьте наблюдение с действующими условиями банка. Для изменения тарифа нужен официальный источник.",
     "skill": "Сверьте найденную строку с датой и сносками в действующем сборнике.",
     "mcp": "Сопоставьте наблюдение команды с официальной редакцией продукта.",
     "browser": "Проверьте найденную редакцию и добавьте новый адрес в реестр источников, если он относится к вашему продукту.",
@@ -225,9 +253,17 @@ def report(outputs):
             sources=0,
             action="Проверьте доступ к источникам и повторите исследование после восстановления.",
         )
+    primary_miss = (
+        outputs[0]["summary"]
+        if outputs
+        and outputs[0]["tool"] in {"news", "rates", "documents", "changes", "placement"}
+        and not outputs[0]["count"]
+        and not outputs[0].get("unavailable")
+        else ""
+    )
     if lead:
         return dict(
-            title=lead["summary"],
+            title=" ".join(filter(None, [primary_miss, lead["summary"]])),
             highlights=highlights,
             action=(
                 "Запустите проверку источников выбранных банков в разделе «Источники»."
@@ -243,7 +279,7 @@ def report(outputs):
             sources=len(evidence),
         )
     return dict(
-        title="Нет подтверждений по выбранным условиям.",
+        title=primary_miss or "Нет подтверждений по выбранным условиям.",
         highlights=[],
         sources=0,
         action="Уточните банк, продукт или фразу для поиска. Проверьте состояние источников.",

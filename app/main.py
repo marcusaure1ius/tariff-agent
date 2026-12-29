@@ -20,6 +20,7 @@ from . import (
     access_transition,
     agent,
     agent_service,
+    assignments,
     assistant,
     auth,
     book_skills,
@@ -31,10 +32,12 @@ from . import (
     config,
     connectors,
     desk,
+    dictation,
     extraction,
     feed,
     identity,
     identity_db,
+    inbox,
     jobs,
     knowledge,
     market,
@@ -56,8 +59,10 @@ from . import (
     scenarios,
     snapshots,
     store,
+    task_runner,
     terms,
     triage,
+    workspaces,
 )
 from .collect import TOPICS, error_text, trusted
 from .documents import MAX_BYTES, SERVICES
@@ -79,6 +84,9 @@ async def lifespan(app):
     if identity.enabled() and not os.getenv("PYTEST_CURRENT_TEST"):
         threading.Thread(
             target=research.loop, args=(stop,), daemon=True, name="research"
+        ).start()
+        threading.Thread(
+            target=task_runner.loop, args=(stop,), daemon=True, name="assignments"
         ).start()
     if (
         not os.getenv("PYTEST_CURRENT_TEST")
@@ -106,9 +114,13 @@ app.add_middleware(snapshots.Capacity)
 
 app.add_exception_handler(identity.AccessError, access_api.problem)
 app.include_router(access_api.router)
+app.include_router(assignments.router)
+app.include_router(inbox.router)
+app.include_router(dictation.router)
 app.include_router(model_api.router)
 app.include_router(connectors.router)
 app.include_router(book_skills.router)
+app.include_router(workspaces.router)
 app.include_router(research_api.router)
 
 
@@ -128,7 +140,16 @@ async def local(request, call_next):
     if expected and (not actor or expected != actor.id):
         response = auth.denied()
     elif not personal and (
-        path.startswith(("/api/access", "/api/research", "/api/skills"))
+        path.startswith(
+            (
+                "/api/access",
+                "/api/research",
+                "/api/skills",
+                "/api/tasks",
+                "/api/inbox",
+                "/api/audio",
+            )
+        )
         or path == "/api/activate"
     ):
         response = JSONResponse({"detail": "Личный вход не подключён"}, 404)

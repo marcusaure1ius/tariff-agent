@@ -1,0 +1,237 @@
+.sidebar nav a[href="#inbox"] {
+  gap: 8px;
+}
+.inboxBadge {
+  margin-left: auto;
+  border-radius: 18px;
+  min-width: 22px;
+  background: #2655b6;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 6px;
+  line-height: 16px;
+  text-align: center;
+}
+.inboxControls,
+.inboxList {
+  background: white;
+  border-radius: 14px;
+}
+.inboxControls {
+  padding: 20px 24px;
+  display: grid;
+  gap: 16px;
+}
+.inboxTitle,
+.inboxSearch,
+.inboxSearch label,
+.inboxTypes,
+.inboxActions,
+.inboxActions button,
+.inboxMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.inboxTitle,
+.inboxSearch,
+.inboxActions,
+.inboxMeta,
+.inboxTypes {
+  flex-wrap: wrap;
+}
+.inboxTitle,
+.inboxSearch {
+  justify-content: space-between;
+}
+.inboxSearch label:first-child {
+  border: 1px solid #dce0e6;
+  border-radius: 9px;
+  color: var(--muted);
+  padding: 10px 12px;
+  flex: 1 1 330px;
+  min-width: 0;
+  max-width: 680px;
+}
+.inboxSearch input[type="search"] {
+  background: transparent;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  font-size: 15px;
+  min-width: 0;
+}
+.inboxSearch input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--action);
+}
+.inboxTypes {
+  gap: 6px;
+}
+.inboxTypes button {
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: #434b57;
+  background: #f4f5f7;
+  font-size: 14px;
+}
+.inboxTypes button[aria-pressed="true"] {
+  background: #e7efff;
+  color: #1846aa;
+  font-weight: 500;
+}
+.inboxTypes span {
+  font-size: 12px;
+  opacity: 0.88;
+  padding-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.inboxItem {
+  padding: 22px 24px;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 14px;
+}
+.inboxItem + .inboxItem {
+  border-top: 1px solid var(--rule);
+}
+.inboxIcon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  background: #f5f6f8;
+  color: #535f6f;
+  border-radius: 50%;
+  place-items: center;
+}
+.isNew .inboxIcon {
+  background: #e9efff;
+  color: var(--action);
+}
+.inboxIcon .logo {
+  width: 34px;
+  height: 34px;
+  margin: 0;
+}
+.inboxContent,
+.inboxDaily {
+  display: grid;
+  gap: 7px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.inboxContent > * {
+  min-width: 0;
+}
+.inboxContent h3 {
+  font-weight: 500;
+  letter-spacing: -0.1px;
+}
+.isNew h3 {
+  font-weight: 600;
+}
+.inboxMeta {
+  font-size: 13px;
+  color: var(--muted);
+  gap: 6px 10px;
+}
+.inboxMeta b {
+  font-weight: 500;
+  color: #444f60;
+}
+.inboxMeta strong {
+  font-weight: 500;
+  color: #894409;
+  background: #fff0cc;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.inboxMeta time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.newDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--action);
+}
+.inboxItem.attention .newDot {
+  background: #d85b26;
+}
+.inboxContent p {
+  max-width: 92ch;
+}
+.inboxContent details summary {
+  font-weight: 500;
+  color: var(--action);
+}
+.inboxDaily {
+  margin: 8px 0;
+}
+.inboxDaily a,
+.inboxActions a,
+.inboxActions button {
+  color: var(--action);
+  font-size: 14px;
+}
+.inboxActions {
+  margin-top: 4px;
+  gap: 6px 18px;
+}
+.inboxActions button {
+  min-height: 30px;
+  gap: 6px;
+}
+.inboxActions .inboxMark {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.inboxActions button:hover,
+.inboxActions a:hover,
+.inboxDaily a:hover,
+.inboxDaily button:hover {
+  text-decoration: underline;
+}
+.inboxControls button:hover {
+  filter: brightness(0.975);
+}
+@media (max-width: 680px) {
+  .inboxControls,
+  .inboxItem {
+    padding: 16px;
+  }
+  .inboxSearch input[type="search"] {
+    font-size: 16px;
+  }
+  .inboxItem {
+    grid-template-columns: 1fr;
+    position: relative;
+  }
+  .inboxIcon {
+    position: absolute;
+    left: 14px;
+    top: 16px;
+  }
+  .inboxMeta {
+    padding-left: 42px;
+    min-height: 36px;
+    align-content: center;
+    gap: 2px 8px;
+    margin-bottom: 4px;
+  }
+  .inboxMeta time {
+    width: 100%;
+  }
+  .inboxActions .inboxMark {
+    margin-left: 0;
+  }
+  .inboxActions button {
+    min-height: 36px;
+  }
+}

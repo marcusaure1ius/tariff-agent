@@ -16,6 +16,7 @@ from . import (
     model_settings,
     snapshots,
     sources,
+    workspaces,
 )
 from . import identity_db as repo
 from . import research_plan as plan
@@ -98,7 +99,9 @@ def present(row, c=None):
             try:
                 book_skills.active(
                     c,
-                    identity.lookup(c, viewer.id if viewer else row["owner"]),
+                    identity.lookup(c, viewer.id)
+                    if viewer
+                    else workspaces.principal(c, row["owner"], row["team"]),
                     args["skill"],
                     row["team"],
                 )
@@ -132,7 +135,7 @@ def present(row, c=None):
 def connector_for(c, row, connector, *, viewer=False):
     if not row:
         return None
-    actor = identity.lookup(c, row["owner"])
+    actor = workspaces.principal(c, row["owner"], row["team"])
     link = connectors.item(c, actor, connector, row["team"])
     principal = identity.current.get()
     if (
@@ -147,19 +150,21 @@ def connector_for(c, row, connector, *, viewer=False):
 
 
 def get_owned(c, key):
-    actor = identity.lookup(c, identity.user().id)
-    row = c.one(
-        "SELECT * FROM research WHERE id=? AND owner=? AND team IS NULL",
-        (key, actor.id),
-    )
-    if not row:
-        raise identity.AccessError(NOT_FOUND, 404)
-    return row
+    return workspaces.owned(c, key)
 
 
 def details(key):
     with repo.connect() as c:
-        return present(get_owned(c, key), c)
+        actor = workspaces.user(c)
+        row = workspaces.owned(c, key)
+        author = c.one("SELECT display_name FROM accounts WHERE id=?", (row["owner"],))
+        return dict(
+            present(row, c),
+            author=author["display_name"],
+            canEdit=not row["team"] or workspaces.editor(actor, row["team"]),
+            destinations=workspaces.sharable(c, actor, row),
+            shares=workspaces.grants(c, actor, row),
+        )
 
 
 def can_browse(actor):
@@ -168,40 +173,72 @@ def can_browse(actor):
     )
 
 
-def recent():
+def recent(team=None, search=""):
     with repo.connect() as c:
-        actor = identity.lookup(c, identity.user().id)
+        actor = workspaces.user(c)
+        if team:
+            workspaces.check(c, actor, team)
+        where = "team=?" if team else "owner=? AND team IS NULL"
         rows = c.all(
-            """SELECT * FROM research WHERE owner=? AND team IS NULL
+            "SELECT * FROM research WHERE "
+            + where
+            + """
                    ORDER BY CASE WHEN status IN ('queued','running') THEN 0 ELSE 1 END,
-                   created DESC, id DESC LIMIT 50""",
-            (actor.id,),
+                   created DESC, id DESC"""
+            + ("" if search else " LIMIT 50"),
+            (team or actor.id,),
         )
+        search = search.casefold().strip()
+        items = []
+        for row in rows:
+            if search and search not in json.loads(row["args"])["question"].casefold():
+                continue
+            items.append(present(row))
+            if len(items) == 50:
+                break
         model = model_settings.current(c)
+        caps = (
+            workspaces.capabilities(c, team)
+            if team
+            else {"model": True, "browser": True}
+        )
         return dict(
-            items=[present(r) for r in rows],
-            browser=can_browse(actor),
-            connectors=connectors.options(c, actor),
-            skills=book_skills.choices(c, actor),
+            items=items,
+            team=team,
+            spaces=workspaces.spaces(c, actor),
+            publications=workspaces.publications(c, actor, team, search),
+            canEdit=not team or workspaces.editor(actor, team),
+            browser=caps["browser"] and can_browse(actor),
+            connectors=[
+                x for x in connectors.options(c, actor) if not team or x["team"] == team
+            ],
+            skills=[
+                x
+                for x in book_skills.choices(c, actor)
+                if not team or x["team"] == team
+            ],
             model=model["model"]
-            if model and model["enabled"] and model["verified"]
+            if caps["model"] and model and model["enabled"] and model["verified"]
             else "",
         )
 
 
-def check_capacity(c, owner):
+def check_capacity(c, owner, team=None, needed=1):
+    where = "team=?" if team else "owner=? AND team IS NULL"
     count = c.one(
-        "SELECT count(*) AS n FROM research WHERE owner=? AND status IN ('queued','running')",
-        (owner,),
+        "SELECT count(*) AS n FROM research WHERE "
+        + where
+        + " AND status IN ('queued','running')",
+        (team or owner,),
     )["n"]
-    if count >= MAX_OPEN:
+    if count + needed > MAX_OPEN:
         raise identity.AccessError(
             "Уже выполняется пять исследований. Дождитесь завершения или остановите одно.",
             429,
         )
 
 
-def enqueue(c, req, owner, *, origin=None, team=None):
+def enqueue(c, req, owner, *, origin=None, team=None, allow_missing=False):
     args = encode(req.model_dump(mode="json"))
     if origin:
         prior = c.one("SELECT * FROM research WHERE origin=?", (origin,))
@@ -215,21 +252,27 @@ def enqueue(c, req, owner, *, origin=None, team=None):
                     "Этот запрос уже использован с другими параметрами", 409
                 )
             return present(prior, c)
-    if req.connector and not connectors.item(
-        c, identity.lookup(c, owner), req.connector, team
+    actor = workspaces.principal(c, owner, team)
+    workspaces.ensure_tools(
+        c, team, model=req.model, browser=req.browser or bool(req.page)
+    )
+    if (
+        req.connector
+        and not connectors.item(c, actor, req.connector, team)
+        and (not allow_missing or req.requireConnector)
     ):
         raise identity.AccessError("Нет доступа к источнику MCP")
-    if req.browser and (
-        not can_browse(identity.lookup(c, owner)) or req.banks[0] not in sources.BANKS
-    ):
+    if req.page and not can_browse(actor):
+        raise identity.AccessError("Нет доступа к открытым страницам")
+    if req.browser and (not can_browse(actor) or req.banks[0] not in sources.BANKS):
         raise identity.AccessError("Нет доступа к поиску в браузере для этого банка")
-    check_capacity(c, owner)
+    check_capacity(c, owner, team)
     profile = model_settings.current(c) if req.model else None
     if req.model and not (profile and profile["enabled"] and profile["verified"]):
         raise identity.AccessError("Модель отключена. Выберите локальный поиск.", 409)
     state = plan.prepare(req, profile)
     if req.skill:
-        skill = book_skills.active(c, identity.lookup(c, owner), req.skill, team)
+        skill = book_skills.active(c, actor, req.skill, team)
         if req.banks and req.banks != [skill["bank"]]:
             raise identity.AccessError(
                 "Выбранный навык относится к другому банку.", 422
@@ -248,7 +291,7 @@ def enqueue(c, req, owner, *, origin=None, team=None):
     return present(c.one("SELECT * FROM research WHERE id=?", (key,)), c)
 
 
-def create(req):
+def create(req, *, team=None):
     if (
         req.banks
         and set(req.banks) - sources.registry(snapshots.read("sources")).keys()
@@ -256,8 +299,11 @@ def create(req):
         raise identity.AccessError("Выберите банки из реестра", 422)
     with repo.connect(write=True) as c:
         actor = identity.lookup(c, identity.user().id)
-        origin = f"personal:{actor.id}:{req.requestId}" if req.requestId else None
-        return enqueue(c, req, actor.id, origin=origin)
+        if team:
+            workspaces.check(c, actor, team, write=True)
+        scope = "team:" + team + ":" + actor.id if team else "personal:" + actor.id
+        origin = f"{scope}:{req.requestId}" if req.requestId else None
+        return enqueue(c, req, actor.id, origin=origin, team=team)
 
 
 def save(c, key, state, status, lease=None):
@@ -288,12 +334,12 @@ def settle(c, state):
 
 def change(key, *, resume):
     with repo.connect(write=True) as c:
-        row = get_owned(c, key)
+        row = workspaces.owned(c, key, write=True)
         state = json.loads(row["progress"])
         if resume:
             if row["status"] != "failed":
                 raise identity.AccessError("Повтор доступен после ошибки чтения", 409)
-            check_capacity(c, row["owner"])
+            check_capacity(c, row["owner"], row["team"])
             state.update(
                 active=None,
                 operation="Повтор в очереди",
@@ -313,12 +359,18 @@ def change(key, *, resume):
 
 def allowed(c, row, state):
     try:
-        actor = identity.lookup(c, row["owner"])
+        actor = workspaces.principal(c, row["owner"], row["team"])
+        workspaces.ensure_tools(
+            c,
+            row["team"],
+            model=bool(state.get("model") and not state.get("local")),
+            browser=bool({"browser", "page"}.intersection(state["plan"])),
+        )
         if state.get("skill"):
             skill = book_skills.active(c, actor, state["skill"], row["team"])
             if skill["active"] != state["edition"]:
                 raise identity.AccessError("Выбрана другая версия навыка")
-        if "browser" in state["plan"] and not can_browse(actor):
+        if {"browser", "page"}.intersection(state["plan"]) and not can_browse(actor):
             raise identity.AccessError("Доступ к браузеру отозван")
         if row["team"] and row["team"] not in actor.teams:
             raise identity.AccessError()
@@ -339,12 +391,16 @@ def claim():
         if not c.one(sql, (now,)):
             return None
     with repo.connect(write=True) as c:
-        row = c.one(sql, (now,))
-        if not row:
-            return None
-        key = row["id"]
-        state = json.loads(row["progress"])
-        if not allowed(c, row, state):
+        # Drain revoked entries without leaving an unrelated workspace waiting.
+        for _ in range(20):
+            row = c.one(sql, (now,))
+            if not row:
+                return None
+            key = row["id"]
+            state = json.loads(row["progress"])
+            if allowed(c, row, state):
+                break
+        else:
             return None
         req = plan.Request.model_validate_json(row["args"])
         if row["status"] == "running":
@@ -446,7 +502,7 @@ def apply_skill(key, lease, req, state):
         )
         if not row:
             raise identity.AccessError()
-        actor = identity.lookup(c, row["owner"])
+        actor = workspaces.principal(c, row["owner"], row["team"])
         skill = book_skills.active(c, actor, req.skill, row["team"])
         check = book_skills.run(c, actor, skill, state["edition"])
     result = book_skills.execute(check)

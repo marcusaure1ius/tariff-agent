@@ -20,6 +20,8 @@ from . import (
     snapshots,
     sources,
     store,
+    task_page,
+    task_signals,
 )
 from .collect import SIGNAL_TOPICS
 from .documents import SERVICES
@@ -28,6 +30,7 @@ from .savings import Scenario
 from .source_map import TOPIC
 
 TOOLS = {
+    "page": "Открытая страница по ссылке",
     "skill": "Применение навыка к сборнику",
     "mcp": "Чтение источника MCP",
     "browser": "Поиск сборника через Browser Use",
@@ -55,12 +58,24 @@ ALIASES = {
 class Read(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tool: Literal[
-        "browser", "changes", "rates", "news", "coverage", "documents", "placement"
+        "page",
+        "browser",
+        "changes",
+        "rates",
+        "news",
+        "coverage",
+        "documents",
+        "placement",
     ]
     question: str = Field(min_length=1, max_length=2400)
     banks: list[str] = Field(default_factory=list, max_length=20)
     product: Literal["rko", "savings", "deposit", "overnight", "tax", ""] = ""
     query: str = Field(default="", max_length=150)
+    area: str = Field(default="", max_length=90)
+    segment: Literal["", "ИП", "ЮЛ"] = ""
+    independent: bool = Field(default=False, strict=True)
+    market: bool = Field(default=False, strict=True)
+    page: task_page.Page = ""
     scenario: Scenario | None = None
 
 
@@ -144,6 +159,10 @@ def result(entries, caption, empty="По выбранным условиям д�
 
 def execute(request: Read):
     tool = request.tool
+    if tool == "page":
+        if not request.page:
+            raise ValueError("Нужна ссылка на страницу")
+        return task_page.read(request.page, request.query)
     keys = {
         "browser": ("docs", "sources"),
         "changes": ("history", "sources", "docs", "checks", "check_history"),
@@ -160,7 +179,9 @@ def execute(request: Read):
     }[tool]
     data = snapshots.read(*keys)
     banks = sources.registry(data)
-    selected = request.banks or banks_for(request.question, banks)
+    selected = request.banks or (
+        list(banks) if request.market else banks_for(request.question, banks)
+    )
     if set(selected) - banks.keys():
         raise ValueError("Банк не входит в реестр")
     selected = selected or list(banks)
@@ -262,9 +283,17 @@ def execute(request: Read):
     if tool == "news":
         for n in feed.current_context(data["news"], banks):
             if (
-                n.get("topic") not in SIGNAL_TOPICS
+                (not request.independent and n.get("topic") not in SIGNAL_TOPICS)
                 or n.get("duplicate")
                 or (product and product not in n.get("directions", []))
+                or (
+                    request.independent
+                    and request.query
+                    and request.query.casefold()
+                    not in " ".join(
+                        str(n.get(k, "")) for k in ("title", "summary", "meaning")
+                    ).casefold()
+                )
             ):
                 continue
             if (n.get("bank") or len(selected) != len(banks)) and n.get(
@@ -290,7 +319,9 @@ def execute(request: Read):
         return result(
             items,
             f"Сигналов рынка · {len(items)}. Публикации сами по себе не подтверждают ставку.",
-            "В выбранной части ленты нет сигналов с подходящими источниками.",
+            "По этому запросу в доступных источниках нет публикаций."
+            if request.independent
+            else "В выбранной части ленты нет сигналов с подходящими источниками.",
         )
     if tool == "documents":
         term = request.query or next(
@@ -365,6 +396,7 @@ def execute(request: Read):
                     o.get("validFrom") or proof.get("date"),
                     proof.get("loc"),
                     rank=x.get("rank") if usable else None,
+                    returned=str(x["result"].get("returned") or "") if usable else "",
                     comparable=usable,
                     income=str(x["result"]["income"])
                     if usable and x["result"].get("income") is not None
@@ -383,6 +415,7 @@ def execute(request: Read):
             title,
             "Условия для расчёта не подтверждены.",
             compared=comparison["compared"],
+            measurements=task_signals.measurements(items, selected),
             scenario=scenario.model_dump(mode="json"),
             example=request.scenario is None,
         )
@@ -393,8 +426,8 @@ def execute(request: Read):
             "Цены РКО исключены из исследования накоплений. Смотрите редакции условий выбранного продукта.",
         )
     service = agent.route(query, local=True).service
-    area = regions.question_area(query, data)
-    segment = (
+    area = request.area or regions.question_area(query, data)
+    segment = request.segment or (
         "ИП"
         if re.search(r"\bип\b", query, re.I)
         else "ЮЛ"

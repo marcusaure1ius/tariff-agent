@@ -1,0 +1,109 @@
+.spaceRow,
+.spaceRow label,
+.spacePolicy form,
+.spacePolicy label,
+.spaceSharing summary,
+.spacePolicy summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.spaceBar {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.spaceBar .spaceRow {
+  gap: 10px 16px;
+}
+.spaceRow label {
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.spaceRow select,
+.spaceSearch {
+  background: #fff;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-size: 14px;
+  border: 1px solid var(--rule);
+  color: var(--ink);
+}
+.spaceRow select {
+  font-weight: 600;
+}
+.spaceRow span,
+.spaceSharing > p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.spacePolicy summary,
+.spaceSharing summary {
+  cursor: pointer;
+  color: var(--action);
+  font-size: 14px;
+  font-weight: 500;
+  width: fit-content;
+  list-style: none;
+}
+.spacePolicy summary::-webkit-details-marker,
+.spaceSharing summary::-webkit-details-marker {
+  display: none;
+}
+.spacePolicy[open],
+.spaceSharing[open] {
+  padding: 16px;
+  background: var(--hover);
+  border-radius: 10px;
+}
+.spacePolicy form,
+.spaceSharing form,
+.spaceSharing .spaceRow,
+.spaceSharing > p {
+  margin-top: 12px;
+  margin-bottom: 8px;
+}
+.spacePolicy form {
+  gap: 20px;
+}
+.spaceSharing form {
+  align-items: end;
+}
+.spaceSharing .spaceRow {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.spaceSharing a {
+  color: var(--action);
+}
+.spaceSearch {
+  width: 100%;
+  margin: 10px 0;
+}
+.rsList .sharedResult {
+  border-left: 3px solid var(--action);
+}
+.rsList .spaceHeading {
+  margin: 16px auto 4px;
+  font-size: 14px;
+}
+.spaceReport {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 630px) {
+  .spaceBar .spaceRow {
+    gap: 7px;
+  }
+  .spaceRow label {
+    width: 100%;
+  }
+  .spaceRow label select {
+    flex: 1;
+  }
+  .spaceSharing .rsFields {
+    grid-template-columns: 1fr;
+  }
+}
