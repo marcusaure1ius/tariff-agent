@@ -41,11 +41,12 @@ jobs:
         run: |
           python -m pip install uv==0.11.14
           uv sync --frozen --no-install-project
+          uv sync --project qa/browser --frozen --no-install-project --python .venv/bin/python
           npm ci --no-audit --no-fund
       - name: Lint and test
         run: |
-          .venv/bin/ruff check app tests planning scripts
-          .venv/bin/ruff format --check app tests planning scripts
+          .venv/bin/ruff check app tests planning scripts qa
+          .venv/bin/ruff format --check app tests planning scripts qa
           npm run lint
           .venv/bin/python planning/board.py check
           .venv/bin/python -m pytest -q
@@ -59,5 +60,6 @@ jobs:
       - name: Web build and desktop / mobile browser tests
         run: |
           npm run build
-          npx playwright install --with-deps --only-shell chromium
+          npx playwright install --with-deps chromium
           npm run test:board
+          PYTHONPATH=. .venv/bin/python scripts/e2e.py

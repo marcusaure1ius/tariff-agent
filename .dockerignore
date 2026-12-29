@@ -11,6 +11,7 @@
 !src/**
 !app/
 !app/*.py
+!app/bank-root.crt
 !scripts/
 scripts/*
 !scripts/init-test.py

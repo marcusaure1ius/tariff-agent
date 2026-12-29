@@ -1,0 +1,8 @@
+[project]
+name = "radar-reference-labels"
+version = "0.5.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mlx-lm>=0.29; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "beautifulsoup4>=4.13",
+]

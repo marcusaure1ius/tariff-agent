@@ -91,6 +91,7 @@ services:
     environment:
       <<: *core
       RADAR_COLLECTOR: external
+      RADAR_BANK_TLS: "1"
       RADAR_PARALLELISM: "1"
       RADAR_SCHEDULER: ${TEST_SCHEDULER:-off}
       MODEL_BATCH: "0"
@@ -113,6 +114,7 @@ services:
     networks: [private, outbound]
     environment:
       RADAR_ENV: test
+      RADAR_BANK_TLS: "1"
       RADAR_BUILD: ${COLLECTOR_BUILD:-${TEST_BUILD}}
       HOME: /tmp
       DATABASE_URL: postgresql://radar_capture:${TEST_CAPTURE_PASSWORD:?collector password required}@radar-test-db:5432/radar_test

@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { chromium } from "playwright";
+
+const url = process.env.RADAR_QA_URL;
+const local = url === "http://127.0.0.1:18731";
+const stage = url === "https://radar-test.aimolniya.ru";
+const fixture = !local && !stage;
+const live = local || stage;
+if (fixture && !/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
+  throw Error("Только изолированный стенд");
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM || undefined,
+});
+const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
+page.setDefaultTimeout(9500);
+const errors = [];
+const screenshots = process.env.PREVIEW || fixture;
+page.on("pageerror", (error) => errors.push(error.message));
+page.on("response", (r) => {
+  if (r.status() >= 500)
+    errors.push(new URL(r.url()).pathname + " " + r.status());
+});
+try {
+  const build = await (
+    await page.request.get(url + "/api/build", { maxRedirects: 0 })
+  ).json();
+  assert.equal(build.test, true);
+  assert.equal(
+    build.commit,
+    live ? process.env.TEST_BUILD.slice(0, 12) : "browser-ci",
+  );
+  assert.equal((await page.request.get(url + "/api/state")).status(), 401);
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  assert.equal(new URL(page.url()).origin, url);
+  await page
+    .getByText(build.version + " · " + build.commit, { exact: true })
+    .waitFor();
+  const [user, password] = fixture
+    ? ["radar", process.env.RADAR_QA_PASSWORD]
+    : readFileSync(
+        `.local/test-${local ? "local" : "stage"}/access.txt`,
+        "utf8",
+      ).split("\n");
+  await page.locator("[name=username]").fill(user);
+  await page.locator("[name=password]").fill(password);
+  const request = page.waitForResponse((r) => r.url().endsWith("/api/login"));
+  await page.getByRole("button", { name: "Войти", exact: true }).click();
+  assert.equal((await request).status(), 200);
+  await page.locator("h1").filter({ hasText: "Обзор рынка" }).waitFor();
+  if (screenshots)
+    await page.screenshot({ path: ".local/reports/overview.png" });
+  await page.locator('a[href="#matrix"]').click();
+  await page.locator(".matrix").waitFor();
+  if (fixture) {
+    const cell = page
+      .locator("table.matrix tbody button")
+      .filter({ hasText: "Эталон QA" });
+    assert.match(await cell.innerText(), /791/);
+    await cell.click();
+    const detail = page.locator("dialog[open]");
+    assert.match(await detail.innerText(), /2026-01-01/);
+    assert.match(
+      await detail.locator("pre").first().innerText(),
+      /Ведение счёта 791 руб/,
+    );
+    const link = await detail
+      .locator('a[href^="/api/file/"]')
+      .first()
+      .getAttribute("href");
+    const rows = await (await page.request.get(url + "/api/tariffs")).json();
+    const row = rows.find((r) => r.plan === "Эталон QA");
+    assert.equal(row.amount, 791);
+    assert.equal(row.source, "https://example.org/qa/rko.xlsx");
+    assert.equal(row.start, "2026-01-01");
+    assert.equal(link, "/api/file/" + row.doc + "#page=1");
+    const original = await page.request.get(url + link);
+    assert.equal(original.status(), 200);
+    assert.match(await original.text(), /Ведение счёта 791 руб/);
+    await page.keyboard.press("Escape");
+  }
+  if (live) {
+    const reply = await page.request.post(url + "/api/ask", {
+      headers: { "X-Tariff": "local" },
+      data: { text: "Какие есть новости за сегодня?" },
+    });
+    assert.equal(reply.status(), 200);
+    assert.ok((await reply.json()).text);
+  }
+  for (const section of [
+    "history",
+    "products",
+    "news",
+    "sources",
+    "overview",
+  ]) {
+    await page.locator(`a[href="#${section}"]`).click();
+    await page.waitForURL(url + "/#" + section);
+  }
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.getByRole("button", { name: "Разделы", exact: true }).click();
+  await page.locator('a[href="#matrix"]').click();
+  await page.locator("table.matrix").waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  if (screenshots)
+    await page.screenshot({ path: ".local/reports/mobile-matrix.png" });
+  const logout = await page.request.post(url + "/api/logout", {
+    headers: { "X-Tariff": "local" },
+  });
+  assert.equal(logout.status(), 200);
+  assert.equal((await page.request.get(url + "/api/state")).status(), 401);
+  assert.deepEqual(errors, []);
+  console.log(
+    "Playwright · вход, матрица, источник, разделы, мобильная навигация, выход",
+    build.commit,
+    "OK",
+  );
+} catch (error) {
+  if (fixture)
+    await page.screenshot({
+      path: ".local/reports/app-failed.png",
+      mask: [page.locator("input")],
+    });
+  if (errors.length) console.error(errors);
+  throw error;
+} finally {
+  await browser.close();
+}
