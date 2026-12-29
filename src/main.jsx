@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Research from "./Research";
+import Tasks from "./Tasks";
 import { AccountPanel } from "./AccountPanel";
 import { Savings, CoveragePanel } from "./Savings";
 import TestBuild from "./TestBuild";
@@ -11,6 +12,7 @@ import { Input } from "@alfalab/core-components-input";
 import {
   RefreshCw,
   FileSearch,
+  ListChecks,
   MessageSquare,
   ArrowUp,
   Menu,
@@ -245,6 +247,7 @@ const pages = {
   matrix: ["Матрица", Matrix],
   savings: ["Накопления", Savings],
   research: ["Исследования", Research],
+  tasks: ["Задания", Tasks],
   history: ["Изменения", Changes],
   products: ["Продукты", Products],
   news: ["Новости", News],
@@ -253,6 +256,8 @@ const pages = {
   sources: ["Источники", Manage],
 };
 function SectionIcon({ name }) {
+  if (name === "tasks")
+    return <ListChecks className="sectionIcon" size={22} aria-hidden="true" />;
   if (name === "research")
     return <FileSearch className="sectionIcon" size={22} aria-hidden="true" />;
   return (
@@ -320,7 +325,7 @@ function Navigation({ page }) {
         aria-label="Разделы радара"
       >
         {Object.entries(pages)
-          .filter(([k]) => k !== "research" || db.account)
+          .filter(([k]) => !["research", "tasks"].includes(k) || db.account)
           .map(([k, [name]]) => {
             return (
               <a
@@ -525,7 +530,8 @@ function App() {
   if (!db) return <div className="empty">{notice || "Загружаю данные…"}</div>;
   const [key, query] = route.slice(1).split("?");
   const page =
-    Object.hasOwn(pages, key) && (key !== "research" || db.account)
+    Object.hasOwn(pages, key) &&
+    (!["research", "tasks"].includes(key) || db.account)
       ? key
       : "overview";
   const bank = new URLSearchParams(query).get("bank");

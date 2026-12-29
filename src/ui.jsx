@@ -88,7 +88,13 @@ export async function api(path, body) {
     throw Error(
       typeof data.detail === "string"
         ? data.detail
-        : "Проверьте введённые данные",
+        : data.detail
+            ?.find?.(
+              (entry) =>
+                entry.type === "value_error" &&
+                /^Value error, [А-ЯЁ]/u.test(entry.msg),
+            )
+            ?.msg.slice(13) || "Проверьте введённые данные",
     );
   return data;
 }

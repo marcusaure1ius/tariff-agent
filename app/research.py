@@ -99,7 +99,9 @@ def present(row, c=None):
             try:
                 book_skills.active(
                     c,
-                    identity.lookup(c, viewer.id if viewer else row["owner"]),
+                    identity.lookup(c, viewer.id)
+                    if viewer
+                    else workspaces.principal(c, row["owner"], row["team"]),
                     args["skill"],
                     row["team"],
                 )
@@ -221,7 +223,7 @@ def recent(team=None, search=""):
         )
 
 
-def check_capacity(c, owner, team=None):
+def check_capacity(c, owner, team=None, needed=1):
     where = "team=?" if team else "owner=? AND team IS NULL"
     count = c.one(
         "SELECT count(*) AS n FROM research WHERE "
@@ -229,14 +231,14 @@ def check_capacity(c, owner, team=None):
         + " AND status IN ('queued','running')",
         (team or owner,),
     )["n"]
-    if count >= MAX_OPEN:
+    if count + needed > MAX_OPEN:
         raise identity.AccessError(
             "Уже выполняется пять исследований. Дождитесь завершения или остановите одно.",
             429,
         )
 
 
-def enqueue(c, req, owner, *, origin=None, team=None):
+def enqueue(c, req, owner, *, origin=None, team=None, allow_missing=False):
     args = encode(req.model_dump(mode="json"))
     if origin:
         prior = c.one("SELECT * FROM research WHERE origin=?", (origin,))
@@ -252,7 +254,11 @@ def enqueue(c, req, owner, *, origin=None, team=None):
             return present(prior, c)
     actor = workspaces.principal(c, owner, team)
     workspaces.ensure_tools(c, team, model=req.model, browser=req.browser)
-    if req.connector and not connectors.item(c, actor, req.connector, team):
+    if (
+        req.connector
+        and not connectors.item(c, actor, req.connector, team)
+        and (not allow_missing or req.requireConnector)
+    ):
         raise identity.AccessError("Нет доступа к источнику MCP")
     if req.browser and (not can_browse(actor) or req.banks[0] not in sources.BANKS):
         raise identity.AccessError("Нет доступа к поиску в браузере для этого банка")

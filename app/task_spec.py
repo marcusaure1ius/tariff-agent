@@ -1,0 +1,376 @@
+"""User-defined monitoring instructions. Preparing a draft never schedules work."""
+
+import re
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import Field, field_validator, model_validator
+
+from . import regions, research_tools, sources
+from .model_gateway import Strict
+from .research_plan import Request
+from .savings import Amount, Clock, Currency, DayCount, Rate, Scenario
+from .source_map import TOPIC
+
+Product = Literal["rko", "deposit", "savings", "tax", "overnight"]
+Source = Literal["changes", "news", "coverage", "rates", "documents", "placement"]
+Key = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+Bank = Annotated[str, Field(pattern=r"^[\w-]{1,60}$")]
+Week = Annotated[int, Field(strict=True, ge=0, le=6)]
+DAYS = list(range(7))
+
+
+class Timing(Strict):
+    kind: Literal["once", "weekly", "event"] = "once"
+    zone: str = Field(default="Europe/Moscow", min_length=1, max_length=64)
+    day: date | None = None
+    clock: Clock = "09:00"
+    days: list[Week] = Field(default_factory=lambda: DAYS.copy(), max_length=7)
+    interval: Literal[15, 30, 60, 180, 360, 720, 1440] = 60
+
+    @field_validator("zone")
+    @classmethod
+    def zone_name(cls, v):
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("Выберите часовой пояс из списка") from None
+        return v
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if self.kind == "weekly" and not self.days:
+            raise ValueError("Укажите хотя бы один день недели")
+        if len(set(self.days)) != len(self.days):
+            raise ValueError("Дни недели повторяются")
+        if self.day and not 2000 <= self.day.year <= 2095:
+            raise ValueError("Проверьте дату запуска")
+        return self
+
+    def on(self, day):
+        # For repeated wall times use the first occurrence. Never execute a slot twice.
+        zone = ZoneInfo(self.zone)
+        wall = datetime.combine(day, time.fromisoformat(self.clock))
+        instant = int(wall.replace(tzinfo=zone, fold=0).timestamp())
+        if datetime.fromtimestamp(instant, zone).replace(tzinfo=None) != wall:
+            return None
+        return instant
+
+    def next(self, now, *, first=False):
+        if self.kind == "once":
+            if not first:
+                return None
+            if not self.day:
+                return now
+            slot = self.on(self.day)
+            if slot is None or slot < now - 59:
+                raise ValueError("Выберите будущее время разового запуска")
+            return max(now, slot)
+        if self.kind == "event":
+            return now if first else now + self.interval * 60
+        today = datetime.fromtimestamp(now, ZoneInfo(self.zone)).date()
+        for offset in range(15):
+            day = today + timedelta(days=offset)
+            if day.weekday() in self.days:
+                slot = self.on(day)
+                if slot and slot > now:
+                    return slot
+        raise ValueError("Проверьте расписание")
+
+
+class Condition(Strict):
+    kind: Literal["changed", "news", "rank", "rate_above", "rate_below"] = "changed"
+    bank: Bank | None = None
+    threshold: Decimal = Field(
+        default=3, ge=0, le=10000, max_digits=10, decimal_places=4, allow_inf_nan=False
+    )
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if self.kind in {"rank", "rate_below", "rate_above"} and not self.bank:
+            raise ValueError("Укажите банк для наблюдения")
+        if self.kind == "rank" and not (
+            1 <= self.threshold <= 19 and self.threshold == int(self.threshold)
+        ):
+            raise ValueError("Место в рейтинге должно быть от 1 до 19")
+        return self
+
+
+class Terms(Strict):
+    amount: Amount = Field(default=Decimal(1000000), gt=0)
+    days: DayCount = 30
+    currency: Currency = "RUB"
+    share: Rate = Field(default=Decimal(6), gt=0)
+    eligible: Literal["ip", "company"] = "ip"
+    start: date | None = None
+
+
+class Task(Strict):
+    title: str = Field(min_length=2, max_length=130)
+    goal: str = Field(min_length=2, max_length=2400)
+    products: list[Product] = Field(default_factory=list, max_length=5)
+    banks: list[Bank] = Field(default_factory=list, max_length=20)
+    sources: list[Source] = Field(default_factory=list, max_length=6)
+    query: str = Field(default="", max_length=150)
+    area: str = Field(default="", max_length=90)
+    segment: Literal["", "ИП", "ЮЛ"] = ""
+    terms: Terms = Field(default_factory=Terms)
+    format: Literal["brief", "report", "table"] = "report"
+    when: Timing = Field(default_factory=Timing)
+    condition: Condition | None = None
+    steps: int = Field(default=3, strict=True, ge=1, le=6)
+    tokens: int = Field(default=18000, strict=True, ge=1, le=100000)
+    browser: bool = Field(default=False, strict=True)
+    model: bool = Field(default=False, strict=True)
+    connector: Key | None = None
+    requireConnector: bool = Field(default=False, strict=True)
+    skill: Key | None = None
+
+    @field_validator("title", "goal")
+    @classmethod
+    def plain(cls, text):
+        result = " ".join(text.split())
+        if len(result) < 2 or "\0" in result:
+            raise ValueError("Заполните название и цель")
+        return result
+
+    @model_validator(mode="after")
+    def coherent(self):
+        for items in (self.products, self.banks, self.sources):
+            if len(items) != len(set(items)):
+                raise ValueError("Выберите каждый вариант только один раз")
+        if self.browser and len(self.banks) != 1:
+            raise ValueError("Для поиска в браузере выберите один банк")
+        if self.requireConnector and not self.connector:
+            raise ValueError("Требуется источник MCP")
+        if self.skill and len(self.banks) > 1:
+            raise ValueError("Навык привязан к одному банку")
+        if (
+            "placement" in self.sources
+            and not set(self.products) & sources.DIRECTIONS.keys()
+        ):
+            raise ValueError("Для сравнения накоплений выберите продукт")
+        if self.when.kind == "event":
+            c = self.condition
+            if not c:
+                raise ValueError("Задайте событие для наблюдения")
+            if c.bank and self.banks and c.bank not in self.banks:
+                raise ValueError("Добавьте отслеживаемый банк в выборку")
+            if c.kind in {"rank", "rate_above", "rate_below"}:
+                if (
+                    len(self.products) != 1
+                    or self.products[0] not in sources.DIRECTIONS
+                ):
+                    raise ValueError(
+                        "Для этого условия выберите один продукт накоплений"
+                    )
+                if c.kind == "rank" and self.banks and len(self.banks) <= c.threshold:
+                    raise ValueError(
+                        "В сравнении должно быть больше банков, чем мест в группе"
+                    )
+        elif self.condition is not None:
+            raise ValueError("Для условия выберите наблюдение за событием")
+        if max(len(self.products), 1) * self.tokens > 200000 and self.model:
+            raise ValueError("Уменьшите общий бюджет до 200 000 токенов на запуск")
+        for product in self.products or [""]:
+            self.required(product)
+        return self
+
+    def required(self, product):
+        chosen = list(self.sources)
+        if self.condition:
+            if self.condition.kind in ("rank", "rate_above", "rate_below"):
+                chosen.insert(0, "placement")
+            if self.condition.kind == "news":
+                chosen.insert(0, "news")
+        local = [
+            s
+            for s in dict.fromkeys(chosen)
+            if (s != "placement" or product in sources.DIRECTIONS)
+            and (s not in ("changes", "rates") or product in ("rko", ""))
+        ]
+        if chosen and not local:
+            raise ValueError("Выбранный источник не подходит для продукта")
+        if (
+            len(local)
+            + int(self.browser)
+            + int(bool(self.skill))
+            + int(bool(self.connector))
+            > self.steps
+        ):
+            raise ValueError("Увеличьте число шагов для выбранных источников")
+        return local
+
+    def requests(self, instant):
+        start = (
+            self.terms.start
+            or datetime.fromtimestamp(instant, ZoneInfo(self.when.zone)).date()
+        )
+        for product in self.products or [""]:
+            scenario = None
+            if product in sources.DIRECTIONS:
+                scenario = Scenario(
+                    product=product,
+                    amount=self.terms.amount,
+                    start=start,
+                    days=1 if product == "overnight" else self.terms.days,
+                    currency=self.terms.currency,
+                    eligible=self.terms.eligible,
+                    share=self.terms.share if product == "tax" else None,
+                )
+            yield Request(
+                question=self.goal,
+                banks=self.banks,
+                product=product,
+                query=self.query,
+                area=self.area,
+                segment=self.segment,
+                readers=self.required(product),
+                scenario=scenario,
+                steps=self.steps,
+                tokens=self.tokens,
+                browser=self.browser,
+                model=self.model,
+                connector=self.connector or "",
+                requireConnector=self.requireConnector,
+                skill=self.skill or "",
+                independent=True,
+                market=bool(
+                    self.condition and self.condition.kind == "rank" and not self.banks
+                ),
+            )
+
+
+class Prompt(Strict):
+    text: str = Field(min_length=2, max_length=2400)
+
+
+def interpret(text, now):
+    """Conservative extraction into an editable draft, never into an executable action."""
+    text = " ".join(text.split())
+    q = text.casefold().replace("ё", "е").replace("‑", "-").replace("–", "-")
+    products = [k for k, v in TOPIC.items() if re.search(v, q)]
+    if re.search(
+        r"\bрко\b|тариф\w* (?:по |на )?(?:сняти|перевод|платеж)|расчетн\w+ счет", q
+    ):
+        products.insert(0, "rko")
+    banks = research_tools.banks_for(q, sources.BANKS)
+    terms = {}
+    if m := re.search(
+        r"(?<![\d,.])(\d{1,3}(?: \d{3})+|\d+)([.,]\d{1,2})?\s*(млн|миллион\w*|тыс\.?|тысяч\w*|млрд|миллиард\w*)?\s*(?:₽|руб\w*|доллар\w*|евро|юан\w*|cny|rub|usd|eur)(?!\w)",
+        q,
+    ):
+        unit = m[3] or ""
+        factor = (
+            10**9
+            if unit.startswith(("млрд", "миллиард"))
+            else 10**6
+            if unit.startswith(("млн", "миллион"))
+            else 1000
+            if unit
+            else 1
+        )
+        terms["amount"] = (
+            Decimal(m[1].replace(" ", "") + (m[2] or "").replace(",", ".")) * factor
+        )
+    elif m := re.search(r"\b(\d+(?:[.,]\d+)?)\s*(?:млн|миллион\w*)\b", q):
+        terms["amount"] = Decimal(m[1].replace(",", ".")) * 1000000
+    for token, currency in [
+        (r"юан|cny", "CNY"),
+        (r"доллар|usd", "USD"),
+        (r"евро|eur", "EUR"),
+    ]:
+        if re.search(token, q):
+            terms["currency"] = currency
+    if m := re.search(r"\b(\d{1,3})\s*(?:дн(?:ей|я|и)?|день|суток)\b", q):
+        terms["days"] = int(m[1])
+    if re.search(r"\b(?:ооо|юл|юрлиц\w*)\b", q):
+        terms["eligible"] = "company"
+    if "tax" in products and (
+        m := re.search(r"(?:отчисл\w*|резерв\w*)\s*(\d+(?:[.,]\d+)?)\s*%", q)
+    ):
+        terms["share"] = m[1].replace(",", ".")
+    weekdays = []
+    for i, day in enumerate(
+        ["понедельник", "вторник", "сред", "четверг", "пятниц", "суббот", "воскресень"]
+    ):
+        if re.search(r"\b" + day + r"(?:ам|у|ы|а|е|ям|я|и)?\b", q):
+            weekdays.append(i)
+    when = {}
+    if "будн" in q:
+        weekdays = list(range(5))
+    if weekdays or re.search(
+        r"ежеднев|кажд\w+ (?:день|утро|вечер|недел)|по утрам|по вечерам|регулярн", q
+    ):
+        when.update(
+            kind="weekly", days=weekdays or ([0] if "недел" in q else DAYS.copy())
+        )
+    if m := re.search(r"(?<![\d.])([01]?\d|2[0-3]):([0-5]\d)\b", q):
+        when["clock"] = f"{int(m[1]):02d}:{m[2]}"
+    elif m := re.search(
+        r"\bв ([01]?\d|2[0-3])(?:\s*час\w*|\s+утра|\s+вечера|\s+мск)(?!\w)", q
+    ):
+        hour = int(m[1])
+        when["clock"] = (
+            f"{hour + 12 if hour < 12 and 'вечера' in m[0] else hour:02d}:00"
+        )
+    elif "вечер" in q:
+        when["clock"] = "18:00"
+    today = datetime.fromtimestamp(now, ZoneInfo("Europe/Moscow")).date()
+    if not when.get("kind"):
+        if m := re.search(r"\b(\d{2})\.(\d{2})\.(20\d\d)\b", q):
+            when["day"] = date(int(m[3]), int(m[2]), int(m[1]))
+        elif "завтра" in q or "сегодня" in q or "clock" in when:
+            when["day"] = today + timedelta(days=int("завтра" in q))
+    condition = None
+    if re.search(
+        r"сообщ\w* (?:мне )?(?:если|когда|как только|об измен)|уведом\w*|следи\b|отслеживай|выйдет из|выпадет из|перестанет входить",
+        q,
+    ):
+        when = {"kind": "event"}
+        condition = {"kind": "news" if "новост" in q else "changed"}
+        if len(products) == 1 and products[0] in sources.DIRECTIONS:
+            if m := re.search(r"(?:топ[ -]?(\d+)|тройк|пятерк|десятк)", q):
+                condition = dict(
+                    kind="rank",
+                    threshold=int(
+                        m[1] or (5 if "пятерк" in q else 10 if "десятк" in q else 3)
+                    ),
+                    bank=banks[0] if banks else "alfa",
+                )
+                if len(banks) <= condition["threshold"]:
+                    banks = []
+            elif banks and (
+                m := re.search(
+                    r"(выше|ниже|превысит|меньше|больше)\s*(\d+(?:[.,]\d+)?)\s*%", q
+                )
+            ):
+                condition = dict(
+                    kind="rate_below" if m[1] in ("ниже", "меньше") else "rate_above",
+                    threshold=m[2].replace(",", "."),
+                    bank=banks[0],
+                )
+    quote = re.search(r'[«"]([^»"]{2,150})[»"]', text)
+    return Task(
+        title=text[:110],
+        goal=text,
+        products=products,
+        banks=banks,
+        terms=terms,
+        when=when,
+        condition=condition,
+        area=regions.question_area(text, {"docs": []}),
+        segment="ИП"
+        if re.search(r"\bип\b", q)
+        else "ЮЛ"
+        if terms.get("eligible") == "company"
+        else "",
+        query=quote[1] if quote else "",
+        format="table"
+        if "таблиц" in q
+        else "brief"
+        if re.search(r"кратк|коротк", q)
+        else "report",
+    )

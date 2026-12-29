@@ -26,6 +26,8 @@ PERSONAL_POSTS = {
     "/api/compare",
     "/api/placements/compare",
     "/api/ask",
+    "/api/tasks",
+    "/api/tasks/draft",
     "/api/research",
     "/api/research/cancel",
     "/api/research/resume",
@@ -46,6 +48,7 @@ LEAD_POSTS = {
 PERSONAL_GETS = {
     "access",
     "research",
+    "tasks",
     "skills",
     "health",
     "overview/activity",
@@ -74,7 +77,15 @@ def allowed(actor, method, path):
         return (
             key in PERSONAL_GETS
             or key.startswith(
-                ("research/", "sources/pages/", "file/", "evidence/", "text/", "jobs/")
+                (
+                    "tasks/",
+                    "research/",
+                    "sources/pages/",
+                    "file/",
+                    "evidence/",
+                    "text/",
+                    "jobs/",
+                )
             )
             or (key.startswith("sources/") and key.endswith("/history"))
         )

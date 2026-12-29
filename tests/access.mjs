@@ -295,6 +295,74 @@ try {
       "Сводка команды для тестовой проверки доступа",
     ),
   );
+  await guest.goto(url + "/#tasks");
+  const taskAction = (name) =>
+    guest.getByRole("button", { name, exact: true }).click();
+  await guest
+    .locator("#taskPrompt")
+    .fill(
+      "Каждое утро в 08:30 сравни депозиты Сбера и ВТБ на 2,5 млн рублей на 45 дней в таблице",
+    );
+  await taskAction("Заполнить из текста");
+  assert.equal(
+    Number(await guest.getByLabel("Сумма размещения").inputValue()),
+    2500000,
+  );
+  assert.equal(await guest.getByLabel("Срок, дней").inputValue(), "45");
+  assert.equal(await guest.getByLabel("Время запуска").inputValue(), "08:30");
+  const future = new Date(Date.now() + 6 * 3600000).toISOString().slice(11, 16);
+  await guest.getByLabel("Время запуска").fill(future);
+  await guest
+    .getByLabel("Название задания")
+    .fill("Утреннее сравнение депозитов");
+  await capture(guest, "task-draft");
+  await taskAction("Сохранить черновик");
+  await guest.locator(".taskSummary .taskState.draft").waitFor();
+  const taskUrl =
+    url +
+    "/api/tasks/" +
+    new URLSearchParams(guest.url().split("?")[1]).get("task");
+  const savedDraft = await (await guest.request.get(taskUrl)).json();
+  assert.equal(savedDraft.next, null);
+  assert.deepEqual(savedDraft.history, []);
+  assert.equal((await admin.request.get(taskUrl)).status(), 404);
+  await taskAction("Открыть черновик");
+  assert.equal(await guest.getByLabel("Время запуска").inputValue(), future);
+  await taskAction("Подтвердить расписание");
+  await taskAction("Приостановить");
+  await taskAction("Возобновить");
+  await taskAction("Приостановить");
+  await guest.locator(".taskSummary .taskState.paused").waitFor();
+  await taskAction("Пустая форма");
+  await guest.getByLabel("Название задания").fill("События банка");
+  await guest.getByLabel("Цель исследования").fill("Какие новости у Сбера?");
+  await taskAction("Подтвердить и запустить");
+  await guest
+    .locator(".taskSummary h2")
+    .filter({ hasText: "События банка" })
+    .waitFor();
+  await guest.reload();
+  await guest
+    .locator(".taskSummary .taskState.completed")
+    .waitFor({ timeout: 25000 });
+  await guest.locator(".taskDelivery .rsNext").waitFor();
+  await guest
+    .locator(".taskDelivery")
+    .getByText(/в доступных источниках нет публикаций/)
+    .waitFor();
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await guest.locator(".taskHistory").scrollIntoViewIfNeeded();
+  await capture(guest, "tasks");
+  await guest
+    .locator(".taskDelivery")
+    .getByRole("link", { name: "Открыть исследование" })
+    .click();
+  await guest.locator(".rsFocus .rsState.done").waitFor();
   const remove = await admin.request.post(url + "/api/access/membership", {
     headers: { "x-tariff": "local" },
     data: { team: "savings", account: result.user.id, role: null },

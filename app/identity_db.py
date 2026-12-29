@@ -109,6 +109,30 @@ CREATE TABLE IF NOT EXISTS research_outputs (
     collected BIGINT NOT NULL, evidence TEXT NOT NULL,
     PRIMARY KEY(run,step), UNIQUE(run,tool)
 );
+CREATE TABLE IF NOT EXISTS assignments (
+    id TEXT PRIMARY KEY, creator TEXT NOT NULL REFERENCES accounts(id), team TEXT REFERENCES teams(id),
+    origin TEXT UNIQUE, created BIGINT NOT NULL, updated BIGINT NOT NULL,
+    version INTEGER NOT NULL, spec TEXT NOT NULL, status TEXT NOT NULL, next_at BIGINT,
+    baseline TEXT, problem TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS assignments_due ON assignments(status,next_at);
+CREATE INDEX IF NOT EXISTS assignments_workspace ON assignments(team,creator,updated);
+CREATE TABLE IF NOT EXISTS assignment_versions (
+    task TEXT NOT NULL REFERENCES assignments(id), version INTEGER NOT NULL, actor TEXT NOT NULL REFERENCES accounts(id),
+    created BIGINT NOT NULL, action TEXT NOT NULL, spec TEXT NOT NULL, PRIMARY KEY(task,version)
+);
+CREATE TABLE IF NOT EXISTS assignment_runs (
+    id TEXT PRIMARY KEY, task TEXT NOT NULL REFERENCES assignments(id), version INTEGER NOT NULL,
+    planned BIGINT NOT NULL, started BIGINT NOT NULL, finished BIGINT, status TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '', alert INTEGER NOT NULL DEFAULT 0, observation TEXT,
+    UNIQUE(task,version,planned), FOREIGN KEY(task,version) REFERENCES assignment_versions(task,version)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_live_assignment ON assignment_runs(task) WHERE status='running';
+CREATE INDEX IF NOT EXISTS assignment_timeline ON assignment_runs(task,started);
+CREATE TABLE IF NOT EXISTS assignment_steps (
+    run TEXT NOT NULL REFERENCES assignment_runs(id), study TEXT NOT NULL UNIQUE REFERENCES research(id),
+    product TEXT NOT NULL, PRIMARY KEY(run,product)
+);
 CREATE TABLE IF NOT EXISTS migration_archive (
     id TEXT PRIMARY KEY, at BIGINT NOT NULL, payload TEXT NOT NULL
 );
