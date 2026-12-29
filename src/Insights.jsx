@@ -1,3 +1,4 @@
+import { settingsStore } from "./ui";
 import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -470,7 +471,7 @@ export function MonthlyCosts({ data, error }) {
       r && r.bank !== "alfa"
         ? r.bank
         : prices.find((x) => x.bank !== "alfa")?.bank;
-    localStorage.setItem(
+    settingsStore.setItem(
       preferenceKey,
       JSON.stringify({
         segment: p.segment,
@@ -703,13 +704,13 @@ export function Alerts() {
               onClick={() => {
                 if (r.type === "profile") {
                   const prefs = JSON.parse(
-                    localStorage.getItem(preferenceKey) || "{}",
+                    settingsStore.getItem(preferenceKey) || "{}",
                   );
                   const selection =
                     r.bank === "alfa"
                       ? { base: label(r) }
                       : { bank: r.bank, rival: label(r) };
-                  localStorage.setItem(
+                  settingsStore.setItem(
                     preferenceKey,
                     JSON.stringify({
                       ...prefs,

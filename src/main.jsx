@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { AccountPanel } from "./AccountPanel";
 import TestBuild from "./TestBuild";
 import { PagePanel } from "./OfficialPages";
 import { SectionData } from "./SectionData";
@@ -12,6 +13,7 @@ import {
   Menu,
   X,
   LogOut,
+  UserRound,
 } from "lucide-react";
 import "@alfalab/core-components-vars/colors-bluetint.css";
 import "@alfalab/core-components-vars/colors-addons.css";
@@ -22,6 +24,7 @@ import "@alfalab/core-components-vars/common.css";
 import "@alfalab/core-components-vars/typography-vars.css";
 import {
   api,
+  bindAccount,
   Context,
   useApp,
   Btn,
@@ -139,18 +142,22 @@ function Ask({ question = "" }) {
                   {result.proposal.url}
                 </External>
                 <div className="flex">
-                  <Btn
-                    view="primary"
-                    disabled={busy || q.trim() !== result.request}
-                    onClick={async () => {
-                      if (await submit("sources", result.proposal))
-                        answer({
-                          text: "Источник есть в реестре. При следующем обходе агент его проверит.",
-                        });
-                    }}
-                  >
-                    Подтвердить источник
-                  </Btn>
+                  {!db.account || db.account.admin ? (
+                    <Btn
+                      view="primary"
+                      disabled={busy || q.trim() !== result.request}
+                      onClick={async () => {
+                        if (await submit("sources", result.proposal))
+                          answer({
+                            text: "Источник есть в реестре. При следующем обходе агент его проверит.",
+                          });
+                      }}
+                    >
+                      Подтвердить источник
+                    </Btn>
+                  ) : (
+                    <p>Добавить источник может администратор.</p>
+                  )}
                   <Btn disabled={busy} onClick={() => answer(null)}>
                     Отменить
                   </Btn>
@@ -294,11 +301,30 @@ function Navigation({ page }) {
             </a>
           );
         })}
+        {db.account && (
+          <button
+            className="logout accountNav"
+            onClick={() => {
+              toggle(false);
+              show({ type: "account" });
+            }}
+          >
+            <UserRound size={20} />
+            Профиль и доступ
+          </button>
+        )}
         {db.canLogout && (
           <button
             className="logout"
             onClick={async () => {
-              if (await submit("logout", {})) window.location.replace("/");
+              if (await submit("logout", {})) {
+                if ("BroadcastChannel" in window) {
+                  const events = new BroadcastChannel("radar.session");
+                  events.postMessage("changed");
+                  events.close();
+                }
+                window.location.replace("/");
+              }
             }}
           >
             <LogOut size={20} /> Выйти
@@ -327,6 +353,7 @@ function Navigation({ page }) {
   );
 }
 const panels = {
+  account: AccountPanel,
   gap: GapPanel,
   channel: ChannelPanel,
   runtime: RuntimePanel,
@@ -359,20 +386,38 @@ function App() {
     const request = ++refreshId.current;
     try {
       const data = await api("state?view=desk");
-      if (request === refreshId.current) update(data);
+      if (request === refreshId.current) {
+        bindAccount(data);
+        update(data);
+      }
     } catch {
       if (request === refreshId.current) notify("Нет связи с сервером");
     }
   }
   useEffect(() => {
     refresh();
+    const channel =
+      "BroadcastChannel" in window
+        ? new BroadcastChannel("radar.session")
+        : null;
+    if (channel) channel.onmessage = () => window.location.reload();
+    const warn = (e) => notify(e.detail);
+    window.addEventListener("radar:preference-error", warn);
     const onHash = () => {
+      if (location.hash.startsWith("#join=")) {
+        window.location.replace("/login/" + location.hash);
+        return;
+      }
       window.scrollTo(0, 0);
       setRoute(location.hash);
       close();
     };
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    return () => {
+      channel?.close();
+      window.removeEventListener("radar:preference-error", warn);
+      window.removeEventListener("hashchange", onHash);
+    };
   }, []);
   useEffect(() => {
     let disposed = false,
@@ -479,15 +524,17 @@ function App() {
             <h1>{page === "overview" ? "Обзор рынка" : name}</h1>
           </div>
           <div className="flex">
-            <Btn
-              icon={RefreshCw}
-              loading={db.running}
-              disabled={db.running}
-              view="outlined"
-              onClick={() => run(page === "news" ? "news" : "all")}
-            >
-              {db.running ? "Проверяю" : "Обновить"}
-            </Btn>
+            {(!db.account || db.account.admin) && (
+              <Btn
+                icon={RefreshCw}
+                loading={db.running}
+                disabled={db.running}
+                view="outlined"
+                onClick={() => run(page === "news" ? "news" : "all")}
+              >
+                {db.running ? "Проверяю" : "Обновить"}
+              </Btn>
+            )}
             <Btn
               icon={MessageSquare}
               view="primary"
@@ -516,4 +563,6 @@ function App() {
     </Context.Provider>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+if (location.hash.startsWith("#join="))
+  window.location.replace("/login/" + location.hash);
+else createRoot(document.getElementById("root")).render(<App />);

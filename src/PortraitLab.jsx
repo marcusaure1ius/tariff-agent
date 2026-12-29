@@ -1,3 +1,4 @@
+import { settingsStore } from "./ui";
 import React, { useEffect, useState } from "react";
 import { Input } from "@alfalab/core-components-input";
 import { api, Btn, useApp, Logo, money, Select, date } from "./ui";
@@ -29,7 +30,7 @@ function Lab({ seed, data, mode, access, plan, baseline, draft, edit }) {
     [result, setResult] = useState(null),
     [error, fail] = useState("");
   const [history, save] = useState(() =>
-    JSON.parse(localStorage.getItem(key) || "[]"),
+    JSON.parse(settingsStore.getItem(key) || "[]"),
   );
   const [name, rename] = useState("");
   const payload = { plan, ...draft };
@@ -212,7 +213,7 @@ function Lab({ seed, data, mode, access, plan, baseline, draft, edit }) {
                       (h) => h.plan !== plan || h.name !== name.trim(),
                     ),
                   ];
-                  localStorage.setItem(key, JSON.stringify(list));
+                  settingsStore.setItem(key, JSON.stringify(list));
                   save(list);
                   rename("");
                 }}

@@ -28,7 +28,42 @@ export const date = (v, long = false) =>
       ...(long ? { year: "numeric", hour: "2-digit", minute: "2-digit" } : {}),
     })
     .replace(" г.", "");
+let accountId = null;
+let choices = {};
+let writes = Promise.resolve();
+
+export function bindAccount(data) {
+  if (accountId && accountId !== data.account?.id) {
+    window.location.reload();
+    return;
+  }
+  if (!accountId && data.account) {
+    accountId = data.account.id;
+    choices = { ...data.personalSettings };
+  }
+}
+
+export const settingsStore = {
+  getItem(key) {
+    return accountId
+      ? (choices[key] ?? null)
+      : window.localStorage.getItem(key);
+  },
+  setItem(key, value) {
+    if (!accountId) return window.localStorage.setItem(key, value);
+    choices[key] = value;
+    writes = writes
+      .then(() => api("access/preferences", { key, value }))
+      .catch((error) => {
+        window.dispatchEvent(
+          new CustomEvent("radar:preference-error", { detail: error.message }),
+        );
+      });
+  },
+};
+
 export async function api(path, body) {
+  const binding = accountId ? { "X-Radar-Account": accountId } : {};
   const isForm = body instanceof FormData;
   const resp = await fetch(
     "/api/" + path,
@@ -36,12 +71,13 @@ export async function api(path, body) {
       ? {
           method: "POST",
           headers: {
+            ...binding,
             "X-Tariff": "local",
             ...(!isForm ? { "Content-Type": "application/json" } : {}),
           },
           body: isForm ? body : JSON.stringify(body),
         }
-      : {},
+      : { headers: binding },
   );
   if (resp.status === 401) {
     window.location.reload();

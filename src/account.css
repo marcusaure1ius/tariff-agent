@@ -1,0 +1,186 @@
+.sidebar .accountNav + .logout {
+  margin-top: 0;
+}
+.acPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  line-height: 1.4;
+  font-size: 14px;
+  margin: 20px 0;
+  color: var(--ink);
+}
+.acPanel h3 {
+  font-size: 17px;
+  letter-spacing: -0.3px;
+  margin: 12px 0 0;
+}
+.acPanel p,
+.acPanel small {
+  color: #59606a;
+  display: block;
+  line-height: 1.45;
+  margin: 3px 0 0;
+}
+.acPanel small {
+  font-size: 13px;
+}
+.acPanel section,
+.acBlock form,
+.acInvite,
+.acLink {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.acBlock form {
+  margin: 16px 0 4px;
+}
+.acIdentity,
+.acPanel summary,
+.acRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.acIdentity svg {
+  color: #596579;
+}
+.acIdentity strong {
+  font-size: 19px;
+  font-weight: 600;
+}
+.acPanel :is(strong, b, small) {
+  overflow-wrap: anywhere;
+}
+.acBlock summary {
+  list-style: none;
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 38px;
+}
+.acBlock summary::-webkit-details-marker {
+  display: none;
+}
+.acBlock summary:after {
+  content: "+";
+  margin-left: auto;
+  font-size: 19px;
+  color: var(--muted);
+}
+.acBlock[open] summary:after {
+  content: "−";
+}
+.acRow {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.acRow > div {
+  min-width: 0;
+  flex: 1 1 115px;
+}
+.acInvite {
+  padding: 16px;
+  gap: 6px;
+  background: #f3f5f7;
+  border-radius: 13px;
+}
+.acInvite .acRow {
+  align-items: flex-end;
+}
+.acPanel label {
+  display: grid;
+  gap: 6px;
+  color: #4b5261;
+  font-size: 13px;
+}
+.acPanel input,
+.acPanel select {
+  width: 100%;
+  height: 46px;
+  border-radius: 9px;
+  border: 1px solid #ccd3db;
+  padding: 0 12px;
+  background: white;
+  color: #1f2530;
+  font: inherit;
+  font-size: 15px;
+  min-width: 0;
+}
+.acPanel .acRow > label,
+.acRow > input {
+  flex: 1 1 144px;
+}
+.acLine {
+  padding: 9px 0;
+  border-bottom: 1px solid #e7e8ea;
+}
+.acLine select {
+  max-width: 185px;
+  height: 39px;
+  font-size: 14px;
+}
+.acLink {
+  padding-top: 14px;
+  margin-top: 10px;
+  border-top: 1px solid #d4d9de;
+}
+.acLink input {
+  font-size: 13px;
+  height: 40px;
+}
+.acLine button,
+.acLink button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  color: #235aa6;
+  font-size: 14px;
+}
+.acPanel button:focus-visible,
+.acPanel summary:focus-visible {
+  outline: 2px solid #2964b8;
+  outline-offset: 3px;
+}
+.acPanel button:disabled {
+  opacity: 0.5;
+}
+.acLine button svg,
+.acLink button svg {
+  width: 16px;
+  height: 16px;
+}
+.acMessage,
+.acError {
+  font-weight: 500;
+  position: sticky;
+  top: 0;
+  background: #e9f5eb;
+  padding: 10px 12px;
+  color: #246338;
+  border-radius: 8px;
+  z-index: 1;
+}
+.acError {
+  color: #992017;
+  background: #fff1ef;
+}
+@media (max-width: 540px) {
+  .acInvite {
+    padding: 12px;
+  }
+  .acLine select {
+    max-width: 154px;
+  }
+  .acPanel input,
+  .acPanel select {
+    font-size: 16px;
+  }
+  .acInvite .acRow > label {
+    flex-basis: 100%;
+  }
+  .acInvite .acRow > button {
+    width: 100%;
+  }
+}

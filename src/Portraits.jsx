@@ -1,3 +1,4 @@
+import { settingsStore } from "./ui";
 import React, { useEffect, useState } from "react";
 import {
   Radar,
@@ -372,7 +373,7 @@ export function Profiles() {
     ].join(","),
   );
   const [prefs] = useState(() =>
-    JSON.parse(localStorage.getItem(preferenceKey) || "{}"),
+    JSON.parse(settingsStore.getItem(preferenceKey) || "{}"),
   );
   const [segment, setSegment] = useState(prefs.segment || "ИП"),
     [tab, setTab] = useState("matrix");
@@ -391,7 +392,7 @@ export function Profiles() {
     [mine, setMine] = useState(false),
     [saving, save] = useState(null);
   useEffect(() => {
-    localStorage.setItem(
+    settingsStore.setItem(
       preferenceKey,
       JSON.stringify({
         segment,

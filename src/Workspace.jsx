@@ -253,7 +253,8 @@ export function Dashboard() {
                 ))}
               </details>
             )}
-            {!db.docs.some((d) => d.bank === "alfa" && d.active) &&
+            {(!db.account || db.account.admin) &&
+              !db.docs.some((d) => d.bank === "alfa" && d.active) &&
               !list.some((r) => r.bank === "alfa") && (
                 <div className="hint">
                   Для сравнения с Альфой{" "}
@@ -757,9 +758,11 @@ export function Manage() {
         <section className="card daily">
           <div className="spread">
             <h2>Проверка рынка</h2>
-            <Btn icon={Plus} onClick={() => show({ type: "source" })}>
-              Добавить источник
-            </Btn>
+            {!db.account || db.account.admin ? (
+              <Btn icon={Plus} onClick={() => show({ type: "source" })}>
+                Добавить источник
+              </Btn>
+            ) : null}
           </div>
           <RunSchedule />
           <p>

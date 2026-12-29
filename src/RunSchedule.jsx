@@ -32,6 +32,22 @@ export function Schedule() {
       : publish < [...times].sort()[0]
         ? "Обзор должен выйти после первого запуска."
         : "";
+  if (db.account && !db.account.admin)
+    return (
+      <Panel title="Расписание проверок">
+        <p>Время московское. Расписание меняет администратор.</p>
+        <p>
+          {days.length
+            ? days
+                .map((d) => ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][d])
+                .join(", ") +
+              " · " +
+              times.join(", ")
+            : "Запуски отключены"}
+        </p>
+        <p>Утренний обзор · {publish}</p>
+      </Panel>
+    );
   return (
     <Panel title="Расписание проверок">
       <form

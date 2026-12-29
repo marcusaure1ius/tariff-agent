@@ -52,14 +52,16 @@ export function Documents() {
     <section className="card">
       <div className="spread">
         <BankSelect value={bank} onChange={set} all />
-        <Btn
-          icon={Upload}
-          onClick={() =>
-            show({ type: "upload", bank: bank === "all" ? "alfa" : bank })
-          }
-        >
-          Загрузить файл
-        </Btn>
+        {!db.account || db.account.admin ? (
+          <Btn
+            icon={Upload}
+            onClick={() =>
+              show({ type: "upload", bank: bank === "all" ? "alfa" : bank })
+            }
+          >
+            Загрузить файл
+          </Btn>
+        ) : null}
       </div>
       {!!refs.length && (
         <details className="supplements method">
@@ -253,11 +255,14 @@ export function DocumentPanel({ id }) {
           )}
         </div>
       )}
-      {d.active && !d.referenceOnly && !d.directions && (
-        <Btn icon={Plus} onClick={() => show({ type: "map", id })}>
-          Добавить условие из текста
-        </Btn>
-      )}
+      {d.active &&
+        !d.referenceOnly &&
+        (!db.account || db.account.admin) &&
+        !d.directions && (
+          <Btn icon={Plus} onClick={() => show({ type: "map", id })}>
+            Добавить условие из текста
+          </Btn>
+        )}
       <div>
         <h3>{d.active ? "Сопоставление услуг" : "Архивная версия"}</h3>
         {d.rows
@@ -434,275 +439,297 @@ export function Mapping({ id, row, fromReview }) {
           К сборнику
         </button>
       </div>
-      <form
-        className="mappingForm"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (rejecting || busy || loading) return;
-          const f = new FormData(e.target);
-          let tiers;
-          formFail("");
-          try {
-            tiers = readTiers(f);
-          } catch (error) {
-            formFail(error.message);
-            return;
-          }
-          if (
-            await submit("approve/" + id, {
-              id: row?.id || "",
-              service,
-              loc,
-              quote,
-              amount: f.get("amount") === "" ? null : Number(f.get("amount")),
-              tiers,
-              ...Object.fromEntries(
-                [
-                  "region",
-                  "segment",
-                  "unit",
-                  "period",
-                  "currency",
-                  "variant",
-                  "start",
-                  "end",
-                  "exception",
-                  "category",
-                  "clause",
-                  "published",
-                ].map((k) => [k, f.get(k)]),
-              ),
-              ...Object.fromEntries(
-                ["limit", "minimum", "maximum", "percent", "fixed"].map((k) => [
-                  k,
-                  f.get(k) ? Number(f.get(k)) : null,
-                ]),
-              ),
-              individual: f.has("individual"),
-              plan: f.get("plan"),
-              note: f.get("note"),
-            })
-          )
-            done();
-        }}
-      >
-        {!row ? (
-          <>
-            <Select
-              label="Страница или строка"
-              options={Object.fromEntries(
-                Object.keys(pages).map((p) => [p, p]),
-              )}
-              value={loc}
-              onChange={(v) => {
-                setLoc(v);
-                setQuote("");
-              }}
-            />
-            <pre>{pages[loc]}</pre>
-            <textarea
-              maxLength={2000}
-              required
-              placeholder="Скопируйте нужный фрагмент из текста выше"
-              value={quote}
-              onChange={(e) => setQuote(e.target.value)}
-            />
-          </>
-        ) : (
-          <div className="mappingQuote">
-            {row.name && <b>{row.name}</b>}
-            <Evidence row={row} />
-          </div>
-        )}
-        <External href={fileTarget(id, loc)}>
-          {loc} · Сверить с оригиналом
-        </External>
-        <div className="mappingService">
-          <div className="spread">
-            <b>Услуга Альфа-Банка</b>
-            <button
-              type="button"
-              className="link"
-              disabled={!quote.trim() || loading}
-              onClick={suggest}
-            >
-              {loading
-                ? "Подбираем…"
-                : db.model
-                  ? "Подобрать с ИИ"
-                  : "Найти по словарю"}
-            </button>
-          </div>
-          <ServiceSelect value={service} onChange={updateService} />
-          {row?.reason && (
-            <details>
-              <summary>Почему выбрана эта услуга</summary>
-              <small>{row.reason}</small>
-            </details>
-          )}
-          {row?.revision && (
-            <small>
-              Редакция от {row.revision}. Уточните дату вступления в силу по
-              документу.
-            </small>
-          )}
-          {suggestion && <small role="status">{suggestion}</small>}
-        </div>
-        <Input
-          block
-          required
-          name="plan"
-          label="Название пакета"
-          defaultValue={row?.plan || ""}
-          maxLength={160}
-        />
-        <div className="mappingAmounts">
-          <Input
-            block
-            name="amount"
-            type="number"
-            step="any"
-            min={0}
-            label="Ставка"
-            defaultValue={String(row?.amount ?? "")}
-          />
-          <Input
-            block
-            name="unit"
-            label="Единица"
-            value={unit}
-            onChange={(e) => setUnit(e.target.value)}
-          />
-        </div>
-        <div className="fields">
-          <div className="fieldSelect">
-            Сегмент
-            <Select
-              name="segment"
-              label="Сегмент"
-              defaultValue={row?.segment}
-              options={{ "": "Не указан", ЮЛ: "ЮЛ", ИП: "ИП", Все: "Все" }}
-            />
-          </div>
-          <div className="fieldSelect">
-            Категория
-            <Select
-              name="category"
-              label="Категория"
-              defaultValue={row?.category}
-              options={db.categories}
-            />
-          </div>
-          {Object.entries({
-            region: "Регион",
-            period: "Период",
-            currency: "Валюта",
-            published: "Опубликовано",
-            start: "Действует с",
-            end: "Действует до",
-            variant: "Вариант",
-            clause: "Пункт",
-          }).map(([k, label]) => (
-            <label key={k}>
-              {label}
-              <input
-                type={
-                  ["start", "end", "published"].includes(k) ? "date" : "text"
-                }
-                name={k}
-                defaultValue={
-                  row?.[k] ||
-                  {
-                    currency: "RUB",
-                    variant: "Стандарт",
-                  }[k] ||
-                  ""
-                }
+      {(!db.account || db.account.admin) && !d.directions ? (
+        <form
+          className="mappingForm"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (rejecting || busy || loading) return;
+            const f = new FormData(e.target);
+            let tiers;
+            formFail("");
+            try {
+              tiers = readTiers(f);
+            } catch (error) {
+              formFail(error.message);
+              return;
+            }
+            if (
+              await submit("approve/" + id, {
+                id: row?.id || "",
+                service,
+                loc,
+                quote,
+                amount: f.get("amount") === "" ? null : Number(f.get("amount")),
+                tiers,
+                ...Object.fromEntries(
+                  [
+                    "region",
+                    "segment",
+                    "unit",
+                    "period",
+                    "currency",
+                    "variant",
+                    "start",
+                    "end",
+                    "exception",
+                    "category",
+                    "clause",
+                    "published",
+                  ].map((k) => [k, f.get(k)]),
+                ),
+                ...Object.fromEntries(
+                  ["limit", "minimum", "maximum", "percent", "fixed"].map(
+                    (k) => [k, f.get(k) ? Number(f.get(k)) : null],
+                  ),
+                ),
+                individual: f.has("individual"),
+                plan: f.get("plan"),
+                note: f.get("note"),
+              })
+            )
+              done();
+          }}
+        >
+          {!row ? (
+            <>
+              <Select
+                label="Страница или строка"
+                options={Object.fromEntries(
+                  Object.keys(pages).map((p) => [p, p]),
+                )}
+                value={loc}
+                onChange={(v) => {
+                  setLoc(v);
+                  setQuote("");
+                }}
               />
-            </label>
-          ))}
-        </div>
-        <label>
-          <input
-            type="checkbox"
-            name="individual"
-            defaultChecked={row?.individual}
-          />{" "}
-          Индивидуальные условия
-        </label>
-        <details className="mappingFees" open={Boolean(row?.tiers?.length)}>
-          <summary>Лимиты и составная комиссия</summary>
+              <pre>{pages[loc]}</pre>
+              <textarea
+                maxLength={2000}
+                required
+                placeholder="Скопируйте нужный фрагмент из текста выше"
+                value={quote}
+                onChange={(e) => setQuote(e.target.value)}
+              />
+            </>
+          ) : (
+            <div className="mappingQuote">
+              {row.name && <b>{row.name}</b>}
+              <Evidence row={row} />
+            </div>
+          )}
+          <External href={fileTarget(id, loc)}>
+            {loc} · Сверить с оригиналом
+          </External>
+          <div className="mappingService">
+            <div className="spread">
+              <b>Услуга Альфа-Банка</b>
+              <button
+                type="button"
+                className="link"
+                disabled={!quote.trim() || loading}
+                onClick={suggest}
+              >
+                {loading
+                  ? "Подбираем…"
+                  : db.model
+                    ? "Подобрать с ИИ"
+                    : "Найти по словарю"}
+              </button>
+            </div>
+            <ServiceSelect value={service} onChange={updateService} />
+            {row?.reason && (
+              <details>
+                <summary>Почему выбрана эта услуга</summary>
+                <small>{row.reason}</small>
+              </details>
+            )}
+            {row?.revision && (
+              <small>
+                Редакция от {row.revision}. Уточните дату вступления в силу по
+                документу.
+              </small>
+            )}
+            {suggestion && <small role="status">{suggestion}</small>}
+          </div>
+          <Input
+            block
+            required
+            name="plan"
+            label="Название пакета"
+            defaultValue={row?.plan || ""}
+            maxLength={160}
+          />
+          <div className="mappingAmounts">
+            <Input
+              block
+              name="amount"
+              type="number"
+              step="any"
+              min={0}
+              label="Ставка"
+              defaultValue={String(row?.amount ?? "")}
+            />
+            <Input
+              block
+              name="unit"
+              label="Единица"
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
+            />
+          </div>
           <div className="fields">
-            {Object.entries({ limit: "Лимит", ...feeFields }).map(([k, l]) => (
+            <div className="fieldSelect">
+              Сегмент
+              <Select
+                name="segment"
+                label="Сегмент"
+                defaultValue={row?.segment}
+                options={{ "": "Не указан", ЮЛ: "ЮЛ", ИП: "ИП", Все: "Все" }}
+              />
+            </div>
+            <div className="fieldSelect">
+              Категория
+              <Select
+                name="category"
+                label="Категория"
+                defaultValue={row?.category}
+                options={db.categories}
+              />
+            </div>
+            {Object.entries({
+              region: "Регион",
+              period: "Период",
+              currency: "Валюта",
+              published: "Опубликовано",
+              start: "Действует с",
+              end: "Действует до",
+              variant: "Вариант",
+              clause: "Пункт",
+            }).map(([k, label]) => (
               <label key={k}>
-                {l}
+                {label}
                 <input
+                  type={
+                    ["start", "end", "published"].includes(k) ? "date" : "text"
+                  }
                   name={k}
-                  type="number"
-                  step="any"
-                  defaultValue={row?.[k] ?? ""}
+                  defaultValue={
+                    row?.[k] ||
+                    {
+                      currency: "RUB",
+                      variant: "Стандарт",
+                    }[k] ||
+                    ""
+                  }
                 />
               </label>
             ))}
           </div>
-          <FeeTiers initial={row?.tiers} />
-        </details>
-        <label>
-          Исключения и льготы
-          <textarea name="exception" rows={2} defaultValue={row?.exception} />
-        </label>
-        <label>
-          Комментарий к условию
-          <textarea
-            name="note"
-            maxLength={2000}
-            rows={2}
-            defaultValue={row?.note}
-          />
-        </label>
-        <small>
-          Сверьте пакет, ставку и срок действия с оригиналом. Проверьте, кому
-          доступен тариф.
-        </small>
-        {formError && <small role="alert">{formError}</small>}
-        {rejecting ? (
-          <div className="rejectChoice">
-            <p>
-              Отклонить условие? Оно исчезнет из очереди и не попадёт в матрицу.
-            </p>
-            <div className="flex">
-              <Btn type="button" disabled={busy} onClick={() => reject(false)}>
-                Отмена
-              </Btn>
-              <Btn
-                type="button"
-                loading={busy}
-                onClick={async () => {
-                  if (
-                    await submit("mappings/" + row.id + "/review", {
-                      action: "reject",
-                    })
-                  )
-                    done();
-                }}
-              >
-                Да, отклонить
-              </Btn>
+          <label>
+            <input
+              type="checkbox"
+              name="individual"
+              defaultChecked={row?.individual}
+            />{" "}
+            Индивидуальные условия
+          </label>
+          <details className="mappingFees" open={Boolean(row?.tiers?.length)}>
+            <summary>Лимиты и составная комиссия</summary>
+            <div className="fields">
+              {Object.entries({ limit: "Лимит", ...feeFields }).map(
+                ([k, l]) => (
+                  <label key={k}>
+                    {l}
+                    <input
+                      name={k}
+                      type="number"
+                      step="any"
+                      defaultValue={row?.[k] ?? ""}
+                    />
+                  </label>
+                ),
+              )}
             </div>
-          </div>
-        ) : (
-          <div className="mappingActions">
-            <Btn view="primary" type="submit" loading={busy} disabled={loading}>
-              Подтвердить сопоставление
-            </Btn>
-            {row && (
-              <Btn type="button" disabled={busy} onClick={() => reject(true)}>
-                Отклонить
+            <FeeTiers initial={row?.tiers} />
+          </details>
+          <label>
+            Исключения и льготы
+            <textarea name="exception" rows={2} defaultValue={row?.exception} />
+          </label>
+          <label>
+            Комментарий к условию
+            <textarea
+              name="note"
+              maxLength={2000}
+              rows={2}
+              defaultValue={row?.note}
+            />
+          </label>
+          <small>
+            Сверьте пакет, ставку и срок действия с оригиналом. Проверьте, кому
+            доступен тариф.
+          </small>
+          {formError && <small role="alert">{formError}</small>}
+          {rejecting ? (
+            <div className="rejectChoice">
+              <p>
+                Отклонить условие? Оно исчезнет из очереди и не попадёт в
+                матрицу.
+              </p>
+              <div className="flex">
+                <Btn
+                  type="button"
+                  disabled={busy}
+                  onClick={() => reject(false)}
+                >
+                  Отмена
+                </Btn>
+                <Btn
+                  type="button"
+                  loading={busy}
+                  onClick={async () => {
+                    if (
+                      await submit("mappings/" + row.id + "/review", {
+                        action: "reject",
+                      })
+                    )
+                      done();
+                  }}
+                >
+                  Да, отклонить
+                </Btn>
+              </div>
+            </div>
+          ) : (
+            <div className="mappingActions">
+              <Btn
+                view="primary"
+                type="submit"
+                loading={busy}
+                disabled={loading}
+              >
+                Подтвердить сопоставление
               </Btn>
-            )}
-          </div>
-        )}
-      </form>
+              {row && (
+                <Btn type="button" disabled={busy} onClick={() => reject(true)}>
+                  Отклонить
+                </Btn>
+              )}
+            </div>
+          )}
+        </form>
+      ) : (
+        <>
+          <blockquote>{row?.quote}</blockquote>
+          <p>
+            {d.directions
+              ? "Этот документ относится к накоплениям."
+              : "Подтверждать общие тарифы может администратор."}
+          </p>
+        </>
+      )}
     </Panel>
   );
 }
@@ -811,20 +838,22 @@ export function Sources() {
               {!check?.attempts?.length && !!check?.skipped && (
                 <small>Ссылок сверх лимита · {check.skipped}</small>
               )}
-              <div className="flex">
-                <Btn
-                  icon={RefreshCw}
-                  disabled={db.running}
-                  onClick={() => run(k)}
-                >
-                  Проверить
-                </Btn>
-                {!feed && (
-                  <Btn onClick={() => show({ type: "upload", bank: k })}>
-                    Загрузить файл
+              {!db.account || db.account.admin ? (
+                <div className="flex">
+                  <Btn
+                    icon={RefreshCw}
+                    disabled={db.running}
+                    onClick={() => run(k)}
+                  >
+                    Проверить
                   </Btn>
-                )}
-              </div>
+                  {!feed && (
+                    <Btn onClick={() => show({ type: "upload", bank: k })}>
+                      Загрузить файл
+                    </Btn>
+                  )}
+                </div>
+              ) : null}
             </div>
           </details>
         );

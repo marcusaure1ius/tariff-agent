@@ -183,7 +183,7 @@ def seed():
     market.publish()
 
 
-def run():
+def run(personal=False):
     # This process must never pick up a developer's database or paid provider.
     config.read_env = lambda: None
     for env in tuple(os.environ):
@@ -203,7 +203,13 @@ def run():
     )
     with tempfile.TemporaryDirectory() as directory, socket.socket() as sock:
         store.ROOT = Path(directory)
-        seed()
+        if personal:
+            from app import access_transition
+
+            os.environ.update(RADAR_ACCESS="personal", RADAR_BUILD="personal-ci")
+            access_transition.migrate("owner", "Администратор", password)
+        else:
+            seed()
         from app.main import app
 
         sock.bind(("127.0.0.1", 0))
@@ -231,10 +237,14 @@ def run():
                     text=True,
                 ).strip()
             Path(".local/reports").mkdir(exist_ok=True, parents=True)
-            for cmd in [
-                ["node", "tests/application.mjs"],
-                ["qa/browser/.venv/bin/python", "qa/browser/scenario.py"],
-            ]:
+            for cmd in (
+                [["node", "tests/access.mjs"]]
+                if personal
+                else [
+                    ["node", "tests/application.mjs"],
+                    ["qa/browser/.venv/bin/python", "qa/browser/scenario.py"],
+                ]
+            ):
                 subprocess.run(cmd, env=env, check=True, timeout=120)
         finally:
             server.should_exit = True
@@ -243,3 +253,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+    run(personal=True)

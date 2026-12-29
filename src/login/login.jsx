@@ -13,6 +13,12 @@ import "@alfalab/core-components-vars/common.css";
 import "@alfalab/core-components-vars/typography-vars.css";
 import "./login.css";
 
+const invitation = location.hash.startsWith("#join=")
+  ? location.hash.slice(6)
+  : null;
+if (invitation !== null) history.replaceState(null, "", location.pathname);
+const joining = invitation !== null;
+
 const flakes = Array.from({ length: 95 }, (_, i) => {
   const size = 5 + ((i * 13) % 10);
   return (
@@ -62,20 +68,26 @@ function Login() {
     setPending(true);
     setError("");
     try {
-      const result = await fetch("/api/login", {
+      const result = await fetch(joining ? "/api/activate" : "/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Tariff": "local" },
         body: JSON.stringify({
+          ...(joining ? { name: fields.get("name"), token: invitation } : {}),
           username: fields.get("username").trim(),
           password: fields.get("password"),
         }),
       });
       if (result.ok) {
+        if ("BroadcastChannel" in window) {
+          const events = new BroadcastChannel("radar.session");
+          events.postMessage("changed");
+          events.close();
+        }
         if (location.pathname === "/") location.reload();
         else location.replace("/" + location.hash);
         return;
       }
-      if (result.status === 401 || result.status === 429) {
+      if (result.status >= 400 && result.status < 500) {
         setError((await result.json()).detail);
         form.elements.password.select();
       } else throw Error();
@@ -124,13 +136,29 @@ function Login() {
       <main>
         <TestBuild />
         <h1>Тарифный радар</h1>
-        <p>Вход в рабочее пространство</p>
+        <p>
+          {joining
+            ? "Создайте учётную запись по приглашению"
+            : "Вход в рабочее пространство"}
+        </p>
         <form
           method="post"
-          action="/api/login"
+          action={joining ? "/api/activate" : "/api/login"}
           onSubmit={submit}
           onInput={() => setError("")}
         >
+          {joining && (
+            <Input
+              size={56}
+              block
+              label="Имя и фамилия"
+              name="name"
+              autoComplete="name"
+              required
+              minLength={2}
+              maxLength={64}
+            />
+          )}
           <Input
             size={56}
             block
@@ -138,7 +166,10 @@ function Login() {
             name="username"
             autoComplete="username"
             required
-            maxLength={64}
+            maxLength={joining ? 48 : 64}
+            hint={
+              joining ? "Латинские буквы и цифры, от 3 символов" : undefined
+            }
             autoCapitalize="off"
             spellCheck={false}
           />
@@ -147,7 +178,12 @@ function Login() {
             block
             label="Пароль"
             name="password"
-            autoComplete="current-password"
+            minLength={joining ? 15 : 1}
+            maxLength={256}
+            hint={
+              joining ? "От 15 символов. Подойдёт длинная фраза." : undefined
+            }
+            autoComplete={joining ? "new-password" : "current-password"}
             required
             type={visible ? "text" : "password"}
             rightAddons={
@@ -169,7 +205,7 @@ function Login() {
             view="primary"
             loading={pending}
           >
-            Войти
+            {joining ? "Создать учётную запись" : "Войти"}
           </Button>
         </form>
         <button

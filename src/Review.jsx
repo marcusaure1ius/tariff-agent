@@ -112,16 +112,18 @@ export function ExtractionPanel() {
         {reason ||
           "Запуск всей очереди использует платные запросы к Polza.ai в пределах дневного лимита."}
       </p>
-      <Btn
-        icon={RefreshCw}
-        disabled={!!reason || busy}
-        loading={busy}
-        onClick={async () => {
-          if (await submit("run/drain", {})) close();
-        }}
-      >
-        Запустить разбор документов
-      </Btn>
+      {!db.account || db.account.admin ? (
+        <Btn
+          icon={RefreshCw}
+          disabled={!!reason || busy}
+          loading={busy}
+          onClick={async () => {
+            if (await submit("run/drain", {})) close();
+          }}
+        >
+          Запустить разбор документов
+        </Btn>
+      ) : null}
       <Btn onClick={close}>Вернуться к проверке</Btn>
     </Panel>
   );
@@ -413,7 +415,9 @@ function Question({ item }) {
           <small>{detail.variant}</small>
         )}
         <p>{item.reason}</p>
-        {decision ? (
+        {decision && db.account && !db.account.admin ? (
+          <p>Выбор общего тарифа доступен администратору.</p>
+        ) : decision ? (
           <form
             onSubmit={async (e) => {
               e.preventDefault();

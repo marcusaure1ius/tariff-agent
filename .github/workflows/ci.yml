@@ -58,6 +58,7 @@ jobs:
         run: |
           .venv/bin/python scripts/check-db.py
           .venv/bin/python scripts/check-capture.py
+          .venv/bin/python scripts/check-access.py
       - name: Build both web entry points
         run: npm run build
       - name: Prepare Chromium

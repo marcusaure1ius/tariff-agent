@@ -12,9 +12,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic_core import to_json
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
+    access_api,
+    access_transition,
     agent,
     agent_service,
     assistant,
@@ -27,6 +30,7 @@ from . import (
     desk,
     extraction,
     feed,
+    identity,
     jobs,
     knowledge,
     market,
@@ -56,6 +60,10 @@ async def lifespan(app):
     if not os.getenv("PYTEST_CURRENT_TEST"):
         config.init()
     store.initialize()
+    if identity.enabled():
+        access_transition.check()
+    elif store.LOCK.read("personal_access").get("personal_access"):
+        raise RuntimeError("Общий вход закрыт. Установите персональный режим.")
     stop = threading.Event()
     if (
         not os.getenv("PYTEST_CURRENT_TEST")
@@ -81,12 +89,28 @@ app.add_middleware(GZipMiddleware, minimum_size=2000, compresslevel=3)
 app.add_middleware(snapshots.Capacity)
 
 
+app.add_exception_handler(identity.AccessError, access_api.problem)
+app.include_router(access_api.router)
+
+
 @app.middleware("http")
 async def local(request, call_next):
     path = request.scope["path"]
     if request.method == "POST" and request.headers.get("x-tariff") != "local":
         return JSONResponse({"detail": "Нужен локальный клиент"}, 403)
-    if auth.required() and not auth.authorized(request):
+    personal = identity.enabled()
+    actor = None
+    if personal:
+        actor = await run_in_threadpool(
+            identity.verify_session, request.cookies.get(auth.COOKIE)
+        )
+    signed = actor is not None if personal else auth.authorized(request)
+    expected = request.headers.get("x-radar-account")
+    if expected and (not actor or expected != actor.id):
+        response = auth.denied()
+    elif not personal and (path.startswith("/api/access") or path == "/api/activate"):
+        response = JSONResponse({"detail": "Личный вход не подключён"}, 404)
+    elif auth.required() and not signed:
         private_health = (
             path == "/api/health"
             and request.client
@@ -97,7 +121,7 @@ async def local(request, call_next):
             response = FileResponse("dist/login/index.html")
         elif (
             private_health
-            or path in {"/api/login", "/api/logout", "/api/build"}
+            or path in {"/api/login", "/api/logout", "/api/build", "/api/activate"}
             or (
                 request.method in {"GET", "HEAD"}
                 and path.startswith(("/login/", "/fonts/"))
@@ -106,8 +130,14 @@ async def local(request, call_next):
             response = await call_next(request)
         else:
             response = auth.denied()
+    elif personal and not access_api.allowed(actor, request.method, path):
+        response = access_api.problem(request, identity.AccessError())
     else:
-        response = await call_next(request)
+        ctx = identity.current.set(actor)
+        try:
+            response = await call_next(request)
+        finally:
+            identity.current.reset(ctx)
     if auth.required():
         response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -116,6 +146,8 @@ async def local(request, call_next):
 
 
 app.post("/api/login")(auth.login)
+app.post("/api/activate", tags=["Доступ"])(auth.activate)
+app.post("/api/access/password", tags=["Доступ"])(auth.change)
 app.post("/api/logout")(auth.logout)
 app.mount("/login", StaticFiles(directory="dist/login", html=True, check_dir=False))
 app.mount("/fonts", StaticFiles(directory="dist/fonts", check_dir=False))
@@ -251,6 +283,7 @@ def read_state(
 
 def state(*, compact=False):
     s = snapshots.dashboard()
+    s = access_api.private(s)
     SERVICES.update(s["custom_services"])
     s["news"] = list(feed.current_context(s["news"], registry(s)))
     intelligence = briefing.build(s)
@@ -278,6 +311,8 @@ def state(*, compact=False):
         topics=TOPICS,
         model=bool(config.key() or agent.enabled()),
         canLogout=auth.required(),
+        personalSettings=s.get("personalSettings", {}),
+        account=identity.user().public() if identity.enabled() else None,
         today=store.now()[:10],
     )
     return desk.compact(data) if compact else data
@@ -298,25 +333,27 @@ def official_page(page_id: str):
 @app.get("/api/knowledge")
 def knowledge_base():
     return knowledge.catalogue(
-        snapshots.read(
-            "docs",
-            "sources",
-            "queue",
-            "consolidation",
-            "recoveries",
-            "watch",
-            "service_review",
-            "aliases",
-            "rulings",
-            "checks",
-            "check_history",
+        access_api.private(
+            snapshots.read(
+                "docs",
+                "sources",
+                "queue",
+                "consolidation",
+                "recoveries",
+                "watch",
+                "service_review",
+                "aliases",
+                "rulings",
+                "checks",
+                "check_history",
+            )
         )
     )
 
 
 @app.get("/api/profiles")
 def presets():
-    s = snapshots.profiles()
+    s = access_api.private(snapshots.profiles())
     prices = list(knowledge.costs(s))
     return dict(
         presets=list(profiles.presets(s)),
@@ -331,17 +368,17 @@ def presets():
 
 @app.post("/api/profiles/insights")
 def profile_insights(query: portrait_advice.Query):
-    return portrait_advice.analyze(snapshots.profiles(), query)
+    return portrait_advice.analyze(access_api.private(snapshots.profiles()), query)
 
 
 @app.post("/api/profiles/calculate")
 def calculate_profile(profile: profiles.Profile):
-    return profiles.compare(snapshots.profiles(), profile)
+    return profiles.compare(access_api.private(snapshots.profiles()), profile)
 
 
 @app.post("/api/profiles/simulate")
 def simulate(h: profiles.Hypothesis):
-    s = snapshots.profiles()
+    s = access_api.private(snapshots.profiles())
     before = list(knowledge.costs(s))
     if not any(r["bank"] == "alfa" and r["plan"] == h.plan for r in before):
         raise HTTPException(422, "Нет сверенной редакции пакета")
@@ -356,8 +393,7 @@ class SavedPortrait(BaseModel):
 
 @app.post("/api/profiles/save")
 def save_portrait(q: SavedPortrait):
-    with store.LOCK:
-        s = store.load(*snapshots.PROFILES)
+    def add(s):
         custom = s.setdefault("custom_profiles", [])
         name = q.name.strip()
         if not name or any(x["name"].casefold() == name.casefold() for x in custom):
@@ -372,6 +408,13 @@ def save_portrait(q: SavedPortrait):
             share=None,
         )
         custom.append(item)
+        return item
+
+    if identity.enabled():
+        return access_api.save(add)["custom_profiles"][-1]
+    with store.LOCK:
+        s = store.load(*snapshots.PROFILES)
+        item = add(s)
         knowledge.checkpoint(s, store.now())
         store.commit(s)
     return item
@@ -394,6 +437,9 @@ def save_watch(q: Watch):
             q.group and q.group not in {*knowledge.GROUPS.values(), "Другие услуги"}
         ):
             raise HTTPException(422, "Неизвестный банк или группа")
+        if identity.enabled():
+            access_api.save(lambda d: d.update(watch=q.model_dump()))
+            return q
         s["watch"] = q.model_dump()
         store.commit(s)
     return q
@@ -401,7 +447,7 @@ def save_watch(q: Watch):
 
 @app.get("/api/overview")
 def get_overview():
-    return overview(snapshots.dashboard())
+    return overview(access_api.private(snapshots.dashboard()))
 
 
 @app.get("/api/coverage")
@@ -503,7 +549,22 @@ def scenario(q: scenarios.Scenario):
 
 @app.post("/api/compare")
 def compare(q: Compare):
-    if q.remember:
+    if q.remember and identity.enabled():
+        key = "|".join([q.segment, q.region, q.category])
+
+        def remember(data):
+            preferences = data.setdefault("preferences", {})
+            if (
+                len(key) > 300
+                or len(q.plan) > 300
+                or len(preferences) >= 200
+                and key not in preferences
+            ):
+                raise HTTPException(422, "Проверьте размер и количество настроек")
+            preferences[key] = q.plan
+
+        access_api.save(remember)
+    elif q.remember:
         with store.LOCK:
             s = store.load("preferences")
             s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan

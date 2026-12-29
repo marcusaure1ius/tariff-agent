@@ -1,4 +1,4 @@
-"""One private radar account, with revocable sessions for the single API process."""
+"""Secure browser sessions. Shared credentials are disabled in personal mode."""
 
 import json
 import os
@@ -12,6 +12,8 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from . import identity
+
 COOKIE = "__Host-radar"
 LIFETIME = 12 * 60 * 60
 _lock = threading.Lock()
@@ -20,13 +22,17 @@ _attempts = deque()
 
 
 def required():
-    return bool(os.getenv("RADAR_HOST") or os.getenv("RADAR_HASH"))
+    return identity.enabled() or bool(
+        os.getenv("RADAR_HOST") or os.getenv("RADAR_HASH")
+    )
 
 
 def authorized(request):
     if not required():
         return True
     token = request.cookies.get(COOKIE, "")
+    if identity.enabled():
+        return identity.verify_session(token) is not None
     with _lock:
         return _sessions.get(token, 0) > time.monotonic()
 
@@ -39,7 +45,7 @@ def denied():
     )
 
 
-async def login(request: Request):
+async def credentials(request: Request, action):
     if not required():
         return JSONResponse({"ok": True})
     error = JSONResponse({"detail": "Неверный логин или пароль"}, status_code=401)
@@ -64,12 +70,35 @@ async def login(request: Request):
         # Keep malformed bodies and password values out of validation responses.
         body = bytearray()
         async for part in request.stream():
-            if len(body) + len(part) > 1024:
+            if len(body) + len(part) > (8192 if identity.enabled() else 1024):
                 return error
             body.extend(part)
         data = json.loads(body)
         if not isinstance(data, dict) or not isinstance(data.get("password"), str):
             return error
+        if identity.enabled():
+            previous = request.cookies.get(COOKIE)
+            if action == "activate":
+                token = await run_in_threadpool(
+                    identity.activate,
+                    data.get("token"),
+                    data.get("username"),
+                    data.get("name"),
+                    data.get("password"),
+                    previous,
+                )
+            elif action == "change":
+                token = await run_in_threadpool(
+                    identity.change_password, data.get("previous"), data["password"]
+                )
+            else:
+                token = await run_in_threadpool(
+                    identity.authenticate,
+                    data.get("username"),
+                    data["password"],
+                    previous,
+                )
+            return cookie(token)
         password = data["password"].encode()
         if not 1 <= len(password) <= 72:
             return error
@@ -89,6 +118,22 @@ async def login(request: Request):
         if len(_sessions) >= 32:
             del _sessions[next(iter(_sessions))]
         _sessions[token] = now + LIFETIME
+    return cookie(token)
+
+
+async def login(request: Request):
+    return await credentials(request, "login")
+
+
+async def activate(request: Request):
+    return await credentials(request, "activate")
+
+
+async def change(request: Request):
+    return await credentials(request, "change")
+
+
+def cookie(token):
     response = JSONResponse({"ok": True})
     response.set_cookie(
         COOKIE, token, max_age=LIFETIME, secure=True, httponly=True, samesite="strict"
@@ -97,6 +142,8 @@ async def login(request: Request):
 
 
 def logout(request: Request):
+    if identity.enabled():
+        identity.logout(request.cookies.get(COOKIE))
     with _lock:
         _sessions.pop(request.cookies.get(COOKIE), None)
     response = JSONResponse({"ok": True})
