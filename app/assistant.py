@@ -586,7 +586,17 @@ def fallback(q, s):
 
     if answer := product_answer(q, s):
         return answer
-    rows = [r for r in store.active_rows(s) if r["amount"] is not None]
+    when = None
+    if m := re.search(
+        r"\b(?:на|за|от)\s+(\d{1,2}\.\d{1,2}\.20\d\d|20\d\d-\d\d-\d\d|\d{1,2} [а-я]+ 20\d\d)\b",
+        q,
+        re.I,
+    ):
+        try:
+            when = terms.parse_day(m[1])
+        except ValueError:
+            return dict(text="Уточните дату сравнения, например 19.01.2027.")
+    rows = [r for r in store.active_rows(s, when) if r["amount"] is not None]
     if re.search("дешев|дороже|ниже|выше", q, re.I):
         rows = [r for r in terms.compare(rows) if r["delta"] is not None]
     answer = agent.answer(q, dict(s, rows=rows))
@@ -597,7 +607,13 @@ def fallback(q, s):
         answer["refs"] = [
             dict(
                 n=i + 1,
-                url="/api/file/" + r["doc"] + "#page=" + r["loc"].split(" ")[-1],
+                url="/api/file/"
+                + r["doc"]
+                + (
+                    "#page=" + r["loc"].split(" ")[-1]
+                    if r["loc"].startswith("Стр. ")
+                    else ""
+                ),
                 loc=r["loc"],
                 title=r["plan"],
                 bank=r["bank"],

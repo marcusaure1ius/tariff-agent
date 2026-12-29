@@ -60,13 +60,22 @@ try {
     await cell.click();
     const detail = page.locator("dialog[open]");
     assert.match(await detail.innerText(), /2026-01-01/);
+    assert.match(await detail.innerText(), /сборник имеет приоритет/);
+    assert.match(await detail.innerText(), /Ведение счёта 777 руб/);
+    assert.equal(
+      await detail
+        .locator("a")
+        .filter({ hasText: "Источник расхождения" })
+        .getAttribute("href"),
+      "https://example.org/qa/page#table-1",
+    );
     assert.match(
       await detail.locator("pre").first().innerText(),
       /Ведение счёта 791 руб/,
     );
     const link = await detail
       .locator('a[href^="/api/file/"]')
-      .first()
+      .filter({ hasText: "Открыть документ" })
       .getAttribute("href");
     const rows = await (await page.request.get(url + "/api/tariffs")).json();
     const row = rows.find((r) => r.plan === "Эталон QA");

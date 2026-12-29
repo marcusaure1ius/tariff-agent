@@ -221,6 +221,7 @@ export function News({ compact = false }) {
 }
 export function Rate({ row: r }) {
   const { bankName, db, show } = useApp();
+  const original = r.source || db.docs.find((d) => d.id === r.doc)?.url;
   return (
     <Panel title={db.services[r.service][0]}>
       <div className="flex">
@@ -250,13 +251,14 @@ export function Rate({ row: r }) {
           <div className="versions">
             {[r.previous, r.doc].map((id, i) => (
               <div key={id}>
-                <External href={"/api/file/" + id}>
+                <External href={fileTarget(id, i ? r.loc : r.beforeLoc)}>
                   {i ? "Новая версия" : "Прежняя версия"}
                 </External>
                 <pre>
                   {i
                     ? r.quote
-                    : db.docs
+                    : r.beforeQuote ||
+                      db.docs
                         .find((x) => x.id === id)
                         ?.rows.find(
                           (x) =>
@@ -271,13 +273,68 @@ export function Rate({ row: r }) {
                               "currency",
                               "period",
                             ].every((k) => x[k] === r[k]),
-                        )?.quote || "Откройте оригинал"}
+                        )?.quote ||
+                      "Откройте оригинал"}
                 </pre>
               </div>
             ))}
           </div>
         )}
+        {r.selectionReason && (
+          <p>
+            <b>{r.selectionReason}</b>
+          </p>
+        )}
         <Evidence row={r} />
+        {r.doc && (
+          <div className="flex">
+            {" "}
+            <External href={fileTarget(r.doc, r.loc)}>
+              Открыть документ
+            </External>
+            {original?.startsWith("https://") && (
+              <External href={original}>На сайте банка</External>
+            )}
+          </div>
+        )}
+        {r.alternatives?.length > 0 && (
+          <div className="sourceContext">
+            {r.alternatives.map((alternative) => (
+              <div key={alternative.id}>
+                <b>
+                  {alternative.sourceType === "page"
+                    ? "На тарифной странице"
+                    : "В другом источнике"}{" "}
+                  ·{" "}
+                  {alternative.amount != null
+                    ? money(
+                        alternative.amount,
+                        alternative.service,
+                        alternative.unit,
+                      )
+                    : "Другие условия"}
+                </b>
+                <small>
+                  {alternative.loc} ·{" "}
+                  {alternative.start
+                    ? "с " + alternative.start
+                    : "начало действия не указано"}
+                </small>
+                <pre>{alternative.quote}</pre>
+                <div className="flex">
+                  {alternative.source && (
+                    <External href={alternative.source}>
+                      Источник расхождения
+                    </External>
+                  )}
+                  <External href={fileTarget(alternative.doc, alternative.loc)}>
+                    Копия на дату сбора
+                  </External>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {r.note && <p>{r.note}</p>}
         {r.doc && (
           <>
@@ -318,7 +375,15 @@ export function Rate({ row: r }) {
                 (x) =>
                   x.plan === r.plan &&
                   x.service === r.service &&
-                  x.bank === r.bank,
+                  x.bank === r.bank &&
+                  [
+                    "region",
+                    "segment",
+                    "unit",
+                    "period",
+                    "variant",
+                    "currency",
+                  ].every((k) => x[k] === r[k]),
               )
               .map((x) => (
                 <p key={x.id}>
@@ -330,10 +395,6 @@ export function Rate({ row: r }) {
       </div>
       {r.doc && (
         <>
-          <External href={fileTarget(r.doc, r.loc)}>Открыть документ</External>
-          {r.source?.startsWith("https://") && (
-            <External href={r.source}>На сайте банка</External>
-          )}
           {r.previous && (
             <External href={"/api/file/" + r.previous}>
               Предыдущая версия

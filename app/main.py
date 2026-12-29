@@ -2,6 +2,7 @@ import os
 import threading
 from contextlib import asynccontextmanager
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -31,6 +32,7 @@ from . import (
     portrait_advice,
     profiles,
     reading,
+    resolution,
     scenarios,
     store,
     terms,
@@ -177,6 +179,7 @@ def state():
     s = store.load()
     SERVICES.update(s["custom_services"])
     intelligence = briefing.build(s)
+    rows, conflicts = resolution.view(s, store.now()[:10])
     return dict(
         **{k: s[k] for k in ("schedule", "checks", "preferences", "sources", "events")},
         docs=[d for d in s["docs"] if not d.get("duplicateOf")],
@@ -187,7 +190,8 @@ def state():
         catalogScans=s.get("catalog_scans", {}),
         intelligence=intelligence,
         history=history(s),
-        rows=store.active_rows(s),
+        rows=rows,
+        conflicts=conflicts,
         services=SERVICES,
         categories={k: v[0] for k, v in catalog.CATEGORIES.items()},
         banks=registry(s),
@@ -371,6 +375,9 @@ class Compare(BaseModel):
     as_of: date | None = None
     plan: str = ""
     remember: bool = False
+    volume: Decimal | None = Field(
+        None, ge=0, le=10**12, decimal_places=2, allow_inf_nan=False
+    )
 
 
 @app.post("/api/scenario")
@@ -386,7 +393,7 @@ def compare(q: Compare):
             s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan
             store.commit(s)
     return terms.compare(
-        tariffs(q.segment, q.region, q.category, q.service, q.as_of), q.plan
+        tariffs(q.segment, q.region, q.category, q.service, q.as_of), q.plan, q.volume
     )
 
 

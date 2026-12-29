@@ -1,0 +1,280 @@
+"""One dated decision per tariff, shared by the API, agent and comparison UI."""
+
+import re
+from collections import defaultdict
+from datetime import date, timedelta
+from urllib.parse import urldefrag, urlsplit
+
+from . import fingerprints as fp
+from . import observations, terms
+
+KIND = {"upload": 0, "page": 1, "book": 2}
+NEWS = re.compile(
+    r"/(?:news|novosti|press|press-center|presscenter|pressroom|media|blog|sberpress)(?:/|$)",
+    re.I,
+)
+
+
+def source_type(doc):
+    """Manual uploads stay usable as reviewed evidence but do not outrank official editions."""
+    url = doc.get("url") or ""
+    if (
+        doc.get("referenceOnly")
+        or doc.get("channel") in ("news", "press", "rss", "catalog")
+        or NEWS.search(urlsplit(url).path)
+    ):
+        return None
+    if not url.startswith("https://"):
+        return "upload"
+    if "#table-" in url:
+        return "page"
+    if doc.get("kind") in ("pdf", "xls", "xlsx") or urldefrag(url).url.lower().endswith(
+        (".pdf", ".xls", ".xlsx")
+    ):
+        return "book"
+    return "page"
+
+
+def label(value):
+    return " ".join(str(value or "").casefold().replace("ё", "е").split())
+
+
+def scope(bank, row):
+    return (bank, label(row.get("product") or "rko"), *map(label, terms.signature(row)))
+
+
+def groups(state, only=None, *, warnings=False):
+    grouped = defaultdict(list)
+    for order, doc in enumerate(reversed(state["docs"])):
+        if doc.get("duplicateOf") or (only and doc["bank"] != only[0]):
+            continue
+        if not (kind := source_type(doc)):
+            continue
+        warning = None
+        checked = False
+        for r in doc["rows"]:
+            if not r["approved"] or r.get("status") in ("rejected", "superseded"):
+                continue
+            key = scope(doc["bank"], r)
+            if only and key != only:
+                continue
+            if warnings and not checked:
+                warning = observations.document_warning(state, doc)
+                checked = True
+            fact = dict(
+                r,
+                bank=doc["bank"],
+                doc=doc["id"],
+                observed=doc["date"],
+                source=doc.get("url", ""),
+                sourceType=kind,
+                digest=doc.get("hash", ""),
+            )
+            if warning:
+                fact["warning"] = warning
+            # Storage order matters only for successive corrections to the same manual upload.
+            if kind == "upload":
+                fact["_order"] = order
+                fact["_series"] = doc.get("key", doc["id"])
+            grouped[key].append(fact)
+    return grouped
+
+
+def effective(row):
+    return row.get("start") or row["observed"][:10]
+
+
+def cite(r):
+    return {
+        k: r[k]
+        for k in (
+            "id",
+            "bank",
+            "service",
+            "plan",
+            "variant",
+            "region",
+            "segment",
+            "source",
+            "sourceType",
+            "doc",
+            "loc",
+            "quote",
+            "cell",
+            "cellText",
+            "amount",
+            "unit",
+            "start",
+            "end",
+            "digest",
+            "exception",
+            "limit",
+            "limitUnit",
+            "tiers",
+            "footnotes",
+            "observed",
+        )
+        if k in r
+    }
+
+
+def stable(r):
+    return (
+        r["source"],
+        r.get("digest", ""),
+        r.get("loc", ""),
+        r.get("cell", ""),
+        r["id"],
+    )
+
+
+def current(facts, day):
+    """Restrict each tier to its latest effective edition before checking expiry.
+
+    A superseded open-ended price cannot come back after a dated successor ends.
+    Identically dated official texts are peers, independent of retrieval order.
+    """
+    levels = defaultdict(list)
+    for r in facts:
+        if effective(r) <= day:
+            levels[r["sourceType"]].append(r)
+    for kind in sorted(levels, key=KIND.get, reverse=True):
+        rows = levels[kind]
+        start = max((bool(r.get("start")), effective(r)) for r in rows)
+        same = [
+            r
+            for r in rows
+            if (bool(r.get("start")), effective(r)) == start
+            and (not r.get("end") or day <= r["end"])
+        ]
+        if kind == "upload":
+            latest = {}
+            for r in sorted(same, key=lambda x: x["_order"]):
+                latest[r["_series"]] = r
+            same = list(latest.values())
+        if same:
+            yield sorted(same, key=stable)
+
+
+def decide(facts, day, decisions=None):
+    levels = list(current(facts, day))
+    if not levels:
+        return None, None
+    top = levels[0]
+    best = top[0]
+    ruling = None
+    if len({(fp.rule(f), f.get("end")) for f in top}) > 1:
+        question = fp.digest(
+            [
+                "conflict-v1",
+                scope(best["bank"], best),
+                effective(best),
+                sorted(
+                    (r["digest"], r["source"], fp.rule(r), r.get("end") or "")
+                    for r in top
+                ),
+            ]
+        )
+        ruling = (decisions or {}).get(question)
+        choice = next((r for r in top if ruling and r["id"] == ruling.get("row")), None)
+        if not choice:
+            return None, dict(
+                id=question,
+                kind="conflict",
+                bank=best["bank"],
+                service=best["service"],
+                plan=best.get("plan", ""),
+                region=best.get("region", ""),
+                segment=best.get("segment", ""),
+                start=best.get("start", ""),
+                variant=best.get("variant", ""),
+                reason="У действующих источников одного приоритета расходятся условия",
+                options=[cite(r) for r in top],
+            )
+        best = choice
+    row = {k: v for k, v in best.items() if not k.startswith("_")}
+    if ruling:
+        row["ruling"] = ruling
+    lower = [
+        cite(r) for level in levels[1:] for r in level if fp.rule(r) != fp.rule(row)
+    ]
+    if lower:
+        row["alternatives"] = lower
+        row["selectionReason"] = (
+            "Действующий тарифный сборник имеет приоритет"
+            if best["sourceType"] == "book"
+            else "Использовано подтверждённое условие с тарифной страницы банка"
+        )
+    return row, None
+
+
+def view(state, day):
+    rows, conflicts = [], []
+    for _key, facts in sorted(groups(state, warnings=True).items()):
+        row, conflict = decide(facts, day, state.get("rulings"))
+        if row:
+            rows.append(row)
+        if conflict:
+            conflicts.append(conflict)
+    return rows, conflicts
+
+
+def transition(old, row, day):
+    kind = terms.event(old, row)
+    if not kind:
+        return None
+    key = scope(row["bank"], row)
+    timestamp = max(
+        old.get("verified") or old["observed"], row.get("verified") or row["observed"]
+    )
+    return dict(
+        row,
+        eventKey=fp.digest(["transition-v1", key, day, fp.rule(old), fp.rule(row)]),
+        date=timestamp,
+        start=day,
+        before=old["amount"],
+        beforeRules={k: old.get(k) for k in (*terms.RULES, "note")},
+        previous=old["doc"],
+        previousRow=old["id"],
+        beforeQuote=old.get("quote", ""),
+        beforeLoc=old.get("loc", ""),
+        kind=kind,
+    )
+
+
+def refresh_history(s, bank, row, *, prior_upload=None):
+    """Recompute only this series. Ingesting a late book retracts provisional page deltas."""
+    key = scope(bank, row)
+    facts = groups(s, key).get(key, [])
+    boundaries = {effective(x) for x in facts}
+    for x in facts:
+        if x.get("end") and x["end"] < "9999-12-31":
+            boundaries.add(
+                (date.fromisoformat(x["end"]) + timedelta(days=1)).isoformat()
+            )
+    rest = [
+        x for x in s["history"] if scope(x["bank"], x) != key or x.get("correction")
+    ]
+    changes = []
+    previous = None
+    for day in sorted(boundaries):
+        chosen, conflict = decide(facts, day, s.get("rulings"))
+        if chosen and previous and chosen["id"] != previous["id"]:
+            if item := transition(previous, chosen, day):
+                changes.append(item)
+        if (
+            prior_upload
+            and effective(prior_upload) == day
+            and chosen
+            and chosen["id"] == row["id"]
+            and chosen["sourceType"] == "upload"
+        ):
+            if item := transition(prior_upload, chosen, day):
+                changes.append(dict(item, correction=True))
+        previous = chosen
+    s["history"] = sorted(
+        rest + changes,
+        key=lambda x: (x["date"], x.get("start") or "", x.get("eventKey", "")),
+        reverse=True,
+    )
+    return changes

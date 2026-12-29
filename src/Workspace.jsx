@@ -426,6 +426,16 @@ function RatesMatrix() {
                               {r.candidate && (
                                 <span className="tag amber">На проверке</span>
                               )}
+                              {r.warning && (
+                                <span className="tag amber">
+                                  Обновление не удалось
+                                </span>
+                              )}
+                              {r.alternatives?.length > 0 && (
+                                <span className="tag amber">
+                                  Источники расходятся
+                                </span>
+                              )}
                               <b>{amount(r)}</b>
                               <small>
                                 {r.plan} · {r.segment || "Сегмент не указан"} ·{" "}

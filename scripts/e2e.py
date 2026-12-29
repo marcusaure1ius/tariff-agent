@@ -29,6 +29,18 @@ def seed():
     )
     doc = store.load()["docs"][0]
     store.approve(doc["id"], doc["rows"][0]["id"], {})
+    table = "Ведение счёта 777 руб."
+    store.ingest(
+        "alfa",
+        "https://example.org/qa/page#table-1",
+        table.encode(),
+        "Тарифная страница",
+        "Эталон QA",
+        text={"Таблица 1": table},
+        profile=dict(segment="ЮЛ", region="Москва", start="2026-01-01"),
+    )
+    page = store.load()["docs"][0]
+    store.approve(page["id"], page["rows"][0]["id"], {})
     market.save_check(
         "sber",
         dict(

@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import db, ocr, reading, terms
+from . import db, ocr, reading, resolution, terms
 from . import fingerprints as fp
 from .documents import SERVICES, extract, read_file
 from .sources import SUPPORT
@@ -115,37 +115,24 @@ def active_rows(state, day=None):
 
 
 def remember(s, d, r, auto=False):
-    old = next(
-        (
-            x
-            for x in active_rows(s, r.get("start") or now()[:10])
-            if x["bank"] == d["bank"] and terms.signature(x) == terms.signature(r)
-        ),
-        None,
-    )
-    if old and old["doc"] == d["id"]:
+    if not resolution.source_type(d):
+        raise ValueError("Новость или справочная страница не подтверждает тариф")
+    key = resolution.scope(d["bank"], r)
+    if any(
+        a["approved"]
+        and resolution.scope(d["bank"], a) == key
+        and a.get("start") == r.get("start")
+        for a in d["rows"]
+    ):
         raise ValueError("Ставка уже подтверждена")
-    if old and next(t for t in s["docs"] if t["id"] == old["doc"])["key"] != d["key"]:
-        raise ValueError(
-            "Ставка подтверждена в другой серии. Уточните вариант или пакет"
-        )
+    prior = None
+    if resolution.source_type(d) == "upload":
+        prior = resolution.decide(
+            resolution.groups(s, key).get(key, []), r.get("start") or now()[:10]
+        )[0]
     r.update(approved=True, status="approved", auto=auto, verified=now())
     s["aliases"][terms.mapping_key(d["bank"], r)] = r["service"]
-    kind = terms.event(old, r)
-    if kind:
-        s["history"].insert(
-            0,
-            dict(
-                r,
-                bank=d["bank"],
-                date=now(),
-                before=old["amount"],
-                beforeRules={k: old.get(k) for k in (*terms.RULES, "note")},
-                doc=d["id"],
-                previous=old["doc"],
-                kind=kind,
-            ),
-        )
+    resolution.refresh_history(s, d["bank"], r, prior_upload=prior)
     s["audit"].append(
         dict(
             row=r["id"],

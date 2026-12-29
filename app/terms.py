@@ -2,7 +2,7 @@
 
 import re
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from .catalog import category
 from .documents import SERVICES, parse_amount
@@ -125,32 +125,9 @@ def prepare(row, doc):
 
 
 def projection(state, day):
-    from .observations import document_warning
+    from .resolution import view
 
-    # A new document does not supersede approved terms until their successors take effect.
-    chosen = {}
-    for d in reversed(state["docs"]):
-        if d.get("duplicateOf"):
-            continue
-        warning = (
-            document_warning(state, d)
-            if any(r["approved"] for r in d["rows"])
-            else None
-        )
-        for r in d["rows"]:
-            if not r["approved"] or (r.get("start") or d["date"][:10]) > day:
-                continue
-            key = (d["bank"], d["key"], signature(r))
-            candidate = dict(
-                r, bank=d["bank"], doc=d["id"], observed=d["date"], source=d["url"]
-            )
-            if warning:
-                candidate["warning"] = warning
-            if key not in chosen or (r.get("start") or d["date"][:10]) >= (
-                chosen[key].get("start") or chosen[key]["observed"][:10]
-            ):
-                chosen[key] = candidate
-    return [r for r in chosen.values() if not r.get("end") or r["end"] >= day]
+    return view(state, day)[0]
 
 
 def matches(row, segment="", region="", category="", service="", **kw):
@@ -195,7 +172,27 @@ def comparable(a, b):
     )
 
 
-def compare(rows, plan=""):
+def charge_for(row, volume):
+    """Only a straight RUB transfer with no unresolved rate conditions."""
+    if (
+        row.get("service") != "person"
+        or row.get("currency") != "RUB"
+        or row.get("unit") != "%"
+        or row.get("period") != "операция"
+        or not row.get("approved")
+        or not row.get("plan")
+        or not comparable(row, row)
+        or any(row.get(k) not in ("", None, False, []) for k in (*RULES, "note"))
+    ):
+        return None
+    return str(
+        (volume * Decimal(str(row["amount"])) / 100).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    )
+
+
+def compare(rows, plan="", volume=None):
     result = []
     for r in rows:
         possible = [
@@ -213,6 +210,8 @@ def compare(rows, plan=""):
         result.append(
             dict(r, delta=delta, base=possible[0]["id"] if len(possible) == 1 else None)
         )
+        if volume is not None:
+            result[-1]["chargeRUB"] = charge_for(r, volume)
     return result
 
 
