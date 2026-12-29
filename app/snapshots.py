@@ -1,12 +1,12 @@
 """Bound memory per ASGI worker. Projections in this module are read-only."""
 
-import asyncio
 import os
 
 from psycopg.types.json import set_json_loads
 from pydantic_core import from_json
 
 from . import db, scenarios, store
+from .loop_lock import LoopLock
 from .sources import SUPPORT
 
 TARIFFS = ("docs", "checks", "check_history", "rulings", "sources", "aliases")
@@ -65,7 +65,7 @@ class Capacity:
 
     def __init__(self, app):
         self.app = app
-        self.slot = asyncio.Semaphore(1)
+        self.slot = LoopLock()
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "").rstrip("/")
@@ -85,7 +85,7 @@ class Capacity:
             and not path.startswith(("/api/jobs/", "/api/access/", "/api/research/"))
             and not (path == "/api/ask" and os.getenv("RADAR_AGENT_URL"))
         ):
-            async with self.slot:
+            async with self.slot.current():
                 return await self.app(scope, receive, send)
         return await self.app(scope, receive, send)
 

@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 
 from . import identity
+from .loop_lock import LoopLock
 
 router = APIRouter(prefix="/api/audio", tags=["Диктовка"])
 RETRY = "Распознавание сейчас недоступно. Введите запрос с клавиатуры."
@@ -16,7 +17,7 @@ MIN_BYTES = 8000
 MAX_BYTES = 2 * 16000 * 90
 CAPACITY = 3
 _PENDING = 0
-_DECODER = asyncio.Lock()
+_DECODER = LoopLock()
 
 
 def settings():
@@ -39,9 +40,10 @@ async def reserve():
 @asynccontextmanager
 async def turn(request: Request):
     # Keep the decoder single-flight. A queued request never writes audio to disk.
+    decoder = _DECODER.current()
     try:
         async with asyncio.timeout(50):
-            await _DECODER.acquire()
+            await decoder.acquire()
     except TimeoutError:
         raise HTTPException(429, BUSY, headers={"Retry-After": "10"}) from None
     try:
@@ -49,7 +51,7 @@ async def turn(request: Request):
             raise HTTPException(499, "Диктовка отменена.")
         yield
     finally:
-        _DECODER.release()
+        decoder.release()
 
 
 @router.post(

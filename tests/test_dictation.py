@@ -44,16 +44,13 @@ def test_decoder_file_dimension_and_container_boundaries():
     assert "\n  speech:\n    internal: true" in compose
 
 
-def test_three_decodes_wait_in_order_and_cancelled_audio_never_reaches_service(
-    monkeypatch,
-):
+def test_three_decodes_wait_in_order_and_cancelled_audio_never_reaches_service():
     import asyncio
 
     from fastapi import HTTPException
 
     async def series():
-        lock = asyncio.Lock()
-        monkeypatch.setattr(dictation, "_DECODER", lock)
+        lock = dictation._DECODER.current()
         started = asyncio.Event()
         unblock = asyncio.Event()
         finished = []
@@ -98,6 +95,7 @@ def test_three_decodes_wait_in_order_and_cancelled_audio_never_reaches_service(
         await job(7)
         assert finished == [1, 2, 3, 7]
 
+    asyncio.run(series())
     asyncio.run(series())
 
 
