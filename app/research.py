@@ -53,6 +53,7 @@ def present(row, c=None):
         created=row["created"],
         updated=row["updated"],
         operation=state["operation"],
+        partial=state.get("partial", False),
         spent=state["spent"],
         reserved=state["reserved"],
         tokens=args["tokens"],
@@ -79,6 +80,7 @@ def present(row, c=None):
                     output.update(connectors.unavailable())
                     step.update(count=0, sources=0, summary=output["summary"])
                     info["note"] = output["summary"]
+                    info["partial"] = True
             if info.get("report"):
                 info["report"] = plan.report(info["outputs"])
     return info
@@ -407,8 +409,15 @@ def complete(key, lease, req, result):
         )
         state["steps"].append(plan.compact(step, tool, result, active, now))
         state["active"] = None
+        if result.get("unavailable"):
+            state["partial"] = True
         if step >= req.steps or not plan.available(state):
-            state.update(report=plan.report(outputs(c, key)), operation="Отчёт готов")
+            state.update(
+                report=plan.report(outputs(c, key)),
+                operation="Отчёт с пробелами"
+                if state.get("partial")
+                else "Отчёт готов",
+            )
             save(c, key, state, "done")
         else:
             state["operation"] = "Выбор следующего шага"

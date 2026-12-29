@@ -203,6 +203,13 @@ def report(outputs):
     lead = next((o for o in outputs if o["count"] and o["tool"] != "coverage"), None)
     if not lead:
         lead = next((o for o in outputs if o["tool"] == "coverage"), None)
+    if not lead and (miss := next((o for o in outputs if o.get("unavailable")), None)):
+        return dict(
+            title=miss["summary"],
+            highlights=[],
+            sources=0,
+            action="Проверьте доступ к источникам и повторите исследование после восстановления.",
+        )
     if lead:
         return dict(
             title=lead["summary"],

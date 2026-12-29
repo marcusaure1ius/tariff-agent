@@ -170,7 +170,8 @@ def execute(request: Read):
             raise ValueError("Выберите один банк из реестра")
         bank = selected[0]
         try:
-            candidates, visited = browser_grants.recover(data, bank, product)
+            log = []
+            candidates, visited = browser_grants.recover(data, bank, product, log)
         except (ValueError, KeyError, httpx.HTTPError):
             return result(
                 [],
@@ -182,6 +183,8 @@ def execute(request: Read):
             text = (
                 "Содержимое совпало с предыдущей редакцией. Документ доступен по другому адресу."
                 if row["moved"]
+                else "Такая редакция уже сохранена. Сверьте ссылку и срок действия."
+                if row.get("archived")
                 else "Файл уже есть в реестре. Проверьте срок действия."
                 if row["known"]
                 else "Найден доступный файл. Содержимое и применимость должен проверить сборщик."
@@ -197,17 +200,22 @@ def execute(request: Read):
                     "Скачать файл",
                     via=public_url(row["via"]),
                     digest=row["digest"],
+                    filename=urlsplit(row["url"]).path.split("/")[-1][:210],
                     known=row["known"],
                     previous=public_url(row["previous"]),
                 )
             )
+        errors = [x for x in log if not x["ok"]]
+        why = " " + errors[0]["reason"] if errors else ""
         return result(
             items,
-            f"Проверено страниц · {visited}. Доступных файлов · {len(items)}.",
-            f"Проверено страниц · {visited}. Подходящий сборник не найден."
+            f"Проверено страниц · {visited}. Доступных файлов · {len(items)}." + why,
+            f"Проверено страниц · {visited}. Подходящий сборник не найден." + why
             if visited
-            else "Раздел документов банка не открылся. Повторите проверку позднее.",
+            else "Раздел документов банка не открылся." + why,
             visited=visited,
+            attempts=log,
+            unavailable=bool(errors or not visited),
         )
     if tool == "coverage":
         missed = 0

@@ -94,7 +94,7 @@ def resource(url, kind, domains, limit):
             r.status != 200
             or r.getheader("Content-Encoding", "identity").lower() != "identity"
         ):
-            raise ValueError("status")
+            raise ValueError("http-" + str(r.status) if r.status != 200 else "encoding")
         mime = r.getheader("Content-Type", "application/octet-stream")
         if len(mime) > 160 or re.search(r"[^\x20-\x7e]", mime):
             raise ValueError("type")
@@ -117,16 +117,26 @@ class Grant:
         self.expires = time.monotonic() + 78
         self.pages = set(pages)
         self.received = set()
+        self.failures = {}
         self.remaining = 36
         self.capacity = 12_000_000
         self.lock = threading.Lock()
         self.throttle = threading.BoundedSemaphore(3)
 
     def fetch(self, url, kind):
+        try:
+            return self._read(url, kind)
+        except (http.client.HTTPException, ValueError, OSError) as exc:
+            if kind == "Document" and url in self.pages:
+                with self.lock:
+                    self.failures[url] = explain(exc)
+            raise
+
+    def _read(self, url, kind):
         url = urldefrag(url).url
         with self.lock:
             if (
-                self.remaining <= 0
+                self.remaining <= (0 if kind == "Document" else 3)
                 or self.capacity <= 0
                 or time.monotonic() > self.expires
                 or not permitted(url, self.domains)
@@ -201,7 +211,27 @@ def entries(bank, product):
     )[:3]
 
 
-def visit(bank, product):
+def explain(exc):
+    code = str(exc)
+    if re.fullmatch(r"http-\d{3}", code):
+        number = code[5:]
+        return {
+            "403": "Сайт отклонил запрос (HTTP 403).",
+            "404": "Файл или страница удалены (HTTP 404).",
+            "429": "Сайт ограничил частоту запросов (HTTP 429).",
+        }.get(number, f"Сервер ответил HTTP {number}.")
+    return {
+        "address": "Адрес вне разрешённого списка.",
+        "redirect": "Переадресация за пределы разрешённых страниц.",
+        "format": "Вместо файла пришёл другой формат.",
+        "size": "Размер ответа превышает лимит.",
+        "document": "Сервер вернул другой тип документа.",
+        "limit": "Достигнут лимит запросов браузера.",
+        "expired": "Время чтения истекло.",
+    }.get(code, "Не удалось прочитать ответ по HTTPS.")
+
+
+def visit(bank, product, log):
     address = os.environ.get("RADAR_BROWSER_URL")
     if not address:
         raise ValueError("offline")
@@ -218,6 +248,22 @@ def visit(bank, product):
             )
             r.raise_for_status()
             cards = r.json()["pages"]
+    for url in pages:
+        success = any(
+            c.get("entry") == url and urldefrag(c["url"]).url in grant.received
+            for c in cards
+        )
+        log.append(
+            dict(
+                url=url,
+                ok=success,
+                reason="Страница открыта."
+                if success
+                else grant.failures.get(
+                    url, "На странице не удалось прочитать раздел документов."
+                ),
+            )
+        )
     return [
         c
         for c in cards
@@ -240,17 +286,23 @@ def confirm(url, domains):
     return hashlib.sha256(data).hexdigest(), len(data)
 
 
-def recover(data, bank, product):
+def recover(data, bank, product, log=None):
     """Only a matching digest proves that a moved URL points to an existing edition."""
     domains = domains_for(bank)
     if not domains:
         return [], 0
-    pages = visit(bank, product)
+    log = [] if log is None else log
+    pages = visit(bank, product, log)
     known = {sources.canonical(d["url"]) for d in sources.inventory(data, bank)}
     existing = {
         d.get("hash"): d
         for d in data["docs"]
         if d.get("bank") == bank and d.get("url") and d.get("hash")
+    }
+    available = {
+        sources.canonical(d["url"])
+        for d in existing.values()
+        if permitted(d["url"], domains)
     }
     candidates = {}
     for page in pages:
@@ -268,19 +320,28 @@ def recover(data, bank, product):
                 re.I,
             ):
                 continue
-            candidates[url] = dict(
-                title=label or "Документ банка",
-                via=page["url"],
-                known=sources.canonical(url) in known,
+            card = candidates.setdefault(
+                url,
+                dict(labels=[], via=page["url"], known=sources.canonical(url) in known),
             )
+            if label and label not in card["labels"] and len(card["labels"]) < 5:
+                card["labels"].append(label)
     results = []
     for url in sorted(candidates, key=lambda x: candidates[x]["known"])[:3]:
         try:
             digest, size = confirm(url, domains)
-        except (ValueError, OSError, http.client.HTTPException):
+        except (ValueError, OSError, http.client.HTTPException) as exc:
+            log.append(dict(url=url, ok=False, reason=explain(exc)))
             continue
         old = existing.get(digest)
-        moved = bool(old and sources.canonical(old["url"]) != sources.canonical(url))
+        labels = candidates[url].pop("labels")
+        candidates[url]["title"] = " · ".join(labels) or "Документ банка"
+        candidates[url]["archived"] = sources.canonical(url) in available and bool(old)
+        moved = bool(
+            old
+            and not candidates[url]["archived"]
+            and sources.canonical(old["url"]) != sources.canonical(url)
+        )
         results.append(
             dict(
                 candidates[url],

@@ -45,6 +45,9 @@ const samples = [
   "Что изменилось у Т-Банка и Сбера?",
   "Проверь источники и новости по депозитам",
 ];
+const labelFor = (x) =>
+  x.status === "done" && x.partial ? "С пробелами" : status[x.status];
+const tone = (x) => (x.status === "done" && x.partial ? "partial" : x.status);
 const active = (item) => item && ["queued", "running"].includes(item.status);
 const count = (n) => Number(n).toLocaleString("ru-RU");
 const when = (time) => date(time * 1000, true);
@@ -366,6 +369,11 @@ function Evidence({ item: x }) {
           .join(" · ")}
       </div>
       <strong>{x.title}</strong>
+      {x.digest && (
+        <p className="rsMeta">
+          {x.filename || x.url.split("/").at(-1).split("?")[0]}
+        </p>
+      )}
       <p>{x.text}</p>
       {x.via && (
         <div className="rsLinks">
@@ -459,6 +467,15 @@ function Timeline({ row }) {
               <ChevronDown size={18} />
             </summary>
             <Scenario data={data} />
+            {data.attempts?.map((item, j) => (
+              <div className="rsSource" key={"attempt" + j}>
+                <a target="_blank" rel="noreferrer" href={item.url}>
+                  {item.url}
+                  <ArrowUpRight size={14} />
+                </a>
+                <p>{item.reason}</p>
+              </div>
+            ))}
             {data.items.map((x, j) => (
               <Evidence key={j} item={x} />
             ))}
@@ -468,7 +485,7 @@ function Timeline({ row }) {
                 более точной выборки укажите банк и продукт.
               </p>
             )}
-            {!data.items.length && (
+            {!data.items.length && !data.unavailable && (
               <p>У подходящих условий пока нет источника.</p>
             )}
           </details>
@@ -494,8 +511,8 @@ function ResearchDetail({ row, change, busy }) {
     >
       <header className="rsHeader">
         <div className="rsMeta" role="status">
-          <span className={"rsState " + row.status}>{status[row.status]}</span>{" "}
-          · {when(row.created)} МСК
+          <span className={"rsState " + tone(row)}>{labelFor(row)}</span> ·{" "}
+          {when(row.created)} МСК
         </div>
         {active(row) && (
           <Btn
@@ -677,8 +694,8 @@ export default function Research() {
                 disabled={busy}
               >
                 <b>{x.question}</b>
-                <small className={"rsState " + x.status}>
-                  {status[x.status]} · {x.done} из {x.limit}
+                <small className={"rsState " + tone(x)}>
+                  {labelFor(x)} · {x.done} из {x.limit}
                 </small>
                 <span className="rsMeta">{when(x.created)}</span>
               </button>

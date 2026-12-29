@@ -423,3 +423,11 @@
   flex-wrap: wrap;
   margin: 6px 0;
 }
+
+.rsDesk .rsState.partial {
+  color: #8a5300;
+}
+.rsSource a {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

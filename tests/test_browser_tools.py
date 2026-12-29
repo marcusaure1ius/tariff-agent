@@ -181,3 +181,35 @@ def test_browser_does_not_accept_arbitrary_navigation_or_revoked_role(
     )
     with pytest.raises(identity.AccessError):
         research.create(req)
+
+
+def test_report_keeps_http_error_separate_from_absent_files(actor, monkeypatch):
+    def unreachable(bank, product, log):
+        log.append(
+            dict(url=ENTRY, ok=False, reason=grants.explain(ValueError("http-403")))
+        )
+        return []
+
+    monkeypatch.setattr(grants, "visit", unreachable)
+    key = research.create(
+        Request(question="Проверь сборник", steps=1, banks=["alfa"], browser=True)
+    )["id"]
+    assert research.once()
+    r = research.details(key)
+    assert r["partial"] and "HTTP 403" in r["report"]["title"]
+    assert r["outputs"][0]["attempts"][0]["url"] == ENTRY
+
+
+def test_same_url_across_cities_keeps_both_labels_and_identifies_edition(monkeypatch):
+    monkeypatch.setattr(
+        grants,
+        "visit",
+        lambda *_: [
+            dict(url=ENTRY, links=[[PDF, "Тарифы Москва"], [PDF, "Тарифы Казань"]])
+        ],
+    )
+    monkeypatch.setattr(grants, "resource", lambda *_: dict(body=DATA))
+    doc = dict(bank="alfa", url=PDF, hash=hashlib.sha256(DATA).hexdigest())
+    [row], n = grants.recover({"docs": [doc]}, "alfa", "rko")
+    assert n == 1 and row["title"] == "Тарифы Москва · Тарифы Казань"
+    assert row["archived"] and not row["moved"]
