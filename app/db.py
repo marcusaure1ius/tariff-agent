@@ -1,0 +1,164 @@
+"""Transactional collection store. Local fallback uses the same snapshot format."""
+
+import fcntl
+import json
+import os
+import threading
+from contextlib import contextmanager
+
+import psycopg
+
+SQL = """
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE TABLE IF NOT EXISTS radar(collection text PRIMARY KEY, payload jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS fragments(
+ doc text, loc text, content text NOT NULL,
+ terms tsvector GENERATED ALWAYS AS (to_tsvector('russian',left(content,50000))) STORED,
+ embedding vector, PRIMARY KEY(doc,loc));
+CREATE INDEX IF NOT EXISTS fragment_terms ON fragments USING gin(terms);
+CREATE TABLE IF NOT EXISTS spend(
+ id text PRIMARY KEY, day date NOT NULL, model text NOT NULL, reserved numeric NOT NULL,
+ actual numeric, status text NOT NULL, purpose text, at timestamptz DEFAULT now());
+CREATE INDEX IF NOT EXISTS spend_days ON spend(day);
+CREATE TABLE IF NOT EXISTS concepts(label text PRIMARY KEY, embedding vector NOT NULL);
+"""
+
+
+def url():
+    return os.getenv("DATABASE_URL")
+
+
+def connect():
+    return psycopg.connect(url(), connect_timeout=8)
+
+
+def initialize():
+    if url():
+        with connect() as db:
+            db.execute(SQL)
+
+
+def local_read(root):
+    path = root / "state.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def path():
+    from . import store
+
+    return store.ROOT
+
+
+class Transaction:
+    def __init__(self):
+        self._local = threading.local()
+        self._mutex = threading.RLock()
+
+    def __enter__(self):
+        local = self._local
+        if getattr(local, "depth", 0):
+            local.depth += 1
+            return
+        self._mutex.acquire()
+        try:
+            if url():
+                local.conn = connect()
+                local.conn.execute("SELECT pg_advisory_xact_lock(80361855)")
+            else:
+                path().mkdir(parents=True, exist_ok=True)
+                local.file = (path() / ".lock").open("a")
+                fcntl.flock(local.file, fcntl.LOCK_EX)
+            local.depth = 1
+            local.before = {}
+        except BaseException:
+            self._mutex.release()
+            raise
+
+    def __exit__(self, *args):
+        local = self._local
+        local.depth -= 1
+        if not local.depth:
+            try:
+                if url():
+                    local.conn.__exit__(*args)
+                else:
+                    local.file.close()
+            finally:
+                self._mutex.release()
+
+    def read(self):
+        if not url():
+            return local_read(path())
+        local = self._local
+        if not getattr(local, "depth", 0):
+            with connect() as c:
+                return dict(
+                    c.execute("select collection,payload from radar").fetchall()
+                )
+        data = dict(
+            local.conn.execute("select collection,payload from radar").fetchall()
+        )
+        local.before = {k: json.dumps(v, ensure_ascii=False) for k, v in data.items()}
+        return data
+
+    def write(self, data):
+        if not getattr(self._local, "depth", 0):
+            raise RuntimeError("Write outside transaction")
+        if url():
+            for k, v in data.items():
+                value = json.dumps(v, ensure_ascii=False, allow_nan=False)
+                if self._local.before.get(k) != value:
+                    self._local.conn.execute(
+                        "insert into radar values(%s,%s::jsonb) on conflict(collection) do update set payload=excluded.payload",
+                        (k, value),
+                    )
+                    self._local.before[k] = value
+        else:
+            tmp = path() / "state.tmp"
+            tmp.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False))
+            tmp.replace(path() / "state.json")
+
+
+LOCK = Transaction()
+
+
+def index(doc, pages):
+    if not url():
+        return
+    with connect() as c, c.cursor() as cur:
+        cur.executemany(
+            "insert into fragments(doc,loc,content) values(%s,%s,%s) on conflict do nothing",
+            [(doc, k, v.replace("\0", "")) for k, v in pages.items()],
+        )
+
+
+def search(text, ids, limit=8):
+    if not ids:
+        return []
+    with connect() as c:
+        return c.execute(
+            """select doc,loc,ts_headline('russian',content,q,'StartSel=,StopSel=,MaxWords=55,MinWords=15') from fragments,plainto_tsquery('russian',%s) q where terms @@ q and doc=ANY(%s) order by ts_rank(terms,q) desc limit %s""",
+            (text, ids, limit),
+        ).fetchall()
+
+
+@contextmanager
+def ledger():
+    if url():
+        with connect() as c:
+            c.execute("SELECT pg_advisory_xact_lock(80361856)")
+            yield lambda sql, args=(): c.execute(sql.replace("?", "%s"), args)
+    else:
+        import sqlite3
+
+        path().mkdir(exist_ok=True, parents=True)
+        c = sqlite3.connect(path() / "spend.db", timeout=10)
+        try:
+            with c:
+                c.execute(
+                    "create table if not exists spend(id text primary key, day text,model text,reserved real,actual real,status text,purpose text,at text default CURRENT_TIMESTAMP)"
+                )
+                c.execute("begin immediate")
+                yield c.execute
+        finally:
+            c.close()

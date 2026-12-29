@@ -1,0 +1,50 @@
+x-app: &app
+  image: tariff-radar:local
+  build: .
+  restart: unless-stopped
+  init: true
+  depends_on:
+    db:
+      condition: service_healthy
+  env_file: .env
+  environment: &app-env
+    DATABASE_URL: postgresql://radar:${DB_PASSWORD}@db:5432/radar
+    RADAR_WORKER: external
+    RADAR_HOST: ${RADAR_HOST:?Set RADAR_HOST}
+  volumes:
+    - files:/data
+services:
+  api:
+    <<: *app
+    environment:
+      <<: *app-env
+      RADAR_HASH: ${RADAR_HASH:?Set RADAR_HASH}
+    healthcheck:
+      test: ["CMD", "python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8731/api/health',timeout=5)"]
+      interval: 20s
+      timeout: 7s
+      retries: 5
+  worker:
+    <<: *app
+    command: ["python","-m","app.jobs"]
+    shm_size: 1gb
+    healthcheck:
+      test: ["CMD", "python","-c","import os,time; assert time.time()-os.stat('/data/.heartbeat').st_mtime < 150"]
+      interval: 45s
+      start_period: 60s
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80","443:443"]
+    environment:
+      RADAR_HOST: ${RADAR_HOST}
+      RADAR_ALIAS: ${RADAR_ALIAS:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  files:
+  caddy:

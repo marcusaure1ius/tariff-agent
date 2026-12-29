@@ -1,0 +1,18 @@
+FROM node:24-bookworm-slim AS build
+WORKDIR /radar
+COPY package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY index.html vite.config.js ./
+COPY public public
+COPY src src
+RUN npm run build
+FROM python:3.12-slim
+WORKDIR /radar
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright PATH=/radar/.venv/bin:$PATH TARIFF_DATA=/data
+COPY pyproject.toml uv.lock ./
+RUN pip install --no-cache-dir uv && uv sync --frozen --no-dev --no-install-project
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && python -m playwright install --with-deps --only-shell chromium && useradd --create-home --uid 11001 radar && mkdir /data && chown radar /data
+COPY --from=build /radar/dist dist
+COPY app/*.py app/
+USER radar
+CMD ["uvicorn","app.main:app","--host","0.0.0.0","--port","8731"]

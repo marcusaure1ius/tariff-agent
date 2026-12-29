@@ -1,0 +1,489 @@
+.portraitPage {
+  min-width: 0;
+}
+.portraitNav,
+.pControls,
+.portraitNav button,
+.portraitPage .link,
+.portraitGrid th span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.portraitNav {
+  justify-content: space-between;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.portraitNav .switcher {
+  padding: 0;
+  background: transparent;
+  gap: 24px;
+  border-radius: 0;
+}
+.portraitNav .switcher button {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 8px 0 11px;
+  font-size: 16px;
+  border-bottom: 2px solid transparent;
+}
+.portraitNav .switcher button[aria-pressed="true"] {
+  border-bottom-color: var(--alfa);
+  font-weight: 600;
+}
+.portraitPage .link {
+  font-size: 14px;
+}
+.portraitPage .spread,
+.pControls {
+  flex-wrap: wrap;
+}
+.pControls {
+  margin: 18px 0 12px;
+  gap: 10px;
+}
+.pControls .select {
+  max-width: 100%;
+  min-width: 140px;
+}
+.pControls > div:not(.select) {
+  max-width: 310px;
+}
+.portraitPage .portraitScroll {
+  overflow: auto;
+  margin: 16px 0;
+  max-height: 70vh;
+}
+.portraitGrid {
+  border-spacing: 0;
+  border-collapse: separate;
+  width: 100%;
+  font-size: 14px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.portraitPage .portraitGrid.profileTable tr :is(td, th) {
+  display: table-cell;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--rule);
+  padding: 11px 12px;
+  min-width: 145px;
+  max-width: 230px;
+}
+.portraitGrid button {
+  width: 100%;
+  cursor: pointer;
+  text-align: inherit;
+  font-size: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.portraitGrid th span {
+  justify-content: flex-end;
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.portraitGrid .logo {
+  width: 22px;
+  height: 22px;
+}
+.portraitGrid th {
+  font-weight: 500;
+  position: sticky;
+  top: 0;
+  background: #f6f7f9;
+  z-index: 2;
+}
+.portraitGrid tr {
+  --row-bg: white;
+}
+.portraitGrid tr:hover {
+  --row-bg: #f8f9fb;
+}
+.portraitGrid tr.picked {
+  --row-bg: #f1f3f6;
+}
+.portraitGrid td {
+  background: var(--row-bg);
+}
+.portraitGrid :is(td, th):first-child {
+  text-align: left;
+}
+.portraitPage .portraitGrid tr :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  min-width: 222px;
+  width: 222px;
+  max-width: 222px;
+  z-index: 1;
+}
+.portraitPage .portraitGrid tr :is(td, th):nth-child(2) {
+  position: sticky;
+  left: 222px;
+  z-index: 1;
+  background: #fff6f5;
+}
+.portraitPage .portraitGrid .picked td:nth-child(2) {
+  background: #feeae7;
+}
+.portraitPage .portraitGrid tr th:nth-child(-n + 2) {
+  z-index: 3;
+}
+.portraitPage .portraitGrid small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 400;
+  margin-top: 3px;
+  white-space: normal;
+}
+.portraitGrid tr :is(td, th):last-child {
+  white-space: nowrap;
+}
+.pLoss {
+  color: #bc3929;
+}
+.pWin {
+  color: #08784b;
+}
+.portraitPage .portraitReason,
+.simNote {
+  padding: 14px 16px;
+  background: #f4f6fa;
+  font-size: 15px;
+  line-height: 1.5;
+  border-radius: 12px;
+  margin: 18px 0 12px;
+}
+.portraitPage .pairPanel {
+  margin-bottom: 0;
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  padding-bottom: 0;
+}
+.portraitPage .pairPanel .pair {
+  margin-bottom: 0;
+}
+.portraitPage .portraitDetails {
+  border-radius: 0 0 16px 16px;
+  border-top: 0;
+  scroll-margin-top: 135px;
+}
+.portraitPage .portraitDetails h2 {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.portraitPage .profileFields {
+  margin-top: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.portraitPage .profileFields small {
+  display: block;
+  color: var(--action);
+  margin-top: 4px;
+}
+.portraitPage .portraitDetails .filters {
+  gap: 16px;
+}
+.portraitPage .productHint .link {
+  display: inline;
+}
+.simNote h3,
+.simNote p {
+  margin: 0;
+}
+.simNote p {
+  margin-top: 4px;
+}
+.portraitChart {
+  display: block;
+  width: 100%;
+  max-height: 330px;
+  font-size: 13px;
+  fill: var(--muted);
+}
+.simResults td small {
+  white-space: normal;
+  min-width: 145px;
+}
+.savePortrait {
+  margin-top: 16px;
+}
+@media (max-width: 1100px) {
+  .portraitPage .profileFields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .portraitPage .portraitGrid tr :is(td, th):nth-child(2) {
+    position: static;
+  }
+}
+@media (max-width: 760px) {
+  .portraitNav {
+    gap: 10px;
+  }
+  .portraitNav .switcher {
+    gap: 15px;
+  }
+  .portraitNav .switcher button {
+    font-size: 14px;
+  }
+  .portraitPage .profileFields,
+  .pControls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .pControls .select {
+    min-width: 0;
+    width: 100%;
+  }
+  .portraitPage .portraitGrid.profileTable tr :is(td, th) {
+    font-size: 13px;
+    padding: 10px 8px;
+    min-width: 115px;
+  }
+  .portraitPage .portraitGrid.profileTable tr :is(td, th):first-child {
+    min-width: 137px;
+    width: 137px;
+    max-width: 137px;
+  }
+  .portraitGrid th span {
+    white-space: normal;
+  }
+  .portraitPage .portraitGrid small {
+    font-size: 11px;
+  }
+  .portraitPage .pairPanel .pair {
+    grid-template-columns: 1fr;
+  }
+  .portraitPage .pair .select {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .portraitPage .portraitDetails {
+    scroll-margin-top: 245px;
+  }
+  .portraitPage .portraitDetails .filters .select {
+    max-width: 100%;
+  }
+  .portraitPage .portraitScroll {
+    max-height: 62vh;
+  }
+}
+@media (max-width: 380px) {
+  .portraitNav .switcher {
+    gap: 10px;
+  }
+  .portraitNav .switcher button {
+    font-size: 13px;
+  }
+  .portraitNav svg {
+    display: none;
+  }
+  .pControls {
+    grid-template-columns: 1fr;
+  }
+}
+.portraitBrief .briefHeader button {
+  white-space: nowrap;
+}
+.pairPanel {
+  scroll-margin-top: 16px;
+}
+@media (max-width: 760px) {
+  .portraitPage .portraitScroll {
+    max-height: none;
+    overflow: visible;
+  }
+  .portraitPage .portraitGrid.profileTable,
+  .portraitGrid tbody {
+    display: block;
+    width: 100%;
+  }
+  .portraitPage .portraitGrid thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .portraitPage .portraitGrid tbody tr {
+    display: block;
+    margin-bottom: 12px;
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .portraitPage .portraitGrid.profileTable tbody tr td:nth-child(n) {
+    display: flex;
+    position: static;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    gap: 6px;
+    align-items: center;
+    padding: 9px 10px;
+    justify-content: space-between;
+    white-space: normal;
+  }
+  .portraitPage .portraitGrid tr td[data-title]::before {
+    content: attr(data-title);
+    font-size: 13px;
+    text-align: left;
+    flex: 0 0 34%;
+  }
+  .portraitPage .portraitGrid tr td:last-child {
+    border-bottom: 0;
+  }
+  .portraitPage .portraitGrid tr td:first-child button {
+    text-align: left;
+  }
+  .portraitPage .portraitGrid tr td small {
+    margin-top: 0;
+  }
+  .portraitPage .portraitGrid tr td b {
+    white-space: nowrap;
+  }
+  .portraitPage .portraitGrid tr td button {
+    font-size: 14px;
+  }
+  .portraitPage .lab .pControls {
+    display: flex;
+    gap: 7px;
+    margin: 9px 0;
+  }
+  .portraitPage .lab .pControls .select {
+    width: 100%;
+  }
+  .portraitPage .simResults small {
+    max-width: 145px;
+  }
+  .pairPanel {
+    scroll-margin-top: 72px;
+  }
+}
+.breakdown td small {
+  white-space: normal;
+  max-width: 290px;
+  margin-left: auto;
+}
+@media (max-width: 680px) {
+  .breakdown td small {
+    min-width: 110px;
+    max-width: 145px;
+  }
+}
+@media (min-width: 761px) {
+  .portraitGrid.wideBanks {
+    table-layout: fixed;
+    min-width: 1080px;
+    font-size: 13px;
+  }
+  .portraitPage .portraitGrid.wideBanks.profileTable tr :is(td, th) {
+    padding: 10px 6px;
+    min-width: 0;
+  }
+  .portraitPage
+    .portraitGrid.wideBanks.profileTable
+    tr
+    :is(td, th):first-child {
+    width: 174px;
+  }
+  .portraitPage
+    .portraitGrid.wideBanks.profileTable
+    tr
+    :is(td, th):nth-child(2) {
+    left: 174px;
+  }
+  .portraitGrid.wideBanks th span {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+  }
+  .portraitGrid.wideBanks th:last-child {
+    width: 112px;
+  }
+  .portraitGrid.wideBanks small {
+    overflow-wrap: normal;
+    hyphens: auto;
+  }
+  .portraitGrid.wideBanks td small small {
+    font-size: 11px;
+    color: #885305;
+  }
+  .portraitGrid.wideBanks:has(th:nth-child(12)) {
+    min-width: 1290px;
+  }
+}
+.portraitBrief .briefStory {
+  align-items: start;
+}
+.portraitAdvice {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.portraitAdvice > strong {
+  display: block;
+  margin-top: 6px;
+}
+.portraitAdvice dl {
+  margin: 6px 0;
+}
+.portraitAdvice dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  justify-content: space-between;
+}
+.portraitAdvice dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.portraitAdvice dt,
+.portraitAdvice small {
+  color: var(--muted);
+}
+.portraitAdvice small {
+  display: block;
+  font-size: 13px;
+  margin: 6px 0;
+}
+.portraitAdvice details,
+.portraitAdvice button {
+  margin-top: 7px;
+}
+.portraitAdvice summary {
+  cursor: pointer;
+  color: var(--action);
+  font-weight: 500;
+}
+.portraitAdvice .feeCompare {
+  border-top: 1px solid var(--rule);
+  padding: 8px 0 2px;
+}
+.portraitPage .portraitAdvice p {
+  font-size: 14px;
+  line-height: 1.45;
+  margin: 5px 0;
+  color: var(--ink);
+}
+.portraitDetails .portraitAdvice {
+  max-width: 680px;
+  margin: 12px 0 18px;
+}
+.portraitPage .simResults tr.origin td {
+  background: #fff3ec;
+}
+@media (min-width: 851px) {
+  .portraitBrief .briefStory {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  }
+}

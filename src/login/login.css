@@ -1,0 +1,218 @@
+@font-face {
+  font-family: Alfa;
+  src: url("/fonts/alfa-interface-sans_regular.woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: Alfa;
+  src: url("/fonts/alfa-interface-sans_medium.woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: Alfa;
+  src: url("/fonts/alfa-interface-sans_bold.woff2");
+  font-weight: 600 900;
+  font-display: swap;
+}
+.entryPage {
+  font:
+    16px/1.5 Alfa,
+    Arial,
+    sans-serif;
+  --font-family: Alfa, Arial, sans-serif;
+  color: #202124;
+  background: white;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  grid-template-rows: 72px minmax(min-content, 1fr) 13svh;
+  position: relative;
+  isolation: isolate;
+}
+.entryTools {
+  display: flex;
+  align-items: center;
+  padding: 0 20px 0 16px;
+  gap: 32px;
+}
+.radarMark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: #ef3124;
+  color: white;
+  border-radius: 13px;
+}
+.entryPage :is(.winter, .helpLink, .close, .reveal) {
+  font:
+    500 16px/1.35 Alfa,
+    Arial,
+    sans-serif;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+}
+.entryPage button:focus-visible {
+  outline: 2px solid #2859bf;
+  outline-offset: 3px;
+}
+.entryTools .helpLink {
+  margin-left: auto;
+}
+.entryPage .winter {
+  position: relative;
+  isolation: isolate;
+  width: 84px;
+  gap: 21px;
+  border-radius: 22px;
+  min-height: 40px;
+  background: #f0f1f3;
+}
+.winter::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto auto 4px;
+  background: white;
+  box-shadow: 0 2px 6px #1517251f;
+  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  z-index: -1;
+  transition: transform 0.18s;
+}
+.winter[aria-pressed="false"]::before {
+  transform: translateX(42px);
+}
+.entryPage main {
+  width: min(400px, 100% - 40px);
+  margin: auto;
+  text-align: center;
+  padding: 36px 0;
+}
+.entryPage h1 {
+  font-size: 40px;
+  line-height: 48px;
+  letter-spacing: -1.1px;
+  margin: 0;
+  font-weight: 700;
+}
+.entryPage main p {
+  margin: 16px 0 20px;
+}
+.entryPage form {
+  display: grid;
+  gap: 16px;
+  text-align: left;
+}
+.entryPage form button[type="submit"] {
+  margin-top: 16px;
+  background: #212124;
+  color: white;
+  border-radius: 12px;
+  font-family: inherit;
+}
+.entryPage form button[type="submit"]:hover {
+  background: #36363b;
+}
+.entryPage .reveal {
+  width: 44px;
+  margin-right: -8px;
+  color: #686b74;
+}
+.entryPage main .helpLink {
+  margin-top: 12px;
+}
+.entryPage .helpLink:hover {
+  color: #555960;
+}
+.entryPage [role="alert"] {
+  color: #be261c;
+  font-size: 15px;
+  margin-bottom: -8px;
+}
+.entryPage dialog {
+  border: 0;
+  border-radius: 22px;
+  box-sizing: border-box;
+  width: min(420px, 100% - 32px);
+  padding: 28px;
+  color: inherit;
+}
+.entryPage dialog::backdrop {
+  background: #10182055;
+}
+.entryPage .close {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 44px;
+}
+.entryPage h2 {
+  margin: 0 28px 20px 0;
+  font-size: 24px;
+}
+.entryPage dialog p {
+  margin: 14px 0 22px;
+}
+.flakes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: -1;
+  color: #acc6e2;
+  mask-image: radial-gradient(
+    ellipse 280px 270px at 50% 46%,
+    transparent 60%,
+    #000
+  );
+}
+.flakes i {
+  position: absolute;
+  display: block;
+  animation: drift linear infinite alternate;
+}
+.flakes span {
+  display: block;
+  background: currentColor;
+  border-radius: 50%;
+}
+@keyframes drift {
+  from {
+    transform: translate(-8px, -9vh) rotate(-35deg);
+  }
+  to {
+    transform: translate(12px, 10vh) rotate(45deg);
+  }
+}
+@media (max-width: 520px) {
+  .entryPage h1 {
+    font-size: 32px;
+    line-height: 40px;
+  }
+  .entryTools {
+    gap: 16px;
+  }
+  .entryPage {
+    grid-template-rows: 72px minmax(min-content, 1fr) 10svh;
+  }
+  .flakes {
+    opacity: 0.64;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flakes i {
+    animation: none;
+  }
+  .winter::before {
+    transition: none;
+  }
+}

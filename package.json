@@ -1,0 +1,29 @@
+{
+  "name": "tariff-agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && vite build src/login --base=/login/ --outDir=../../dist/login --emptyOutDir",
+    "dev": "vite",
+    "start": "RADAR_LOCAL_DB=1 uv run uvicorn app.main:app --port 8731 --host 127.0.0.1",
+    "test": "uv run pytest -q"
+  },
+  "dependencies": {
+    "@alfalab/core-components-button": "^13.2.4",
+    "@alfalab/core-components-calendar": "^9.2.0",
+    "@alfalab/core-components-input": "^17.2.2",
+    "@alfalab/core-components-mq": "^6.0.10",
+    "@alfalab/core-components-select": "^19.2.20",
+    "@alfalab/core-components-universal-date-input": "^4.0.30",
+    "@alfalab/core-components-vars": "^11.4.1",
+    "@alfalab/icons-logotype": "^2.38.2",
+    "lucide-react": "^1.16.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.58.0",
+    "prettier": "^3.10.3",
+    "vite": "^8.0.0"
+  }
+}

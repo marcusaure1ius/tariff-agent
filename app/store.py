@@ -1,0 +1,371 @@
+import hashlib
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from . import db, terms
+from . import fingerprints as fp
+from .documents import SERVICES, extract, read_file
+from .sources import SUPPORT
+
+ROOT = Path(os.getenv("TARIFF_DATA", "data"))
+TZ = ZoneInfo("Europe/Moscow")
+LOCK = db.LOCK
+
+
+def now():
+    return datetime.now(TZ).isoformat(timespec="seconds")
+
+
+def uid():
+    return uuid4().hex
+
+
+def defaults(s):
+    for k in (
+        "docs",
+        "news",
+        "history",
+        "sources",
+        "products",
+        "jobs",
+        "digests",
+        "audit",
+        "check_history",
+        "events",
+        "queue",
+    ):
+        s.setdefault(k, [])
+    for k in ("checks", "preferences", "aliases", "custom_services"):
+        s.setdefault(k, {})
+    s.setdefault(
+        "schedule", dict(time="06:00", publish="09:00", last="", days=list(range(7)))
+    )
+    return s
+
+
+def load():
+    return defaults(LOCK.read())
+
+
+def commit(s):
+    LOCK.write(s)
+
+
+def pages(d):
+    return json.loads((ROOT / "files" / (d["hash"] + ".json")).read_text())
+
+
+def initialize():
+    db.initialize()
+    with LOCK:
+        raw = LOCK.read()
+        if db.url() and not raw:
+            raw = db.local_read(ROOT)
+        s = defaults(raw)
+        if not s.get("version"):
+            if s["schedule"].get("days") == []:
+                s["schedule"].update(time="06:00", days=list(range(7)))
+            s["schedule"].setdefault("publish", "09:00")
+            for d in s["docs"]:
+                text = pages(d)
+                d["start"] = terms.effective("\n".join(list(text.values())[:2]))
+                for r in d["rows"]:
+                    terms.prepare(r, d)
+                    if d["bank"] == "ozon" and "юридического лица" in r["quote"]:
+                        r["segment"] = "ЮЛ"
+                    if "Москва" in r["plan"]:
+                        r["region"] = "Москва"
+                db.index(d["id"], text)
+            s["version"] = 2
+        SERVICES.update(s["custom_services"])
+        commit(s)
+    from . import polza
+
+    polza.bootstrap()
+
+
+def source_key(url):
+    return re.sub(r"/update-\d{8}/?$", "/", url)
+
+
+def active_rows(state, day=None):
+    return terms.projection(state, day or now()[:10])
+
+
+def remember(s, d, r, auto=False):
+    old = next(
+        (
+            x
+            for x in active_rows(s, r.get("start") or now()[:10])
+            if x["bank"] == d["bank"] and terms.signature(x) == terms.signature(r)
+        ),
+        None,
+    )
+    if old and old["doc"] == d["id"]:
+        raise ValueError("Ставка уже подтверждена")
+    if old and next(t for t in s["docs"] if t["id"] == old["doc"])["key"] != d["key"]:
+        raise ValueError(
+            "Ставка подтверждена в другой серии. Уточните вариант или пакет"
+        )
+    r.update(approved=True, status="approved", auto=auto, verified=now())
+    s["aliases"][terms.mapping_key(d["bank"], r)] = r["service"]
+    kind = terms.event(old, r)
+    if kind:
+        s["history"].insert(
+            0,
+            dict(
+                r,
+                bank=d["bank"],
+                date=now(),
+                before=old["amount"],
+                beforeRules={k: old.get(k) for k in (*terms.RULES, "note")},
+                doc=d["id"],
+                previous=old["doc"],
+                kind=kind,
+            ),
+        )
+    s["audit"].append(
+        dict(
+            row=r["id"],
+            doc=d["id"],
+            action="auto" if auto else "approve",
+            date=now(),
+            service=r["service"],
+        )
+    )
+
+
+def ingest(bank, url, blob, title, plan="", *, text=None, profile=None):
+    sha = hashlib.sha256(blob).hexdigest()
+    series = source_key(url)
+
+    scope = fp.context(plan, profile)
+    audience = fp.audience(plan, profile)
+
+    def previous(s):
+        return next(
+            (
+                d
+                for d in s["docs"]
+                if d["active"]
+                and d["bank"] == bank
+                and d["key"] == series
+                and fp.audience(d.get("plan"), d.get("profile")) == audience
+            ),
+            None,
+        )
+
+    def already_known(s, prev):
+        # A redirect, mirror or repeated upload is not a new edition.
+        match = next(
+            (
+                d
+                for d in ([prev] if prev else s["docs"])
+                if d["active"]
+                and d["bank"] == bank
+                and d["hash"] == sha
+                and fp.context(d.get("plan"), d.get("profile")) == scope
+            ),
+            None,
+        )
+        if match is None:
+            # A dated archival link can remain on the site after /active/ advances.
+            return series != url and any(
+                not d["active"]
+                and d["bank"] == bank
+                and d["hash"] == sha
+                and fp.context(d.get("plan"), d.get("profile")) == scope
+                and any(o["url"] == url for o in [d, *d.get("origins", [])])
+                for d in s["docs"]
+            )
+        public = url if url.startswith("https://") else ""
+        if (match["key"], match["url"]) != (series, public) and not any(
+            (o["key"], o["url"]) == (series, public) for o in match.get("origins", [])
+        ):
+            match.setdefault("origins", []).append(
+                dict(key=series, url=public, title=title[:220])
+            )
+            commit(s)
+        return True
+
+    with LOCK:
+        s = load()
+        if already_known(s, previous(s)):
+            return "Без изменений"
+    kind, content = ("txt", text) if text is not None else read_file(blob)
+    content = {k: v.replace("\x00", "") for k, v in content.items()}
+    rows = extract(bank, content, plan)
+    folder = ROOT / "files"
+    folder.mkdir(parents=True, exist_ok=True)
+    for ext, b in [
+        (kind, blob),
+        ("json", json.dumps(content, ensure_ascii=False).encode()),
+    ]:
+        target = folder / f"{sha}.{ext}"
+        if not target.exists():
+            tmp = folder / uid()
+            tmp.write_bytes(b)
+            tmp.replace(target)
+    index = fp.manifest(ROOT, dict(hash=sha, kind=kind), content, blob)
+    with LOCK:
+        s = load()
+        prev = previous(s)
+        if already_known(s, prev):
+            return "Без изменений"
+        d = dict(
+            id=uid(),
+            key=series,
+            bank=bank,
+            hash=sha,
+            kind=kind,
+            title=title[:220],
+            url=url if url.startswith("https://") else "",
+            date=now(),
+            rows=rows,
+            active=True,
+            previous=None,
+            changed=[],
+            start=terms.effective("\n".join(list(content.values())[:2])),
+            profile=profile or {},
+            plan=plan,
+        )
+        # A mirror may start returning its own series. Retain the old address as provenance only.
+        for item in s["docs"]:
+            if (
+                item["active"]
+                and item["bank"] == bank
+                and item["hash"] != sha
+                and fp.audience(item.get("plan"), item.get("profile")) == audience
+            ):
+                for origin in item.get("origins", []):
+                    if (origin["key"], origin["url"]) == (series, d["url"]):
+                        origin["detached"] = True
+        if bank in SUPPORT and url == SUPPORT[bank][0]:
+            d["referenceOnly"] = True
+        fp.describe(d, index)
+        d["changeType"] = "initial"
+        if prev:
+            prev["active"] = False
+            d["previous"] = prev["id"]
+            old = pages(prev)
+            diff = fp.delta(fp.manifest(ROOT, prev, old), index, old, content)
+            shared_change = diff["sensitive"] or bool(diff["changedSheets"])
+            if (
+                scope != fp.context(prev.get("plan"), prev.get("profile"))
+                or d["start"] != (prev.get("start") or "")
+                or prev["kind"] != kind
+            ):
+                diff.update(changed=list(content), reuse={}, ranges={}, sensitive=True)
+            d["changeType"] = (
+                "context"
+                if diff["sensitive"]
+                else (
+                    "layout"
+                    if prev.get("contentHash") == index["content"]
+                    else "content"
+                )
+            )
+            d.update(
+                changed=diff["changed"],
+                removed=diff["removed"],
+                ranges=diff["ranges"],
+                reusedPages=len(diff["reuse"]),
+                sensitive=diff["sensitive"] or bool(diff["changedSheets"]),
+            )
+            # Preserve unfinished work, including split ranges, without reopening finished pages.
+            from . import extraction
+
+            extraction.transfer(s, prev, d, diff)
+        for row in rows:
+            row.update(id=uid(), **(profile or {}))
+            if not row.get("start"):
+                row["start"] = d["start"]
+            terms.prepare(row, d)
+            label = terms.mapped(s, bank, row)
+            if label and label in SERVICES:
+                row.update(service=label, matched="Подтверждённое соответствие")
+        if prev:
+            fp.carry(prev, d, diff, content, uid)
+        s["docs"].insert(0, d)
+        if prev:
+            for r in rows:
+                old = [
+                    x
+                    for x in active_rows(s, r.get("start") or now()[:10])
+                    if x["bank"] == bank and terms.signature(x) == terms.signature(r)
+                ]
+                if (
+                    r.get("status") != "rejected"
+                    and not r.get("reusedFrom")
+                    and not shared_change
+                    and len(old) == 1
+                    and old[0]["doc"] == prev["id"]
+                    and terms.automatic(old[0], r)
+                    and sum(terms.signature(x) == terms.signature(r) for x in rows) == 1
+                ):
+                    remember(s, d, r, True)
+        db.index(d["id"], content)
+        commit(s)
+    return "Новая версия" if prev else "Загружен сборник"
+
+
+def approve(doc_id, row_id, fields):
+    with LOCK:
+        s = load()
+        d = next(x for x in s["docs"] if x["id"] == doc_id and x["active"])
+        if row_id:
+            r = next(
+                x
+                for x in d["rows"]
+                if x["id"] == row_id
+                and not x["approved"]
+                and x.get("status") != "rejected"
+            )
+        else:
+            text = pages(d)
+            if fields["loc"] not in text or fields["quote"] not in text[fields["loc"]]:
+                raise ValueError("Укажите строку из документа")
+            r = dict(
+                id=uid(),
+                quote=fields["quote"],
+                loc=fields["loc"],
+                approved=False,
+                method="manual",
+            )
+            d["rows"].append(r)
+        if fields.get("action") == "reject":
+            r.update(status="rejected", reason=fields.get("note", ""))
+            s["audit"].append(dict(row=row_id, doc=doc_id, date=now(), action="reject"))
+            commit(s)
+            return
+        for k in (
+            "service",
+            "amount",
+            "plan",
+            "note",
+            *terms.PROFILE,
+            *terms.RULES,
+            "start",
+            "end",
+            "clause",
+            "category",
+            "published",
+        ):
+            if k in fields:
+                r[k] = fields[k]
+        terms.prepare(r, d)
+        if r.get("end") and r["end"] < r["start"]:
+            raise ValueError("Неверные даты действия")
+        if r.get("individual"):
+            r["amount"] = None
+        if not terms.verified_numbers(r, r["quote"]):
+            raise ValueError("Все числовые значения должны присутствовать в цитате")
+        if r["amount"] is None and not r["individual"] and not r.get("tiers"):
+            raise ValueError("Укажите ставку или структуру комиссии")
+        remember(s, d, r)
+        commit(s)

@@ -1,0 +1,326 @@
+"""One scheduling coordinator with durable checkpoints per source."""
+
+import logging
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
+from apscheduler.schedulers.background import BackgroundScheduler
+
+from . import (
+    briefing,
+    catalog_scan,
+    collect,
+    crawl,
+    db,
+    extraction,
+    feed,
+    market,
+    polza,
+    publications,
+    store,
+    telemetry,
+)
+from .sources import feeds, registry
+
+logger = logging.getLogger(__name__)
+
+
+def enqueue(target, scheduled=None):
+    with store.LOCK:
+        s = store.load()
+        if scheduled:
+            previous = next(
+                (x for x in s["jobs"] if x.get("scheduled") == scheduled), None
+            )
+            if previous:
+                return previous["id"]
+        else:
+            previous = next(
+                (
+                    x
+                    for x in s["jobs"]
+                    if x["status"] in ("queued", "running") and x["target"] == target
+                ),
+                None,
+            )
+            if previous:
+                return previous["id"]
+        keys = (
+            list(registry(s)) + list(feeds(s))
+            if target == "all"
+            else list(feeds(s))
+            if target == "news"
+            else []
+            if target in ("extract", "drain", "portraits")
+            else [target]
+        )
+        job = dict(
+            id=store.uid(),
+            target=target,
+            created=store.now(),
+            scheduled=scheduled,
+            status="queued",
+            stage="В очереди",
+            keys=keys,
+            done=[],
+            errors={},
+            cost=0,
+            partial=False,
+        )
+        if target in ("extract", "drain") and not scheduled:
+            for t in s["queue"]:
+                if t.get("attempts", 0) >= 3:
+                    t["attempts"] = 0
+        s["jobs"].insert(0, job)
+        if scheduled:
+            s["schedule"]["last"] = scheduled
+        store.commit(s)
+        return job["id"]
+
+
+def update(jid, **fields):
+    with store.LOCK:
+        s = store.load()
+        job = next(j for j in s["jobs"] if j["id"] == jid)
+        job.update(fields, updated=store.now())
+        store.commit(s)
+        return job
+
+
+def run_one(key):
+    s = store.load()
+    try:
+        if key in feeds(s):
+            url = feeds(s)[key]
+            entries = collect.read_news(key, url, {n["url"] for n in s["news"]})
+            result = dict(
+                count=len(entries),
+                logs=[[url, "Новых записей · " + str(len(entries))]],
+                press=entries,
+                failed=[],
+            )
+        else:
+            result = crawl.collect(key, s, store.ingest)
+    except Exception as e:
+        logger.warning("source=%s error=%s", key, type(e).__name__)
+        result = dict(
+            count=0,
+            failed=[key],
+            logs=[
+                [
+                    feeds(s).get(key, registry(s).get(key, [None, [""]])[1][0]),
+                    collect.error_text(e),
+                ]
+            ],
+        )
+    market.save_check(key, result)
+    failures = len(result.get("failed", []))
+    if key in catalog_scan.MAPS:
+        try:
+            scan = catalog_scan.refresh(key)
+            failures += len(scan["failed"])
+        except Exception:
+            logger.exception("Product catalog check failed for %s", key)
+            failures += 1
+    return failures
+
+
+def execute(jid):
+    previous = next(j for j in store.load()["jobs"] if j["id"] == jid)
+    spent = previous.get("startSpend", polza.report()["spent"])
+    job = update(
+        jid, status="running", stage="Сбор документов и новостей", startSpend=spent
+    )
+
+    def task(key):
+        with telemetry.span("source") as span:
+            span.set_attribute("bank", key)
+            try:
+                n = run_one(key)
+                span.set_attribute("failed_sources", n)
+                err = f"Ошибок источников · {n}" if n else None
+            except Exception as e:
+                err = type(e).__name__
+                logger.exception("Bank job failed %s", key)
+        with store.LOCK:
+            state = store.load()
+            j = next(j for j in state["jobs"] if j["id"] == jid)
+            if key not in j["done"]:
+                j["done"].append(key)
+            if err:
+                j["errors"][key] = err
+            j["updated"] = store.now()
+            store.commit(state)
+
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(task, [k for k in job["keys"] if k not in job["done"]]))
+    if not job.get("datesChecked") and job["target"] not in (
+        "drain",
+        "extract",
+        "portraits",
+    ):
+        update(jid, stage="Проверка дат публикаций")
+        publications.fill_missing(
+            bank=job["target"] if job["target"] in registry(store.load()) else None
+        )
+        update(jid, datesChecked=True)
+    if job["target"] in ["all", "news", *feeds(store.load())] and not job.get(
+        "classified"
+    ):
+        update(jid, stage="Классификация новостей")
+        feed.enrich(int(os.getenv("NEWS_BATCH", "200")))
+        fresh = store.load()
+        for key in {
+            n.get("bank")
+            for n in fresh["news"]
+            if n["topic"] == "tariff" and n.get("observed", "") >= job["created"]
+        }:
+            if (
+                key in registry(fresh)
+                and key not in job["keys"]
+                and key not in job["done"]
+            ):
+                task(key)
+                job["done"].append(key)
+        update(jid, classified=True)
+    if job["target"] not in ("drain", "extract", "portraits") and not job.get(
+        "prioritized"
+    ):
+        update(jid, stage="Выбор главных событий рынка")
+        try:
+            briefing.prioritize()
+        except polza.BudgetError:
+            logger.info("Using local market ranking")
+        except Exception as exc:
+            logger.warning("Market ranking fallback: %s", type(exc).__name__)
+        update(jid, prioritized=True)
+    if not job.get("extracted") and (
+        job["target"] in {"all", "extract", "drain", "portraits"}
+        or any(k in registry(store.load()) for k in job.get("done", []))
+    ):
+        update(jid, stage="Разбор тарифных условий")
+        with store.LOCK:
+            s = store.load()
+            extraction.enqueue(s)
+            store.commit(s)
+        batch = int(os.getenv("MODEL_BATCH", "24"))
+        if job["scheduled"]:
+            batch = int(os.getenv("DAILY_BATCH", "240"))
+        if job["target"] in ("drain", "portraits"):
+
+            def progress(total, reason):
+                update(
+                    jid,
+                    stage="Разбор условий для портретов"
+                    if job["target"] == "portraits"
+                    else "Обработка всей очереди",
+                    processed=total + previous.get("processed", 0),
+                    pause=reason,
+                    cost=round(polza.report()["spent"] - spent, 6),
+                )
+
+            count = extraction.process(
+                None,
+                day=job["created"][:10],
+                progress=progress,
+                portraits=job["target"] == "portraits",
+            ) + previous.get("processed", 0)
+        else:
+            count = extraction.process(batch)
+        update(jid, extracted=True, processed=count)
+    final = update(jid, stage="Формирование обзора")
+    if (
+        not job["scheduled"]
+        or store.now()[11:16] >= store.load()["schedule"]["publish"]
+    ):
+        market.publish(partial=bool(final["errors"] or store.load()["queue"]))
+    partial = bool(final["errors"] or store.load()["queue"])
+    if job["target"] == "portraits":
+        partial = bool(final["errors"] or final.get("pause"))
+    update(
+        jid,
+        status="partial" if partial else "done",
+        partial=partial,
+        stage=final.get("pause") or "Завершено",
+        cost=round(polza.report()["spent"] - spent, 6),
+        finished=store.now(),
+    )
+
+
+def tick(dt):
+    s = store.load()
+    schedule = s["schedule"]
+    today = dt.date().isoformat()
+    if dt.weekday() not in schedule["days"]:
+        return
+    if dt.strftime("%H:%M") >= schedule["time"] and schedule["last"] != today:
+        enqueue("all", today)
+    if dt.strftime("%H:%M") >= schedule["publish"] and not any(
+        d["day"] == today for d in s["digests"]
+    ):
+        run = next((j for j in s["jobs"] if j.get("scheduled") == today), {})
+        market.publish(dt, partial=run.get("status") != "done")
+
+
+def loop(stop):
+    import fcntl
+
+    store.ROOT.mkdir(exist_ok=True, parents=True)
+    file = (store.ROOT / ".worker.lock").open("a")
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    connection = None
+    if db.url():
+        connection = db.connect()
+        connection.autocommit = True
+        if not connection.execute("select pg_try_advisory_lock(80361857)").fetchone()[
+            0
+        ]:
+            return
+    telemetry.configure()
+    scheduler = BackgroundScheduler(timezone=store.TZ)
+
+    def clock():
+        (store.ROOT / ".heartbeat").touch()
+        tick(datetime.now(store.TZ))
+
+    scheduler.add_job(clock, "interval", seconds=30, max_instances=1)
+    scheduler.start()
+    try:
+        clock()
+        while not stop.is_set():
+            if connection:
+                connection.execute("select 1")
+            job = next(
+                (
+                    j
+                    for j in reversed(store.load()["jobs"])
+                    if j["status"] in ["queued", "running"]
+                ),
+                None,
+            )
+            if not job:
+                stop.wait(4)
+                continue
+            try:
+                execute(job["id"])
+            except Exception as e:
+                logger.exception("Job failed")
+                update(job["id"], status="failed", stage="Ошибка · " + type(e).__name__)
+    finally:
+        scheduler.shutdown(wait=False)
+        file.close()
+        if connection:
+            connection.close()
+
+
+if __name__ == "__main__":
+    from . import config
+
+    config.init()
+    store.initialize()
+    loop(threading.Event())

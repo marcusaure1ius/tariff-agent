@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Tariff Radar snapshot
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 Europe/Moscow
+Persistent=true
+
+[Install]
+WantedBy=timers.target

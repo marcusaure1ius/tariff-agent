@@ -1,0 +1,624 @@
+import os
+import threading
+from contextlib import asynccontextmanager
+from datetime import date
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Form, HTTPException, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import (
+    agent,
+    assistant,
+    auth,
+    briefing,
+    browser,
+    catalog,
+    config,
+    extraction,
+    jobs,
+    knowledge,
+    market,
+    polza,
+    portrait_advice,
+    profiles,
+    scenarios,
+    store,
+    terms,
+)
+from .collect import TOPICS, error_text, trusted
+from .documents import MAX_BYTES, SERVICES
+from .extraction import Tier
+from .sources import EXTRA, feeds, registry
+
+
+@asynccontextmanager
+async def lifespan(app):
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        config.init()
+    store.initialize()
+    stop = threading.Event()
+    if (
+        not os.getenv("PYTEST_CURRENT_TEST")
+        and os.getenv("RADAR_WORKER", "embedded") == "embedded"
+    ):
+        threading.Thread(target=jobs.loop, args=(stop,), daemon=True).start()
+    yield
+    stop.set()
+
+
+app = FastAPI(lifespan=lifespan, title="Тарифный радар")
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=[
+        "127.0.0.1",
+        "localhost",
+        "testserver",
+        "api",
+        os.getenv("RADAR_HOST", "localhost"),
+    ],
+)
+app.add_middleware(GZipMiddleware, minimum_size=2000)
+
+
+@app.middleware("http")
+async def local(request, call_next):
+    path = request.scope["path"]
+    if request.method == "POST" and request.headers.get("x-tariff") != "local":
+        return JSONResponse({"detail": "Нужен локальный клиент"}, 403)
+    if auth.required() and not auth.authorized(request):
+        private_health = (
+            path == "/api/health"
+            and request.client
+            and request.client.host == "127.0.0.1"
+            and "x-forwarded-for" not in request.headers
+        )
+        if path == "/" and request.method in {"GET", "HEAD"}:
+            response = FileResponse("dist/login/index.html")
+        elif private_health or path in {"/api/login", "/api/logout"} or (
+            request.method in {"GET", "HEAD"}
+            and path.startswith(("/login/", "/fonts/"))
+        ):
+            response = await call_next(request)
+        else:
+            response = auth.denied()
+    else:
+        response = await call_next(request)
+    if auth.required():
+        response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+app.post("/api/login")(auth.login)
+app.post("/api/logout")(auth.logout)
+app.mount("/login", StaticFiles(directory="dist/login", html=True, check_dir=False))
+app.mount("/fonts", StaticFiles(directory="dist/fonts", check_dir=False))
+
+
+def history(s):
+    return [
+        dict(
+            e,
+            status="scheduled"
+            if e.get("start", "") > store.now()[:10]
+            else "effective"
+            if e.get("start")
+            else "verified",
+        )
+        for e in s["history"]
+    ]
+
+
+def overview(s):
+    digest = s["digests"][0] if s["digests"] else market.digest(s, partial=True)
+    job = next((x for x in s["jobs"] if x["status"] in ["running", "queued"]), None)
+    cost = polza.report()
+    cost["remainingPages"] = len(s["queue"])
+    cost["stalled"] = sum(t.get("attempts", 0) >= 3 for t in s["queue"])
+    cost["estimate"] = round(
+        sum(
+            0.45 if t["image"] else (cost["averageTextCost"] or 0.18)
+            for t in s["queue"]
+        ),
+        2,
+    )
+    cost["fragments"] = len({(t["doc"], t["index"]) for t in s["queue"]})
+    cost["incomplete"] = sum(
+        len(set(d.get("incomplete", []))) for d in s["docs"] if d["active"]
+    )
+    return dict(
+        alerts=knowledge.alerts(s),
+        digest=digest,
+        job=job or (s["jobs"] or [None])[0],
+        running=bool(job),
+        budget=cost,
+        coverage=market.live_coverage(s),
+        calculationServices=knowledge.SCOPE,
+        serviceGroups=knowledge.GROUPS,
+        pending=len(s["queue"]),
+    )
+
+
+@app.get("/api/health")
+def health():
+    store.load()
+    return {"ok": True}
+
+
+@app.get("/api/state")
+def state():
+    s = store.load()
+    SERVICES.update(s["custom_services"])
+    intelligence = briefing.build(s)
+    return dict(
+        **{k: s[k] for k in ("schedule", "checks", "preferences", "sources", "events")},
+        docs=[d for d in s["docs"] if not d.get("duplicateOf")],
+        **overview(s),
+        references=[x for x in s.get("references", []) if x["active"]],
+        news=[x for x in s["news"] if not x.get("duplicate")],
+        products=list(catalog.products(s, intelligence["rows"])),
+        catalogScans=s.get("catalog_scans", {}),
+        intelligence=intelligence,
+        history=history(s),
+        rows=store.active_rows(s),
+        services=SERVICES,
+        categories={k: v[0] for k, v in catalog.CATEGORIES.items()},
+        banks=registry(s),
+        feeds=feeds(s),
+        topics=TOPICS,
+        model=bool(config.key() or agent.enabled()),
+        canLogout=auth.required(),
+        today=store.now()[:10],
+    )
+
+
+@app.get("/api/knowledge")
+def knowledge_base():
+    return knowledge.catalogue(store.load())
+
+
+@app.get("/api/profiles")
+def presets():
+    s = store.load()
+    prices = list(knowledge.costs(s))
+    return dict(
+        presets=list(profiles.presets(s)),
+        days=s.get("profile_days", {}),
+        parameters=[profiles.parameters(k) for k in profiles.ALFA],
+        labels=profiles.LABELS,
+        history=s.get("profile_history", []),
+        prices=prices,
+        insights=knowledge.insights(s, prices)["rows"],
+    )
+
+
+@app.post("/api/profiles/insights")
+def profile_insights(query: portrait_advice.Query):
+    return portrait_advice.analyze(store.load(), query)
+
+
+@app.post("/api/profiles/calculate")
+def calculate_profile(profile: profiles.Profile):
+    return profiles.compare(store.load(), profile)
+
+
+@app.post("/api/profiles/simulate")
+def simulate(h: profiles.Hypothesis):
+    s = store.load()
+    before = list(knowledge.costs(s))
+    if not any(r["bank"] == "alfa" and r["plan"] == h.plan for r in before):
+        raise HTTPException(422, "Нет сверенной редакции пакета")
+    return dict(before=before, after=list(knowledge.costs(s, hypothesis=h)))
+
+
+class SavedPortrait(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    profile: profiles.Profile
+    band: Literal["0–10", "10–120", "120–500", ""] = ""
+
+
+@app.post("/api/profiles/save")
+def save_portrait(q: SavedPortrait):
+    with store.LOCK:
+        s = store.load()
+        custom = s.setdefault("custom_profiles", [])
+        name = q.name.strip()
+        if not name or any(x["name"].casefold() == name.casefold() for x in custom):
+            raise HTTPException(422, "Введите уникальное название портрета")
+        if len(custom) >= 100:
+            raise HTTPException(422, "Уже сохранено 100 портретов")
+        item = dict(
+            id="user-" + store.uid(),
+            name=name,
+            profile=q.profile.model_dump(),
+            band=q.band,
+            share=None,
+        )
+        custom.append(item)
+        knowledge.checkpoint(s, store.now())
+        store.commit(s)
+    return item
+
+
+class Watch(BaseModel):
+    enabled: bool = True
+    bank: str = ""
+    group: str = ""
+    profiles: bool = True
+    threshold: int = Field(0, ge=0, le=10**9)
+    days: int = Field(1, ge=1, le=31)
+
+
+@app.post("/api/watch")
+def save_watch(q: Watch):
+    with store.LOCK:
+        s = store.load()
+        if (q.bank and q.bank not in registry(s)) or (
+            q.group and q.group not in {*knowledge.GROUPS.values(), "Другие услуги"}
+        ):
+            raise HTTPException(422, "Неизвестный банк или группа")
+        s["watch"] = q.model_dump()
+        store.commit(s)
+    return q
+
+
+@app.get("/api/overview")
+def get_overview():
+    return overview(store.load())
+
+
+@app.get("/api/coverage")
+def coverage():
+    return market.live_coverage(store.load())
+
+
+@app.get("/api/products")
+def products():
+    return list(catalog.products(store.load()))
+
+
+@app.get("/api/digests")
+def digests():
+    return store.load()["digests"]
+
+
+@app.get("/api/sources/{key}/history")
+def check_history(key: str):
+    return [r for r in store.load()["check_history"] if r["key"] == key][::-1]
+
+
+@app.get("/api/changes")
+def changes(start: date | None = None, end: date | None = None, bank: str = ""):
+    return [
+        e
+        for e in history(store.load())
+        if (not bank or e["bank"] == bank)
+        and str(start or "") <= (e.get("start") or e["date"][:10]) <= str(end or "9999")
+    ]
+
+
+@app.get("/api/news")
+def news(topic: str = "", bank: str = ""):
+    return [
+        n
+        for n in store.load()["news"]
+        if (not topic or topic == n["topic"]) and (not bank or n.get("bank") == bank)
+    ]
+
+
+@app.get("/api/tariffs")
+def tariffs(
+    segment: str = "",
+    region: str = "",
+    category: str = "",
+    service: str = "",
+    as_of: date | None = None,
+):
+    return [
+        r
+        for r in store.active_rows(store.load(), as_of.isoformat() if as_of else None)
+        if terms.matches(r, segment, region, category, service)
+    ]
+
+
+class Compare(BaseModel):
+    region: str = ""
+    segment: str = ""
+    category: str = ""
+    service: str = ""
+    as_of: date | None = None
+    plan: str = ""
+    remember: bool = False
+
+
+@app.post("/api/scenario")
+def scenario(q: scenarios.Scenario):
+    return scenarios.calculate(store.load(), q)
+
+
+@app.post("/api/compare")
+def compare(q: Compare):
+    if q.remember:
+        with store.LOCK:
+            s = store.load()
+            s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan
+            store.commit(s)
+    return terms.compare(
+        tariffs(q.segment, q.region, q.category, q.service, q.as_of), q.plan
+    )
+
+
+@app.post("/api/run/{key}")
+def run(key: str):
+    s = store.load()
+    if key not in [
+        *registry(s),
+        *feeds(s),
+        "all",
+        "news",
+        "extract",
+        "drain",
+        "portraits",
+    ]:
+        raise HTTPException(404)
+    return dict(ok=True, id=jobs.enqueue(key))
+
+
+@app.get("/api/jobs/{job_id}")
+def job(job_id: str):
+    result = next((j for j in store.load()["jobs"] if j["id"] == job_id), None)
+    if not result:
+        raise HTTPException(404)
+    return result
+
+
+class Schedule(BaseModel):
+    time: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    publish: str = Field("09:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    days: list[int] = Field(max_length=7)
+
+
+@app.post("/api/schedule")
+def schedule(config: Schedule):
+    if not set(config.days) <= set(range(7)):
+        raise HTTPException(422)
+    if "publish" not in config.model_fields_set:
+        config.publish = max(config.time, config.publish)
+    if config.publish < config.time:
+        raise HTTPException(422, "Публикация должна быть после запуска")
+    with store.LOCK:
+        state = store.load()
+        state["schedule"].update(config.model_dump())
+        store.commit(state)
+    return config
+
+
+class Source(BaseModel):
+    bank: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,39}$")
+    name: str = Field("", max_length=100)
+    url: str = Field(max_length=2048)
+    kind: Literal["page", "catalog", "press", "file", "rss"] = "page"
+    region: str = Field("", max_length=80)
+    segment: str = Field("", max_length=30)
+
+
+@app.post("/api/sources")
+def register(item: Source):
+    if item.bank in (
+        "all",
+        "news",
+        "extract",
+        "drain",
+        "portraits",
+        "constructor",
+        "prototype",
+    ):
+        raise HTTPException(422, "Зарезервированный код")
+    try:
+        browser.public(item.url)
+    except (OSError, ValueError):
+        raise HTTPException(422, "Укажите доступный публичный адрес HTTPS")
+    with store.LOCK:
+        s = store.load()
+        banks = registry(s)
+        if item.kind == "rss":
+            item.name = item.name.strip()
+            if (
+                not item.name
+                or "/" in item.name
+                or item.name
+                in {
+                    *feeds(s),
+                    *banks,
+                    "all",
+                    "news",
+                    "extract",
+                    "constructor",
+                    "__proto__",
+                    "prototype",
+                }
+            ):
+                raise HTTPException(422, "Укажите уникальное название новостной ленты")
+            item.bank = "rss"
+        elif item.bank in feeds(s):
+            raise HTTPException(422, "Код занят новостной лентой")
+        elif item.bank in banks:
+            domain = urlsplit(banks[item.bank][1][0]).hostname.removeprefix("www.")
+            if not trusted(item.url, [domain, *EXTRA.get(item.bank, [])]):
+                raise HTTPException(
+                    422, "Ссылка должна вести на официальный домен банка"
+                )
+            item.name = banks[item.bank][0]
+        elif not item.name.strip():
+            raise HTTPException(422, "Укажите название банка")
+        if any(
+            x["url"] == item.url
+            and x["bank"] == item.bank
+            and x.get("region") == item.region
+            and x.get("segment") == item.segment
+            for x in s["sources"]
+        ):
+            raise HTTPException(409, "Этот источник уже добавлен")
+        s["sources"].append(dict(item.model_dump(), id=store.uid()))
+        store.commit(s)
+    return item
+
+
+@app.post("/api/upload")
+def upload(
+    file: UploadFile,
+    bank: str = Form(),
+    plan: str = Form("", max_length=100),
+    segment: str = Form(""),
+    region: str = Form(""),
+    start: str = Form(""),
+):
+    if bank not in registry(store.load()):
+        raise HTTPException(422)
+    title = file.filename or "Файл"
+    try:
+        msg = store.ingest(
+            bank,
+            "upload:" + title,
+            file.file.read(MAX_BYTES + 1),
+            title,
+            plan.strip(),
+            profile=dict(segment=segment, region=region, start=terms.valid_day(start)),
+        )
+        if msg == "Без изменений":
+            return dict(message=msg, job=None)
+        with store.LOCK:
+            s = store.load()
+            n = len(s["queue"])
+            extraction.enqueue(s)
+            store.commit(s)
+        return dict(
+            message=msg,
+            job=jobs.enqueue("extract")
+            if config.key() and len(s["queue"]) > n
+            else None,
+        )
+    except Exception as e:
+        raise HTTPException(422, error_text(e))
+
+
+def find(doc_id):
+    doc = next((d for d in store.load()["docs"] if d["id"] == doc_id), None)
+    if not doc:
+        raise HTTPException(404)
+    return doc
+
+
+@app.get("/api/file/{doc_id}")
+def download(doc_id: str):
+    d = find(doc_id)
+    return FileResponse(store.ROOT / "files" / (d["hash"] + "." + d["kind"]))
+
+
+@app.get("/api/text/{doc_id}")
+def evidence(doc_id: str):
+    return store.pages(find(doc_id))
+
+
+class Mapping(BaseModel):
+    plan: str = Field("", max_length=160)
+    service: str = ""
+    amount: float | None = Field(None, ge=0, le=1e12, allow_inf_nan=False)
+    note: str = Field("", max_length=2000)
+    loc: str = ""
+    quote: str = Field("", max_length=2000)
+    id: str = ""
+    action: Literal["approve", "correct", "reject"] = "approve"
+    region: str = ""
+    segment: str = ""
+    currency: str = "RUB"
+    unit: str = ""
+    period: str = ""
+    start: str = ""
+    end: str = ""
+    variant: str = "Стандарт"
+    tiers: list[Tier] = []
+    minimum: float | None = None
+    maximum: float | None = None
+    fixed: float | None = None
+    percent: float | None = None
+    limit: float | None = None
+    individual: bool = False
+    exception: str = ""
+    category: str = ""
+    clause: str = ""
+    published: str = ""
+
+
+@app.post("/api/approve/{doc_id}")
+def approve(doc_id: str, item: Mapping):
+    item.plan = item.plan.strip()
+    if item.action != "reject" and (
+        not item.plan
+        or item.service not in SERVICES
+        or (not item.id and not item.quote.strip())
+    ):
+        raise HTTPException(422, "Укажите пакет, услугу и цитату")
+    try:
+        terms.valid_day(item.start)
+        terms.valid_day(item.end)
+        terms.valid_day(item.published)
+        fields = item.model_dump(exclude_unset=True)
+        for k in ("amount", "note", "service", "plan"):
+            fields[k] = getattr(item, k)
+        store.approve(doc_id, item.id, fields)
+    except StopIteration:
+        raise HTTPException(409, "Версия уже изменилась")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    s = store.load()
+    if s["digests"] and s["digests"][0]["day"] == store.now()[:10]:
+        market.publish()
+    return dict(ok=True)
+
+
+@app.post("/api/mappings/{row_id}/review")
+def review(row_id: str, item: Mapping):
+    doc = next(
+        (
+            d
+            for d in store.load()["docs"]
+            if d["active"] and any(x["id"] == row_id for x in d["rows"])
+        ),
+        None,
+    )
+    if not doc:
+        raise HTTPException(404)
+    item.id = row_id
+    return approve(doc["id"], item)
+
+
+class Fragment(BaseModel):
+    quote: str = Field(min_length=1, max_length=2000)
+
+
+@app.post("/api/suggest")
+def suggest(item: Fragment):
+    try:
+        return agent.suggest(item.quote)
+    except Exception:
+        raise HTTPException(502, "Проверьте подключение модели Strands")
+
+
+class Query(BaseModel):
+    text: str = Field(min_length=1, max_length=800)
+
+
+@app.post("/api/ask")
+def ask(q: Query):
+    return assistant.ask(q.text, store.load())
+
+
+app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False))

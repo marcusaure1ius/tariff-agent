@@ -1,0 +1,330 @@
+import React, { useState } from "react";
+import {
+  ArrowRight,
+  ArrowDownRight,
+  ArrowUpRight,
+  FileText,
+} from "lucide-react";
+import {
+  useApp,
+  Logo,
+  money,
+  date,
+  Btn,
+  Select,
+  Panel,
+  Empty,
+  External,
+} from "./ui";
+
+import { MarketBrief } from "./MarketBrief";
+import { NewsFilters, useNewsFilters } from "./NewsFilters";
+
+export function Changes({ compact = false }) {
+  const { data, go, show, db, bankName } = useApp();
+  const [key, set] = useState("all");
+  const items = data.history.filter((r) => key === "all" || r.service === key);
+  return (
+    <section className="card">
+      <div className="spread">
+        <h2>{compact ? "Последние изменения" : "Изменения тарифов"}</h2>
+        {compact ? (
+          <button
+            aria-label="Все изменения"
+            className="jump"
+            onClick={() => go("history")}
+          >
+            <ArrowRight />
+          </button>
+        ) : (
+          <Select
+            label="Фильтр по услуге"
+            value={key}
+            onChange={set}
+            options={{
+              all: "Все услуги",
+              ...Object.fromEntries(
+                Object.entries(db.services).map(([k, v]) => [k, v[0]]),
+              ),
+            }}
+          />
+        )}
+      </div>
+      {!items.length && <Empty>Пока нет подтверждённых изменений</Empty>}
+      {items.slice(0, compact ? 4 : items.length).map((r, i) => {
+        const up = r.amount > r.before,
+          Icon = up ? ArrowUpRight : ArrowDownRight;
+        return (
+          <button
+            className="line change"
+            key={i}
+            onClick={() => show({ type: "rate", row: r })}
+          >
+            <Logo bank={r.bank} />
+            <span className="grow">
+              <span className="spread">
+                <b>{bankName(r.bank)}</b>
+                <small>{date(r.date, !compact)}</small>
+              </span>
+              <span className="sub">
+                {db.services[r.service][0]}
+                {!compact && " · " + r.plan}
+              </span>
+              <span className="flex numbers">
+                {money(r.before, r.service, r.unit)}
+                <ArrowRight size={14} />
+                <strong
+                  className={r.amount === r.before ? "" : up ? "plus" : "minus"}
+                >
+                  {money(r.amount, r.service, r.unit)}{" "}
+                  {r.amount != null &&
+                    r.before != null &&
+                    r.amount !== r.before && <Icon size={15} />}
+                </strong>
+              </span>
+              {r.kind && (
+                <small>
+                  {r.kind} ·{" "}
+                  {r.start ? "С " + r.start : "Дата действия не определена"}{" "}
+                  {r.status === "scheduled" && " · Запланировано"}
+                </small>
+              )}
+            </span>
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+const calendarDate = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Europe/Moscow",
+});
+
+function NewsDate({ item }) {
+  const value = item.undated ? item.observed : item.date;
+  if (!value) return null;
+  const stamp = new Date(value);
+  if (!Number.isFinite(stamp.getTime())) return null;
+  return (
+    <time
+      dateTime={value}
+      title={item.undated ? "Дата публикации неизвестна" : "Дата публикации"}
+    >
+      {item.undated && "Найдено "}
+      {calendarDate.format(stamp).replace(/\s*г\.$/, "")}
+    </time>
+  );
+}
+
+export function News({ compact = false }) {
+  const { db, data, go } = useApp();
+  const { items, controls, showAll } = useNewsFilters(data.news, db.today);
+  const ids = new Set(items.map((n) => n.id));
+  const picks = (db.intelligence?.highlights || []).filter(
+    (n) => n.kind !== "found" && ids.has(n.id),
+  );
+  const filtered = !!(
+    controls.banks.length ||
+    controls.dates.dateFrom ||
+    controls.topic !== "main"
+  );
+  return (
+    <>
+      {!compact && <MarketBrief items={picks} filtered={filtered} />}
+      {!compact && <NewsFilters {...controls} />}
+      <section className={compact ? "card" : "card newsPage"}>
+        <div className="spread">
+          <h2>{compact ? "Новости ММБ" : "Лента новостей"}</h2>
+          {compact ? (
+            <button
+              aria-label="Все новости"
+              className="jump"
+              onClick={() => go("news")}
+            >
+              <ArrowRight />
+            </button>
+          ) : (
+            <span className="newsCount" role="status">
+              Найдено {items.length}
+            </span>
+          )}
+        </div>
+        {!items.length && (
+          <Empty>
+            {!compact && data.news.length
+              ? "По выбранным фильтрам новостей нет."
+              : "Пока нет новостей."}
+            {!compact && data.news.length > 0 && (
+              <button onClick={showAll}>
+                Посмотреть всю ленту · {data.news.length}
+              </button>
+            )}
+            {compact && (
+              <button onClick={() => go("news")}>Открыть ленту →</button>
+            )}
+          </Empty>
+        )}
+        {items.slice(0, compact ? 3 : items.length).map((n) => (
+          <article className="line story" key={n.id || n.url}>
+            <div className="storyMeta">
+              <span className="storySource">
+                {n.bank && !n.rss && db.banks[n.bank]?.[0] === n.source && (
+                  <Logo bank={n.bank} />
+                )}
+                {n.source}
+              </span>
+              {!compact && (
+                <>
+                  <span className={"tag " + n.topic}>{db.topics[n.topic]}</span>
+                  {n.category && n.category !== "other" && (
+                    <span className="newsCategory">
+                      {db.categories[n.category]}
+                    </span>
+                  )}
+                </>
+              )}
+              <NewsDate item={n} />
+            </div>
+            {n.url ? (
+              <External href={n.url}>{n.title}</External>
+            ) : (
+              <b>{n.title}</b>
+            )}
+            {!compact && n.summary && n.summary !== n.title && (
+              <p>{n.summary}</p>
+            )}
+          </article>
+        ))}
+      </section>
+    </>
+  );
+}
+export function Rate({ row: r }) {
+  const { bankName, db, show } = useApp();
+  return (
+    <Panel title={db.services[r.service][0]}>
+      <div className="flex">
+        <Logo bank={r.bank} />
+        <b>
+          {bankName(r.bank)} · {r.plan}
+        </b>
+      </div>
+      <h2>
+        {r.before !== undefined && money(r.before, r.service, r.unit) + " → "}
+        {r.individual
+          ? "Индивидуально"
+          : r.tiers?.length
+            ? "По диапазонам"
+            : r.amount === null
+              ? "Нужно уточнить"
+              : r.unit
+                ? r.amount + " " + r.unit
+                : money(r.amount, r.service)}
+      </h2>
+      <div>
+        <small>
+          {r.loc} {r.clause && "· п. " + r.clause}{" "}
+          {r.revision && "· редакция " + r.revision}
+        </small>
+        {r.previous && (
+          <div className="versions">
+            {[r.previous, r.doc].map((id, i) => (
+              <div key={id}>
+                <External href={"/api/file/" + id}>
+                  {i ? "Новая версия" : "Прежняя версия"}
+                </External>
+                <pre>
+                  {i
+                    ? r.quote
+                    : db.docs
+                        .find((x) => x.id === id)
+                        ?.rows.find(
+                          (x) =>
+                            x.approved &&
+                            [
+                              "service",
+                              "plan",
+                              "segment",
+                              "region",
+                              "variant",
+                              "unit",
+                              "currency",
+                              "period",
+                            ].every((k) => x[k] === r[k]),
+                        )?.quote || "Откройте оригинал"}
+                </pre>
+              </div>
+            ))}
+          </div>
+        )}
+        <pre>{r.quote}</pre>
+        {r.note && <p>{r.note}</p>}
+        {r.doc && (
+          <>
+            <small>
+              {r.segment || "Сегмент не указан"} ·{" "}
+              {r.region || "Регион не указан"}
+            </small>
+            <small>
+              {r.start ? "С " + r.start : "Начало действия не указано"}{" "}
+              {r.end && "до " + r.end}
+            </small>
+            {r.exception && <p>{r.exception}</p>}
+            {["limit", "minimum", "maximum", "fixed", "percent"].map(
+              (k, i) =>
+                r[k] != null && (
+                  <p key={k}>
+                    {
+                      [
+                        "Лимит",
+                        "Минимум",
+                        "Максимум",
+                        "Фиксированная часть",
+                        "Процент",
+                      ][i]
+                    }{" "}
+                    · {r[k]}
+                  </p>
+                ),
+            )}
+            {r.tiers?.length > 0 && (
+              <pre>{JSON.stringify(r.tiers, null, 2)}</pre>
+            )}
+            {db.history
+              .filter(
+                (x) =>
+                  x.plan === r.plan &&
+                  x.service === r.service &&
+                  x.bank === r.bank,
+              )
+              .map((x) => (
+                <p key={x.id}>
+                  {date(x.date)} · {x.before} → {x.amount} · {x.kind}
+                </p>
+              ))}
+          </>
+        )}
+      </div>
+      {r.doc && (
+        <>
+          <External
+            href={"/api/file/" + r.doc + "#page=" + r.loc.split(" ")[1]}
+          >
+            Открыть документ
+          </External>
+          {r.previous && (
+            <External href={"/api/file/" + r.previous}>
+              Предыдущая версия
+            </External>
+          )}
+          <Btn icon={FileText} onClick={() => show({ type: "doc", id: r.doc })}>
+            Все условия сборника
+          </Btn>
+        </>
+      )}
+    </Panel>
+  );
+}

@@ -1,0 +1,370 @@
+.reviewList {
+  scroll-margin-top: 16px;
+}
+.reviewList .link,
+.reviewPaging,
+.reviewBank,
+.reviewBar,
+.reviewPaging button,
+.reviewTabs button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.reviewList .link {
+  min-height: 40px;
+  font-size: 14px;
+}
+.reviewList p.hint {
+  margin: 3px 0 14px;
+  max-width: 83ch;
+  line-height: 1.45;
+}
+.reviewList.card .reviewTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  border-bottom: 1px solid var(--rule);
+  overflow: visible;
+}
+.reviewList .reviewTabs button {
+  min-height: 44px;
+}
+.reviewTabs button span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.reviewList .reviewTabs button:hover {
+  color: var(--ink);
+}
+.reviewFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 1fr) minmax(
+      0,
+      1.15fr
+    );
+  gap: 10px;
+  margin-top: 18px;
+}
+.reviewFilters > *,
+.reviewBank > span,
+.reviewGrid > span {
+  min-width: 0;
+}
+.reviewFilters .select {
+  width: 100%;
+}
+.reviewBar {
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--muted);
+  gap: 6px;
+  min-height: 50px;
+  flex-wrap: wrap;
+}
+.reviewPaging {
+  gap: 0;
+  margin-left: auto;
+}
+.reviewPaging span {
+  margin-right: 8px;
+}
+.reviewPaging button {
+  justify-content: center;
+  height: 40px;
+  width: 40px;
+  border-radius: 8px;
+  color: var(--ink);
+}
+.reviewPaging button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.reviewPaging button:enabled:hover {
+  background: var(--hover);
+}
+.reviewGrid {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.15fr) minmax(0, 2.4fr) minmax(0, 0.95fr)
+    minmax(0, 1fr) 17px;
+  gap: 18px;
+  align-items: center;
+}
+.reviewList .reviewLabels {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 11px 0;
+  border-block: 1px solid var(--rule);
+}
+.reviewList .reviewItem {
+  font-size: 14px;
+  line-height: 1.38;
+  color: var(--ink);
+  padding: 15px 10px;
+  margin-inline: -10px;
+  width: calc(100% + 20px);
+  overflow-wrap: anywhere;
+}
+.reviewItem:hover {
+  background: var(--hover);
+  border-radius: 8px;
+}
+.reviewBank {
+  align-items: flex-start;
+  gap: 10px;
+}
+.reviewGrid small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 4px;
+  line-height: 1.38;
+}
+.reviewGrid .reviewQuote small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.reviewGrid b,
+.reviewRate {
+  font-weight: 500;
+}
+.reviewGrid > svg {
+  color: var(--muted);
+}
+.reviewGrid > :nth-child(3) {
+  text-align: right;
+  padding-right: 10px;
+}
+.reviewList button:focus-visible,
+.mappingForm button:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.extractStats {
+  margin: 0;
+}
+.extractStats > div {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  border-top: 1px solid var(--rule);
+  padding: 12px 0;
+}
+.extractStats dd {
+  margin: 0;
+  font-weight: 500;
+}
+@media (max-width: 1180px) {
+  .reviewGrid {
+    grid-template-columns:
+      minmax(0, 1fr) minmax(0, 1.65fr) minmax(0, 0.8fr)
+      minmax(0, 1fr) 17px;
+    gap: 12px;
+  }
+  .reviewGrid > :nth-child(3) {
+    padding-right: 0;
+  }
+  .reviewFilters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1020px) {
+  .reviewList {
+    scroll-margin-top: 74px;
+  }
+  .reviewList .reviewLabels {
+    display: none;
+  }
+  .reviewItem {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.65fr) 16px;
+    gap: 8px;
+  }
+  .reviewItem .reviewBank {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .reviewQuote {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .reviewRate {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .reviewTask {
+    grid-column: 1/-1;
+    grid-row: 3;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    color: var(--action);
+    font-size: 13px;
+  }
+  .reviewTask small {
+    margin: 0;
+  }
+  .reviewItem > svg {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .reviewList .reviewBar + .reviewItem,
+  .reviewList .reviewLabels + .reviewItem {
+    border-top: 1px solid var(--rule);
+  }
+}
+@media (max-width: 680px) {
+  .reviewList.card .reviewTabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 16px;
+    border: 0;
+  }
+  .reviewList.card .reviewTabs button {
+    font-size: 13px;
+    white-space: normal;
+    line-height: 1.35;
+    gap: 4px;
+    text-align: left;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .reviewList.card .reviewTabs button span {
+    font-size: 12px;
+  }
+  .reviewFilters {
+    grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .reviewFilters > :first-child,
+  .reviewFilters > :last-child {
+    grid-column: 1/-1;
+  }
+  .reviewList .reviewBar > span {
+    display: none;
+  }
+  .reviewPaging button,
+  .reviewList .link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .reviewList .reviewBar {
+    gap: 0;
+  }
+  .reviewList .link {
+    font-size: 13px;
+  }
+}
+.mappingSource {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mappingSource span:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+.mappingSource small {
+  display: block;
+  margin-top: 3px;
+  line-height: 1.35;
+}
+.mappingSource button,
+.mappingForm .link,
+.mappingService summary {
+  font-size: 14px;
+  color: var(--action);
+  min-height: 40px;
+}
+.mappingForm .mappingQuote {
+  padding: 14px 16px;
+  background: var(--bg);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.mappingQuote pre {
+  margin: 4px 0 0;
+  padding: 0;
+  background: transparent;
+}
+.mappingService summary,
+.mappingFees summary {
+  cursor: pointer;
+  line-height: 1.5;
+  padding: 9px 0;
+}
+.mappingFees {
+  border-block: 1px solid var(--rule);
+  padding: 4px 0;
+}
+.mappingFees[open] > *:not(summary) {
+  margin-bottom: 14px;
+}
+.mappingForm .reviewTier {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.mappingForm .reviewTier .link {
+  justify-self: start;
+}
+.mappingForm .reviewTier label,
+.mappingForm > label {
+  color: var(--muted);
+  font-size: 14px;
+}
+.mappingForm .reviewTier input[type="number"] {
+  background: var(--hover);
+  padding: 8px 10px;
+  min-height: 40px;
+}
+.mappingForm .reviewTier legend {
+  font-weight: 500;
+  padding: 0 6px;
+}
+.mappingActions,
+.rejectChoice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.mappingForm [role="alert"] {
+  color: var(--negative);
+}
+@media (max-width: 680px) {
+  .mappingForm .fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .mappingActions > * {
+    width: 100%;
+  }
+  .mappingSource button,
+  .mappingForm .link,
+  .mappingService summary {
+    min-height: 44px;
+  }
+}
+.mappingAmounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.mappingAmounts > * {
+  min-width: 0;
+}
+.reviewSearchLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up Tariff Radar database, documents and extraction cache
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/tariff-radar
+Environment=BACKUP_ROOT=/var/backups/tariff-radar
+UMask=0077
+ExecStart=/bin/sh scripts/backup.sh server
+ExecStartPost=/usr/bin/find /var/backups/tariff-radar -mindepth 1 -maxdepth 1 -type d -name "????????T??????Z" -mtime +6 -exec /usr/bin/rm -r -- {} +

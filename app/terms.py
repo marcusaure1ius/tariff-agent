@@ -1,0 +1,282 @@
+"""Profile compatibility, tariff versioning and evidence checks."""
+
+import re
+from datetime import date
+from decimal import Decimal
+
+from .catalog import category
+from .documents import SERVICES, parse_amount
+
+SERVICES.update(
+    {
+        "limit": ("Бесплатные внешние платежи", "шт./мес."),
+        "closing": ("Закрытие счёта", "₽"),
+        "person": ("Переводы физлицам", "%"),
+        "own": ("Перевод ИП на собственный счёт", "%"),
+        "credit": ("Зачисление средств на счёт", "%"),
+        "notifications": ("Оповещения", "₽/мес."),
+        "sbp": ("СБП", "%"),
+        "collection": ("Инкассация", "%"),
+        "issue": ("Выпуск бизнес-карты", "₽"),
+        "card": ("Обслуживание бизнес-карты", "₽/мес."),
+        "acquiring": ("Торговый эквайринг", "%"),
+        "online": ("Интернет-эквайринг", "%"),
+        "loan": ("Кредитование", "% годовых"),
+        "overdraft": ("Овердрафт", "% годовых"),
+        "deposit": ("Депозит", "% годовых"),
+        "balance": ("Проценты на остаток", "% годовых"),
+        "trade": ("Валютный контроль", "%"),
+        "conversion": ("Конвертация", "%"),
+        "swift": ("Международный перевод", "%"),
+        "salary": ("Зарплатный проект", "%"),
+        "factoring": ("Факторинг", "%"),
+        "leasing": ("Лизинг", "%"),
+        "guarantee": ("Гарантии", "%"),
+        "services": ("Сервис для бизнеса", "₽/мес."),
+        "sellers": ("Услуги для селлеров", "₽/мес."),
+        "subscription": ("Подписка", "₽/мес."),
+        "other": ("Другая услуга", "по условиям"),
+    }
+)
+PROFILE = ("segment", "region", "currency", "unit", "period", "variant")
+RULES = (
+    "tiers",
+    "limit",
+    "minimum",
+    "maximum",
+    "exception",
+    "individual",
+    "fixed",
+    "percent",
+)
+
+
+def signature(row):
+    return tuple(row.get(k) for k in ("service", "plan", *PROFILE))
+
+
+def valid_day(value):
+    if not value:
+        return ""
+    return date.fromisoformat(value).isoformat()
+
+
+def effective(text):
+    m = re.search(
+        r"(?:действу[ею]т|вступа[ею]т в силу|вводится в действие|применяется)\s+(?:с\s+)?(\d{2})\.(\d{2})\.(20\d\d)",
+        text,
+        re.I,
+    )
+    if m:
+        try:
+            return valid_day("-".join(reversed(m.groups())))
+        except ValueError:
+            pass
+    return ""
+
+
+def prepare(row, doc):
+    for k, v in dict(
+        segment="",
+        region="",
+        currency="RUB",
+        period="",
+        variant="Стандарт",
+        unit=SERVICES.get(row["service"], ["", ""])[1],
+        category=category(SERVICES.get(row["service"], [""])[0]),
+        start=doc.get("start", ""),
+        end="",
+        method="parser",
+        confidence=None,
+        tiers=[],
+        exception="",
+        individual=False,
+        note="",
+        clause="",
+        status="approved" if row["approved"] else "review",
+    ).items():
+        row.setdefault(k, v)
+    if not row["period"] and "/мес." in row["unit"]:
+        row["period"] = "месяц"
+    if not row["period"] and row["unit"] == "₽/платёж":
+        row["period"] = "операция"
+    if (
+        not row["approved"]
+        and row.get("amount") is None
+        and re.search(r"индивидуально\b|индивидуальные условия", row["quote"], re.I)
+    ):
+        row["individual"] = True
+        row["amount"] = None
+    return row
+
+
+def projection(state, day):
+    # A new document does not supersede approved terms until their successors take effect.
+    chosen = {}
+    for d in reversed(state["docs"]):
+        if d.get("duplicateOf"):
+            continue
+        for r in d["rows"]:
+            if not r["approved"] or (r.get("start") or d["date"][:10]) > day:
+                continue
+            key = (d["bank"], d["key"], signature(r))
+            candidate = dict(
+                r, bank=d["bank"], doc=d["id"], observed=d["date"], source=d["url"]
+            )
+            if key not in chosen or (r.get("start") or d["date"][:10]) >= (
+                chosen[key].get("start") or chosen[key]["observed"][:10]
+            ):
+                chosen[key] = candidate
+    return [r for r in chosen.values() if not r.get("end") or r["end"] >= day]
+
+
+def matches(row, segment="", region="", category="", service="", **kw):
+    return (
+        (not segment or row.get("segment") in (segment, "Все"))
+        and (not region or row.get("region") in (region, "Россия"))
+        and (not category or row.get("category") == category)
+        and (not service or row["service"] == service)
+    )
+
+
+def comparable(a, b):
+    if not a or not b or a["service"] != b["service"] or a["service"] == "other":
+        return False
+    for key in PROFILE:
+        left, r = a.get(key), b.get(key)
+        if not left or not r:
+            return False
+        if key == "segment" and "Все" in (left, r):
+            continue
+        if key == "region" and "Россия" in (left, r):
+            continue
+        if left != r:
+            return False
+    if not a.get("start") or not b.get("start"):
+        return False
+    if any(
+        x.get("individual") or x.get("tiers") or x.get("amount") is None for x in (a, b)
+    ):
+        return False
+    return all(
+        a.get(k) == b.get(k)
+        for k in (
+            "minimum",
+            "maximum",
+            "exception",
+            "limit",
+            "fixed",
+            "percent",
+            "note",
+        )
+    )
+
+
+def compare(rows, plan=""):
+    result = []
+    for r in rows:
+        possible = [
+            a
+            for a in rows
+            if a["bank"] == "alfa"
+            and (not plan or a["plan"] == plan)
+            and comparable(a, r)
+        ]
+        delta = None
+        if len(possible) == 1:
+            delta = float(
+                Decimal(str(r["amount"])) - Decimal(str(possible[0]["amount"]))
+            )
+        result.append(
+            dict(r, delta=delta, base=possible[0]["id"] if len(possible) == 1 else None)
+        )
+    return result
+
+
+def number_in(text, value):
+    if value is None:
+        return False
+    if value == 0 and re.search(r"бесплатно|не взимается", text, re.I):
+        return True
+    # PDF tables can put a boundary and a three-digit fee into adjacent columns.
+    text = re.sub(
+        r"(свыше|более|до) (\d{1,3}(?: \d{3})+) (\d{3})(?= руб| ₽)",
+        r"\1 \2 | \3",
+        text,
+        flags=re.I,
+    )
+    return any(
+        Decimal(x.replace(" ", "").replace(",", ".")) == Decimal(str(value))
+        for x in re.findall(r"(?<!\d)\d+(?: \d{3})*(?:[.,]\d+)?", text)
+    )
+
+
+def template(row):
+    return re.sub(
+        r"\d+(?: \d{3})*(?:[.,]\d+)?", "{value}", row["quote"].lower().replace("ё", "е")
+    ).strip()
+
+
+def automatic(old, row):
+    if not old or not row.get("start") or row["start"] < old.get("start", ""):
+        return False
+    if (
+        not comparable(old, row)
+        or signature(old) != signature(row)
+        or old.get("note")
+        or row.get("method") != "parser"
+    ):
+        return False
+    return (
+        template(row) == template(old)
+        and template(row).count("{value}") == 1
+        and parse_amount(row["quote"], row["service"]) == row["amount"]
+        and parse_amount(old["quote"], old["service"]) == old["amount"]
+        and all(old.get(k) == row.get(k) for k in (*RULES, "end"))
+    )
+
+
+def event(old, row):
+    from .fingerprints import rule
+
+    if old is None or (rule(old) == rule(row) and old.get("end") == row.get("end")):
+        return None
+    if row["amount"] != old["amount"]:
+        return "Ставка" if "%" in row.get("unit", "") else "Стоимость"
+    if row.get("limit") != old.get("limit"):
+        return "Лимит"
+    if any(row.get(k) != old.get(k) for k in (*RULES, "note", "end")):
+        return "Условия"
+    return None
+
+
+def verified_numbers(row, quote):
+    values = [
+        row.get(k)
+        for k in ("amount", "minimum", "maximum", "fixed", "percent", "limit")
+    ]
+    for tier in row.get("tiers", []):
+        values.extend(
+            tier.get(k)
+            for k in ("lower", "upper", "minimum", "maximum", "fixed", "percent")
+        )
+    return all(number_in(quote, value) for value in values if value is not None)
+
+
+def mapping_key(bank, row):
+    from .fingerprints import digest
+
+    return "service-v2/" + digest(
+        [
+            bank,
+            row.get("plan", ""),
+            [row.get(k, "") for k in PROFILE],
+            row.get("name", ""),
+            row.get("clause", ""),
+            template(row),
+        ]
+    )
+
+
+def mapped(s, bank, row):
+    return s["aliases"].get(mapping_key(bank, row))

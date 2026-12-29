@@ -1,0 +1,367 @@
+.portraits,
+.alertBox {
+  margin-bottom: 20px;
+}
+.proof a,
+.alertBox a {
+  font-size: 14px;
+  color: #315aca;
+}
+.switcher {
+  display: inline-flex;
+  background: var(--bg);
+  border-radius: 13px;
+  padding: 4px;
+  max-width: 100%;
+  overflow: auto;
+}
+.switcher button {
+  padding: 9px 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: #545a64;
+  font-size: 14px;
+  border-radius: 10px;
+}
+.switcher button[aria-pressed="true"] {
+  color: var(--ink);
+  background: white;
+  box-shadow: 0 1px 5px #3334;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin: 18px 0;
+}
+.pair > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #f6f7fa;
+  padding: 14px;
+  border-radius: 16px;
+  flex-wrap: wrap;
+}
+.pair > div:first-child {
+  background: #fff3f1;
+}
+.pair > div > span:nth-child(2) {
+  font-weight: 600;
+}
+
+.pair .select:last-child {
+  flex: 1;
+  justify-content: space-between;
+}
+.insTable {
+  border-collapse: collapse;
+  font-size: 14px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+  white-space: nowrap;
+}
+.insTable :is(td, th) {
+  border-bottom: 1px solid var(--rule);
+  padding: 13px 10px;
+}
+.insTable :is(td, th):first-child {
+  text-align: left;
+}
+.insTable th {
+  font-weight: 500;
+  color: #565c67;
+}
+.insTable td small,
+.insTable th small,
+.knowledgeGrid small,
+.profileHistory small {
+  display: block;
+  font-weight: 400;
+  font-size: 13px;
+  margin-top: 3px;
+}
+.insTable td .cheaper small,
+.insTable td .costlier small {
+  color: inherit;
+}
+.insTable tfoot {
+  background: #f3f5fd;
+  font-weight: 600;
+}
+.profileTable tr {
+  cursor: pointer;
+}
+.profileTable tr:hover {
+  background: #f7f8fb;
+}
+.profileTable tr.picked {
+  background: #eff3ff;
+}
+.profileTable tr.picked td:first-child {
+  box-shadow: inset 3px 0 #4469dc;
+}
+.profileTable td:first-child button {
+  width: 100%;
+  font-weight: 600;
+}
+.profileFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(141px, 1fr));
+  gap: 10px;
+  margin: 20px 0 12px;
+}
+.profileFields label,
+.watch label {
+  color: #555c68;
+  font-size: 14px;
+}
+.profileFields input,
+.watch input[type="number"] {
+  background: #f3f4f6;
+  padding: 12px;
+  border: 0;
+  border-radius: 11px;
+  width: 100%;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+  margin-top: 7px;
+}
+.watch input[type="number"] {
+  width: 118px;
+  background: #fff;
+  margin: 0;
+}
+.portraitDetails .filters,
+.watch .filters,
+.knowledge .filters {
+  flex-wrap: wrap;
+}
+.proof {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0 6px;
+}
+.proof a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.reconcile,
+.watch,
+.alertBox {
+  border-radius: 16px;
+  padding: 18px 20px;
+  margin: 18px 0;
+  background: #f4f6fb;
+  font-size: 14px;
+}
+.reconcile,
+.alertBox {
+  background: #fff6e3;
+}
+.watch summary,
+.alertBox h2 {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.watch summary:after {
+  content: "Настроить";
+  color: #315aca;
+  margin-left: auto;
+}
+.watch[open] summary:after {
+  content: "Свернуть";
+}
+.reconcile p {
+  margin: 5px 0;
+}
+.planPick,
+.alertRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  width: 100%;
+  border-bottom: 1px solid var(--rule);
+}
+.planPick span,
+.alertRow button {
+  flex: 1;
+}
+.planPick:hover,
+.alertRow button:hover {
+  color: #315aca;
+}
+.knowledgeGrid {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1.15fr 1fr 0.65fr 2fr 20px;
+  gap: 18px;
+  padding: 15px 8px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.knowledgeGrid.headings {
+  font-size: 13px;
+  color: var(--muted);
+}
+.knowledgeRow {
+  border-top: 1px solid var(--rule);
+}
+.knowledgeRow summary {
+  cursor: pointer;
+}
+.knowledgeRow[open],
+.knowledgeRow summary:hover {
+  background: #f7f9fc;
+}
+.knowledgeRow summary::-webkit-details-marker {
+  display: none;
+}
+.knowledgeText {
+  padding: 0 18px 14px;
+  overflow-wrap: anywhere;
+}
+.knowledge .filters input[type="search"] {
+  min-width: 220px;
+}
+.pagination {
+  margin-top: 14px;
+}
+.profileHistory {
+  padding-top: 10px;
+}
+@media (max-width: 950px) {
+  .pair {
+    grid-template-columns: 1fr;
+  }
+  .knowledgeGrid {
+    grid-template-columns: 1fr 1fr 24px;
+    gap: 9px;
+  }
+  .knowledgeGrid > :nth-child(4) {
+    grid-column: 1/4;
+  }
+  .knowledgeGrid > :nth-child(3) {
+    grid-column: 1/3;
+    color: var(--muted);
+  }
+  .knowledgeGrid > svg {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .knowledgeGrid.headings {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .portraits .spread,
+  .portraitDetails .spread,
+  .knowledge > .spread,
+  .alertBox > .spread {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .pair > div {
+    padding: 10px;
+    gap: 8px;
+  }
+  .pair .select:last-child {
+    flex-basis: 100%;
+  }
+  .knowledgeGrid > .flex {
+    align-items: flex-start;
+  }
+  .profileFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .watch,
+  .reconcile {
+    padding: 14px;
+  }
+  .profileTable :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    background: #fff;
+  }
+  .profileTable tr.picked td:first-child {
+    background: #eff3ff;
+  }
+  .profileTable :is(td, th):nth-child(n + 3):nth-last-child(n + 5),
+  .profileTable :is(td, th):last-child {
+    display: none;
+  }
+  .insTable :is(td, th) {
+    padding: 11px 6px;
+    font-size: 13px;
+  }
+}
+
+.alertRow {
+  flex-wrap: wrap;
+}
+.alertRow button {
+  min-width: 50%;
+  text-align: left;
+}
+.insTable .subtotal {
+  color: var(--muted);
+  background: #f8f9fb;
+  font-size: 13px;
+}
+@media (max-width: 680px) {
+  .profileTable :is(td, th):first-child {
+    position: static;
+  }
+  .profileTable :is(td, th) {
+    font-size: 12px;
+    padding: 10px 4px;
+    white-space: normal;
+  }
+  .profileTable td small {
+    font-size: 11px;
+  }
+  .breakdown th {
+    white-space: normal;
+  }
+}
+.insTable .offerName {
+  white-space: normal;
+  max-width: 175px;
+  margin-left: auto;
+  line-height: 1.2;
+}
+@media (max-width: 680px) {
+  .insTable .offerName {
+    display: none;
+  }
+}
+.kbTools {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.kbTools > details[open] {
+  flex: 1 1 100%;
+}
+.kbAudit {
+  font-size: 14px;
+  color: #555e70;
+}
+.kbAudit summary {
+  cursor: pointer;
+}
+.kbAudit p {
+  max-width: 90ch;
+  line-height: 1.5;
+}
+.knowledgeGrid .pendingLabel {
+  color: #905514;
+}
