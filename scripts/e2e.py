@@ -41,6 +41,20 @@ def seed():
     )
     page = store.load()["docs"][0]
     store.approve(page["id"], page["rows"][0]["id"], {})
+    for area, day, price in [
+        ("Россия", "2027-01-01", 30),
+        ("Казань", "2027-01-15", 25),
+    ]:
+        terms = f"Пакет «Тариф по региону»\nРегион: {area}\nСегмент: ИП\nДействует с {day}\nПлатёж в другой банк {price} руб."
+        store.ingest(
+            "bspb",
+            "https://example.org/qa/" + day + ".pdf",
+            terms.encode(),
+            "Зона",
+            text={"Стр. 1": terms},
+        )
+        document = store.load()["docs"][0]
+        store.approve(document["id"], document["rows"][0]["id"], {})
     market.save_check(
         "sber",
         dict(

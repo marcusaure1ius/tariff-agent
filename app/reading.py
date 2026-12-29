@@ -5,7 +5,7 @@ from collections import defaultdict
 from decimal import Decimal
 from urllib.parse import urldefrag
 
-from . import documents
+from . import documents, regions
 from .fingerprints import sheet
 
 CURRENCY = r"(?:руб(?:л(?:ь|я|ей))?\.?|₽)"
@@ -22,7 +22,7 @@ PLAN = re.compile(
     r"(?:тарифн\w* план|(?:тарифный )?пакет(?: услуг)?|тариф)\s*(?:[:|]\s*)?[«\"]([^»\"]{1,100})[»\"]",
     re.I,
 )
-AREA = re.compile(r"^(?:территория действия|регион|город)\s*[:|—-]\s*([^|;]+)", re.I)
+AREA = regions.EXPLICIT
 TYPE = re.compile(
     r"^(?:сегмент|клиенты|тип клиента)\s*[:|—-]\s*(ИП|ЮЛ|Все|Юридические лица|Индивидуальные предприниматели)\b",
     re.I,
@@ -86,7 +86,7 @@ def discover(pages):
             if p := PLAN.search(clean):
                 hints["plan"].append((p[1], loc, clean))
             if p := AREA.match(clean):
-                hints["region"].append((p[1].strip(), loc, clean))
+                hints["region"].append((p[2].strip(), loc, clean))
             if p := TYPE.match(clean):
                 t = p[1].casefold()
                 segment = (
@@ -173,7 +173,7 @@ def single_transfer(loc, line):
     return r
 
 
-def enrich(bank, pages, rows, plan="", ocr=None):
+def enrich(bank, pages, rows, plan="", ocr=None, profile=None):
     hints, notes, groups = discover(pages)
     positions = {
         (loc, text): i
@@ -212,7 +212,11 @@ def enrich(bank, pages, rows, plan="", ocr=None):
             row["needsContext"] = "Проверьте число по изображению скана"
         if loc.startswith(("Содержание ·", "Лист изменений ·")):
             row["needsContext"] = "Сверьте с действующей таблицей тарифов"
-    return rows
+    return [
+        item
+        for row in rows
+        for item in regions.expand(row, hints.get("region", []), profile)
+    ]
 
 
 def evidence_text(row):

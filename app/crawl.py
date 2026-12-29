@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
-from . import publications, supplement
+from . import publications, regions, supplement
 from .browser import Browser, valid_url
 from .catalog import category
 from .collect import error_text, fetch, trusted
@@ -123,6 +123,26 @@ def collect(bank, state, save, progress=lambda *a: None):
             files.setdefault(u, title)
         else:
             pages.setdefault(u, kind)
+    # One download may be linked from multiple explicitly named tariff zones.
+    linked = {
+        u: v
+        for u, v in state.get("checks", {})
+        .get(bank, {})
+        .get("regionalLinks", {})
+        .items()
+        if u in files and u not in {item["url"] for item in configured}
+    }
+
+    def scopes(u):
+        explicit = [
+            s
+            for s in configured
+            if s["url"] == u
+            and s["kind"] == "file"
+            and (s.get("region") or s.get("segment"))
+        ]
+        return explicit or linked.get(u) or [{}]
+
     logs = []
     products = {}
     news = {}
@@ -244,6 +264,19 @@ def collect(bank, state, save, progress=lambda *a: None):
                     entry["discoveredAt"] = u
             elif typ == "file":
                 files.setdefault(link, title)
+                areas = regions.declaration(title, heading=True)
+                selected = (profile or {}).get("region", "")
+                if not areas and selected:
+                    areas = [selected]
+                for region in areas:
+                    item = dict(
+                        region=region,
+                        segment=(profile or {}).get("segment", ""),
+                        source=u,
+                        caption=title,
+                    )
+                    if item not in linked.setdefault(link, []):
+                        linked[link].append(item)
             elif typ in ("product", "terms"):
                 found.setdefault(link, (typ, title))
                 if typ == "product" or category(title) not in ("rko", "other"):
@@ -378,25 +411,31 @@ def collect(bank, state, save, progress=lambda *a: None):
                 continue
             try:
                 body, _ = data(u)
-                profiles = [
-                    s for s in configured if s["url"] == u and s["kind"] == "file"
-                ]
-                for profile in profiles or [{}]:
-                    accept(u, body, files[u], profile=profile)
+                for profile in scopes(u):
+                    accept(u, body, profile.get("caption") or files[u], profile=profile)
             except Exception as e:
                 try:
                     html, final, attachments = browser.visit(u)
                     if not attachments:
                         raise ValueError("Нет документа")
                     for link, content in attachments.items():
-                        for profile in [
-                            s
-                            for s in configured
-                            if s["url"] == u and s["kind"] == "file"
-                        ] or [{}]:
-                            accept(link, content, files[u], "Chromium", profile)
+                        for profile in scopes(u):
+                            accept(
+                                link,
+                                content,
+                                profile.get("caption") or files[u],
+                                "Chromium",
+                                profile,
+                            )
                 except Exception:
-                    record(u, error_text(e), True, method="HTTP + Chromium")
+                    for profile in scopes(u):
+                        record(
+                            u,
+                            error_text(e),
+                            True,
+                            method="HTTP + Chromium",
+                            profile=profile,
+                        )
     return dict(
         count=len(resolved),
         attempts=attempts,
@@ -413,6 +452,7 @@ def collect(bank, state, save, progress=lambda *a: None):
         references=list(references.values()),
         found=list(files),
         downloaded=list(saved),
+        regionalLinks=linked,
     )
 
 
@@ -428,7 +468,7 @@ if __name__ == "__main__":
     def probe(key):
         manifest = []
 
-        def save(bank, url, body, title):
+        def save(bank, url, body, title, **scope):
             if not body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
                 raise ValueError("Нет PDF или Excel")
             sha = hashlib.sha256(body).hexdigest()

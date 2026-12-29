@@ -260,11 +260,13 @@ function RatesMatrix() {
   const { db, bankName, show } = useApp();
   const [filters, set] = useState({
     segment: "",
-    region: "",
+    region: "Москва",
     category: "",
     as_of: db.today,
   });
   const [confirmed, update] = useState([]),
+    [issues, setIssues] = useState([]),
+    [zones, setZones] = useState([]),
     [error, fail] = useState(""),
     [prefs, save] = useState(db.preferences);
   const key = [filters.segment, filters.region, filters.category].join("|"),
@@ -274,10 +276,16 @@ function RatesMatrix() {
   useEffect(() => {
     let stale = false;
     update([]);
+    setIssues([]);
+    setZones([]);
     fail("");
-    api("compare", { ...filters, plan })
+    api("compare", { ...filters, plan, detail: true })
       .then((r) => {
-        if (!stale) update(r);
+        if (!stale) {
+          update(r.rows);
+          setIssues(r.issues);
+          setZones(r.zones.filter((z) => z.regions.length > 1));
+        }
       })
       .catch((e) => fail(e.message));
     return () => {
@@ -289,7 +297,7 @@ function RatesMatrix() {
       label={label}
       options={filterOptions(label, opts)}
       value={filters[id]}
-      onChange={(v) => set({ ...filters, [id]: v })}
+      onChange={(v) => set((previous) => ({ ...previous, [id]: v }))}
     />
   );
   const [preview, toggle] = useState(false);
@@ -343,16 +351,24 @@ function RatesMatrix() {
         {filter(
           "region",
           "Все регионы",
-          unique(db.docs.flatMap((d) => d.rows.map((r) => r.region))),
+          unique([
+            "Москва",
+            ...db.docs.flatMap((d) => d.rows.map((r) => r.region)),
+            ...db.sources.map((s) => s.region),
+            ...Object.values(db.checks).flatMap(
+              (c) => c.attempts?.map((x) => x.region) || [],
+            ),
+          ]),
         )}
         {filter("category", "Все направления", db.categories)}
         <input
           type="date"
           aria-label="На дату"
           value={filters.as_of}
-          onChange={(e) =>
-            e.target.value && set({ ...filters, as_of: e.target.value })
-          }
+          onChange={(e) => {
+            const day = e.target.value;
+            if (day) set((previous) => ({ ...previous, as_of: day }));
+          }}
         />
       </div>
       <p className="hint">
@@ -371,6 +387,62 @@ function RatesMatrix() {
           "Предварительные значения отмечены цветом и не участвуют в расчёте разницы."}
       </p>
       {error && <p>{error}</p>}
+      {issues.length > 0 && (
+        <details className="sourceContext">
+          <summary>Вне сравнения · {issues.length}</summary>
+          {issues.map((issue) => (
+            <div key={issue.id}>
+              <b>
+                {bankName(issue.bank)} · {issue.plan} · {issue.region}
+              </b>
+              <p>{issue.reason}</p>
+              {issue.source && (
+                <External href={issue.source}>Местные условия</External>
+              )}
+              {issue.options?.map((option) => (
+                <button
+                  className="link"
+                  key={option.id}
+                  onClick={() => show({ type: "doc", id: option.doc })}
+                >
+                  {option.loc} · {option.quote}
+                </button>
+              ))}
+            </div>
+          ))}
+        </details>
+      )}
+      {zones.length > 0 && (
+        <details className="sourceContext">
+          <summary>
+            Одинаковые условия в нескольких регионах · {zones.length}
+          </summary>
+          {zones.map((z) => (
+            <div key={z.sources[0].id}>
+              <b>
+                {bankName(z.bank)} · {z.plan} · {db.services[z.service]?.[0]} ·{" "}
+                {amount(z)}
+              </b>
+              <div className="flex">
+                {z.sources.map((source) => (
+                  <button
+                    className="link"
+                    key={source.id}
+                    onClick={() =>
+                      show({
+                        type: "rate",
+                        row: confirmed.find((r) => r.id === source.id),
+                      })
+                    }
+                  >
+                    {source.region}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
       <div className="scroll">
         <table className="matrix">
           <thead>

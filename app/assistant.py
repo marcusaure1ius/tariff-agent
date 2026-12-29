@@ -12,6 +12,7 @@ from . import (
     polza,
     portrait_advice,
     profiles,
+    regions,
     scenarios,
     semantic,
     source_request,
@@ -101,10 +102,12 @@ def tools_for(s, references):
         as_of: str = "",
     ) -> str:
         """Подтверждённые ставки. service — код, segment — ИП или ЮЛ, plan — пакет Альфы, as_of — YYYY-MM-DD. delta=конкурент минус Альфа. Без delta вывод о разнице недопустим."""
-        rows = store.active_rows(s, terms.valid_day(as_of))
+        rows = store.active_rows(
+            s, terms.valid_day(as_of), region=region, segment=segment
+        )
         return cite(
             terms.compare(
-                [r for r in rows if terms.matches(r, segment, region, service=service)],
+                [r for r in rows if terms.matches(r, service=service)],
                 plan,
             )
         )
@@ -596,7 +599,19 @@ def fallback(q, s):
             when = terms.parse_day(m[1])
         except ValueError:
             return dict(text="Уточните дату сравнения, например 19.01.2027.")
-    rows = [r for r in store.active_rows(s, when) if r["amount"] is not None]
+    area = regions.question_area(q, s)
+    segment = (
+        "ИП"
+        if re.search(r"\bип\b", q, re.I)
+        else "ЮЛ"
+        if re.search(r"\b(?:юл|ооо)\b", q, re.I)
+        else ""
+    )
+    rows = [
+        r
+        for r in store.active_rows(s, when, region=area, segment=segment)
+        if r["amount"] is not None
+    ]
     if re.search("дешев|дороже|ниже|выше", q, re.I):
         rows = [r for r in terms.compare(rows) if r["delta"] is not None]
     answer = agent.answer(q, dict(s, rows=rows))

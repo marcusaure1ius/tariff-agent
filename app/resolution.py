@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from urllib.parse import urldefrag, urlsplit
 
 from . import fingerprints as fp
-from . import observations, terms
+from . import observations, regions, terms
 
 KIND = {"upload": 0, "page": 1, "book": 2}
 NEWS = re.compile(
@@ -181,6 +181,7 @@ def decide(facts, day, decisions=None):
             return None, dict(
                 id=question,
                 kind="conflict",
+                category=best.get("category", ""),
                 bank=best["bank"],
                 service=best["service"],
                 plan=best.get("plan", ""),
@@ -208,7 +209,7 @@ def decide(facts, day, decisions=None):
     return row, None
 
 
-def view(state, day):
+def view(state, day, region="", segment=""):
     rows, conflicts = [], []
     for _key, facts in sorted(groups(state, warnings=True).items()):
         row, conflict = decide(facts, day, state.get("rulings"))
@@ -216,7 +217,7 @@ def view(state, day):
             rows.append(row)
         if conflict:
             conflicts.append(conflict)
-    return rows, conflicts
+    return regions.select(state, rows, conflicts, day, region, segment)
 
 
 def transition(old, row, day):
@@ -237,6 +238,7 @@ def transition(old, row, day):
         previous=old["doc"],
         previousRow=old["id"],
         beforeQuote=old.get("quote", ""),
+        beforeRegion=old.get("region", ""),
         beforeLoc=old.get("loc", ""),
         kind=kind,
     )
@@ -245,7 +247,32 @@ def transition(old, row, day):
 def refresh_history(s, bank, row, *, prior_upload=None):
     """Recompute only this series. Ingesting a late book retracts provisional page deltas."""
     key = scope(bank, row)
-    facts = groups(s, key).get(key, [])
+    all_facts = groups(s)
+    affected = [key]
+    if row.get("region") == regions.NATIONAL:
+        affected.extend(
+            k
+            for k, vs in all_facts.items()
+            if k != key
+            and vs[0].get("region")
+            and scope(bank, dict(vs[0], region=regions.NATIONAL)) == key
+        )
+    changes = []
+    for affected_key in affected:
+        facts = all_facts.get(affected_key, [])
+        if not facts:
+            continue
+        country = scope(bank, dict(facts[0], region=regions.NATIONAL))
+        base = (
+            all_facts.get(country, [])
+            if facts[0].get("region") and affected_key != country
+            else []
+        )
+        changes.extend(refresh_one(s, affected_key, facts, base, row, prior_upload))
+    return changes
+
+
+def refresh_one(s, key, facts, base, row, prior_upload):
     boundaries = {effective(x) for x in facts}
     for x in facts:
         if x.get("end") and x["end"] < "9999-12-31":
@@ -259,6 +286,19 @@ def refresh_history(s, bank, row, *, prior_upload=None):
     previous = None
     for day in sorted(boundaries):
         chosen, conflict = decide(facts, day, s.get("rulings"))
+        if chosen and previous is None and base and day > "0001-01-01":
+            yesterday = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+            # The first city exception changes only that city's previous national rate.
+            if not decide(facts, yesterday, s.get("rulings"))[1]:
+                previous = decide(base, yesterday, s.get("rulings"))[0]
+        elif previous and not chosen and not conflict and base:
+            fallback = decide(base, day, s.get("rulings"))[0]
+            if fallback and (
+                item := transition(
+                    previous, dict(fallback, region=previous["region"]), day
+                )
+            ):
+                changes.append(dict(item, sourceRegion=regions.NATIONAL))
         if chosen and previous and chosen["id"] != previous["id"]:
             if item := transition(previous, chosen, day):
                 changes.append(item)

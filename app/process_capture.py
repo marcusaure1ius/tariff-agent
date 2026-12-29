@@ -23,6 +23,7 @@ def request_for(job, key, state):
             if s.get("bank") == key or (s.get("kind") == "rss" and s.get("name") == key)
         ],
         pending=state["checks"].get(key, {}).get("pending", []),
+        regional_links=state["checks"].get(key, {}).get("regionalLinks", {}),
         known_urls=[i["url"] for i in state["news"]] if key in feeds(state) else [],
     )
 
@@ -72,6 +73,17 @@ def project(check, read):
                 timespec="seconds"
             ),
         )
+        scope_proof = next(
+            (
+                v
+                for v in result.get("regionalLinks", {}).get(item.url, [])
+                if v.get("region") == item.region
+                and v.get("segment", "") == item.segment
+            ),
+            None,
+        )
+        if scope_proof:
+            evidence["areaEvidence"] = scope_proof
         try:
             message = store.ingest(
                 key, item.url, blob, item.title, profile=scope, capture=evidence

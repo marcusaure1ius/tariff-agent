@@ -1,5 +1,5 @@
 import React from "react";
-import { date } from "./ui";
+import { date, External } from "./ui";
 
 export function fileTarget(id, loc) {
   const page = /^Стр\. (\d+)$/.exec(loc || "");
@@ -22,6 +22,14 @@ export function Evidence({ row }) {
             {date(row.warning.attemptedAt, true)} · {row.warning.reason}
           </div>
         </div>
+      )}
+      {row.requestedRegion && (
+        <p className="hint">
+          {row.requestedRegion} ·{" "}
+          {row.geographicRule === "national"
+            ? "действует общая ставка по России"
+            : "применяются местные условия"}
+        </p>
       )}
       {row.cell && (
         <p>
@@ -57,6 +65,11 @@ export function Evidence({ row }) {
                   <div>
                     {item.marker && item.marker + " "}
                     {item.quote}
+                    {item.source?.startsWith("https://") && (
+                      <External href={item.source}>
+                        Регион на сайте банка
+                      </External>
+                    )}
                   </div>
                 </div>
               ))}

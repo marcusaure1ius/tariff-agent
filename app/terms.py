@@ -90,6 +90,10 @@ def effective(text):
 
 
 def prepare(row, doc):
+    from .regions import canonical
+
+    if row.get("region"):
+        row["region"] = canonical(row["region"])
     for k, v in dict(
         segment="",
         region="",
@@ -175,9 +179,10 @@ def comparable(a, b):
 def charge_for(row, volume):
     """Only a straight RUB transfer with no unresolved rate conditions."""
     if (
-        row.get("service") != "person"
+        row.get("service") not in ("person", "payment")
         or row.get("currency") != "RUB"
-        or row.get("unit") != "%"
+        or row.get("unit")
+        != {"person": "%", "payment": "₽/платёж"}.get(row.get("service"))
         or row.get("period") != "операция"
         or not row.get("approved")
         or not row.get("plan")
@@ -185,6 +190,14 @@ def charge_for(row, volume):
         or any(row.get(k) not in ("", None, False, []) for k in (*RULES, "note"))
     ):
         return None
+    if row["service"] == "payment":
+        if volume != int(volume):
+            return None
+        return str(
+            (volume * Decimal(str(row["amount"]))).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        )
     return str(
         (volume * Decimal(str(row["amount"])) / 100).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP

@@ -42,6 +42,7 @@ class Request(Record):
     sources: list[dict[str, Any]] = Field(default_factory=list)
     pending: list[tuple[str, str, str]] = Field(default_factory=list)
     known_urls: list[str] = Field(default_factory=list)
+    regional_links: dict[str, list[dict[str, str]]] = Field(default_factory=dict)
 
     @property
     def id(self):
@@ -50,7 +51,12 @@ class Request(Record):
     def context(self):
         return {
             "sources": self.sources,
-            "checks": {self.source: {"pending": self.pending}},
+            "checks": {
+                self.source: {
+                    "pending": self.pending,
+                    "regionalLinks": self.regional_links,
+                }
+            },
         }
 
 

@@ -1,3 +1,4 @@
+import { choose } from "./select-helper.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -98,6 +99,21 @@ try {
     assert.equal(original.status(), 200);
     assert.match(await original.text(), /Ведение счёта 791 руб/);
     await page.keyboard.press("Escape");
+    const asOf = page.locator("#rates input[type=date]");
+    const regional = page
+      .locator("table.matrix tbody button")
+      .filter({ hasText: "Тариф по региону" });
+    const setArea = (city) => choose(page, "Все регионы", city);
+    await asOf.fill("2027-01-14");
+    await regional.filter({ hasText: "30 ₽" }).waitFor();
+    await setArea("Казань");
+    await regional.filter({ hasText: "30 ₽" }).waitFor();
+    await asOf.fill("2027-01-15");
+    await regional.filter({ hasText: "25 ₽" }).waitFor();
+    assert.equal(await regional.count(), 1);
+    await setArea("Москва");
+    await regional.filter({ hasText: "30 ₽" }).waitFor();
+    assert.equal(await regional.count(), 1);
   }
   if (fixture) {
     await page

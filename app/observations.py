@@ -241,6 +241,14 @@ def document_warning(state, doc):
             if record["state"] == "ok":
                 return None
     freshness = last_check.get("freshness", {}).get("tariffs", {})
+    outages = [
+        a
+        for a in last_check.get("attempts", [])
+        if a.get("channel") == "tariffs" and a["state"] in ("error", "parse_error")
+    ]
+    area = profile.get("region")
+    if outages and all(a.get("region") and a["region"] != area for a in outages):
+        return None
     if (
         freshness.get("status") in ("failed", "partial", "empty")
         and (freshness.get("attemptedAt") or "") >= doc["date"]

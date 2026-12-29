@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -110,8 +111,8 @@ def source_key(url):
     return re.sub(r"/update-\d{8}/?$", "/", url)
 
 
-def active_rows(state, day=None):
-    return terms.projection(state, day or now()[:10])
+def active_rows(state, day=None, *, region="", segment=""):
+    return resolution.view(state, day or now()[:10], region, segment)[0]
 
 
 def remember(s, d, r, auto=False):
@@ -206,7 +207,9 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
     scans = ocr.recognize(blob, content) if kind == "pdf" else {}
     if kind == "pdf" and not any(value.strip() for value in content.values()):
         raise ValueError("В PDF не удалось прочитать ни одной страницы")
-    rows = reading.enrich(bank, content, extract(bank, content, plan), plan, scans)
+    rows = reading.enrich(
+        bank, content, extract(bank, content, plan), plan, scans, profile
+    )
     folder = ROOT / "files"
     folder.mkdir(parents=True, exist_ok=True)
     for ext, b in [
@@ -295,6 +298,15 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             row.update(id=uid(), **{k: v for k, v in (profile or {}).items() if v})
             if not row.get("start"):
                 row["start"] = d["start"]
+            if capture and (proof := capture.get("areaEvidence")):
+                row.setdefault("context", []).append(
+                    dict(
+                        field="region",
+                        loc="Раздел тарифов банка",
+                        quote=proof["caption"],
+                        source=proof["source"],
+                    )
+                )
             terms.prepare(row, d)
             label = terms.mapped(s, bank, row)
             if label and label in SERVICES:
@@ -331,21 +343,21 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                     kind="document.revised",
                 ),
             )
-        if prev:
+        if prev and not shared_change:
+            groups = resolution.groups(s)
+            counts = Counter(terms.signature(r) for r in rows)
             for r in rows:
-                old = [
-                    x
-                    for x in active_rows(s, r.get("start") or now()[:10])
-                    if x["bank"] == bank and terms.signature(x) == terms.signature(r)
-                ]
+                if not r.get("start") or r.get("needsContext"):
+                    continue
+                prior = groups.get(resolution.scope(bank, r), [])
+                old = resolution.decide(prior, r["start"], s.get("rulings"))[0]
                 if (
                     r.get("status") != "rejected"
                     and not r.get("reusedFrom")
-                    and not shared_change
-                    and len(old) == 1
-                    and old[0]["doc"] == prev["id"]
-                    and terms.automatic(old[0], r)
-                    and sum(terms.signature(x) == terms.signature(r) for x in rows) == 1
+                    and old
+                    and old["doc"] == prev["id"]
+                    and terms.automatic(old, r)
+                    and counts[terms.signature(r)] == 1
                 ):
                     remember(s, d, r, True)
         db.index(d["id"], content)

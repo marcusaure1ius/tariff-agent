@@ -32,6 +32,7 @@ from . import (
     portrait_advice,
     profiles,
     reading,
+    regions,
     resolution,
     scenarios,
     store,
@@ -192,6 +193,7 @@ def state():
         history=history(s),
         rows=rows,
         conflicts=conflicts,
+        tariffZones=regions.zones(rows),
         services=SERVICES,
         categories={k: v[0] for k, v in catalog.CATEGORIES.items()},
         banks=registry(s),
@@ -362,8 +364,13 @@ def tariffs(
 ):
     return [
         r
-        for r in store.active_rows(store.load(), as_of.isoformat() if as_of else None)
-        if terms.matches(r, segment, region, category, service)
+        for r in store.active_rows(
+            store.load(),
+            as_of.isoformat() if as_of else None,
+            region=region,
+            segment=segment,
+        )
+        if terms.matches(r, category=category, service=service)
     ]
 
 
@@ -375,6 +382,7 @@ class Compare(BaseModel):
     as_of: date | None = None
     plan: str = ""
     remember: bool = False
+    detail: bool = False
     volume: Decimal | None = Field(
         None, ge=0, le=10**12, decimal_places=2, allow_inf_nan=False
     )
@@ -392,9 +400,23 @@ def compare(q: Compare):
             s = store.load()
             s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan
             store.commit(s)
-    return terms.compare(
-        tariffs(q.segment, q.region, q.category, q.service, q.as_of), q.plan, q.volume
-    )
+    day = q.as_of.isoformat() if q.as_of else store.now()[:10]
+    candidates, issues = resolution.view(store.load(), day, q.region, q.segment)
+    rates = [
+        r
+        for r in candidates
+        if terms.matches(r, category=q.category, service=q.service)
+    ]
+    rows = terms.compare(rates, q.plan, q.volume)
+    if not q.detail:
+        return rows
+    gaps = [
+        g
+        for g in issues
+        if (not q.service or g["service"] == q.service)
+        and (not q.category or g.get("category") == q.category)
+    ]
+    return dict(asOf=day, rows=rows, issues=gaps, zones=regions.zones(rows))
 
 
 @app.post("/api/run/{key}")
