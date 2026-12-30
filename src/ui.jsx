@@ -1,3 +1,4 @@
+import { restoreEvidence } from "./rateAreas";
 import React, { useContext, createContext, useEffect, useRef } from "react";
 import { Button } from "@alfalab/core-components-button";
 import { AlfaBankLogoMIcon } from "@alfalab/icons-logotype/AlfaBankLogoMIcon";
@@ -64,6 +65,9 @@ export const settingsStore = {
 
 export async function api(path, body, signal) {
   const binding = accountId ? { "X-Radar-Account": accountId } : {};
+  const compact =
+    path === "state?view=desk" || (path === "compare" && body?.detail);
+  if (compact) binding["X-Radar-Layout"] = "clauses-v1";
   const isForm = body instanceof FormData || body instanceof Blob;
   const resp = await fetch(
     "/api/" + path,
@@ -107,7 +111,7 @@ export async function api(path, body, signal) {
             )
             ?.msg.slice(13) || "Проверьте введённые данные",
     );
-  return data;
+  return compact ? restoreEvidence(data) : data;
 }
 export function Btn({ children, icon: Icon, ...props }) {
   return (

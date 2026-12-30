@@ -3,6 +3,28 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 
+import { restoreEvidence } from "../src/rateAreas.js";
+
+// Shared text never overrides a region's price, document or filter metadata.
+const legacy = { rows: [{ region: "Уфа" }] };
+assert.equal(restoreEvidence(legacy), legacy);
+const reference = { quote: "Пункт 2", loc: "2.1" };
+const packed = {
+  clauses: [reference],
+  rows: [{ clauseRef: 0, region: "Уфа" }],
+  docs: [{ id: 9, rows: [{ clauseRef: 0, region: "Омск" }] }],
+};
+assert.deepEqual(restoreEvidence(packed), {
+  rows: [{ ...reference, region: "Уфа" }],
+  docs: [{ id: 9, rows: [{ ...reference, region: "Омск" }] }],
+});
+assert.ok("clauseRef" in packed.docs[0].rows[0]);
+for (const clauseRef of [null, -1, 1, "0", 0.5])
+  assert.throws(
+    () => restoreEvidence({ clauses: [reference], rows: [{ clauseRef }] }),
+    /не загрузилась/,
+  );
+
 const url = process.env.RADAR_QA_URL;
 const local = url === "http://127.0.0.1:18731";
 const stage = url === "https://radar-test.aimolniya.ru";

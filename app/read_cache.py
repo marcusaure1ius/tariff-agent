@@ -1,0 +1,79 @@
+"""Short-lived wire cache for shared PostgreSQL collections in one web worker.
+
+Every read still selects all requested keys and versions in one statement.
+Only a matching tuple can skip transferring its JSON column. Decode a fresh
+object for every caller, including on cache hits. No user-specific response,
+preferences, report or access decisions enter this cache.
+"""
+
+import time
+import zlib
+from collections import OrderedDict
+from threading import Lock
+
+PUBLIC = frozenset({"docs", "checks", "check_history", "history", "products", "news"})
+MAX_COLLECTION = 12 * 1024 * 1024
+LIMIT = 6 * 1024 * 1024
+TTL = 120
+
+# These are transient tuple identifiers, never business keys. The cache is
+# destroyed with its connection pool. A moved tuple or a server restart misses.
+VERSION = (
+    "concat_ws('/', pg_postmaster_start_time()::text, current_database(), "
+    "current_user, tableoid::text, xmin::text, ctid::text)"
+)
+
+
+class SharedReads:
+    def __init__(self, budget=LIMIT):
+        self.entries = OrderedDict()
+        self.budget = budget
+        self.size = 0
+        self.lock = Lock()
+
+    @staticmethod
+    def key(name, calculator):
+        return (name, bool(calculator and name == "docs"))
+
+    def known(self, collections, calculator):
+        # Pin only the immutable compressed buffers needed by this query. A
+        # simultaneous response can evict an entry without changing these bytes.
+        now = time.monotonic()
+        result = {}
+        with self.lock:
+            for key, (_, data, until) in tuple(self.entries.items()):
+                if until <= now:
+                    self.size -= len(data)
+                    del self.entries[key]
+            for name in collections:
+                key = self.key(name, calculator)
+                if key in self.entries:
+                    self.entries.move_to_end(key)
+                    result[name] = self.entries[key][:2]
+        return result
+
+    def save(self, name, calculator, revision, data):
+        if name not in PUBLIC or not (512 <= len(data) <= MAX_COLLECTION):
+            return
+        compressed = zlib.compress(data, 1)
+        if len(compressed) > self.budget:
+            return
+        key = self.key(name, calculator)
+        with self.lock:
+            prior = self.entries.pop(key, None)
+            if prior:
+                self.size -= len(prior[1])
+            while self.size + len(compressed) > self.budget:
+                _, (_, removed, _) = self.entries.popitem(last=False)
+                self.size -= len(removed)
+            self.entries[key] = (revision, compressed, time.monotonic() + TTL)
+            self.size += len(compressed)
+
+    def resolve(self, known, calculator, name, revision, data):
+        if data is not None:
+            self.save(name, calculator, revision, data)
+            return data
+        saved = known.get(name)
+        if not saved or saved[0] != revision:
+            raise RuntimeError("Нет сохранённой редакции для ответа базы")
+        return zlib.decompress(saved[1])

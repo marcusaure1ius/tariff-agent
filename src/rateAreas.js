@@ -50,3 +50,20 @@ export function regionLabel(row) {
   if (places.length <= 3) return places.map((x) => x.region).join(", ");
   return places[0].region + " и ещё " + (places.length - 1);
 }
+
+export function restoreEvidence(data) {
+  if (!data?.clauses) return data;
+  const { clauses, ...out } = data;
+  function expand(row) {
+    if (!Object.hasOwn(row, "clauseRef")) return row;
+    const { clauseRef, ...item } = row;
+    if (!Number.isInteger(clauseRef) || clauseRef < 0 || !clauses[clauseRef]) {
+      throw Error("Часть условий не загрузилась. Обновите страницу.");
+    }
+    return { ...clauses[clauseRef], ...item };
+  }
+  out.rows = data.rows.map(expand);
+  if (data.docs)
+    out.docs = data.docs.map((d) => ({ ...d, rows: d.rows.map(expand) }));
+  return out;
+}

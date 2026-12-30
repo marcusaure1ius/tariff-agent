@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import psycopg
-from fastapi import FastAPI, Form, HTTPException, UploadFile
+from fastapi import FastAPI, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -333,6 +333,7 @@ def build_info():
 def read_state(
     view: Literal["all", "desk", "sources", "products", "records", "document"] = "all",
     doc: str = "",
+    x_radar_layout: str = Header(default=""),
 ):
     if view == "sources":
         s = store.LOCK.read("checks", "catalog_scans", "official_pages")
@@ -366,7 +367,13 @@ def read_state(
         result = find(doc)
     else:
         result = state(compact=view == "desk")
-    return Response(to_json(result), media_type="application/json")
+        if view == "desk" and x_radar_layout == "clauses-v1":
+            result = desk.pack_evidence(result)
+    return Response(
+        to_json(result),
+        media_type="application/json",
+        headers={"Vary": "X-Radar-Layout", "Cache-Control": "private, no-store"},
+    )
 
 
 def state(*, compact=False):
@@ -662,7 +669,7 @@ def scenario(q: scenarios.Scenario):
 
 
 @app.post("/api/compare")
-def compare(q: Compare):
+def compare(q: Compare, x_radar_layout: str = Header(default="")):
     if q.remember and identity.enabled():
         key = "|".join([q.segment, q.region, q.category])
 
@@ -700,7 +707,7 @@ def compare(q: Compare):
         if (not q.service or g["service"] == q.service)
         and (not q.category or g.get("category") == q.category)
     ]
-    return dict(
+    result = dict(
         asOf=day,
         rows=rows,
         issues=gaps,
@@ -708,6 +715,7 @@ def compare(q: Compare):
         missing=desk.missing(s, day, q, gaps),
         references=reviewed.offers(s, day, q),
     )
+    return desk.pack_evidence(result) if x_radar_layout == "clauses-v1" else result
 
 
 @app.post("/api/run/{key}")

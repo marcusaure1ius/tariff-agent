@@ -1,11 +1,12 @@
 """Bound memory per ASGI worker. Projections in this module are read-only."""
 
+import json
 import os
 
 from psycopg.types.json import set_json_loads
 from pydantic_core import from_json
 
-from . import db, scenarios, store
+from . import db, read_cache, scenarios, store
 from .loop_lock import LoopLock
 from .sources import SUPPORT
 
@@ -103,26 +104,45 @@ def read(*collections, calculator=False):
         return store.defaults(store.LOCK.read(*collections))
     # One SQL statement preserves snapshot consistency. Streaming avoids buffering
     # the rest of the result alongside already decoded Python objects.
-    statement = "SELECT collection, payload FROM radar WHERE collection = ANY(%s)"
+    projection = "payload"
     params = [list(collections)]
     if calculator:
         # Only the currently supported editions and explicit reviewer exclusions
         # can affect these calculators. Keep source order, dates, and all origins.
-        statement = """
-            SELECT collection, CASE WHEN collection = 'docs' THEN (
+        projection = """
+            CASE WHEN collection = 'docs' THEN (
               SELECT coalesce(jsonb_agg(
                 jsonb_set(d, '{rows}', jsonb_path_query_array(d, '$.rows[*] ? (@.status == "rejected")'))
                 ORDER BY pos), '[]'::jsonb)
               FROM jsonb_array_elements(payload) WITH ORDINALITY AS books(d, pos)
               WHERE d->'active'='true'::jsonb AND d->>'hash' = ANY(%s)
-            ) ELSE payload END FROM radar WHERE collection = ANY(%s)
+            ) ELSE payload END
         """
         params.insert(
             0, [*scenarios.EDITIONS.values(), *(x[2] for x in SUPPORT.values())]
         )
+    cache = db.shared_reads
+    rest = " FROM radar WHERE collection = ANY(%s)"
     with db.connect() as connection, connection.cursor() as cursor:
-        set_json_loads(decode, cursor)
-        return store.defaults(dict(cursor.stream(statement, params)))
+        if cache is None or not read_cache.PUBLIC.intersection(collections):
+            set_json_loads(decode, cursor)
+            return store.defaults(
+                dict(cursor.stream("SELECT collection, " + projection + rest, params))
+            )
+        known = cache.known(collections, calculator)
+        params.insert(0, json.dumps({k: v[0] for k, v in known.items()}))
+        version = read_cache.VERSION
+        statement = (
+            f"SELECT collection, {version}, CASE WHEN (%s::jsonb ->> collection) = {version} "
+            f"THEN NULL ELSE {projection} END" + rest
+        )
+        set_json_loads(bytes, cursor)
+        result = {}
+        for name, revision, data in cursor.stream(statement, params):
+            raw = cache.resolve(known, calculator, name, revision, data)
+            result[name] = decode(raw)
+            del raw, data
+        return store.defaults(result)
 
 
 def profiles():

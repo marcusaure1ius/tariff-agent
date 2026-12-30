@@ -10,6 +10,8 @@ import psycopg
 from psycopg.rows import tuple_row
 from psycopg_pool import ConnectionPool
 
+from .read_cache import SharedReads
+
 SQL = """
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS radar(collection text PRIMARY KEY, payload jsonb NOT NULL);
@@ -61,10 +63,13 @@ def reset_client(conn):
     conn.autocommit = False
 
 
+shared_reads = None
+
+
 @contextmanager
 def web_connections():
     """One bounded pool for the entire web worker, including session checks."""
-    global _pool
+    global _pool, shared_reads
     if not url():
         yield None
         return
@@ -94,8 +99,11 @@ def web_connections():
     try:
         pool.open(wait=True, timeout=12)
         _pool = pool
+        if os.getenv("RADAR_SNAPSHOT_CACHE", "on") == "on":
+            shared_reads = SharedReads()
         yield pool
     finally:
+        shared_reads = None
         _pool = None
         pool.close()
 

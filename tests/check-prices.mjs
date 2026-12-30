@@ -57,7 +57,34 @@ try {
   ).split("\n");
   await page.locator("[name=username]").fill(name);
   await page.locator("[name=password]").fill(password);
+  const compact = process.argv.includes("--packed")
+    ? page.waitForResponse(
+        (r) => r.url().endsWith("/api/state?view=desk") && r.status() === 200,
+      )
+    : null;
   await page.getByRole("button", { name: "Войти", exact: true }).click();
+  if (compact) {
+    const response = await compact;
+    assert.equal(
+      await response.request().headerValue("x-radar-layout"),
+      "clauses-v1",
+    );
+    const data = await response.json();
+    assert(data.clauses.length >= 10 && data.clauses.length < 40);
+    const rows = data.rows.filter((r) => r.bank === "raif");
+    assert.equal(rows.length, 345);
+    assert(
+      rows.every(
+        (r) => !r.footnotes && data.clauses[r.clauseRef]?.footnotes.length,
+      ),
+    );
+    console.log(
+      "Общие цитаты ·",
+      data.clauses.length,
+      "· записей Райффайзенбанка",
+      rows.length,
+    );
+  }
   await page.locator('a[href="#matrix"]').click();
   const input = page.locator("#rates input[type=date]");
   for (const [day, amount] of [
@@ -136,6 +163,10 @@ try {
       await dialog.locator(".price-basis").waitFor();
       assert((await dialog.innerText()).includes("Договор с 06.04.2022"));
       assert((await dialog.innerText()).includes("Без списаний и зачислений"));
+      assert.equal(
+        (await dialog.innerText()).split("Без списаний и зачислений").length,
+        2,
+      );
       assert(
         (await dialog.locator('a[href$="#page=' + source + '"]').count()) > 0,
       );

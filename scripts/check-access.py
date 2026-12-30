@@ -57,8 +57,64 @@ def check_connections(pool, token, owner_id):
     )
 
 
+def check_snapshot_revisions():
+    """Two real database sessions, with the same shape as the dashboard."""
+    from app import scenarios, snapshots
+
+    cache = db.shared_reads
+    assert cache is not None
+    tag = "Выгрузка " * 120
+
+    def batch(n):
+        return dict(
+            docs=[
+                dict(
+                    id="book",
+                    title=tag,
+                    active=True,
+                    hash=scenarios.EDITIONS["raif"],
+                    revision=n,
+                    rows=[dict(status="review"), dict(status="rejected")],
+                )
+            ],
+            history=[dict(revision=n, info=tag)],
+            preferences={"private": tag},
+        )
+
+    with store.LOCK:
+        store.commit(batch(1))
+    original = snapshots.read("docs", "history", "preferences")
+    raw = cache.known(("docs", "history", "preferences"), False)
+    assert set(raw) == {"docs", "history"}
+    original["docs"][0]["rows"].clear()
+    original["history"][0]["revision"] = -1
+    # A separate shape for the price simulator must never overwrite full documents.
+    assert snapshots.profiles()["docs"][0]["rows"] == [{"status": "rejected"}]
+    assert cache.known(("docs",), True)["docs"][1] != raw["docs"][1]
+    assert len(snapshots.read("docs")["docs"][0]["rows"]) == 2
+    with store.LOCK:
+        store.commit(batch(2))
+        # The dashboard still sees the previous committed, internally consistent pair.
+        old = snapshots.read("docs", "history")
+        assert old["docs"][0]["revision"] == old["history"][0]["revision"] == 1
+    fresh = snapshots.read("docs", "history")
+    assert fresh["docs"][0]["revision"] == fresh["history"][0]["revision"] == 2
+    assert cache.known(("docs",), False)["docs"][0] != raw["docs"][0]
+    assert snapshots.profiles()["docs"][0]["revision"] == 2
+    with db.connect() as conn:
+        conn.execute(
+            "DELETE FROM radar WHERE collection = ANY(%s)",
+            (["docs", "history", "preferences"],),
+        )
+    assert not snapshots.read("docs", "history")["docs"]
+    print(
+        "PostgreSQL snapshots: full, calculator, private exclusion, new commit and delete OK"
+    )
+
+
 def check_accounts(pool):
     db.initialize()
+    check_snapshot_revisions()
     shared = {
         "docs": [{"url": "https://example.org/prices.pdf", "id": "tariff"}],
         "history": [{"amount": 125}],

@@ -287,3 +287,55 @@ def compact(payload):
         compact=True,
     )
     return payload
+
+
+# Repeated quotations may span dozens of cities. Only collapse byte-identical
+# fields within a single already-authorised response. Keep every row ID, region,
+# amount, date, comparison, review decision and access flag on its own row.
+EVIDENCE = (
+    "context",
+    "footnotes",
+    "supplements",
+    "quote",
+    "proof",
+    "packagePrice",
+    "exception",
+    "note",
+)
+
+
+def pack_evidence(payload):
+    positions = {}
+    clauses = []
+
+    def encode(row):
+        if not row.get("readerRule") or not row.get("approved") or "clauseRef" in row:
+            return row
+        details = {k: row[k] for k in EVIDENCE if k in row}
+        raw = to_json(details)
+        if len(raw) < 512:
+            return row
+        position = positions.get(raw)
+        if position is None:
+            position = len(clauses)
+            positions[raw] = position
+            clauses.append(details)
+        return {
+            **{k: v for k, v in row.items() if k not in EVIDENCE},
+            "clauseRef": position,
+        }
+
+    if (
+        "clauses" in payload
+        or any("clauseRef" in x for x in payload["rows"])
+        or any("clauseRef" in x for d in payload.get("docs", ()) for x in d["rows"])
+    ):
+        return payload
+    data = dict(payload, rows=[encode(row) for row in payload["rows"]])
+    if "docs" in payload:
+        data["docs"] = [
+            dict(d, rows=[encode(r) for r in d["rows"]]) for d in payload["docs"]
+        ]
+    if clauses:
+        data["clauses"] = clauses
+    return data

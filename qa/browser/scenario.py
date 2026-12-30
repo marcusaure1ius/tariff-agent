@@ -55,7 +55,41 @@ async def main(profile):
                 except Exception:
                     pass
                 await asyncio.sleep(0.15)
-            raise RuntimeError("Не найден элемент " + selector)
+            tab = await page.evaluate(
+                """() => document.querySelector('.plTabs [aria-pressed="true"]')?.dataset.product || '-'"""
+            )
+            raise RuntimeError(f"Не найден элемент {selector}, активная вкладка {tab}")
+
+        async def click_control(selector):
+            # A result scroll is scheduled in requestAnimationFrame. Wait for the
+            # viewport to settle before the Actor obtains its click coordinates.
+            await await_control(selector)
+            ready = await page.evaluate(
+                """(selector) => new Promise(resolve => {
+                  let previous = "", frames = 0;
+                  const check = () => {
+                    const el = document.querySelector(selector);
+                    if (!el || ++frames > 90) return resolve(false);
+                    const rect = el.getBoundingClientRect();
+                    const x = rect.x + rect.width/2, y = rect.y + rect.height/2;
+                    const hit = el.contains(document.elementFromPoint(x, y));
+                    if (!hit || frames === 1) {
+                      el.scrollIntoView({block:"center", inline:"nearest", behavior:"instant"});
+                      previous = "";
+                    } else {
+                      const position = [x, y, rect.width, rect.height].join(",");
+                      if (previous === position && !el.disabled) return resolve(true);
+                      previous = position;
+                    }
+                    requestAnimationFrame(check);
+                  };
+                  requestAnimationFrame(check);
+                })""",
+                selector,
+            )
+            if ready.lower() != "true":
+                raise RuntimeError("Элемент перекрыт или смещается " + selector)
+            await (await await_control(selector)).click()
 
         await (await await_control("input[name=username]")).fill("radar")
         await (await await_control("input[name=password]")).fill(
@@ -66,7 +100,7 @@ async def main(profile):
         await await_control("button.navTrigger")
         if (
             await page.evaluate(
-                "() => document.querySelector('button.navTrigger').offsetWidth > 0"
+                "() => String(document.querySelector('button.navTrigger').offsetWidth > 0)"
             )
             == "true"
         ):
@@ -78,9 +112,7 @@ async def main(profile):
         steps.append("Матрица")
         # The async scenario above the matrix can move the row during a click.
         await await_control(".scenario .assumptions")
-        rate = await await_control("table.matrix tbody button")
-        await rate.scroll_into_view()
-        await rate.click()
+        await click_control("table.matrix tbody button")
         await await_control('dialog[open] a[href^="/api/file/"]')
         text = await page.evaluate(
             "() => document.querySelector('dialog[open]').innerText"
@@ -108,9 +140,7 @@ async def main(profile):
             ("overnight", "70,00"),
             ("tax", "6000,00"),
         ):
-            tab = await await_control('.plTabs button[data-product="' + product + '"]')
-            await tab.scroll_into_view()
-            await tab.click()
+            await click_control('.plTabs button[data-product="' + product + '"]')
             await await_control(
                 '.plTabs button[aria-pressed="true"][data-product="' + product + '"]'
             )
@@ -125,14 +155,10 @@ async def main(profile):
                 await fill_field("Сумма размещения", "365000")
             if product != "overnight":
                 await fill_field("Срок", "10")
-            toggle = await await_control(".plTrial input[type=checkbox]")
-            await toggle.scroll_into_view()
-            await toggle.click()
+            await click_control(".plTrial input[type=checkbox]")
             if product != "tax":
                 await fill_field("Своя ставка годовых", "7")
-            submit = await await_control(".plForm button[type=submit]")
-            await submit.scroll_into_view()
-            await submit.click()
+            await click_control(".plForm button[type=submit]")
             await await_control(".plOwn .plStats")
             detail = await page.evaluate(
                 "() => document.querySelector('.plOwn .plStats').innerText"
