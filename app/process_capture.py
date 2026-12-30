@@ -147,7 +147,7 @@ def process_ready(conn, req):
 def run(job, key):
     req = request_for(job, key, store.load("sources", "checks", "news"))
     until = time.monotonic() + float(os.getenv("CAPTURE_TIMEOUT_SECONDS", "3600"))
-    with db.connect() as conn:
+    with db.dedicated() as conn:
         conn.autocommit = True
         submit(conn, req)
         while time.monotonic() < until:

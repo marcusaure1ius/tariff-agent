@@ -22,6 +22,7 @@ const errors = [];
 const screenshots = process.env.PREVIEW || fixture;
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("response", (r) => {
+  if (fixture && r.headers()["x-radar-failure-probe"] === "matrix") return;
   if (r.status() >= 500)
     errors.push(new URL(r.url()).pathname + " " + r.status());
 });
@@ -160,9 +161,37 @@ try {
     );
     console.log("Индексы · 95, 120, документы, пробелы и переход к матрице OK");
   }
+  if (fixture) {
+    await page.route(
+      "**/api/compare",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          contentType: "text/plain",
+          body: "Internal Server Error",
+          headers: { "x-radar-failure-probe": "matrix" },
+        }),
+      { times: 1 },
+    );
+  }
   await page.locator('a[href="#matrix"]').click();
   await page.locator(".matrix").waitFor();
   if (fixture) {
+    const retry = page.getByRole("button", {
+      name: "Загрузить ставки ещё раз",
+    });
+    await retry.waitFor();
+    const failure = await page.locator("#rates [role=alert]").innerText();
+    assert.match(failure, /Сервис временно недоступен/);
+    assert.doesNotMatch(
+      await page.locator("#rates").innerText(),
+      /нет сверенных ставок|Unexpected token|Internal Server Error/,
+    );
+    const limit = page.locator("#rates input[type=date]");
+    const before = await limit.inputValue();
+    await retry.click();
+    await retry.waitFor({ state: "hidden" });
+    assert.equal(await limit.inputValue(), before);
     const cell = page
       .locator("table.matrix tbody button")
       .filter({ hasText: "Эталон QA" });

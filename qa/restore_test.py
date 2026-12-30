@@ -18,6 +18,13 @@ LABEL = "radar.qa.recovery"
 DB_IMAGE = "pgvector/pgvector:pg17"
 NAME = "radar_recovery"
 
+HISTORY = """
+SELECT encode(sha256(convert_to(string_agg(collection || ':' ||
+       encode(sha256(convert_to(payload::text,'UTF8')), 'hex'), ',' order by collection collate "C"), 'UTF8')), 'hex')
+FROM public.radar WHERE collection IN
+('docs','history','news','rko_days','rko_offers')
+"""
+
 UNPACK = r"""
 import tarfile,sys,os
 from pathlib import Path
@@ -59,6 +66,10 @@ with db.connect() as c:
         assert c.execute("select has_table_privilege(%s,%s,%s)",(role,table,access)).fetchone()[0] is expected
     assert not c.execute("select count(*) from pg_constraint where not convalidated").fetchone()[0]
     print("verified_role_rules",6)
+    if expected:=os.environ.get("HISTORY_SHA"):
+        actual=c.execute(os.environ["HISTORY_SQL"]).fetchone()[0]
+        assert expected==actual, "Restored history does not match the pre-backup digest"
+        print("history_sha256",actual,"OK")
 s=snapshots.read("docs","history","news","rko_days")
 originals=set()
 for d in s["docs"]:
@@ -73,6 +84,8 @@ for d in s["docs"]:
     assert isinstance(store.pages(d),dict)
 assert s["docs"] and s["history"]
 print("documents",len(s["docs"]),"originals",len(originals),"events",len(s["history"]),"news",len(s["news"]),"index_days",len(s.get("rko_days",{})))
+if os.environ.get("REQUIRE_INDEX")=="yes":
+    assert s.get("rko_days"),"No immutable index snapshots after recovery"
 del s
 with identity_db.connect() as c:
     assert c.one("SELECT count(*) AS n FROM accounts WHERE active=1 AND is_admin=1")["n"]>0
@@ -82,6 +95,13 @@ for day,expected in [("2026-12-31","1.8"),("2027-01-01","1.9")]:
     [row]=[r for r in page.items if r.evidence.cell=="F31"]
     assert row.amount==expected and row.unit=="%" and row.evidence.sha256 in originals
     print("F31",day,expected,"OK")
+    if os.environ.get("CHECK_FEES")=="yes":
+        page=exchange.tariffs(exchange.TariffQuery(as_of=day,bank="bspb",plan="Деловой.Мобильный",service="monthly",segment="ЮЛ",region="Москва"))
+        [fee]=[r.model_dump(mode="json",by_alias=True) for r in page.items if r.evidence.cell=="F7"]
+        assert fee["amount"]==("540" if day=="2026-12-31" else "590")
+        assert fee["conditions"]["packagePrice"]["preferential"]=="1"
+        assert fee["evidence"]["sha256"] in originals
+        print("F7",day,fee["amount"],"OK")
 """
 
 
@@ -118,7 +138,11 @@ def docker(*args, **kwargs):
     )
 
 
-def run(label, revision):
+def run(label, revision, *, history_sha="", require_index=False, check_fees=False):
+    if history_sha and not re.fullmatch("[a-f0-9]{64}", history_sha):
+        raise ValueError("Invalid snapshot fingerprint")
+    if require_index and not history_sha:
+        raise ValueError("A pre-backup digest is required for index verification")
     start = time.monotonic()
     backup = directory(label, revision)
     subprocess.run(
@@ -280,6 +304,14 @@ def run(label, revision):
                 "RADAR_ENV=test",
                 "-e",
                 "TARIFF_DATA=/restore",
+                "-e",
+                "HISTORY_SHA=" + history_sha,
+                "-e",
+                "HISTORY_SQL=" + HISTORY,
+                "-e",
+                "REQUIRE_INDEX=" + ("yes" if require_index else "no"),
+                "-e",
+                "CHECK_FEES=" + ("yes" if check_fees else "no"),
                 image,
                 "python",
                 "-c",
@@ -314,5 +346,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("backup")
     parser.add_argument("revision")
+    parser.add_argument("--history-sha256", default="")
+    parser.add_argument("--require-index", action="store_true")
+    parser.add_argument("--check-fees", action="store_true")
     args = parser.parse_args()
-    run(args.backup, args.revision)
+    run(
+        args.backup,
+        args.revision,
+        history_sha=args.history_sha256,
+        require_index=args.require_index,
+        check_fees=args.check_fees,
+    )

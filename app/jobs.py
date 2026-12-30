@@ -376,11 +376,13 @@ def loop(stop):
         return
     connection = None
     if db.url():
-        connection = db.connect()
+        connection = db.dedicated()
         connection.autocommit = True
         if not connection.execute("select pg_try_advisory_lock(80361857)").fetchone()[
             0
         ]:
+            connection.close()
+            file.close()
             return
     telemetry.configure()
     scheduler = BackgroundScheduler(timezone=store.TZ)

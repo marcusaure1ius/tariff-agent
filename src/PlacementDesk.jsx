@@ -1012,7 +1012,9 @@ function Result({ result, data }) {
     groups.get(v.group).add(v.label);
   }
   const selectedVariant = (group) =>
-    preferences[group] || groups.get(group).values().next().value;
+    groups.get(group).has(preferences[group])
+      ? preferences[group]
+      : groups.get(group).values().next().value;
   const rows = result.rows.filter(
     ({ offer: o }) =>
       o.comparable ||
@@ -1053,17 +1055,20 @@ function Result({ result, data }) {
             <span>
               {group} · {labels.size} вариантов
             </span>
-            <select
-              aria-label={"Условия · " + group}
-              value={selectedVariant(group)}
-              onChange={(e) => pickVariant(group, e.target.value)}
-            >
-              {Array.from(labels, (label) => (
-                <option key={label} value={label}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            <span className="plVariantChoice">
+              <span aria-hidden="true">{selectedVariant(group)}</span>
+              <select
+                aria-label={"Условия · " + group}
+                value={selectedVariant(group)}
+                onChange={(e) => pickVariant(group, e.target.value)}
+              >
+                {Array.from(labels, (label) => (
+                  <option key={label} value={label}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </span>
           </label>
         ))}
         {result.rows.length === 0 ? (

@@ -342,6 +342,7 @@ function RatesMatrix() {
   const [missing, setMissing] = useState({});
   const [references, setReferences] = useState({});
   const [loading, setLoading] = useState(true);
+  const [attempt, retry] = useState(0);
   const [filters, set] = useState({
     segment: previous ? (previous.profile.startsWith("org") ? "ЮЛ" : "ИП") : "",
     region: previous?.terms.region || "Москва",
@@ -386,7 +387,7 @@ function RatesMatrix() {
     return () => {
       stale = true;
     };
-  }, [key, filters.as_of, plan, db.desk.asOf]);
+  }, [key, filters.as_of, plan, db.desk.asOf, attempt]);
   const filter = (id, label, opts) => (
     <Select
       label={label}
@@ -551,7 +552,18 @@ function RatesMatrix() {
           Спорные условия выделены цветом и не участвуют в расчёте разницы.
         </p>
       )}
-      {error && <p>{error}</p>}
+      {error && (
+        <p role="alert">
+          {error}{" "}
+          <button
+            className="link"
+            type="button"
+            onClick={() => retry((n) => n + 1)}
+          >
+            Загрузить ставки ещё раз
+          </button>
+        </p>
+      )}
       {issues.length > 0 && (
         <details className="sourceContext">
           <summary>Вне сравнения · {issues.length}</summary>
@@ -734,7 +746,7 @@ function RatesMatrix() {
           </tbody>
         </table>
       </div>
-      {!loading && !services.length && (
+      {!loading && !error && !services.length && (
         <Empty>Для этого профиля нет сверенных ставок.</Empty>
       )}
     </section>

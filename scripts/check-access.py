@@ -4,6 +4,7 @@ import hashlib
 import os
 import secrets
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
@@ -15,7 +16,48 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from app import access_transition, db, identity, identity_db, store
 
 
-def check_accounts():
+def check_connections(pool, token, owner_id):
+    """A burst larger than the full test server, including session verification."""
+    from app import snapshots
+
+    wave = 48
+    gate = threading.Barrier(wave, timeout=20)
+    with db.connect() as c:
+        base_schema = c.execute("SELECT current_schema()").fetchone()[0]
+
+    def once(i):
+        gate.wait()
+        assert identity.verify_session(token).id == owner_id
+        with db.connect() as client:
+            # SET LOCAL and dict_row in identity_db must not affect this lease.
+            res = client.execute(
+                "SELECT pg_backend_pid(), current_schema(), pg_sleep(0.012)"
+            ).fetchone()
+            assert isinstance(res, tuple) and res[1] == base_schema
+        if i % 2:
+            assert snapshots.read("history")["history"] == [{"amount": 125}]
+        return res[0]
+
+    with ThreadPoolExecutor(max_workers=wave) as executor:
+        pids = set(executor.map(once, range(wave)))
+    stats = pool.get_stats()
+    assert 1 <= len(pids) <= 4 and stats["pool_size"] <= 4
+    assert stats.get("requests_queued", 0) > 0 and stats.get("requests_errors", 0) == 0
+    # An exception at the end of a write must roll back before the next lease.
+    try:
+        with store.LOCK:
+            with store.LOCK:
+                store.commit({"history": [{"amount": 999}]})
+                raise ValueError("exercise pooled rollback")
+    except ValueError as exc:
+        assert str(exc) == "exercise pooled rollback"
+    assert snapshots.read("history")["history"] == [{"amount": 125}]
+    print(
+        f"PostgreSQL sessions: {wave} parallel reads, {len(pids)} connections, isolation and rollback OK"
+    )
+
+
+def check_accounts(pool):
     db.initialize()
     shared = {
         "docs": [{"url": "https://example.org/prices.pdf", "id": "tariff"}],
@@ -37,6 +79,7 @@ def check_accounts():
     session = identity.authenticate("owner", password)
     owner = identity.verify_session(session)
     identity.current.set(owner)
+    check_connections(pool, session, owner.id)
     from cryptography.fernet import Fernet
 
     from app import model_settings
@@ -270,7 +313,9 @@ def check():
             )
             with tempfile.TemporaryDirectory() as temp:
                 store.ROOT = Path(temp)
-                check_accounts()
+                os.environ["RADAR_DB_POOL_SIZE"] = "4"
+                with db.web_connections() as pool:
+                    check_accounts(pool)
             admin.execute(sql.SQL("CREATE ROLE {} NOLOGIN").format(reader))
             admin.execute(
                 sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(public, reader)

@@ -78,18 +78,28 @@ export async function api(path, body, signal) {
           },
           body: isForm ? body : JSON.stringify(body),
         }
-      : { headers: binding },
+      : { headers: binding, signal },
   );
   if (resp.status === 401) {
     window.location.reload();
     throw Error("Сессия завершена");
   }
-  const data = await resp.json();
+  let data;
+  try {
+    data = await resp.json();
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw Error(
+      resp.status >= 500
+        ? "Сервис временно недоступен. Повторите запрос через несколько секунд."
+        : "Не удалось прочитать ответ. Обновите страницу.",
+    );
+  }
   if (!resp.ok)
     throw Error(
-      typeof data.detail === "string"
+      typeof data?.detail === "string"
         ? data.detail
-        : data.detail
+        : data?.detail
             ?.find?.(
               (entry) =>
                 entry.type === "value_error" &&

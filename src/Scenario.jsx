@@ -261,6 +261,15 @@ export function Scenario() {
       {error || data?.error ? (
         <p role="alert">
           {error || data.error}{" "}
+          {error && (
+            <button
+              className="link"
+              type="button"
+              onClick={() => set({ ...q })}
+            >
+              Повторить расчёт
+            </button>
+          )}{" "}
           <button
             className="link"
             onClick={() => {

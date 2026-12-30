@@ -68,9 +68,11 @@ def error(message, status, param=None):
             type=kind, message=message, code="radar_" + str(status), param=param
         )
     )
-    headers = {401: {"WWW-Authenticate": "Bearer"}, 429: {"Retry-After": "60"}}.get(
-        status, {}
-    )
+    headers = {
+        401: {"WWW-Authenticate": "Bearer"},
+        429: {"Retry-After": "60"},
+        503: {"Retry-After": "3"},
+    }.get(status, {})
     return JSONResponse(body.model_dump(), status_code=status, headers=headers)
 
 

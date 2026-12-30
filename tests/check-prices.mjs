@@ -16,6 +16,10 @@ const page = await browser.newPage({
 page.setDefaultTimeout(35000);
 const errors = [];
 page.on("pageerror", (err) => errors.push(err.message));
+page.on("response", (r) => {
+  if (r.status() >= 500)
+    errors.push(r.status() + " " + new URL(r.url()).pathname);
+});
 const expectFit = async () =>
   assert(
     await page.evaluate(
@@ -105,7 +109,8 @@ try {
     assert.equal(await condition.locator("option").count(), 8);
     const classic = page
       .locator(".plOffer")
-      .filter({ hasText: "Классический" });
+      .filter({ hasText: "Классический" })
+      .filter({ hasText: "Т-Банк" });
     assert.equal(await classic.count(), 2);
     await condition.selectOption({
       label: "Выплата в конце срока · без пополнения и изъятия",
@@ -122,6 +127,14 @@ try {
     await expectFit();
     await page.setViewportSize({ width: 390, height: 844 });
     await condition.scrollIntoViewIfNeeded();
+    const current = page.locator(".plVariantChoice > span");
+    await current.waitFor();
+    assert.equal(await current.innerText(), await condition.inputValue());
+    assert(
+      await current.evaluate(
+        (s) => s.clientHeight >= 60 && s.scrollWidth <= s.clientWidth + 1,
+      ),
+    );
     await expectFit();
     await shot("deposit-phone");
     await page.setViewportSize({ width: 1480, height: 940 });

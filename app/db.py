@@ -4,9 +4,11 @@ import fcntl
 import json
 import os
 import threading
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 
 import psycopg
+from psycopg.rows import tuple_row
+from psycopg_pool import ConnectionPool
 
 SQL = """
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -44,8 +46,63 @@ def url():
     return os.getenv("DATABASE_URL")
 
 
-def connect():
+_pool = None
+
+
+def dedicated():
+    """Session locks and long-running workers must not use the HTTP pool."""
     return psycopg.connect(url(), connect_timeout=8)
+
+
+def reset_client(conn):
+    # Personal reads use dict_row and SET LOCAL search_path. PostgreSQL restores
+    # the latter at transaction end. No client-specific state on the next lease.
+    conn.row_factory = tuple_row
+    conn.autocommit = False
+
+
+@contextmanager
+def web_connections():
+    """One bounded pool for the entire web worker, including session checks."""
+    global _pool
+    if not url():
+        yield None
+        return
+    limit = int(os.getenv("RADAR_DB_POOL_SIZE", "8"))
+    if not 2 <= limit <= 16:
+        raise ValueError("RADAR_DB_POOL_SIZE must be between 2 and 16")
+    if _pool is not None:
+        raise RuntimeError("HTTP connection pool already started")
+    pool = ConnectionPool(
+        url(),
+        name="radar-web",
+        min_size=2,
+        max_size=limit,
+        max_waiting=64,
+        kwargs={
+            "connect_timeout": 8,
+            "application_name": "radar-web",
+            "prepare_threshold": None,
+        },
+        open=False,
+        timeout=8,
+        max_idle=90,
+        max_lifetime=900,
+        reset=reset_client,
+        check=ConnectionPool.check_connection,
+    )
+    try:
+        pool.open(wait=True, timeout=12)
+        _pool = pool
+        yield pool
+    finally:
+        _pool = None
+        pool.close()
+
+
+def connect():
+    pool = _pool
+    return pool.connection() if pool is not None else dedicated()
 
 
 def initialize():
@@ -77,18 +134,23 @@ class Transaction:
             local.depth += 1
             return
         self._mutex.acquire()
+        stack = ExitStack()
         try:
             if url():
-                local.conn = connect()
+                local.conn = stack.enter_context(connect())
                 local.conn.execute("SELECT pg_advisory_xact_lock(80361855)")
             else:
                 path().mkdir(parents=True, exist_ok=True)
-                local.file = (path() / ".lock").open("a")
+                local.file = stack.enter_context((path() / ".lock").open("a"))
                 fcntl.flock(local.file, fcntl.LOCK_EX)
             local.depth = 1
             local.before = {}
-        except BaseException:
-            self._mutex.release()
+            local.stack = stack
+        except BaseException as exc:
+            try:
+                stack.__exit__(type(exc), exc, exc.__traceback__)
+            finally:
+                self._mutex.release()
             raise
 
     def __exit__(self, *args):
@@ -96,11 +158,10 @@ class Transaction:
         local.depth -= 1
         if not local.depth:
             try:
-                if url():
-                    local.conn.__exit__(*args)
-                else:
-                    local.file.close()
+                local.stack.__exit__(*args)
             finally:
+                local.conn = None
+                local.before = {}
                 self._mutex.release()
 
     def read(self, *collections):

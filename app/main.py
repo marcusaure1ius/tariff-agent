@@ -1,3 +1,4 @@
+import logging
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -6,6 +7,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
+import psycopg
 from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -34,6 +36,7 @@ from . import (
     comparison_groups,
     config,
     connectors,
+    db,
     desk,
     dictation,
     extraction,
@@ -78,6 +81,13 @@ from .sources import EXTRA, canonical, feeds, inventory, owner, registry
 async def lifespan(app):
     if not os.getenv("PYTEST_CURRENT_TEST"):
         config.init()
+    with db.web_connections():
+        async with runtime(app):
+            yield
+
+
+@asynccontextmanager
+async def runtime(app):
     store.initialize()
     if identity.enabled():
         access_transition.check()
@@ -137,6 +147,28 @@ app.include_router(research_api.router)
 
 @app.middleware("http")
 async def local(request, call_next):
+    try:
+        return await dispatch(request, call_next)
+    except psycopg.OperationalError as exc:
+        logging.getLogger(__name__).warning(
+            "Database unavailable (%s), request rejected", type(exc).__name__
+        )
+        # Database failures can occur before route handling, including while
+        # verifying the session. Fail closed without exposing driver details.
+        return JSONResponse(
+            {
+                "detail": "База временно недоступна. Повторите запрос через несколько секунд."
+            },
+            status_code=503,
+            headers={
+                "Cache-Control": "private, no-store",
+                "Retry-After": "3",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+
+async def dispatch(request, call_next):
     path = request.scope["path"]
     if path.startswith("/v1/"):
         return await call_next(request)

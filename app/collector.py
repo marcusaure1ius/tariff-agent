@@ -165,7 +165,7 @@ def serve_one(conn, fetch=acquire):
 
 def loop(stop):
     heartbeat = Path(os.getenv("COLLECTOR_HEARTBEAT", "/tmp/collector-ready"))
-    with db.connect() as conn:
+    with db.dedicated() as conn:
         conn.autocommit = True
         while not stop.is_set():
             heartbeat.touch()
