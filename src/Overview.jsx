@@ -1,4 +1,6 @@
 import { regionLabel } from "./rateAreas";
+import SiteChanges, { RevisionChoices } from "./SiteChanges";
+import { SectionData } from "./SectionData";
 import React, { useState } from "react";
 import {
   ArrowRight,
@@ -63,9 +65,20 @@ function PackageDiscount({ price }) {
 export function Changes({ compact = false }) {
   const { data, go, show, db, bankName } = useApp();
   const [key, set] = useState("all");
+  if (
+    !compact &&
+    new URLSearchParams(location.hash.split("?")[1]).get("tab") === "sites"
+  ) {
+    return (
+      <SectionData view="sites">
+        <SiteChanges />
+      </SectionData>
+    );
+  }
   const items = data.history.filter((r) => key === "all" || r.service === key);
   return (
     <section className="card">
+      {!compact && <RevisionChoices sites={false} />}
       <div className="spread">
         <h2>{compact ? "Последние изменения" : "Изменения тарифов"}</h2>
         {compact ? (

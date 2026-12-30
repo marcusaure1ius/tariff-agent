@@ -722,6 +722,22 @@ try {
   assert.ok(
     other.items.some((entry) => entry.kind === "site" && !entry.readAt),
   );
+  await guest.goto(url + "/#history");
+  await guest.getByRole("button", { name: /^На сайтах банков/ }).click();
+  const siteView = guest.locator(".webChanges");
+  await siteView.getByLabel("Поиск по изменениям сайтов").fill("СБЕР 10.75");
+  assert.equal(await siteView.locator(".webNote").count(), 1);
+  await siteView.locator(".webNote").click();
+  await guest
+    .locator(".pageVersion .currentText")
+    .filter({ hasText: "10,75%" })
+    .waitFor();
+  await guest.keyboard.press("Escape");
+  await siteView.getByRole("button", { name: "Подтверждённые тарифы" }).click();
+  await guest
+    .getByRole("heading", { name: "Изменения тарифов", exact: true })
+    .waitFor();
+  await guest.goto(url + "/#inbox");
   const message = guest
     .locator(".inboxItem")
     .filter({ hasText: "События банка" });

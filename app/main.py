@@ -340,7 +340,9 @@ def build_info():
 
 @app.get("/api/state")
 def read_state(
-    view: Literal["all", "desk", "sources", "products", "records", "document"] = "all",
+    view: Literal[
+        "all", "desk", "sources", "products", "records", "document", "sites"
+    ] = "all",
     doc: str = "",
     x_radar_layout: str = Header(default=""),
 ):
@@ -358,6 +360,8 @@ def read_state(
             catalogScans=s.get("catalog_scans", {}),
             officialPages=[x for x in s.get("official_pages", []) if x["active"]],
         )
+    elif view == "sites":
+        result = inbox.site_changes(store.LOCK.read("notifications"))
     elif view == "products":
         s = snapshots.news_projection(
             news_archive.preview, *snapshots.PRODUCTS, facts=True
@@ -413,6 +417,7 @@ def state(*, compact=False):
         **{k: s[k] for k in ("schedule", "checks", "preferences", "sources", "events")},
         docs=[d for d in s["docs"] if not d.get("duplicateOf")],
         **overview(s, intelligence, rates=rows, listed=listed),
+        **inbox.site_changes(s, preview=compact),
         references=supplement.active(s),
         news=s["_newsPreview"]
         if compact

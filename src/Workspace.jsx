@@ -26,6 +26,7 @@ import {
 } from "./ui";
 import { RunSchedule } from "./RunSchedule";
 import { News } from "./Overview";
+import SiteChanges from "./SiteChanges";
 import { DailyFindings, focusRows } from "./ChangeNotes";
 import { Sources, openSource } from "./Documents";
 import { ComparisonCoverage } from "./ComparisonCoverage";
@@ -302,6 +303,7 @@ export function Dashboard() {
         </div>
         <aside className="rail">
           <ComparisonCoverage portraits={portraits} />
+          <SiteChanges compact />
           <News compact />
         </aside>
       </div>

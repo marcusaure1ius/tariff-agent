@@ -1,7 +1,10 @@
 """The inbox is a view over existing facts, with a private read receipt per person."""
 
+import heapq
 import json
+import re
 from datetime import datetime
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import APIRouter
@@ -51,6 +54,69 @@ def item(kind, ref, at, title, text, **detail):
     )
 
 
+@lru_cache(maxsize=32)
+def registered_sites(bank):
+    return frozenset(
+        source["url"]
+        for source in sources.inventory({}, bank)
+        if source["kind"] in {"page", "terms"}
+    )
+
+
+def site_changes(s, *, preview=False):
+    """Public site revisions only. Read receipts and private task results stay private."""
+    reviewed = set()
+    newest = []
+    size = 3 if preview else LIMIT
+    for note in s.get("notifications", ()):
+        if note.get("kind") != "site.revised" or note.get("scope") != "system":
+            continue
+        page, previous = note.get("event"), note.get("previous")
+        bank = note.get("bank")
+        allowed = sources.BANKS.get(bank)
+        url = public_url(note.get("url"))
+        at = moment(note.get("date"))
+        if (
+            not allowed
+            or not at
+            or not url
+            or not all(
+                isinstance(k, str) and re.fullmatch(r"[0-9a-f]{32}", k)
+                for k in (page, previous)
+            )
+            or page == previous
+            or note.get("id") != "site:" + page
+            or url not in registered_sites(bank)
+            or page in reviewed
+            or not note.get("title")
+            or not note.get("body")
+        ):
+            continue
+        entry = item(
+            "site",
+            note["id"],
+            at,
+            note["title"],
+            note["body"],
+            bank=bank,
+            url=url,
+            page=page,
+            previous=previous,
+            scope=" · ".join(filter(None, [note.get("region"), note.get("segment")])),
+        )
+        reviewed.add(page)
+        # Keep the preview bounded even when the archive spans many years.
+        ranked = (at, entry["id"], entry)
+        if len(newest) == size:
+            heapq.heappushpop(newest, ranked)
+        else:
+            heapq.heappush(newest, ranked)
+    return dict(
+        siteChanges=[record for _, _, record in sorted(newest, reverse=True)],
+        siteTotal=len(reviewed),
+    )
+
+
 def public_changes(s):
     attention = {
         r.get("event")
@@ -89,23 +155,9 @@ def public_changes(s):
             impact=change.get("impact", ""),
             examples=change.get("examples", [])[:3],
         )
+    yield from site_changes(s)["siteChanges"]
     for note in s.get("notifications", []):
-        if note.get("kind") == "site.revised" and note.get("id"):
-            yield item(
-                "site",
-                note["id"],
-                moment(note.get("date")),
-                note["title"],
-                note["body"],
-                bank=note["bank"],
-                url=public_url(note["url"]),
-                page=note["event"],
-                previous=note["previous"],
-                scope=" · ".join(
-                    filter(None, [note.get("region"), note.get("segment")])
-                ),
-            )
-        elif note.get("kind") == "document.revised" and note.get("id"):
+        if note.get("kind") == "document.revised" and note.get("id"):
             yield item(
                 "document",
                 note["id"],

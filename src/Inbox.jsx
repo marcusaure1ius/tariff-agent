@@ -17,6 +17,7 @@ import { api, useApp, Btn, External, dayLabel, date, Logo } from "./ui";
 import { fileTarget } from "./Evidence";
 import { ChangeEvidence } from "./ChangeNotes";
 import "./inbox.css";
+import { normalizeSearch } from "./noticeSearch";
 
 export function useInbox(db, route) {
   const [view, set] = useState(null),
@@ -257,20 +258,14 @@ export default function Inbox() {
     [newOnly, filter] = useState(false),
     [search, ask] = useState("");
   const [count, limit] = useState(25);
-  const words = search.toLocaleLowerCase().trim().split(/\s+/);
+  const words = normalizeSearch(search).split(/\s+/);
   const rows = (view?.items || []).filter((r) => {
     if (newOnly && r.readAt) return false;
-    const hay = [
-      r.title,
-      r.body,
-      r.owner,
-      db.banks[r.bank]?.[0],
-      r.scope,
-      r.source,
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLocaleLowerCase();
+    const hay = normalizeSearch(
+      [r.title, r.body, r.owner, db.banks[r.bank]?.[0], r.scope, r.source]
+        .filter(Boolean)
+        .join(" "),
+    );
     return words.every((x) => hay.includes(x));
   });
   const selected = rows.filter((r) => type === "all" || type === r.kind);
