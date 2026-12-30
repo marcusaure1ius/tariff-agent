@@ -275,6 +275,48 @@
         max-height: none;
         margin-bottom: 9px;
       }
+      .passages article.grid-row {
+        font: inherit;
+        white-space: normal;
+      }
+      .grid-row dl {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        margin: 0;
+        border: 1px solid #d7e2ea;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .grid-row dt,
+      .grid-row dd {
+        padding: 8px 12px;
+        margin: 0;
+        border-bottom: 1px solid #e1e8ee;
+        overflow-wrap: anywhere;
+      }
+      .grid-row dt {
+        background: #edf3f6;
+        color: #375469;
+        font:
+          13px/1.5 ui-monospace,
+          monospace;
+      }
+      .grid-row dt:last-of-type,
+      .grid-row dd:last-child {
+        border: 0;
+      }
+      .grid-row .label {
+        font-weight: 670;
+        background: #e7f6f1;
+      }
+      .grid-row .blank {
+        color: #607183;
+        font-size: 14px;
+      }
+      .grid-row .context {
+        font-size: 14px;
+        color: #526778;
+      }
       .passages #choices button::before {
         border-radius: 50%;
       }
@@ -500,7 +542,8 @@
       "use strict";
       const $ = (id) => document.getElementById(id);
       const batch = JSON.parse($("packet").textContent);
-      const paper = batch.subject === "rko-passages";
+      const cells = batch.subject === "rko-sheet-rows";
+      const paper = cells || batch.subject === "rko-passages";
       const rows = paper ? batch.passages : batch.articles;
       const ids = new Set(rows.map((x) => x.id));
       const storeKey = (paper ? "radar:rko:" : "radar:news:") + batch.key;
@@ -519,6 +562,16 @@
         const graphic = document.createElement("img");
         graphic.id = "page-image";
         $("sheet").prepend(graphic);
+      }
+      if (cells) {
+        document.title = "Плата за пакет · экспертная проверка";
+        $("title").textContent = "Плата за пакет услуг";
+        $("subject").textContent = "ВТБ · проверка таблиц РКО";
+        $("text").classList.add("grid-row");
+        $("hint").textContent =
+          "Смотрите только на ячейки E, F и G в указанной строке. Пустая ячейка не означает, что пакет бесплатный.";
+        $("paper-help").querySelector("p").textContent =
+          "Предыдущая строка помогает сориентироваться. Если цена дана только по ссылке, выберите «Недостаточно данных». Для нулевой платы нужно прямое указание. Если сумма зависит от условий или есть выбор, отметьте последний вариант.";
       }
       const read = (data) => {
         if (
@@ -599,6 +652,26 @@
         op.textContent = "Группа " + (n + 1) + " из " + chunks;
         $("chunk").append(op);
       }
+      function showCells(row) {
+        $("bank").textContent =
+          row.bank + " · лист " + row.sheet + " · " + row.address;
+        $("url").textContent = "XLSX на сайте банка ↗";
+        const table = document.createElement("dl");
+        const cell = (coordinate, value, role) => {
+          const address = document.createElement("dt");
+          address.textContent = coordinate;
+          const text = document.createElement("dd");
+          text.textContent = value || "Пусто";
+          text.className = value ? role : "blank";
+          table.append(address, text);
+        };
+        if (row.context) cell("D" + (row.row - 1), row.context, "context");
+        cell("D" + row.row, row.label, "label");
+        row.values.forEach((value, i) =>
+          cell("EFG"[i] + row.row, value, "price"),
+        );
+        $("text").replaceChildren(table);
+      }
       function show(n, message = "") {
         idx = Math.min(rows.length - 1, Math.max(n, 0));
         const row = rows[idx];
@@ -614,17 +687,20 @@
           : new URL(row.url).hostname.replace(/^www\./, "");
         $("url").href = row.url;
         if (paper) {
-          $("bank").textContent = row.bank + " · с. " + row.page;
-          $("url").textContent = "PDF на сайте банка ↗";
-          const quote = document.createElement("mark");
-          quote.textContent = row.mark;
-          quote.className = row.kind;
-          $("preview").hidden = !batch.pictures?.[row.picture];
-          $("text").replaceChildren(
-            row.left ? "…" + row.left : "",
-            quote,
-            row.right ? row.right + "…" : "",
-          );
+          if (cells) showCells(row);
+          else {
+            $("bank").textContent = row.bank + " · с. " + row.page;
+            $("url").textContent = "PDF на сайте банка ↗";
+            const quote = document.createElement("mark");
+            quote.textContent = row.mark;
+            quote.className = row.kind;
+            $("preview").hidden = !batch.pictures?.[row.picture];
+            $("text").replaceChildren(
+              row.left ? "…" + row.left : "",
+              quote,
+              row.right ? row.right + "…" : "",
+            );
+          }
           $("prompt").textContent = batch.prompts[row.kind];
           $("evidence").textContent =
             "Вхождений " +
@@ -748,7 +824,9 @@
         );
         link.href = url;
         link.download =
-          (paper ? "rko-" : "market-watch-") + batch.key.slice(0, 12) + ".json";
+          (cells ? "rko-sheets-" : paper ? "rko-" : "market-watch-") +
+          batch.key.slice(0, 12) +
+          ".json";
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       };

@@ -195,6 +195,99 @@ try {
       ),
     );
     assert.deepEqual(errors, []);
+    const sheetFile = path.join(temp, "sheet.html");
+    const rows = {
+      version: 1,
+      subject: "rko-sheet-rows",
+      key: "c".repeat(64),
+      labels: {
+        sheet: [
+          "Недостаточно данных",
+          "Бесплатно",
+          "Фиксированная сумма в рублях",
+          "Процент",
+          "Есть условия или несколько вариантов",
+        ],
+      },
+      prompts: { sheet: "Как в этой строке указана плата за пакет?" },
+      passages: [
+        ["", "", ""],
+        ["500 ₽", "</script><img src=x>", "Плата за год"],
+      ].map((values, i) => ({
+        id: "sheet-row-" + i,
+        kind: "sheet",
+        bank: "ВТБ",
+        sheet: "1_17",
+        address: "D12:G12",
+        row: 12,
+        context: i ? "" : "Тестовый пакет",
+        label: "Стоимость пакета услуг",
+        values,
+        document: "a".repeat(64),
+        url: "https://example.org/archive.xlsx",
+        occurrences: 42,
+        files: 26,
+      })),
+    };
+    await writeFile(
+      sheetFile,
+      template.replace(
+        "/*BATCH*/",
+        JSON.stringify(rows).replaceAll("<", "\\u003c"),
+      ),
+    );
+    await page.goto(pathToFileURL(sheetFile).href);
+    assert.equal(await status.innerText(), "Проверено 0 из 2");
+    assert.equal(await page.locator("#text .blank").count(), 3);
+    assert.deepEqual(await page.locator("#text dt").allTextContents(), [
+      "D11",
+      "D12",
+      "E12",
+      "F12",
+      "G12",
+    ]);
+    assert.equal(await page.locator("#preview").isVisible(), false);
+    assert.equal(
+      await page.locator("#url").getAttribute("href"),
+      rows.passages[0].url,
+    );
+    assert.match(
+      await page.locator("#bank").innerText(),
+      /лист 1_17 · D12:G12/,
+    );
+    await choices.first().click();
+    await proceed.click();
+    assert.equal(await page.locator("#text img").count(), 0);
+    assert.deepEqual(
+      await page.locator("#text .price").allTextContents(),
+      rows.passages[1].values,
+    );
+    assert.equal(await page.locator("#text .context").count(), 0);
+    await choices.last().click();
+    await proceed.click();
+    await page.reload();
+    assert.equal(await status.innerText(), "Проверено 2 из 2");
+    const [exported] = await Promise.all([
+      page.waitForEvent("download"),
+      page.locator("#export").click(),
+    ]);
+    assert.match(exported.suggestedFilename(), /^rko-sheets-/);
+    assert.deepEqual(
+      JSON.parse(await readFile(await exported.path(), "utf8")),
+      {
+        key: rows.key,
+        version: 1,
+        answers: { "sheet-row-0": "0", "sheet-row-1": "4" },
+      },
+    );
+    await file({ key: book.key, version: 1, answers: {} });
+    await page.getByText(/Не удалось открыть ответы/).waitFor();
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    );
+    assert.deepEqual(errors, []);
     await context.close();
     console.log("Экспертиза Market Watch и РКО", width, "OK");
   }
