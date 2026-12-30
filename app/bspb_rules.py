@@ -97,6 +97,7 @@ def attach(offer, registers, books, now):
     return replace(
         offer,
         transfer_from=EFFECTIVE,
+        estimate_from=None,
         sources=offer.sources + (register, book),
         proof=offer.proof + tuple(proof),
     )

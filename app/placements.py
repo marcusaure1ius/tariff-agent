@@ -397,7 +397,14 @@ def comparison(s, query: Comparison, now=None):
     for versions in terms.group_offers(offers).values():
         offer, conflict = terms.choose(versions, scenario.start)
         if not offer:
-            missing[versions[0].bank] = "На выбранную дату нет применимой редакции."
+            missing[versions[0].bank] = (
+                "Чтобы рассчитать резерв на эту дату, нужно сверить начало действия правил отчислений с реестром банка."
+                if any(
+                    o.estimate_from and scenario.start < o.estimate_from
+                    for o in versions
+                )
+                else "На выбранную дату нет применимой редакции."
+            )
             continue
         # Show currency alternatives as unavailable only when the bank has no match.
         if offer.bank in matching and offer.rules.currency != scenario.currency:

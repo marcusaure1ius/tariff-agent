@@ -70,6 +70,9 @@ class Offer:
     # the rate grid separately, with no effective date for interest.
     transfer_from: date | None = None
     rate_seen: date | None = None
+    # Internal lower bound for an undated estimate. It is never an effective
+    # date, a change point or evidence that the contract was in force.
+    estimate_from: date | None = None
 
     @property
     def product(self):
@@ -87,6 +90,7 @@ class Offer:
             and (not self.rate_from or self.rate_from <= dt)
             and (not self.transfer_from or self.transfer_from <= dt)
             and (not self.rate_seen or self.rate_seen <= dt)
+            and (not self.estimate_from or self.estimate_from <= dt)
         )
 
     def quality(self, now):
@@ -316,6 +320,11 @@ def sber(m):
 
 
 def bspb(m):
+    # Losing the dated register must not let this reviewed appendix start
+    # earlier than when it was known to apply, or before we first saw it.
+    first = observations.instant(m.item.get("first") or m.item.get("date"))
+    if first is None:
+        raise ValueError("Нет времени получения приложения")
     proof = (
         required(m, r"ежедневно по рабочим дням \(в\s*9:00 местного времени [^\n]+", 2),
         required(m, r"за предыдущий рабочий\s+день, за исключением", 2),
@@ -348,6 +357,7 @@ def bspb(m):
         "В 09:00 по местному времени в рабочий день банк резервирует долю допустимых поступлений предыдущего рабочего дня. При нехватке средств на начало дня перевод пропускается.",
         (m,),
         "Сумму можно вернуть на свой счёт в банке. Исключены собственные переводы, возвраты, наличные, кредитные средства и проценты. Для дохода на минимальный остаток нужна отдельная ставка.",
+        estimate_from=max(bspb_rules.EFFECTIVE, first.astimezone(store.TZ).date()),
     )
 
 

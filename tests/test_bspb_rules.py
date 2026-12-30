@@ -245,3 +245,72 @@ def test_index_with_browser_capture_never_mixes_two_documents(mode, monkeypatch)
     assert ("Заменено" in saved["text"]) == (mode == "replaced")
     assert "DO_NOT_STORE" not in saved["text"]
     assert saved["hash"] == sha256(saved["text"].encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "boundary", ["age", "deferred", "error", "missing", "conflict"]
+)
+def test_loss_of_the_registry_cannot_extend_the_validity_window(boundary):
+    appendix, full, registry, grid = materials()
+    appendix.item["date"] = "2026-12-28T22:30:00+00:00"
+    effective = b.EFFECTIVE
+    registry.attempt["at"] = (
+        NOW - timedelta(days=1) + timedelta(seconds=1)
+    ).isoformat()
+    docs = [appendix, full, registry, grid]
+    valid, _ = placement_terms.extract(docs, now=NOW)
+    assert not placement_terms.choose(valid, date(2026, 10, 19))[0]
+    assert placement_terms.choose(valid, effective)[0].transfer_from == effective
+    if boundary == "age":
+        registry.attempt["at"] = (NOW - timedelta(days=1)).isoformat()
+    elif boundary == "error":
+        registry.attempt.update(state="error")
+    elif boundary == "deferred":
+        registry.attempt["deferredAt"] = NOW.isoformat()
+    elif boundary == "missing":
+        docs.remove(registry)
+    else:
+        docs.append(registry)
+    uncertain, issues = placement_terms.extract(docs, now=NOW)
+    assert not issues and len(uncertain) == 2
+    for day in [
+        date(2026, 10, 19),
+        effective - timedelta(days=1),
+        effective,
+        date(2026, 12, 28),
+    ]:
+        assert placement_terms.choose(uncertain, day) == (None, False)
+    estimate, conflict = placement_terms.choose(uncertain, date(2026, 12, 29))
+    assert not conflict and estimate and estimate.rules.base
+    assert not estimate.transfer_from and not estimate.start
+    assert (
+        not estimate.as_dict(NOW)["verified"]
+        and not estimate.as_dict(NOW)["comparable"]
+    )
+    assert not list(placement_terms.points(uncertain))
+    assert not list(placement_terms.current_facts(uncertain, issues, NOW))
+    registry.attempt.update(state="ok", at=NOW.isoformat())
+    registry.attempt.pop("deferredAt", None)
+    restored, _ = placement_terms.extract([appendix, full, registry, grid], now=NOW)
+    assert placement_terms.choose(restored, effective)[0].transfer_from == effective
+    assert placement_terms.choose(restored, date(2026, 10, 19)) == (None, False)
+
+
+def test_an_early_copy_of_the_appendix_does_not_authorise_a_prelaunch_quote():
+    appendix, *_ = materials()
+    appendix.item["date"] = "2026-10-13T11:00:00+03:00"
+    offers, _ = placement_terms.extract([appendix], now=NOW)
+    assert not placement_terms.choose(offers, date(2026, 10, 19))[0]
+    estimated = placement_terms.choose(offers, b.EFFECTIVE)[0]
+    assert (
+        estimated
+        and not estimated.transfer_from
+        and not estimated.as_dict(NOW)["verified"]
+    )
+
+
+def test_estimate_without_a_verifiable_first_observation_is_skipped():
+    appendix, *_ = materials()
+    appendix.item["date"] = ""
+    offers, issues = placement_terms.extract([appendix], now=NOW)
+    assert not offers and issues == [appendix]
