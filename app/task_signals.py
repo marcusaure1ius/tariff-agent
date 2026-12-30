@@ -160,6 +160,20 @@ def page_metric(key, old, steps):
     return stamp, True, f"{label} · {old['value']} → {value}.", False
 
 
+def site_delta(step, old, known, bank):
+    """A site event is an observed pair, even when a price returns to a prior value.
+
+    The archive is append-only. Track its filtered size as well as the displayed
+    IDs so bursts of more than 12 changes and late arrivals do not disappear.
+    """
+    rows = [r for r in step["items"] if not bank or r["bank"] == bank]
+    visible = {digest(["sites", r["page"]]): r for r in rows}
+    fresh = [r for key, r in visible.items() if key not in known]
+    count = len(rows) if bank else step["count"]
+    previous = (old or {}).get("siteCounts", {}).get(step["siteProduct"], count)
+    return count, max(len(fresh), count - previous), list(visible), fresh
+
+
 def evaluate(condition, old, steps):
     if condition.kind in fee_watch.KINDS:
         return fee_watch.observe(condition, old, steps)
@@ -167,6 +181,11 @@ def evaluate(condition, old, steps):
         return page_metric(condition.kind.removeprefix("page_"), old, steps)
     if condition.kind in task_alerts.METRICS:
         return threshold(condition, old, steps)
+    known = (old or {}).get("seen", [])
+    site_counts = dict((old or {}).get("siteCounts", {}))
+    recent_sites = []
+    site_new = 0
+    site_ids = []
     values = []
     # A feed is append-only. Prices, however, can move A → B → A and must
     # be compared against the last observed value for the same series.
@@ -176,6 +195,14 @@ def evaluate(condition, old, steps):
         if condition.kind == "news" and step["tool"] != "news":
             continue
         if step.get("unavailable"):
+            continue
+        if step["tool"] == "sites":
+            count, delta, ids, fresh = site_delta(step, old, known, condition.bank)
+            site_counts[step["siteProduct"]] = count
+            site_ids.extend(ids)
+            site_new += delta
+            recent_sites.extend(fresh)
+            available = True
             continue
         if step["tool"] == "news":
             available = True
@@ -205,28 +232,44 @@ def evaluate(condition, old, steps):
     if not available:
         return old, False, "Пока нет данных для проверки условия.", True
     keys = list(dict.fromkeys(values))
-    known = (old or {}).get("seen", [])
     new = set(keys) - set(known)
     series = (old or {}).get("current", {})
     for key, observed in current.items():
         new.update(set(observed) - set(series.get(key, [])))
     merged = {**current, **{k: v for k, v in series.items() if k not in current}}
     stamp = {
-        "seen": list(dict.fromkeys(keys + known))[:600],
+        "seen": list(dict.fromkeys(site_ids + keys + known))[:600],
         "current": dict(list(merged.items())[:600]),
     }
+    site_gap = any(s.get("gaps") and s["tool"] == "sites" for s in steps)
+    if site_counts:
+        stamp["siteCounts"] = site_counts
     if old is None:
         return (
             stamp,
             False,
-            f"Первое наблюдение. Найдено материалов · {len(keys) + sum(map(len, current.values()))}.",
+            f"Первое наблюдение. Найдено материалов · {sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
             False,
         )
+    if site_new and not new:
+        note = f"Изменений на сайтах банков · {site_new}."
+        if recent_sites:
+            event = max(recent_sites, key=lambda r: r["observedAt"])
+            name = sources.BANKS[event["bank"]][0]
+            note += f" {name} · {event['title']}. {event['text']}"
+        return stamp, True, note, False
     if not new:
+        if site_gap:
+            return (
+                stamp,
+                False,
+                "В архиве нет новых совпадений. Проверены не все страницы банков.",
+                True,
+            )
         return stamp, False, "Новых совпадений нет.", False
     kind = (
         "Новых публикаций"
         if condition.kind == "news"
         else "Новых или изменившихся материалов"
     )
-    return stamp, True, f"{kind} · {len(new)}.", False
+    return stamp, True, f"{kind} · {len(new) + site_new}.", False

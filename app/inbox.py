@@ -1,10 +1,6 @@
 """The inbox is a view over existing facts, with a private read receipt per person."""
 
-import heapq
 import json
-import re
-from datetime import datetime
-from functools import lru_cache
 from typing import Annotated
 
 from fastapi import APIRouter
@@ -19,102 +15,23 @@ from . import (
     rss_updates,
     snapshots,
     sources,
-    store,
     workspaces,
 )
 from . import identity_db as repo
 from .collect import SIGNAL_TOPICS
 from .documents import SERVICES
-from .fingerprints import digest
 from .model_gateway import Strict
 from .research_tools import public_url
+from .site_history import LIMIT, item, moment, site_changes
 
 router = APIRouter(prefix="/api/inbox", tags=["Уведомления"])
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
-LIMIT = 100
 KINDS = ("task", "rate", "document", "site", "market", "daily")
 
 
 class Mark(Strict):
     events: list[Key] = Field(min_length=1, max_length=LIMIT * len(KINDS))
     read: bool = Field(strict=True)
-
-
-def moment(source):
-    try:
-        d = datetime.fromisoformat(str(source))
-        return int((d if d.tzinfo else d.replace(tzinfo=store.TZ)).timestamp())
-    except (ValueError, OverflowError, OSError):
-        return 0
-
-
-def item(kind, ref, at, title, text, **detail):
-    return dict(
-        id=digest([kind, ref]), kind=kind, at=at, title=title, body=text, **detail
-    )
-
-
-@lru_cache(maxsize=32)
-def registered_sites(bank):
-    return frozenset(
-        source["url"]
-        for source in sources.inventory({}, bank)
-        if source["kind"] in {"page", "terms"}
-    )
-
-
-def site_changes(s, *, preview=False):
-    """Public site revisions only. Read receipts and private task results stay private."""
-    reviewed = set()
-    newest = []
-    size = 3 if preview else LIMIT
-    for note in s.get("notifications", ()):
-        if note.get("kind") != "site.revised" or note.get("scope") != "system":
-            continue
-        page, previous = note.get("event"), note.get("previous")
-        bank = note.get("bank")
-        allowed = sources.BANKS.get(bank)
-        url = public_url(note.get("url"))
-        at = moment(note.get("date"))
-        if (
-            not allowed
-            or not at
-            or not url
-            or not all(
-                isinstance(k, str) and re.fullmatch(r"[0-9a-f]{32}", k)
-                for k in (page, previous)
-            )
-            or page == previous
-            or note.get("id") != "site:" + page
-            or url not in registered_sites(bank)
-            or page in reviewed
-            or not note.get("title")
-            or not note.get("body")
-        ):
-            continue
-        entry = item(
-            "site",
-            note["id"],
-            at,
-            note["title"],
-            note["body"],
-            bank=bank,
-            url=url,
-            page=page,
-            previous=previous,
-            scope=" · ".join(filter(None, [note.get("region"), note.get("segment")])),
-        )
-        reviewed.add(page)
-        # Keep the preview bounded even when the archive spans many years.
-        ranked = (at, entry["id"], entry)
-        if len(newest) == size:
-            heapq.heappushpop(newest, ranked)
-        else:
-            heapq.heappush(newest, ranked)
-    return dict(
-        siteChanges=[record for _, _, record in sorted(newest, reverse=True)],
-        siteTotal=len(reviewed),
-    )
 
 
 def public_changes(s):

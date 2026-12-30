@@ -769,6 +769,32 @@ try {
   assert.match(guest.url(), /run=[0-9a-f]{32}/);
   const afterOpen = await (await guest.request.get(url + "/api/inbox")).json();
   assert.ok(afterOpen.items.find((x) => x.title === "События банка").readAt);
+  await guest.goto(url + "/#tasks");
+  await prompt.fill("Что изменилось на сайте Сбера по депозитам?");
+  await taskAction("Заполнить из текста");
+  const watchForm = guest.locator(".taskEditor");
+  await watchForm
+    .locator(".taskMore > summary")
+    .filter({ hasText: "Источники и инструменты" })
+    .click();
+  assert.equal(
+    await watchForm
+      .getByLabel("Изменения на сайтах банков", { exact: true })
+      .isChecked(),
+    true,
+  );
+  await taskAction("Подтвердить и запустить");
+  const siteReport = guest
+    .locator(".taskDelivery .rsSource")
+    .filter({ hasText: "Наблюдение на сайте" });
+  await siteReport.waitFor({ timeout: 25000 });
+  assert.match(await siteReport.innerText(), /до 10,05% → до 10,75% годовых/);
+  await siteReport.getByRole("button", { name: "Сравнить редакции" }).click();
+  await guest
+    .locator("dialog .priorText")
+    .filter({ hasText: "10,05%" })
+    .waitFor();
+  await guest.keyboard.press("Escape");
   await guest.goto(url + "/#indices");
   const ixGroup = guest.getByLabel("Группа сравнения", { exact: true });
   await guest.locator(".ixStats").waitFor();

@@ -21,6 +21,7 @@ from . import (
     observations,
     placements,
     regions,
+    site_history,
     snapshots,
     sources,
     store,
@@ -39,6 +40,7 @@ TOOLS = {
     "mcp": "Чтение источника MCP",
     "browser": "Поиск сборника через Browser Use",
     "changes": "Изменения тарифов",
+    "sites": "Изменения на сайтах банков",
     "rates": "Подтверждённые ставки РКО",
     "news": "События Market Watch",
     "coverage": "Состояние источников",
@@ -57,6 +59,7 @@ ALIASES = {
     "wb": r"\bвб банк|\bwb[- ]?банк",
     "vtb": r"\bвтб\b",
     "psb": r"\bпсб\b",
+    "raif": r"\bрайф(?:ф?(?:айзен)?(?:банк)?)?(?:[аеуы]|ом)?\b",
 }
 
 
@@ -66,6 +69,7 @@ class Read(BaseModel):
         "page",
         "browser",
         "changes",
+        "sites",
         "rates",
         "news",
         "coverage",
@@ -108,7 +112,7 @@ def public_url(url):
 
 
 def banks_for(text, banks):
-    text = text.casefold().replace("ё", "е")
+    text = text.casefold().replace("ё", "е").replace("‑", "-").replace("–", "-")
     return [
         k
         for k, (name, _) in banks.items()
@@ -125,9 +129,25 @@ def product_for(text):
     return "rko" if re.search(r"\bрко\b|расч[её]тн\w+ сч[её]т", text, re.I) else ""
 
 
+def wants_sites(text):
+    """A watched page, an announcement and a tariff decision are distinct."""
+    q = text.casefold().replace("ё", "е")
+    return bool(
+        re.search(r"\b(?:сайт\w*|страниц\w*)\b", q)
+        and re.search(
+            r"измен|поменя|обнов|подорож|подешев|повыс|снизи|следи\b|отслежива|монитор|динамик|истори",
+            q,
+        )
+        and not re.search(
+            r"https?://|новост|публикац|анонс|market\s*watch|пресс[- ]релиз|сборник|в документ",
+            q,
+        )
+    )
+
+
 def plan(text, product="", scenario=False):
     q = text.lower().replace("ё", "е")
-    result = []
+    result = ["sites"] if wants_sites(q) else []
     if re.search(r"источник|провер[еия]|свеж|загруз|охват|досту[пн]", q):
         result.append("coverage")
     if re.search(
@@ -228,6 +248,56 @@ def market_report(request, data):
     return report
 
 
+def site_report(request, data):
+    _, selected = chosen_banks(request, data)
+    product = request.product or product_for(request.question)
+    archive = site_history.site_changes(
+        data,
+        banks=set(selected),
+        product=product,
+        limit=12,
+        query=request.query,
+        area=request.area,
+        segment=request.segment,
+    )
+    items = []
+    for event in archive["siteChanges"]:
+        observed = datetime.fromtimestamp(event["at"], store.TZ)
+        items.append(
+            cite(
+                event["bank"],
+                event["title"],
+                event["body"],
+                event["url"],
+                "site",
+                observed.date().isoformat(),
+                "Страница банка",
+                page=event["page"],
+                scope=event["scope"],
+                observedAt=event["at"],
+            )
+        )
+    count = archive["siteTotal"]
+    report = result(
+        items,
+        f"Изменений на сайтах банков · {count}. Сверьте применимость условий с тарифным сборником.",
+        "В архиве пока нет подходящих изменений на сайтах.",
+    )
+    status = site_history.freshness(
+        data,
+        selected,
+        product,
+        request.area,
+        request.segment,
+        int(datetime.now(store.TZ).timestamp()),
+    )
+    report.update(
+        count=count, siteProduct=product, siteCoverage=status, gaps=status["gaps"]
+    )
+    report["summary"] += " " + status["caption"]
+    return report
+
+
 def execute(request: Read):
     tool = request.tool
     if request.published:
@@ -238,6 +308,11 @@ def execute(request: Read):
         if not request.page:
             raise ValueError("Нужна ссылка на страницу")
         return task_page.read(request.page, request.query)
+    if tool == "sites":
+        return site_report(
+            request,
+            snapshots.read("sources", "notifications", "official_pages", "checks"),
+        )
     if tool == "news":
         return snapshots.news_projection(
             lambda s: market_report(request, s), "sources", "news"

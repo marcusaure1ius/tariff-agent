@@ -23,6 +23,16 @@ HEADLINES = {
 }
 
 
+def product(bank, url):
+    """Label the observed section, even when a URL also sells another product."""
+    key = bank, url
+    if key in {("sber", PLACEMENTS["sber"]["deposit"]), ("uralsib", URAL_CLASSIC)}:
+        return "deposit"
+    if key == ("tochka", PLACEMENTS["tochka"]["overnight"]):
+        return "overnight"
+    return "" if sources.placement_topics(bank, url) else "rko"
+
+
 def advertised(bank, url, text):
     if (bank, url) == ("uralsib", URAL_CLASSIC):
         if found := terms.classic_section(text):
@@ -73,7 +83,7 @@ def fee_rows(text):
     return lines, found
 
 
-def describe(bank, url, older, newer, *, complete):
+def describe(bank, url, older, newer, *, complete, detail=None):
     if site_packages.OUTSIDE.search(older) or site_packages.OUTSIDE.search(newer):
         return None
     if sources.placement_topics(bank, url):
@@ -91,6 +101,8 @@ def describe(bank, url, older, newer, *, complete):
     if (bank, url) in site_packages.PANELS:
         changes = site_packages.edits(bank, url, older, newer)
         if changes:
+            if detail is not None:
+                detail["packageChanges"] = changes
             return site_packages.summary(changes)
     if not complete or url not in sources.BANKS.get(bank, ("", ()))[1]:
         return None
@@ -112,6 +124,31 @@ def describe(bank, url, older, newer, *, complete):
     return None
 
 
+def observed(p, check):
+    """Only a successful visit in this exact capture can certify freshness."""
+    if (
+        not check.get("captureId")
+        or p.get("latestCheck") != check["captureId"]
+        or p.get("last") != check.get("date")
+        or p["url"] != p["source"]
+        or not p["url"].startswith("https://")
+    ):
+        return False
+    key = roster.key(p)
+    receipts = [
+        visit
+        for visit in check.get("attempts", ())
+        if visit.get("url") and roster.key(visit) == key
+    ]
+    return bool(
+        len(receipts) == 1
+        and receipts[0]["url"] == p["url"]
+        and receipts[0].get("kind") in {"page", "terms"}
+        and receipts[0].get("state") == "ok"
+        and not receipts[0].get("deferredAt")
+    )
+
+
 def revisions(state, check):
     """Require a successful scoped request for BOTH observations. A retry may
     establish a baseline. It cannot publish the same edit a second time.
@@ -122,26 +159,9 @@ def revisions(state, check):
     versions = {p["id"]: p for p in state.get("official_pages", [])}
     for ref in check["pageIds"]:
         p = versions[ref]
-        if (
-            p.get("siteReceipt")
-            or p.get("latestCheck") != capture
-            or p.get("last") != check["date"]
-        ):
+        if p.get("siteReceipt") or not observed(p, check):
             continue
         link = p["url"]
-        key = roster.key(p)
-        receipts = [
-            visit for visit in check.get("attempts", ()) if roster.key(visit) == key
-        ]
-        if (
-            link != p["source"]
-            or not link.startswith("https://")
-            or len(receipts) != 1
-            or receipts[0]["url"] != link
-            or receipts[0]["kind"] not in {"page", "terms"}
-            or receipts[0]["state"] != "ok"
-        ):
-            continue
         p["siteReceipt"] = capture
         old = versions.get(p["previous"])
         if not site_packages.same_scope(old, p):
@@ -152,12 +172,14 @@ def revisions(state, check):
         except (OSError, ValueError):
             # Damaged previous evidence must not block archiving the new page.
             continue
+        detail = {}
         change = describe(
             p["bank"],
             link,
             prior,
             current,
             complete=not (p["clipped"] or old["clipped"]),
+            detail=detail,
         )
         if change:
             title, body = change
@@ -174,4 +196,5 @@ def revisions(state, check):
                 region=p["region"],
                 segment=p["segment"],
                 kind="site.revised",
+                **detail,
             )

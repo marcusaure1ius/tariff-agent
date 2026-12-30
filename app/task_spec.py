@@ -24,7 +24,9 @@ from .source_map import TOPIC
 from .task_page import Page
 
 Product = Literal["rko", "deposit", "savings", "tax", "overnight"]
-Source = Literal["changes", "news", "coverage", "rates", "documents", "placement"]
+Source = Literal[
+    "changes", "sites", "news", "coverage", "rates", "documents", "placement"
+]
 Key = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
 Bank = Annotated[str, Field(pattern=r"^[\w-]{1,60}$")]
 Week = Annotated[int, Field(strict=True, ge=0, le=6)]
@@ -492,6 +494,15 @@ def interpret(text, now):
         products=products,
         banks=banks,
         group=group,
+        sources=["sites"]
+        if (
+            research_tools.wants_sites(q)
+            and not page
+            and not portfolio
+            and not bound
+            and (not condition or condition["kind"] == "changed")
+        )
+        else [],
         portfolio=portfolio,
         terms=terms,
         when=when,

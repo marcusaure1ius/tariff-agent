@@ -35,6 +35,7 @@ const category = {
   discovered: "Найден файл",
   rate: "Условие РКО",
   change: "Изменение РКО",
+  site: "Наблюдение на сайте",
   scheduled: "Вступит в силу",
   monitoring: "Проверка источника",
   news: "Market Watch",
@@ -451,6 +452,20 @@ export function ResearchForm({
   );
 }
 
+export function SiteCompare({ item }) {
+  const { show } = useApp();
+  if (item.kind !== "site" || !/^[a-f0-9]{32}$/.test(item.page)) return null;
+  return (
+    <button
+      className="link"
+      type="button"
+      onClick={() => show({ type: "official", id: item.page })}
+    >
+      Сравнить редакции
+    </button>
+  );
+}
+
 export function Evidence({ item: x, readOnly = false }) {
   const { db, submit, busy } = useApp();
   const [added, setAdded] = useState(false);
@@ -461,7 +476,10 @@ export function Evidence({ item: x, readOnly = false }) {
         {[
           category[x.kind] || x.kind,
           bank !== x.title && bank,
-          x.date && dayLabel(x.date + "T12:00:00+03:00"),
+          x.observedAt
+            ? date(x.observedAt * 1000, true) + " МСК"
+            : x.date && dayLabel(x.date + "T12:00:00+03:00"),
+          x.kind === "site" && x.scope,
         ]
           .filter(Boolean)
           .join(" · ")}
@@ -473,6 +491,14 @@ export function Evidence({ item: x, readOnly = false }) {
         </p>
       )}
       <p>{x.text}</p>
+      {x.kind === "site" && (
+        <>
+          <small>Условия и дату действия проверьте в тарифном сборнике.</small>
+          <div className="rsLinks">
+            <SiteCompare item={x} />
+          </div>
+        </>
+      )}
       {x.columns && (
         <small>
           Строка содержит несколько ячеек. Сверьте заголовок нужного пакета в

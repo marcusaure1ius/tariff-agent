@@ -24,7 +24,9 @@ class Request(gateway.Strict):
     independent: bool = Field(default=False, strict=True)
     market: bool = Field(default=False, strict=True)
     readers: list[
-        Literal["changes", "rates", "news", "placement", "coverage", "documents"]
+        Literal[
+            "changes", "rates", "sites", "news", "placement", "coverage", "documents"
+        ]
     ] = Field(default_factory=list, max_length=6)
     scenario: Scenario | None = None
     portfolio: indices.Window | None = None
@@ -118,6 +120,8 @@ def prepare(req: Request, profile):
         if product not in {"", "rko"}
         else ["rates", "changes", "coverage", "news", "documents"]
     )
+    if "sites" in primary or "sites" in req.readers:
+        candidates.append("sites")
     order = list(dict.fromkeys(t for t in primary + candidates if t in candidates))
     if req.readers:
         order = [name for name in req.readers if name in candidates]
@@ -263,6 +267,7 @@ ACTION = {
     "rates": "Сопоставьте пакет, регион и лимиты с вашим портретом клиента в матрице.",
     "changes": "Сверьте дату вступления и пересчитайте расходы для затронутых портретов.",
     "documents": "Откройте отмеченный фрагмент. Проверьте дату, регион, исключения и сноски в сборнике.",
+    "sites": "Откройте две версии страницы. Дату действия и условия для клиента проверьте в сборнике банка.",
     "news": "Откройте публикацию и проверьте, появилась ли применимая редакция условий в документах банка.",
     "coverage": "Начните с источников, где есть ошибки. Проверьте дату последнего успешного чтения.",
     "placement": "Сравните условия на одной сумме и сроке в разделе накоплений. Проверьте применимость ставок.",
@@ -310,7 +315,7 @@ def report(outputs):
         outputs[0]["summary"]
         if outputs
         and outputs[0]["tool"]
-        in {"news", "rates", "documents", "changes", "placement", "indices"}
+        in {"news", "rates", "sites", "documents", "changes", "placement", "indices"}
         and not outputs[0]["count"]
         and not outputs[0].get("unavailable")
         else ""

@@ -26,7 +26,7 @@ import TaskEditor, {
   noticeOf,
 } from "./TaskEditor";
 import { studyLink } from "./ResearchSpace";
-import { Evidence } from "./Research";
+import { Evidence, SiteCompare } from "./Research";
 import "./tasks.css";
 
 const states = {
@@ -163,6 +163,11 @@ function Delivered({ run, format, team }) {
                             <td>
                               {x.text}
                               {x.rank && <b> · Место {x.rank}</b>}
+                              {x.kind === "site" && (
+                                <div>
+                                  <SiteCompare item={x} />
+                                </div>
+                              )}
                             </td>
                             <td>{x.date || "—"}</td>
                           </tr>
@@ -191,7 +196,7 @@ function Delivered({ run, format, team }) {
                         ) : (
                           x.title
                         )}{" "}
-                        · {x.text}
+                        · {x.text} <SiteCompare item={x} />
                       </p>
                     );
                   })}

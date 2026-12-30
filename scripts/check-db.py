@@ -689,7 +689,7 @@ def check_page_history():
 
 def check_site_edits():
     """A version and its alert commit together and survive the SQL projection."""
-    from app import inbox, market, official_pages
+    from app import inbox, market, official_pages, research_tools
     from app.source_map import PLACEMENTS
 
     keys = (
@@ -746,6 +746,14 @@ def check_site_edits():
         assert doc["kind"] == "document"
         assert entry["kind"] == "site" and entry["previous"] == old["id"]
         assert entry["body"] == "до 12% → до 13% годовых"
+        response = research_tools.execute(
+            research_tools.Read(
+                question="Что изменилось на сайте Сбера по депозитам?", tool="sites"
+            )
+        )
+        [signal] = response["items"]
+        assert signal["page"] == new["id"] and signal["url"] == link
+        assert response["siteProduct"] == "deposit" and signal["text"] == entry["body"]
         assert new["latestCheck"] == "web-qa-3" and new["siteReceipt"] == "web-qa-2"
     finally:
         with store.LOCK:
