@@ -7,7 +7,6 @@ This is a regression, not the independently sampled accuracy assessment.
 
 import argparse
 import hashlib
-import json
 import re
 from decimal import Decimal
 from fractions import Fraction
@@ -15,6 +14,7 @@ from pathlib import Path
 
 import httpx
 
+from qa import receipts
 from qa.parallel import STAGE
 
 SBER_DOC = "36d2fccf489655a5ef297ec1f526cb5618e53a2ff206f7fb5ff29736e4867f0d"
@@ -524,11 +524,32 @@ def main():
     parser.add_argument("--delo", action="store_true")
     parser.add_argument("--extended", action="store_true")
     parser.add_argument("--balances", action="store_true")
+    parser.add_argument(
+        "--release-checks",
+        action="store_true",
+        help="Включить в техническую приёмку полной сборки",
+    )
     args = parser.parse_args()
     if not __debug__ or not re.fullmatch("[a-f0-9]{40}", args.revision):
         raise ValueError("Укажите полный SHA сборки")
-    base = Path(".local/reports", args.revision, "checks")
-    base.mkdir(parents=True, exist_ok=True)
+    if args.release_checks and (
+        not all((args.delo, args.balances, args.extended))
+        or receipts.clean_revision() != args.revision
+    ):
+        raise ValueError("Для приёмки нужны чистая проверяемая версия и все сценарии")
+    base = Path(
+        ".local/reports", args.revision, "checks" if args.release_checks else "probes"
+    )
+    suites = {"savings", "deposit", "overnight", "tax"}
+    receipts.write_reports(
+        base,
+        args.revision,
+        {
+            p + ".calculations": [receipts.result("Проверка не завершена", "fail")]
+            for p in suites
+        },
+        "placement_reference",
+    )
     checks = {}
 
     def check_build():
@@ -553,15 +574,17 @@ def main():
             check_build()
         finally:
             client.post("/api/logout").raise_for_status()
+    if set(checks) != suites or (
+        args.release_checks and receipts.clean_revision() != args.revision
+    ):
+        raise ValueError("Состав испытаний или сборка изменились")
+    receipts.write_reports(
+        base,
+        args.revision,
+        {p + ".calculations": cases for p, cases in checks.items()},
+        dict(mode="placement_reference", originals=n, acceptance=args.release_checks),
+    )
     for name, items in checks.items():
-        suite = name + ".calculations"
-        (base / (suite + ".json")).write_text(
-            json.dumps(
-                dict(name=suite, revision=args.revision, checks=items),
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
         print(name, len(items), "OK")
     print("Проверено оригиналов", n)
 

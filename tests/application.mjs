@@ -301,6 +301,7 @@ try {
     const original = await page.request.get(url + link);
     assert.equal(original.status(), 200);
     assert.match(await original.text(), /Ведение счёта 791 руб/);
+    console.log("RADAR_PROOF playwright rko 791");
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("table.matrix thead th").count(), 6);
     await page
@@ -481,7 +482,16 @@ try {
       await input("Добавить свой расчёт").check();
       await input("Своя ставка годовых").fill("7,00");
       await calculate();
-      assert.match(await page.locator(".plOwn").innerText(), /700,00/);
+      const ownValue = async (label) =>
+        (
+          await page
+            .locator(".plOwn .plStats > div")
+            .filter({ has: page.getByText(label, { exact: true }) })
+            .locator("strong")
+            .innerText()
+        ).replace(/\s+/g, "");
+      assert.equal(await ownValue("Доход"), "700,00₽");
+      if (fixture) console.log("RADAR_PROOF playwright savings 700,00");
       if (screenshots)
         await page.screenshot({ path: ".local/reports/savings-own.png" });
       for (const [name, key] of [
@@ -500,12 +510,23 @@ try {
           await input("Добавить свой расчёт").check();
         }
         if (key === "deposit") await input("Срок").fill("7");
+        if (fixture && key !== "tax") {
+          await input("Сумма размещения").fill("365000");
+          await input("Добавить свой расчёт").check();
+          await input("Своя ставка годовых").fill("7");
+        }
         await calculate();
-        if (key === "tax")
-          assert.match(
-            (await page.locator(".plOwn").innerText()).replace(/\s/g, ""),
-            /120000,00/,
-          );
+        if (fixture || key === "tax") {
+          const expected = {
+            deposit: "490,00",
+            overnight: "70,00",
+            tax: "120000,00",
+          }[key];
+          const actual = await ownValue(key === "tax" ? "В резерв" : "Доход");
+          assert.equal(actual, expected + "₽", key + " " + actual);
+          if (fixture)
+            console.log("RADAR_PROOF playwright " + key + " " + expected);
+        }
         if (screenshots) {
           await page.evaluate(() => window.scrollTo(0, 0));
           await page.screenshot({ path: ".local/reports/" + key + ".png" });

@@ -147,6 +147,7 @@ async def main(profile):
         )
         assert re.fullmatch(r"/api/file/[a-f0-9]{32}#page=1", href)
         steps.append("Ставка, дата и ссылка на документ")
+        print("RADAR_PROOF browser_use rko 791")
         await (await await_control('dialog[open] [aria-label="Закрыть"]')).click()
         await page.set_viewport_size(1440, 920)
         await page.goto(url + "/#savings")
@@ -184,11 +185,16 @@ async def main(profile):
                 await fill_field("Своя ставка годовых", "7")
             await click_control(".plForm button[type=submit]")
             await await_control(".plOwn .plStats")
+            field = "В резерв" if product == "tax" else "Доход"
             detail = await page.evaluate(
-                "() => document.querySelector('.plOwn .plStats').innerText"
+                """() => Array.from(document.querySelectorAll('.plOwn .plStats > div'))
+                    .filter(x=>x.querySelector('span').innerText===%s)
+                    .map(x=>x.querySelector('strong').innerText).join('|')"""
+                % repr(field)
             )
-            assert expected in re.sub(r"\s+", "", detail), (product, detail)
+            assert expected + "₽" == re.sub(r"\s+", "", detail), (product, detail)
             steps.append(product)
+            print("RADAR_PROOF browser_use", product, expected)
         print("Browser Use · " + " → ".join(steps) + " OK")
     except Exception:
         print("Последний успешный шаг", steps[-1] if steps else "нет")

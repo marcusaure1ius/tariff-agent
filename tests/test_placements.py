@@ -378,3 +378,34 @@ def test_deposit_paid_at_closing_never_rounds_intermediate_months(
     )
     (product,) = [o for o in reader.modul(m) if o.rules.currency == currency]
     assert calculate(scenario, product.rules) == close
+
+
+@pytest.mark.parametrize(
+    "product,other",
+    [
+        (a, b)
+        for a in ("tax", "savings", "deposit", "overnight")
+        for b in ("tax", "savings", "deposit", "overnight")
+        if a != b
+    ],
+)
+def test_reject_cross_product_calculations(product, other):
+    from app.savings import calculate
+
+    templates = {
+        "savings": Rules(product="savings", base=flat(7)),
+        "tax": Rules(product="tax", transfer="each", base=flat(7)),
+        "deposit": Rules(product="deposit", terms=[dict(days=1, rate=7)]),
+        "overnight": Rules(
+            product="overnight", windows=[dict(start="00:00", end="23:59", rate=7)]
+        ),
+    }
+    query = request(product=product, days=1, share=6 if product == "tax" else None)
+    with pytest.raises(ValueError, match="Направления"):
+        calculate(query.scenario, templates[other])
+    with pytest.raises(ValueError, match="категорию"):
+        service.comparison(
+            dataset("sber"),
+            service.Comparison(scenario=query.scenario, hypothesis=templates[other]),
+            NOW,
+        )
