@@ -584,3 +584,94 @@ def test_embedded_workbook_only_shows_simple_visible_forms(variant):
     report = archive_reference.reference("raif", RAIF_PACK, packet)
     assert report.partial and report.summary["read"] == 1
     assert all("800" not in text for text in report.text.values())
+
+
+def blank_pdf():
+    import pypdfium2 as pdf
+
+    stream = BytesIO()
+    with pdf.PdfDocument.new() as doc:
+        doc.new_page(595, 842)
+        doc.save(stream)
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    "states,code,title",
+    [
+        ([], "PdfTextMissing", "нет читаемого текста"),
+        (["empty"], "PdfTextMissing", "нет читаемого текста"),
+        (["unavailable"], "PdfOcrUnavailable", "недоступно"),
+        (["deferred", "empty"], "PdfOcrLimit", "Не все страницы"),
+        (["deferred", "error"], "PdfOcrError", "Ошибка распознавания"),
+    ],
+)
+def test_failed_pdf_has_helpful_safe_reason_and_does_not_advance_freshness(
+    monkeypatch, states, code, title
+):
+    from app import observations, ocr
+
+    book = workbook(181)
+    process_capture.project(check_for(book), lambda digest: book)
+    prior = store.load()["checks"]["alfa"]["lastSuccess"]
+    assert prior
+    monkeypatch.setattr(
+        ocr,
+        "recognize",
+        lambda *args: {str(i): dict(status=state) for i, state in enumerate(states)},
+    )
+    pdf = blank_pdf()
+    check = check_for(pdf, "pdf-empty")
+    assert process_capture.project(check, lambda digest: pdf) == 1
+    assert process_capture.project(check, lambda digest: pdf) == 1
+    state = store.load()
+    assert len(state["check_history"]) == 2
+    record = state["checks"]["alfa"]
+    assert record["processingErrors"] == [[URL, code]]
+    assert record["lastSuccess"] == prior
+    assert record["freshness"]["tariffs"]["parseErrors"] == 1
+    assert len(state["docs"]) == 1 and state["docs"][0]["active"]
+    (attempt,) = record["attempts"]
+    assert attempt["state"] == "parse_error"
+    assert title in attempt["reason"] == record["logs"][-1][1]
+    assert observations.causes(record, "tariffs") == [
+        dict(
+            code=code,
+            label=ocr.PDF_ISSUES[code][0],
+            hint=ocr.PDF_ISSUES[code][1],
+            count=1,
+        )
+    ]
+    assert attempt["parseCode"] == code
+    assert title in observations.explain(record)[0]["reason"]
+
+
+def test_blank_pdf_real_reader_never_commits_a_version():
+    from app import observations
+
+    pdf = blank_pdf()
+    assert process_capture.project(check_for(pdf), lambda digest: pdf) == 1
+    state = store.load()
+    assert not state["docs"]
+    record = state["checks"]["alfa"]
+    assert record["lastSuccess"] is None
+    assert record["freshness"]["tariffs"]["lastReceived"]
+    assert observations.causes(record, "tariffs")[0]["code"] == "PdfTextMissing"
+
+
+def test_unrecognised_errors_are_not_surfaced_in_reader_messages(monkeypatch):
+    from app import observations
+
+    blob = workbook(459)
+
+    def fail(*args, **kwargs):
+        raise ValueError("private/path/not-for-analyst")
+
+    monkeypatch.setattr(store, "read_file", fail)
+    assert process_capture.project(check_for(blob), lambda digest: blob) == 1
+    record = store.load()["checks"]["alfa"]
+    assert "private/path" not in str(record)
+    assert record["processingErrors"] == [[URL, "ValueError"]]
+    assert "ValueError" not in record["logs"][-1][1]
+    assert "ValueError" not in record["attempts"][0]["reason"]
+    assert observations.causes(record, "tariffs")[0]["code"] == "parse"

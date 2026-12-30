@@ -14,6 +14,49 @@ VERSION = "87416418657359cb625c412a48b6e1d6d41c29bd"
 SHA = "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225"
 
 
+# These stable reasons are safe to put in the source log. Do not pass
+# through arbitrary parser messages, which can include paths or input text.
+PDF_ISSUES = {
+    "PdfTextMissing": (
+        "В PDF нет читаемого текста",
+        "Откройте оригинал. Если страницы пусты, проверьте другую публикацию банка.",
+    ),
+    "PdfOcrUnavailable": (
+        "Распознавание PDF недоступно",
+        "Проверьте установку русской языковой модели на сервисе обработки.",
+    ),
+    "PdfOcrLimit": (
+        "Не все страницы PDF проверены",
+        "Сработал лимит распознавания. Нужна проверка оставшихся страниц.",
+    ),
+    "PdfOcrError": (
+        "Ошибка распознавания PDF",
+        "Проверьте файл и повторите распознавание на сервисе обработки.",
+    ),
+}
+
+
+class UnreadablePDF(ValueError):
+    def __init__(self, report):
+        states = {row["status"] for row in report.values()}
+        self.code = next(
+            (
+                code
+                for state, code in (
+                    ("unavailable", "PdfOcrUnavailable"),
+                    ("error", "PdfOcrError"),
+                    ("deferred", "PdfOcrLimit"),
+                )
+                if state in states
+            ),
+            "PdfTextMissing",
+        )
+        super().__init__(
+            "В PDF не удалось прочитать ни одной страницы. "
+            + ". ".join(PDF_ISSUES[self.code])
+        )
+
+
 @lru_cache(maxsize=1)
 def valid(path, mtime):
     return hashlib.sha256(path.read_bytes()).hexdigest() == SHA
@@ -46,11 +89,13 @@ def scan(page, engine):
     with closing(page.render(scale=scale, grayscale=True)) as bitmap:
         img = bitmap.to_pil()
         engine.SetImage(img)
-        if not engine.Recognize(timeout=15000):
-            return "", 0
-        text = engine.GetUTF8Text()
-        quality = engine.MeanTextConf()
-        engine.Clear()
+        try:
+            if not engine.Recognize(timeout=15000):
+                raise RuntimeError("Распознавание страницы не завершено")
+            text = engine.GetUTF8Text()
+            quality = engine.MeanTextConf()
+        finally:
+            engine.Clear()
     return text, quality
 
 

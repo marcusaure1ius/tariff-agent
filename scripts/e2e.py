@@ -291,13 +291,16 @@ def seed():
     )
     timed_out = [f"https://example.org/qa/file-{n}.pdf" for n in range(3)]
     later = "https://example.org/qa/delayed.pdf"
+    blank_pdf = "https://example.org/qa/empty.pdf"
     market.save_check(
         "hlynov",
         dict(
             date="2026-12-18T06:04:00+03:00",
             logs=[[u, "Тайм-аут"] for u in timed_out],
             failed=timed_out,
-            count=0,
+            count=1,
+            files=[dict(url=blank_pdf, parseFailure="PdfTextMissing")],
+            processingErrors=[[blank_pdf, "PdfTextMissing"]],
             skipped=1,
             pending=[("file", later, "Следующий сборник")],
             timeoutDeferred=[later],

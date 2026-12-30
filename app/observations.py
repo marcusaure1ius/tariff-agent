@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from itertools import chain
 from urllib.parse import urldefrag
 
-from . import store
+from . import ocr, store
 
 
 def instant(value):
@@ -35,10 +35,15 @@ def channel(kind):
 
 
 def parse_reason(reason):
+    if reason in ocr.PDF_ISSUES:
+        return ". ".join(ocr.PDF_ISSUES[reason])
     return {
         "DocumentBundle": "Получен ZIP с вложениями. Нужен отдельный тарифный сборник.",
         "LegacyWord": "Файл DOC старого формата. Нужна копия DOCX или PDF.",
-    }.get(reason, "Не удалось разобрать документ · " + reason)
+    }.get(
+        reason,
+        "Файл получен, но извлечь данные не удалось. Проверьте формат документа.",
+    )
 
 
 def sources(result, is_feed):
@@ -70,6 +75,7 @@ def sources(result, is_feed):
         if kind == "press" and state == "ok" and type(stories) is int and stories >= 0:
             row["storyLinks"] = stories
         records[(url, kind, region, segment)] = row
+        return row
 
     for item in result.get("attempts", []):
         add(
@@ -128,7 +134,7 @@ def sources(result, is_feed):
             # Multiple editions from one scoped address in the same run.
             # A readable file must not erase a different failed revision.
             continue
-        add(
+        row = add(
             url,
             "file",
             "parse_error" if failure else "ok",
@@ -138,6 +144,8 @@ def sources(result, is_feed):
             previous.get("method", ""),
             time=item.get("observed"),
         )
+        if failure in ocr.PDF_ISSUES:
+            row["parseCode"] = failure
     # Old receipts stored only [url, type]. New ones distinguish two editions
     # from the same address requested for different regions or segments.
     for url, reason in result.get("processingErrors", []):
@@ -146,6 +154,10 @@ def sources(result, is_feed):
         for record in records.values():
             if record["url"] == url or record["url"] == urldefrag(url).url:
                 record.update(state="parse_error", reason=parse_reason(reason))
+                if reason in ocr.PDF_ISSUES:
+                    record["parseCode"] = reason
+                else:
+                    record.pop("parseCode", None)
     return list(records.values())
 
 
@@ -341,6 +353,7 @@ def document_warning(state, doc):
 
 
 CAUSES = {
+    **ocr.PDF_ISSUES,
     "zip": (
         "Архив с несколькими файлами",
         "Нужна ссылка на конкретный сборник с датой действия.",
@@ -379,7 +392,7 @@ CAUSES = {
         "Адрес открылся, но прочитать содержимое не удалось. Сверьте страницу в журнале и проверьте, есть ли прямая ссылка на документ банка.",
     ),
     "transport": (
-        "Не удалось получить ответ",
+        "Ошибка при запросе к источнику",
         "Подробности запроса есть в журнале источника.",
     ),
 }
@@ -388,6 +401,8 @@ CAUSES = {
 def failure_cause(record):
     reason = record.get("reason", "").lower()
     if record["state"] == "parse_error":
+        if record.get("parseCode") in ocr.PDF_ISSUES:
+            return record["parseCode"]
         if "zip" in reason or "documentbundle" in reason:
             return "zip"
         if (

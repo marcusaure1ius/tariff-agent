@@ -1040,6 +1040,25 @@ try {
       if (!(await delayed.evaluate((e) => e.open)))
         await delayed.locator(":scope > summary").click();
       await delayed.getByText(/отложили дополнительные ссылки/).waitFor();
+      await delayed
+        .locator(".channelGrid")
+        .getByText(/В PDF нет читаемого текста/)
+        .waitFor();
+      await delayed
+        .getByRole("button", { name: "Дополнительные ссылки. Показать ошибки" })
+        .click();
+      const errors = delayed.locator(".sourceAttempts");
+      assert.equal(await errors.locator("article").count(), 4);
+      await delayed.getByRole("button", { name: "Не разобрано · 1" }).click();
+      assert.equal(await errors.locator("article").count(), 1);
+      assert.match(
+        await errors.innerText(),
+        /empty.pdf[\s\S]*проверьте другую публикацию/,
+      );
+      assert.doesNotMatch(
+        await errors.innerText(),
+        /ValueError|PdfTextMissing|delayed.pdf/,
+      );
       await delayed.getByRole("button", { name: "Отложено · 1" }).click();
       const reason = await delayed.locator(".sourceAttempts").innerText();
       assert.match(reason, /delayed.pdf/);

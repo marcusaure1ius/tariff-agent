@@ -316,7 +316,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
     content = {k: v.replace("\x00", "") for k, v in content.items()}
     scans = ocr.recognize(blob, content) if kind == "pdf" else {}
     if kind == "pdf" and not any(value.strip() for value in content.values()):
-        raise ValueError("В PDF не удалось прочитать ни одной страницы")
+        raise ocr.UnreadablePDF(scans)
     placements = placement_only(dict(bank=bank, url=url))
     rows = (
         []

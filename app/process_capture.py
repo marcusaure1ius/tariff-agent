@@ -6,7 +6,18 @@ import time
 
 from psycopg import Error as DatabaseError
 
-from . import catalog_scan, collect, db, market, news_storage, rss_updates, store, word
+from . import (
+    catalog_scan,
+    collect,
+    db,
+    market,
+    news_storage,
+    observations,
+    ocr,
+    rss_updates,
+    store,
+    word,
+)
 from .capture_contract import Check, Request
 from .sources import feeds
 
@@ -122,14 +133,15 @@ def project(check, read):
             raise
         except Exception as exc:
             # Keep the artifact and distinguish a parsing problem from a download failure.
-            result.setdefault("processingErrors", []).append(
-                [item.url, type(exc).__name__]
+            code = (
+                exc.code if isinstance(exc, ocr.UnreadablePDF) else type(exc).__name__
             )
-            evidence["parseFailure"] = type(exc).__name__
+            result.setdefault("processingErrors", []).append([item.url, code])
+            evidence["parseFailure"] = code
             if isinstance(exc, word.DocumentBundle) and exc.summary:
                 message = evidence["bundleNote"] = exc.summary
             else:
-                message = "Файл получен, не разобран · " + type(exc).__name__
+                message = observations.parse_reason(code)
         else:
             if evidence.get("bundleNote"):
                 message = evidence["bundleNote"]
