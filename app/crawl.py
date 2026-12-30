@@ -11,7 +11,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
 
 from . import link_order, official_pages, press_cards, publications, regions, supplement
 from .browser import Browser, installer, valid_url
@@ -198,6 +198,27 @@ def banking_links(
                     re.I,
                 ):
                     yield "product", href, title
+
+
+def product_text(doc):
+    """Page chrome alone cannot attest that a product address was readable."""
+    container = doc.select_one("main,[role=main]") or doc.body or doc
+    for node in container.descendants:
+        if type(node) is not NavigableString or not str(node).strip():
+            continue
+        if not any(
+            parent.name in {"head", "title", "nav", "footer", "form", "svg"}
+            or (
+                parent.name == "header"
+                and parent.find_parent(["main", "section", "article"]) is None
+            )
+            or parent.has_attr("hidden")
+            or parent.get("aria-hidden") == "true"
+            or parent.get("role") in {"navigation", "banner", "contentinfo"}
+            for parent in node.parents
+        ):
+            return True
+    return False
 
 
 def complete_newsroom(bank, url, resolved, cards):
@@ -438,7 +459,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             msg = download_report(direct_failure, msg)
         record(u, msg, method=method, profile=scope)
 
-    def scan(html, u, kind, profile=None, *, listed=None):
+    def scan(html, u, kind, profile=None, *, listed=None, attachments=False):
         if isinstance(html, bytes):
             html = html.decode("utf-8", "replace")
         if kind == "press":
@@ -447,14 +468,25 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
         for tag in doc.select("script,style,noscript,template"):
             tag.decompose()
         visible = clean(doc.get_text(" ", strip=True))
-        if not visible and not doc.select_one("a[href],iframe[src],embed[src]"):
-            raise ValueError("На странице нет доступного текста")
         if re.search(
             "проверяем браузер|access denied|antibot challenge|captcha|доступ ограничен",
             visible[:320],
             re.I,
         ):
             raise ValueError("Сайт ограничил доступ к странице")
+        if kind in ("page", "terms") and profile and profile.get("directions"):
+            if not product_text(doc):
+                # A wrapper can contain no text but still deliver a document.
+                if not attachments and not any(
+                    typ == "file" for typ, *_ in banking_links(doc, u, domains)
+                ):
+                    raise ValueError("На странице нет доступного текста")
+        elif (
+            not visible
+            and not doc.select_one("a[href],iframe[src],embed[src],object[data]")
+            and not attachments
+        ):
+            raise ValueError("На странице нет доступного текста")
         if (
             kind in ("page", "terms")
             and profile
@@ -572,7 +604,16 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                 if kind == "press":
                     attachments = {}
                 if html or not attachments:
-                    stories.update(scan(html, final, kind, profile, listed=listed))
+                    stories.update(
+                        scan(
+                            html,
+                            final,
+                            kind,
+                            profile,
+                            listed=listed,
+                            attachments=bool(attachments),
+                        )
+                    )
                 for link, content in attachments.items():
                     accept(link, content, "Документ из браузера", "Chromium", profile)
                 method = "Chromium"
@@ -585,9 +626,13 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                 method = (
                     "HTTP" if success else "Chromium" if scoped else "HTTP + Chromium"
                 )
-                message = (
-                    "HTTP доступен · " if success else cause + " · " if cause else ""
-                ) + error_text(e)
+                detail = error_text(e)
+                if success:
+                    message = "HTTP доступен · " + detail
+                elif cause and cause != detail:
+                    message = cause + " · " + detail
+                else:
+                    message = detail
                 if scoped:
                     success = False
             message += " " + " ".join(

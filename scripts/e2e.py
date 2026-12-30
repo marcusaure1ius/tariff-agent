@@ -27,6 +27,41 @@ from app import (
 )
 
 
+def seed_product_gap():
+    from app.source_map import PLACEMENTS
+
+    url = PLACEMENTS["fora"]["deposit"]
+    first = "2026-12-14T18:06:37+03:00"
+    later = "2026-12-18T06:04:00+03:00"
+    example = official_pages.sample(
+        "<main><h1>Контрольная страница</h1><p>Ставка по депозиту определяется индивидуально.</p></main>",
+        {"url": url, "kind": "page"},
+        url,
+    )
+    for at, failed in [(first, False), (later, True)]:
+        market.save_check(
+            "fora",
+            dict(
+                count=0,
+                logs=[],
+                files=[],
+                failed=[url] if failed else [],
+                date=at,
+                captureId=store.uid(),
+                officialPages=[] if failed else [example],
+                attempts=[
+                    dict(
+                        url=url,
+                        kind="page",
+                        state="error" if failed else "ok",
+                        at=at,
+                        reason="На странице нет доступного текста" if failed else "",
+                    )
+                ],
+            ),
+        )
+
+
 def seed():
     store.initialize()
     content = "Ведение счёта 791 руб."
@@ -436,6 +471,7 @@ def seed():
                 ],
             ),
         )
+    seed_product_gap()
     market.publish()
     seed_bundle()
 

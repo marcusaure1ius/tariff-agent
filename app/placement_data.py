@@ -375,7 +375,25 @@ def placement_book(item):
     return item
 
 
-def materials(s, index):
+def page_received(item, visit):
+    """Keep a previous page for dating, not as the result of a later request."""
+    if "_pages" not in visit:
+        # Old projections had only a timestamp. Don't borrow a success
+        # from a different request, even within the same calendar day.
+        try:
+            return stamp(item.get("last")) == stamp(visit["at"])
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return False
+    saved, capture, date = visit["_pages"]
+    return (
+        isinstance(saved, (tuple, list))
+        and item.get("id") in saved
+        and (not capture or item.get("latestCheck") == capture)
+        and (not date or item.get("last") == date)
+    )
+
+
+def materials(s, index, *, receipts=None):
     for kind, key in [("book", "docs"), ("page", "official_pages")]:
         for item in s.get(key, []):
             if kind == "book":
@@ -402,23 +420,17 @@ def materials(s, index):
                 )
             )
             visit = index.get((bank, scope), {})
-            if (
-                kind == "page"
-                and item.get("active")
-                and visit.get("state") == "ok"
-                and "_pages" in visit
-            ):
-                # A 200 response (e.g. an empty JS shell) is not evidence
-                # that the previous version was observed again.
-                saved, capture, date = visit["_pages"]
-                if (
-                    not isinstance(saved, (tuple, list))
-                    or item.get("id") not in saved
-                    or (capture and item.get("latestCheck") != capture)
-                    or (date and item.get("last") != date)
-                ):
-                    continue
-            yield Material(bank, topics, kind, item, visit)
+            material = Material(bank, topics, kind, item, visit)
+            matched = (
+                kind != "page"
+                or not item.get("active")
+                or visit.get("state") != "ok"
+                or page_received(item, visit)
+            )
+            if receipts is not None and item.get("active"):
+                receipts[bank, scope].append((material, matched))
+            if matched:
+                yield material
 
 
 @dataclass(frozen=True)
@@ -429,18 +441,24 @@ class Evidence:
     files: tuple
     banks: frozenset
     products: tuple
+    receipts: dict
 
 
 def prepare(s, *, banks=None, product=None):
     scope = frozenset(sources.registry(s) if banks is None else banks)
     index = attempts(s, scope)
+    receipts = defaultdict(list)
     pool = tuple(
         m
-        for m in materials(s, index)
+        for m in materials(s, index, receipts=receipts)
         if m.bank in scope and (product is None or product in m.topics)
     )
     return Evidence(
-        index, pool, scope, tuple(PRODUCTS) if product is None else (product,)
+        index,
+        pool,
+        scope,
+        tuple(PRODUCTS) if product is None else (product,),
+        dict(receipts),
     )
 
 
@@ -463,7 +481,38 @@ def declarations(materials, product, *, now=None):
     return books or signals
 
 
-def source_list(s, bank, product, index, *, specs=None):
+def receipt_summary(link, visit, archive, now):
+    """Return only receipt dates. A retained snapshot is not a current price."""
+    if link["state"] in ISSUE:
+        code = observations.failure_cause(visit)
+        if code in observations.CAUSES:
+            label, hint = observations.CAUSES[code]
+            link["issue"] = dict(code=code, label=label, hint=hint)
+    link["receivedAt"] = None
+    link["retained"] = False
+    for material, matched in archive:
+        try:
+            received = stamp(material.last)
+            if not received or received > now or stamp(material.first) > received:
+                continue
+            link["receivedAt"] = observations.latest(link["receivedAt"], material.last)
+            if (
+                matched
+                and visit.get("state") == "ok"
+                and not material.receipt_missing
+                and material.url == link["url"] == visit.get("url")
+                and (
+                    received == stamp(link["at"])
+                    or material.kind == "page"
+                    and "_pages" in visit
+                )
+            ):
+                link["retained"] = True
+        except (TypeError, KeyError, ValueError, OverflowError):
+            continue
+
+
+def source_list(s, bank, product, index, *, specs=None, receipts=None, now=None):
     result = []
     for spec in specs if specs is not None else sources.inventory(s, bank):
         if spec["kind"] not in LINK_KINDS:
@@ -474,7 +523,8 @@ def source_list(s, bank, product, index, *, specs=None):
                 continue
         elif product not in topics:
             continue
-        visit = index.get((bank, roster.key(spec)), {})
+        slot = bank, roster.key(spec)
+        visit = index.get(slot, {})
         result.append(
             dict(
                 **spec,
@@ -484,6 +534,8 @@ def source_list(s, bank, product, index, *, specs=None):
                 reason=visit.get("reason", ""),
             )
         )
+        if product != "rko" and receipts is not None:
+            receipt_summary(result[-1], visit, receipts.get(slot, ()), now)
     return result
 
 
@@ -568,10 +620,16 @@ def decision(links, signals, terms, available, stale, *, future=False):
         )
     if failed:
         code = "failed" if len(failed) == len(links) else "partial"
+        detail = (
+            failed[0].get("issue", {}).get("label")
+            or failed[0]["reason"]
+            or "Нужен повторный запрос."
+        )
+        if len(links) == 1:
+            return code, detail.rstrip(".") + "."
         return (
             code,
-            f"Не удалось проверить {len(failed)} из {len(links)} источников. "
-            + (failed[0]["reason"] or "Нужен повторный запрос."),
+            f"Не удалось проверить {len(failed)} из {len(links)} источников. " + detail,
         )
     if not all(x["state"] == "ok" and not x.get("deferredAt") for x in links):
         return "waiting", "Остались адреса без результата последней проверки."
@@ -592,6 +650,11 @@ def decision(links, signals, terms, available, stale, *, future=False):
         return "verified", f"Подтверждено условий на дату · {len(terms)}"
     if codes:
         return signals[0]["code"], signals[0]["proof"]["quote"]
+    if links and all(item.get("retained") is False for item in links):
+        return (
+            "review",
+            "Адрес проверили, но сохранить текст условий не удалось. Наличие продукта пока не подтверждено.",
+        )
     if available:
         return (
             "review",
@@ -626,7 +689,15 @@ def coverage(s, *, at=None, offers=(), evidence=None):
         discovery = catalog_check(s, bank)
         specs = sources.inventory(s, bank)
         for product in evidence.products:
-            links = source_list(s, bank, product, evidence.visits, specs=specs)
+            links = source_list(
+                s,
+                bank,
+                product,
+                evidence.visits,
+                specs=specs,
+                receipts=evidence.receipts,
+                now=now,
+            )
             signals = (
                 declarations(by_bank[bank], product, now=now)
                 if product != "rko"

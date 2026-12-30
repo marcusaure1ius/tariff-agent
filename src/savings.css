@@ -312,6 +312,16 @@
   background: none;
   text-align: left;
 }
+.savDiagnostic {
+  color: #505a6a;
+  font-size: 13px;
+  margin: 6px 0;
+}
+.savDiagnostic summary {
+  color: #154bd7;
+  cursor: pointer;
+  width: fit-content;
+}
 .savPanel article p {
   font-size: 13px;
 }

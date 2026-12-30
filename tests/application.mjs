@@ -791,6 +791,22 @@ try {
       assert.ok((await map.locator("tbody td button").count()) >= 100);
       if (screenshots)
         await page.screenshot({ path: ".local/reports/savings.png" });
+      await map.locator('button[aria-label^="ФОРА-БАНК · Депозит ·"]').click();
+      const sourcePanel = page.locator(".savPanel");
+      await sourcePanel.waitFor();
+      const gap = await sourcePanel.innerText();
+      assert.match(gap, /На странице нет читаемого текста/);
+      assert.doesNotMatch(gap, /1 из 1 источников|Рассчитать условия/);
+      assert.match(gap, /18 дек.*06:04 МСК/);
+      assert.match(gap, /Последняя копия · 14 дек.*18:06 МСК/);
+      const detail = sourcePanel.locator(".savDiagnostic");
+      await detail.locator("summary").click();
+      assert.match(
+        await detail.innerText(),
+        /На странице нет доступного текста/,
+      );
+      await page.keyboard.press("Escape");
+      await sourcePanel.waitFor({ state: "hidden" });
       await page.getByRole("searchbox", { name: "Поиск банка" }).fill("альфа");
       await choose(page, "Продукт", "Депозит");
       assert.equal(await map.locator("tbody td button").count(), 1);
@@ -801,7 +817,7 @@ try {
       if (screenshots)
         await page.screenshot({ path: ".local/reports/savings-detail.png" });
       await page
-        .getByRole("button", { name: "Рассчитать условия", exact: true })
+        .getByRole("button", { name: "Открыть сценарий", exact: true })
         .click();
       await page.locator(".savPanel").waitFor({ state: "hidden" });
       await page.locator(".plResult").waitFor({ timeout: 20000 });

@@ -26,7 +26,7 @@ const labels = {
   stale: "Устарело",
 };
 const visits = {
-  ok: "Получено",
+  ok: "Адрес проверен",
   parse_error: "Ошибка разбора",
   error: "Не загружено",
   deferred: "Отложено",
@@ -49,6 +49,64 @@ function Status({ row, full = false }) {
       <i aria-hidden="true" />
       {full ? labels[row.status] : statusLabel(row)}
     </span>
+  );
+}
+
+function Reading({ source: s, single }) {
+  const requested = s.at && s.state !== "deferred";
+  const saved = s.retained && s.receivedAt;
+  const missing = s.state === "ok" && s.retained === false;
+  const sameTime = saved && Date.parse(s.receivedAt) === Date.parse(s.at);
+  const label = saved
+    ? "Материал сохранён"
+    : s.issue?.code === "emptyPage"
+      ? "Текст не получен"
+      : visits[s.state] || s.state;
+  return (
+    <article>
+      <External href={s.url}>{s.title}</External>
+      {(s.region || s.segment) && (
+        <p>{[s.region, s.segment].filter(Boolean).join(" · ")}</p>
+      )}
+      <p>
+        {label}
+        {s.at ? " · " + clock(s.at) : ""}
+      </p>
+      {!sameTime && s.receivedAt && (
+        <p className="savMeta">
+          {saved ? "Время сохранения" : "Последняя копия"} ·{" "}
+          {clock(s.receivedAt)}
+        </p>
+      )}
+      {missing && (
+        <p className="savMeta">
+          {s.kind === "file"
+            ? "Этот запрос не подтвердил редакцию файла."
+            : "В этом ответе нет сохранённого текста условий."}
+        </p>
+      )}
+      {s.deferredAt && (
+        <p className="savMeta">
+          Следующий запрос отложили · {clock(s.deferredAt)}
+        </p>
+      )}
+      {s.issue ? (
+        <>
+          <p className="savMeta">
+            {!single && <strong>{s.issue.label}. </strong>}
+            {s.issue.hint}
+          </p>
+          {s.reason && requested && (
+            <details className="savDiagnostic">
+              <summary>Подробности запроса</summary>
+              <p>{s.reason}</p>
+            </details>
+          )}
+        </>
+      ) : (
+        s.reason && s.state !== "ok" && <p className="savMeta">{s.reason}</p>
+      )}
+    </article>
   );
 }
 
@@ -97,7 +155,7 @@ export function CoveragePanel({ row, onCompare }) {
               onCompare(row.product, row.bank);
             }}
           >
-            Рассчитать условия
+            {row.comparable ? "Рассчитать условия" : "Открыть сценарий"}
           </Btn>
         )}
         {row.terms > 0 && row.product === "rko" && (
@@ -154,24 +212,7 @@ export function CoveragePanel({ row, onCompare }) {
           <section>
             <h3>Проверяемые адреса</h3>
             {row.sources.map((s, i) => (
-              <article key={i}>
-                <External href={s.url}>{s.title}</External>
-                <p>
-                  {visits[s.state] || s.state}
-                  {s.at ? " · " + clock(s.at) : ""}
-                </p>
-                {s.deferredAt && (
-                  <p className="savMeta">
-                    В следующем обходе отложили · {clock(s.deferredAt)}
-                  </p>
-                )}
-                {(s.region || s.segment) && (
-                  <p>{[s.region, s.segment].filter(Boolean).join(" · ")}</p>
-                )}
-                {s.reason && s.state !== "ok" && (
-                  <p className="savMeta">{s.reason}</p>
-                )}
-              </article>
+              <Reading key={i} source={s} single={row.sources.length === 1} />
             ))}
           </section>
         )}
