@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from . import bspb_rules, site_packages, store, tochka_grid
+from . import bspb_rules, raif_register, site_packages, store, tochka_grid
 from . import fingerprints as fp
 from .browser import valid_url
 from .collect import trusted
@@ -36,6 +36,23 @@ def sample(html, profile, final):
     if not valid_url(final) or EXCLUDED.search(urlsplit(final).path):
         return None
     doc = BeautifulSoup(html.replace("\x00", ""), "html.parser")
+    if raif_register.REGISTER in (profile["url"], final):
+        if (
+            profile["url"] != final
+            or profile["kind"] != "page"
+            or not (body := raif_register.section(doc))
+        ):
+            return None
+        return dict(
+            source=profile["url"],
+            url=final,
+            title="Депозиты · формы и сроки",
+            region=profile.get("region", ""),
+            segment=profile.get("segment", ""),
+            clipped=False,
+            text=body,
+            hash=hashlib.sha256(body.encode()).hexdigest(),
+        )
     catalog = profile["url"] == final == tochka_grid.URL
     table = tochka_grid.table(doc) if catalog and profile["kind"] == "page" else None
     registry_row = (

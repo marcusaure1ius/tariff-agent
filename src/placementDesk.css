@@ -782,6 +782,56 @@
 .plTermSchedule .plTable {
   min-width: 0;
 }
+.plSubmission {
+  container-type: inline-size;
+  max-width: 640px;
+  margin: 12px 0;
+}
+
+.plSubmission label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  margin: 12px 0;
+}
+.plSubmission input {
+  background: white;
+  color: inherit;
+  border: 1px solid #c4cad3;
+  border-radius: 9px;
+  padding: 8px 12px;
+  min-width: 0;
+  max-width: 320px;
+  flex: 1;
+  font: inherit;
+}
+
+.plSubmission .plTable {
+  min-width: 0;
+  table-layout: fixed;
+  white-space: normal;
+}
+.plSubmission .plTable th:first-child {
+  width: 40%;
+}
+.plSubmission .plTable tbody th {
+  background: white;
+  color: inherit;
+  position: static;
+}
+.plSubmission .plTable tbody tr:last-child th {
+  border-bottom: 0;
+}
+@container (max-width:420px) {
+  .plSubmission .plTable :is(th, td) {
+    padding: 8px 5px;
+    vertical-align: middle;
+  }
+  .plSubmission .plTable th:first-child {
+    width: 36%;
+  }
+}
 .plGrid mark {
   padding: 3px 6px;
   background: #dceafc;

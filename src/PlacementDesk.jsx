@@ -715,6 +715,70 @@ function DepositGrid({ grid, selection }) {
   );
 }
 
+function SubmissionTimes({ groups }) {
+  const [search, setSearch] = useState("");
+  const simplify = (s) =>
+    s
+      .toLocaleLowerCase("ru-RU")
+      .replaceAll("ё", "е")
+      .replace(/[-–—‑\s]+/g, " ")
+      .trim();
+  const query = simplify(search);
+  const all = groups
+    .flatMap((g) =>
+      g.cities.map((city) => ({ city, paper: g.paper, digital: g.digital })),
+    )
+    .sort((a, b) => a.city.localeCompare(b.city, "ru"));
+  const hits = all.filter((x) => simplify(x.city).includes(query));
+  return (
+    <details className="plGrid plSubmission">
+      <summary>Сроки подачи заявки по городам · {all.length}</summary>
+      <p>
+        Время местное. Банк указывает его для исполнения заявки текущим
+        банковским днём. Уточните в банке график праздничных дней и доступность
+        услуги.
+      </p>
+      <label>
+        Город
+        <input
+          type="search"
+          aria-label="Город подачи заявки"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Например, Омск"
+        />
+      </label>
+      <div role="status" className="savMeta">
+        {hits.length
+          ? "Найдено городов · " + hits.length
+          : "В таблице банка такого города нет. Срок уточните у банка."}
+      </div>
+      {hits.length > 0 && (
+        <div key={query} className="plScroll" tabIndex={0}>
+          <table className="plTable" aria-label="Время подачи заявки в городе">
+            <thead>
+              <tr>
+                <th scope="col">Город</th>
+                <th scope="col">На бумаге</th>
+                <th scope="col">Банк-Клиент</th>
+              </tr>
+            </thead>
+            <tbody>
+              {hits.map((row) => (
+                <tr key={row.city}>
+                  <th scope="row">{row.city}</th>
+                  <td>{row.paper}</td>
+                  <td>{row.digital}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </details>
+  );
+}
+
 function TermSchedule({ rows, selection }) {
   const index = selection?.row;
   const selected = rows[index];
@@ -1008,6 +1072,12 @@ export function PublicTerms({ notice, compact = false }) {
       </div>
       <p>{notice.summary}</p>
       {notice.eligibility && <p className="plCampaign">{notice.eligibility}</p>}
+      {notice.submissionNote && (
+        <p className="plCampaign">{notice.submissionNote}</p>
+      )}
+      {notice.submissionTimes && (
+        <SubmissionTimes groups={notice.submissionTimes} />
+      )}
       {notice.termTable && (
         <TermSchedule
           rows={notice.termTable}

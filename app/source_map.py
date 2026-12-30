@@ -2,7 +2,7 @@
 
 from urllib.parse import quote
 
-from . import bspb_rules
+from . import bspb_rules, raif_register
 
 TOPIC = {
     "savings": r"накопительн\w*\s+сч[её]т\w*|сч[её]т-?копилк\w*",
@@ -72,7 +72,10 @@ PLACEMENTS = {
         "overnight": "https://wb-bank.ru/documents/business",
     },
     "modul": {"deposit": "https://modulbank.ru/depozity/"},
-    "raif": {"tax": "https://www.raiffeisen.ru/business/dist/piggy-bank/"},
+    "raif": {
+        "tax": "https://www.raiffeisen.ru/business/dist/piggy-bank/",
+        "deposit": raif_register.REGISTER,
+    },
     "sovcom": {
         "overnight": "https://sovcombank.ru/business/depoziti-msb/avtoovernait",
         "deposit": "https://sovcombank.ru/business/depoziti-msb/depoziti-dlya-biznesa",
@@ -153,6 +156,13 @@ PSB_FOLDER = (
 PSB_DECEMBER = PSB_FOLDER + "tarify_s_28122026.docx"
 PSB_JANUARY = PSB_FOLDER + "tarify_s_11012027.docx"
 PLACEMENT_FILES = {
+    "raif": {
+        raif_register.RULES: [
+            "Срочные депозиты для организаций и ИП · общие условия",
+            ["deposit"],
+        ],
+        raif_register.TIMES: ["Сроки подачи заявок на депозит по городам", ["deposit"]],
+    },
     "sovcom": {
         SOVCOM_SAVINGS_RULES: [
             "Накопительный счёт · порядок начисления и выплаты процентов",

@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Context } from "../src/ui";
 import Sites from "../src/SiteChanges";
+import { PublicTerms } from "../src/PlacementDesk";
 import { PagePanel } from "../src/OfficialPages";
 import "../src/styles.css";
 import "../src/workspace.css";
@@ -82,6 +83,33 @@ window.fetch = async (r) => {
 
 db.siteChanges = [entry];
 db.siteTotal = 1;
+const notice = {
+  title: "Срочный депозит по согласованной заявке",
+  summary: "Учебный пример для предпринимателей и юридических лиц.",
+  action: "Уточните ставку в банке.",
+  observed: "2026-12-30T10:30:00+03:00",
+  bank: "demo",
+  bankName: "Тестовый банк",
+  proof: [],
+  submissionTimes: [
+    {
+      cities: [
+        "Санкт-Петербург",
+        "Москва",
+        "Орел",
+        "Железногорск",
+        "Нижний Новгород",
+      ],
+      digital: "17:30",
+      paper: "14:10",
+    },
+    {
+      cities: ["Иркутск", "Красноярск", "Абакан"],
+      digital: "21:40",
+      paper: "18:00",
+    },
+  ],
+};
 function Fixture() {
   const [panel, show] = useState(null),
     [compact, display] = useState(true);
@@ -97,6 +125,7 @@ function Fixture() {
     >
       <main style={{ maxWidth: 990, padding: 8 }}>
         {compact ? <Sites compact /> : <Sites />}
+        <PublicTerms compact notice={notice} />
         {panel?.type === "official" && <PagePanel {...panel} />}
       </main>
     </Context.Provider>

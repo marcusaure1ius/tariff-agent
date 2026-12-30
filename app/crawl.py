@@ -13,7 +13,15 @@ from zoneinfo import ZoneInfo
 import httpx
 from bs4 import BeautifulSoup, NavigableString
 
-from . import link_order, official_pages, press_cards, publications, regions, supplement
+from . import (
+    link_order,
+    official_pages,
+    press_cards,
+    publications,
+    raif_register,
+    regions,
+    supplement,
+)
 from .browser import Browser, installer, valid_url
 from .catalog import category, navigation
 from .collect import (
@@ -474,6 +482,14 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             re.I,
         ):
             raise ValueError("Сайт ограничил доступ к странице")
+        if profile and profile.get("url") == raif_register.REGISTER and kind == "page":
+            # This index also carries hundreds of unrelated corporate files.
+            # The two relevant PDFs have direct, separately tracked requests.
+            page = official_pages.sample(html, profile, u)
+            if not page:
+                raise ValueError("Не удалось сверить раздел депозитов в реестре банка")
+            page_text[profile["url"], page["region"], page["segment"]] = page
+            return {}
         if kind in ("page", "terms") and profile and profile.get("directions"):
             if not product_text(doc):
                 # A wrapper can contain no text but still deliver a document.
@@ -579,12 +595,16 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             try:
                 body, final = fetch_retry(u, domains)
                 if body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
+                    if profile.get("url") == raif_register.REGISTER and kind == "page":
+                        raise ValueError("Вместо реестра депозитов получен файл")
                     if kind == "press":
                         raise ValueError("Вместо пресс-центра получен файл")
                     accept(u, body, "Документ")
                     timeouts.finish(kind, u)
                     return
                 articles = scan(body, final, kind, profile, listed=listed)
+                if profile.get("url") == raif_register.REGISTER and kind == "page":
+                    render = False
                 del body
                 stories.update(articles)
                 if kind == "press" and complete_newsroom(bank, u, final, articles):
@@ -601,7 +621,9 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                 html, final, attachments = browser.visit(
                     u, profile.get("region", ""), profile.get("segment", "")
                 )
-                if kind == "press":
+                if kind == "press" or (
+                    kind == "page" and profile.get("url") == raif_register.REGISTER
+                ):
                     attachments = {}
                 if html or not attachments:
                     stories.update(

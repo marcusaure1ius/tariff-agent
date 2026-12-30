@@ -276,6 +276,15 @@ def headline(pattern, text):
 
 
 def notice(bank, product, files, now, *, check=None):
+    if (bank, product) == ("raif", "deposit"):
+        from . import raif_deposits as raif
+
+        return raif.notice(
+            recent(files, product, raif.REGISTER, now, "page"),
+            recent(files, product, raif.RULES, now, "book"),
+            recent(files, product, raif.TIMES, now, "book"),
+            check or {},
+        )
     if (bank, product) == ("tochka", "deposit"):
         return tochka_grid.notice(recent(files, product, tochka_grid.URL, now, "page"))
     if (bank, product) == ("uralsib", "deposit"):

@@ -106,6 +106,39 @@ try {
       .locator("dialog")
       .getByRole("button", { name: "Закрыть" })
       .click();
+    await page.getByText(/Сроки подачи заявки по городам/).click();
+    const search = page.getByLabel("Город подачи заявки");
+    const rows = page.locator(".plSubmission tbody tr");
+    assert.equal(await rows.count(), 8);
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth + 1,
+      ),
+      false,
+    );
+    assert.equal(
+      await page
+        .locator(".plScroll")
+        .evaluate((e) => e.scrollWidth > e.clientWidth + 2),
+      false,
+    );
+
+    for (const [place, expected] of [
+      ["орёл", "17:30"],
+      ["Санкт Петер", "17:30"],
+      ["Иркутск", "21:40"],
+      ["кЫзыл", ""],
+    ]) {
+      await search.fill(place);
+      assert.equal(await rows.count(), expected ? 1 : 0);
+      if (expected)
+        assert.equal(await rows.locator("td").last().innerText(), expected);
+      else
+        assert.match(
+          await page.locator(".plSubmission").getByRole("status").innerText(),
+          /такого города нет/,
+        );
+    }
     assert.deepEqual(issues, []);
     console.log(width, "passed without network");
     await ctx.close();
