@@ -795,6 +795,44 @@ try {
     .filter({ hasText: "10,05%" })
     .waitFor();
   await guest.keyboard.press("Escape");
+  await guest
+    .getByRole("button", { name: "Спросить агента", exact: true })
+    .first()
+    .click();
+  const archiveAnswer = guest.locator("dialog[open]");
+  await archiveAnswer
+    .getByRole("button", {
+      name: "Что изменилось на сайте Сбера по депозитам?",
+    })
+    .click();
+  await archiveAnswer
+    .locator(".answer")
+    .filter({ hasText: "до 10,05% → до 10,75% годовых" })
+    .waitFor();
+  await archiveAnswer
+    .getByRole("button", { name: "Сравнить редакции [1]" })
+    .click();
+  await guest
+    .locator("dialog .currentText")
+    .filter({ hasText: "10,75%" })
+    .waitFor();
+  await guest.keyboard.press("Escape");
+  await archiveAnswer
+    .getByRole("button", { name: "Сохранить личный черновик" })
+    .click();
+  await guest.locator(".taskSummary .taskState.draft").waitFor();
+  const newWatchUrl =
+    url +
+    "/api/tasks/" +
+    new URLSearchParams(guest.url().split("?")[1]).get("task");
+  const futureWatch = await (await guest.request.get(newWatchUrl)).json();
+  assert.equal(futureWatch.next, null);
+  assert.deepEqual(futureWatch.history, []);
+  assert.deepEqual(futureWatch.task.sources, ["sites"]);
+  assert.deepEqual(futureWatch.task.products, ["deposit"]);
+  assert.deepEqual(futureWatch.task.banks, ["sber"]);
+  assert.equal(futureWatch.task.when.kind, "event");
+  assert.equal((await admin.request.get(newWatchUrl)).status(), 404);
   await guest.goto(url + "/#indices");
   const ixGroup = guest.getByLabel("Группа сравнения", { exact: true });
   await guest.locator(".ixStats").waitFor();

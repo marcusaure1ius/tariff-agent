@@ -79,7 +79,7 @@ function PackageChanges({ rows }) {
   );
 }
 
-export function PagePanel({ id }) {
+export function PagePanel({ id, onDismiss }) {
   const { bankName } = useApp();
   const [history, visit] = useState([id]);
   const current = history[history.length - 1];
@@ -101,7 +101,7 @@ export function PagePanel({ id }) {
   }, [current]);
   const p = page?.id === current ? page : null;
   return (
-    <Panel title="Условия на сайте">
+    <Panel title="Условия на сайте" onDismiss={onDismiss}>
       <section className="pageVersion">
         {history.length > 1 && (
           <button

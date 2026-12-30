@@ -22,6 +22,7 @@ from . import (
     placements,
     regions,
     site_history,
+    site_query,
     snapshots,
     sources,
     store,
@@ -58,6 +59,9 @@ ALIASES = {
     "ozon": r"\b(?:озон|ozon)",
     "wb": r"\bвб банк|\bwb[- ]?банк",
     "vtb": r"\bвтб\b",
+    "gpb": r"\bгазпромбанк|\bгпб\b",
+    "rshb": r"\bроссельхозбанк|\bрсхб\b",
+    "fora": r"\bфора[- ]?банк",
     "psb": r"\bпсб\b",
     "raif": r"\bрайф(?:ф?(?:айзен)?(?:банк)?)?(?:[аеуы]|ом)?\b",
 }
@@ -139,7 +143,7 @@ def wants_sites(text):
             q,
         )
         and not re.search(
-            r"https?://|новост|публикац|анонс|market\s*watch|пресс[- ]релиз|сборник|в документ",
+            r"https?://|новост|публикац|анонс|market\s*watch|пресс[- ]релиз|сборник|в документ|ошибк|недоступ|почему не обнов|не загруз|не открыл|сбой|последн\w* проверк",
             q,
         )
     )
@@ -248,17 +252,51 @@ def market_report(request, data):
     return report
 
 
-def site_report(request, data):
-    _, selected = chosen_banks(request, data)
+SITE_COLLECTIONS = ("sources", "notifications", "official_pages", "checks")
+
+
+def site_report(request, data, *, offer=False):
+    banks, selected = chosen_banks(request, data)
+    now = datetime.now(store.TZ)
+    try:
+        since, until, period = site_query.interval(request.question, now)
+        area, segment, phrase = site_query.criteria(request, banks_for, banks)
+    except site_query.Clarify as exc:
+        return result([], "", str(exc), unavailable=True)
+    if not (
+        request.market or request.banks or banks_for(request.question, banks)
+    ) and re.search(r"\b(?:сайте|сайта|странице|страницы)\s", request.question, re.I):
+        return result(
+            [],
+            "",
+            "Укажите название одного банка из реестра или запросите изменения на сайтах всех банков.",
+            unavailable=True,
+        )
+    if (
+        not request.independent
+        and sum(
+            bool(re.search(pattern, request.question, re.I))
+            for pattern in [*TOPIC.values(), r"\bрко\b|расч[её]тн\w+ сч[её]т"]
+        )
+        > 1
+    ):
+        return result(
+            [],
+            "",
+            "Уточните один продукт для поиска или создайте задание по нескольким продуктам.",
+            unavailable=True,
+        )
     product = request.product or product_for(request.question)
     archive = site_history.site_changes(
         data,
         banks=set(selected),
         product=product,
         limit=12,
-        query=request.query,
-        area=request.area,
-        segment=request.segment,
+        query=phrase,
+        area=area,
+        segment=segment,
+        since=since,
+        until=until,
     )
     items = []
     for event in archive["siteChanges"]:
@@ -280,22 +318,67 @@ def site_report(request, data):
     count = archive["siteTotal"]
     report = result(
         items,
-        f"Изменений на сайтах банков · {count}. Сверьте применимость условий с тарифным сборником.",
+        f"Изменений на сайтах банков · {count}."
+        + ("" if offer else " Сверьте применимость условий с тарифным сборником."),
         "В архиве пока нет подходящих изменений на сайтах.",
     )
     status = site_history.freshness(
         data,
         selected,
         product,
-        request.area,
-        request.segment,
-        int(datetime.now(store.TZ).timestamp()),
+        area,
+        segment,
+        int(now.timestamp()),
     )
     report.update(
         count=count, siteProduct=product, siteCoverage=status, gaps=status["gaps"]
     )
-    report["summary"] += " " + status["caption"]
+    report["summary"] = " ".join(
+        filter(None, [period, report["summary"], status["caption"]])
+    )
+    if offer and status["total"]:
+        report["watch"] = site_query.watch(selected, product, area, segment, phrase)
     return report
+
+
+def site_answer(question):
+    """Answer only from stored observations. No text from pages is sent to a model."""
+    report = site_report(
+        Read(tool="sites", question=question),
+        snapshots.read(*SITE_COLLECTIONS),
+        offer=True,
+    )
+    lines = [report["summary"]]
+    refs = []
+    for i, row in enumerate(report["items"][:4], 1):
+        observed = datetime.fromtimestamp(row["observedAt"], store.TZ)
+        name = sources.BANKS[row["bank"]][0]
+        context = " · ".join(filter(None, [name, row["title"], row["scope"]]))
+        lines.append(
+            f"{context}\n{row['text']}\nЗамечено {observed:%d.%m.%Y в %H:%M} МСК [{i}]"
+        )
+        refs.append(
+            dict(
+                n=i,
+                bank=row["bank"],
+                url=row["url"],
+                title=row["title"],
+                date=row["date"],
+                loc="Страница банка",
+                page=row["page"],
+            )
+        )
+    if report["count"] > len(refs):
+        lines.append(
+            f"Показаны последние {len(refs)}. Уточните пакет или период, чтобы посмотреть остальные."
+        )
+    if refs:
+        lines.append(
+            "Время указано по наблюдению Радара. Дату вступления в силу и условия проверьте в тарифном сборнике."
+        )
+    return dict(
+        text="\n\n".join(lines), refs=refs, siteHistory=True, watch=report.get("watch")
+    )
 
 
 def execute(request: Read):
@@ -311,7 +394,7 @@ def execute(request: Read):
     if tool == "sites":
         return site_report(
             request,
-            snapshots.read("sources", "notifications", "official_pages", "checks"),
+            snapshots.read(*SITE_COLLECTIONS),
         )
     if tool == "news":
         return snapshots.news_projection(

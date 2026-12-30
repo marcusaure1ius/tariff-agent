@@ -64,6 +64,7 @@ from . import (
     regions,
     research,
     research_api,
+    research_tools,
     resolution,
     reviewed,
     roster,
@@ -1173,6 +1174,12 @@ class Query(BaseModel):
 @app.post("/api/ask")
 def ask(q: Query):
     # Proposals and source URLs stay on the explicit, local confirmation path.
+    if research_tools.wants_sites(q.text):
+        return (
+            agent_service.call("ask", q)
+            if os.getenv("RADAR_AGENT_URL")
+            else agent_service.ask(q)
+        )
     if "://" not in q.text and (profile := model_settings.active()):
         meta = {}
         try:

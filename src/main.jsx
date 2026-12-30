@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import Inbox, { useInbox } from "./Inbox";
 import TestBuild from "./TestBuild";
 import { PagePanel } from "./OfficialPages";
+import { SiteDraft, SiteCitation } from "./SiteReply";
 import { SectionData } from "./SectionData";
 import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
 import { Input } from "@alfalab/core-components-input";
@@ -82,6 +83,7 @@ const AccountPanel = deferred(
 function Ask({ question = "" }) {
   const { db, bankName, go, close, show, submit, busy } = useApp();
   const [voice, talk] = useState(false);
+  const [observedPage, viewPage] = useState(null);
   const [q, set] = useState(question),
     [result, answer] = useState(),
     [loading, wait] = useState(false);
@@ -106,19 +108,30 @@ function Ask({ question = "" }) {
     set(text);
     wait(true);
     try {
-      answer({ ...(await api("ask", { text })), request: text.trim() });
+      const data = await api("ask", { text });
+      answer({
+        ...data,
+        request: text.trim(),
+        requestId: data.watch
+          ? crypto.getRandomValues(new Uint32Array(4)).join("-")
+          : undefined,
+      });
     } catch (e) {
       answer({ text: e.message });
     } finally {
       wait(false);
     }
   }
+  if (observedPage)
+    return <PagePanel id={observedPage} onDismiss={() => viewPage(null)} />;
   return (
     <Panel title="Спросить агента">
       <small>
-        {db.model
-          ? "Вопрос обрабатывается во внешней модели. Используйте только открытые данные."
-          : "Поиск по документам и новостям на этом устройстве"}
+        {result?.siteHistory && result.request === q.trim()
+          ? "Ответ по архиву сайтов на сервере Радара. Модель не вызывалась."
+          : db.model
+            ? "Для части вопросов используется внешняя модель. Используйте только открытые данные."
+            : "Поиск по документам и новостям на этом устройстве"}
       </small>
       <form
         onSubmit={(e) => {
@@ -169,6 +182,7 @@ function Ask({ question = "" }) {
           "Сравни «Ноль за обслуживание» Альфы и «Простой» Т-Банка для ЮЛ в Москве за месяц с 500 000 ₽ поступлений и 10 внешними платежами.",
           "Сколько стоит платёж в Т-Банке?",
           "Какие тарифы изменились?",
+          "Что изменилось на сайте Сбера по депозитам?",
           "Какие продукты запустили?",
           "Добавь банк Хлынов https://www.bank-hlynov.ru/business/rko-dlya-biznesa/",
         ].map((t) => (
@@ -244,8 +258,20 @@ function Ask({ question = "" }) {
                   {r.title}
                   {r.loc && " · " + r.loc} {r.date}
                 </External>
+                {result.siteHistory && (
+                  <SiteCitation record={r} onOpen={viewPage} />
+                )}
               </p>
             ))}
+            {db.account && result.siteHistory && result.watch && (
+              <SiteDraft
+                key={result.requestId}
+                result={result}
+                disabled={
+                  voice || busy || loading || result.request !== q.trim()
+                }
+              />
+            )}
             {result.rows?.map((r, i) => (
               <button
                 className="line flex"

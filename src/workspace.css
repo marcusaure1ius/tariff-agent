@@ -545,3 +545,25 @@ form textarea {
     padding: 14px 10px;
   }
 }
+
+.citation .siteCitation {
+  display: block;
+  margin-top: 6px;
+}
+.siteDraft {
+  display: grid;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #dadee8;
+  overflow-wrap: anywhere;
+}
+.siteDraft small {
+  line-height: 1.45;
+}
+.siteDraft > button {
+  max-width: 100%;
+  white-space: normal;
+}

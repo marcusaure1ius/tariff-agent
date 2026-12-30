@@ -66,11 +66,15 @@ def health():
 
 @app.post("/internal/v1/ask", dependencies=[Depends(authorize)])
 def ask(payload: Question):
+    if research_tools.wants_sites(payload.text):
+        return research_tools.site_answer(payload.text)
     return assistant.ask(payload.text, snapshots.dashboard())
 
 
 @app.post("/internal/v1/lookup", dependencies=[Depends(authorize)])
 def lookup(payload: Routed):
+    if research_tools.wants_sites(payload.text):
+        return research_tools.site_answer(payload.text)
     return assistant.fallback(
         payload.text, snapshots.dashboard(), intent=payload.intent
     )

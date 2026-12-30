@@ -85,6 +85,8 @@ def site_changes(
     area="",
     segment="",
     query="",
+    since=None,
+    until=None,
 ):
     """Filter BEFORE ranking so an older bank or package is never crowded out."""
     reviewed = set()
@@ -126,6 +128,8 @@ def site_changes(
             or (area and (not region or not note.get("region")))
             or not regions.same_area(note, region, segment)
             or not (at := moment(note.get("date")))
+            or (since is not None and at < since)
+            or (until is not None and at >= until)
             or not (match := selected_text(note, phrase))
         ):
             continue
@@ -187,7 +191,7 @@ def freshness(state, banks, product, area, segment, now):
     absent = sorted(selected - {k[0] for k in pages})
     fresh = sum(pages.values())
     if pages:
-        caption = f"Страницы с успешной последней загрузкой за сутки · {fresh} из {len(pages)}."
+        caption = f"Свежие копии страниц за сутки · {fresh} из {len(pages)}."
         if absent:
             caption += f" Банков без подходящих страниц · {len(absent)}."
     else:
