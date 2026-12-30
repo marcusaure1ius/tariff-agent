@@ -53,16 +53,14 @@ def test_frozen_bundles_across_all_portraits_only_when_supported():
                 for page in profiles.ADDONS[code][4]
             )
     assert len(s[history.CALENDAR]["2027-01-31"]["refs"]) == 12
-    assert (
-        len(
-            [
-                k
-                for codes in s[history.CALENDAR]["2027-01-31"]["refs"].values()
-                for k in codes
-            ]
-        )
-        == 390
-    )
+    recorded = [
+        s[history.OFFERS][k]
+        for values in s[history.CALENDAR]["2027-01-31"]["refs"].values()
+        for k in values
+    ]
+    # The only supporting VTB workbook in this fixture ended on December 20.
+    assert not any(r["bank"] == "vtb" for r in recorded)
+    assert len(recorded) == 390 - 4 * 12
 
 
 def test_pro_full_month_and_partial_month_are_distinct_from_transfer_allowance():

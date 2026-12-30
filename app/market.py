@@ -438,6 +438,7 @@ def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
             "profile_history",
             "profile_days",
             "profile_insights",
+            "official_pages",
             rko_history.CALENDAR,
             rko_history.OFFERS,
         )

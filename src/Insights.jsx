@@ -24,6 +24,7 @@ import {
   fit,
   label,
   pick as selectPrice,
+  pricingVersion,
   available,
   cause,
 } from "./portraitModel";
@@ -38,6 +39,7 @@ const bankOptions = (db) =>
   Object.fromEntries(Object.entries(db.banks).map(([k, v]) => [k, v[0]]));
 export function useLoad(path, version) {
   const [value, set] = useState(null),
+    [loaded, mark] = useState(null),
     [error, fail] = useState("");
   useEffect(() => {
     if (!path) return;
@@ -46,16 +48,24 @@ export function useLoad(path, version) {
       .then((v) => {
         if (!stale) {
           set(v);
+          if (path === "profiles") mark(version);
           fail("");
         }
       })
       .catch((e) => {
-        if (!stale) fail(e.message);
+        if (!stale) {
+          if (path === "profiles") {
+            set(null);
+            mark(version);
+          }
+          fail(e.message);
+        }
       });
     return () => {
       stale = true;
     };
   }, [path, version]);
+  if (path === "profiles" && loaded !== version) return [null, ""];
   return [value, error];
 }
 export function Sources({ refs }) {
@@ -438,13 +448,7 @@ export function Details({
 
 export function usePortraits() {
   const { db } = useApp();
-  const version = db.docs
-    .filter((d) => d.active)
-    .map(
-      (d) => d.id + ":" + d.rows.filter((r) => r.status === "rejected").length,
-    )
-    .join(",");
-  return useLoad("profiles", db.today + version);
+  return useLoad("profiles", pricingVersion(db));
 }
 
 export function MonthlyCosts({ data, error }) {
@@ -670,7 +674,10 @@ export function Alerts({ featured = [] }) {
       {items.map((r, i) => {
         const detail =
           r.type === "missing"
-            ? r.plan + " · нужна сверка редакции для расчёта"
+            ? r.plan +
+              (r.partial
+                ? " · для части сценариев нет подтверждённой цены"
+                : " · нужна сверка редакции для расчёта")
             : r.type === "profile"
               ? label(r) +
                 " · " +
@@ -729,7 +736,7 @@ export function Alerts({ featured = [] }) {
                 go(
                   r.type === "rate"
                     ? "history"
-                    : r.type === "missing"
+                    : r.type === "missing" && !r.partial
                       ? "docs"
                       : "profiles",
                 );

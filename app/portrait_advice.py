@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import profiles, scenarios
+from . import profiles, scenarios, store, vtb_portfolio
 from .sources import registry
 
 
@@ -77,7 +77,7 @@ def propose(s, p, a, benchmark):
     from the size of one fee: reprice shared tiers, minimums and subscriptions.
     """
     query = scenarios.Scenario(segment=p.segment, income=p.income, payments=p.payments)
-    bases, _ = scenarios.calculate(s, query, all_bases=True)
+    bases, _ = scenarios.calculate(s, query, bases_only=True)
     raw = next(r for r in bases if r["plan"] == a["plan"])
 
     def reaches(value):
@@ -198,9 +198,11 @@ def analyze(s, q):
         else profiles.presets(s)
     )
     result = {}
+    day = store.now()[:10]
+    schedule = vtb_portfolio.Schedule(s, day)
     for item in items:
         p = profiles.Profile(**item["profile"])
-        prices = profiles.compare(s, p)
+        prices = profiles.compare(s, p, as_of=day, schedule=schedule)
         offers = {}
         for k in order:
             if q.bank and k not in ("alfa", q.bank):

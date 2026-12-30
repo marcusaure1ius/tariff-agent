@@ -21,6 +21,7 @@ import {
   label,
   minimum,
   titleFor,
+  pricingVersion,
 } from "./portraitModel";
 import { Advice, useAdvice } from "./PortraitAdvice";
 import { Simulation, Timeline } from "./PortraitLab";
@@ -212,7 +213,7 @@ function SaveForm({ profile, onSaved, close }) {
   );
 }
 
-function Matrix({ results, banks, current, choose, view }) {
+function Matrix({ results, banks, current, choose, view, vtb }) {
   const { bankName } = useApp();
   return (
     <div className="scroll portraitScroll">
@@ -276,6 +277,27 @@ function Matrix({ results, banks, current, choose, view }) {
               {banks.map((k) => {
                 const r = offers[k];
                 const diff = alfa && r ? cent(r.total - alfa.total) : null;
+                const reason =
+                  k === "vtb" && (vtb?.note || vtb?.missing?.[p.id]);
+                if (!r && reason)
+                  return (
+                    <td key={k} data-title={bankName(k)}>
+                      <details
+                        className="portraitGap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <summary>Нет расчёта</summary>
+                        <small>
+                          {reason}{" "}
+                          {vtb?.document && (
+                            <External href={vtb.document.url}>
+                              Сборник ВТБ
+                            </External>
+                          )}
+                        </small>
+                      </details>
+                    </td>
+                  );
                 if (!r)
                   return (
                     <td
@@ -360,17 +382,7 @@ export function Profiles() {
   const [version, refresh] = useState(0);
   const [data, error] = useLoad(
     "profiles",
-    [
-      db.today,
-      db.digest.created,
-      version,
-      ...db.docs
-        .filter((d) => d.active)
-        .map(
-          (d) =>
-            d.id + ":" + d.rows.filter((r) => r.status === "rejected").length,
-        ),
-    ].join(","),
+    [db.digest.created, version, pricingVersion(db)].join(","),
   );
   const [prefs] = useState(() =>
     JSON.parse(settingsStore.getItem(preferenceKey) || "{}"),
@@ -439,6 +451,7 @@ export function Profiles() {
       (!mine || x.name),
   );
   const current = items.find((p) => p.id === id) || items[0];
+  const vtbGap = data.vtb?.missing?.[current?.id];
   const plans = (k) => choices(quotes.filter((r) => r.bank === k).map(label));
   const a = plans("alfa")[base] ? base : mode,
     b = plans(selectedBank)[rival] ? rival : mode;
@@ -677,8 +690,17 @@ export function Profiles() {
               />
             ) : (
               <>
+                {access !== "new" && data.vtb?.note && scope !== "pair" && (
+                  <p className="productHint">
+                    {data.vtb.note}{" "}
+                    <button className="link" onClick={() => go("sources")}>
+                      Проверить источники
+                    </button>
+                  </p>
+                )}
                 <Matrix
                   results={results}
+                  vtb={access === "new" ? null : data.vtb}
                   banks={banks}
                   current={current}
                   choose={choose}
@@ -744,12 +766,15 @@ export function Profiles() {
                   <p>
                     Москва, активный месяц без промо. ИП переводит себе внутри
                     банка, другим физлицам — по реквизитам в другой банк. Для
-                    снятия выбран банкомат своего банка. У Райффайзенбанка
-                    учитываем дневной лимит карты «Мир». По типу клиента
-                    исключаем пакеты с известными ограничениями. Для «Ноль за
-                    обслуживание» нужно проверить выручку до 350 млн ₽ и другие
-                    требования. Для остальных пакетов доступность подключения
-                    требует проверки. Прочерк означает, что полного расчёта нет.
+                    снятия выбран банкомат своего банка. Для ВТБ предполагаем
+                    регистрацию в Москве и действующий пакет. Плата за одну
+                    физическую карту входит в стоимость снятия. У
+                    Райффайзенбанка учитываем дневной лимит карты «Мир». По типу
+                    клиента исключаем пакеты с известными ограничениями. Для
+                    «Ноль за обслуживание» нужно проверить выручку до 350 млн ₽
+                    и другие требования. Для остальных пакетов доступность
+                    подключения требует проверки. Прочерк означает, что полного
+                    расчёта нет.
                   </p>
                 </details>
               </>
@@ -759,6 +784,14 @@ export function Profiles() {
             <>
               <div className="card pairPanel">
                 <h2>Разбор портрета · {titleFor(current)}</h2>
+                {access !== "new" && selectedBank === "vtb" && vtbGap && (
+                  <p className="productHint">
+                    {vtbGap}{" "}
+                    <External href={data.vtb.document.url}>
+                      Сборник ВТБ
+                    </External>
+                  </p>
+                )}
                 <div className="pair">
                   <div>
                     <Logo bank="alfa" />

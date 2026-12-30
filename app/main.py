@@ -73,6 +73,7 @@ from . import (
     task_runner,
     terms,
     triage,
+    vtb_portfolio,
     workspaces,
 )
 from .collect import TOPICS, error_text, trusted
@@ -479,9 +480,12 @@ def knowledge_base():
 @app.get("/api/profiles")
 def presets():
     s = access_api.private(snapshots.profiles())
-    prices = list(knowledge.costs(s))
+    schedule = vtb_portfolio.Schedule(s, store.now()[:10])
+    prices = list(knowledge.costs(s, schedule=schedule))
+    presets = list(profiles.presets(s))
     return dict(
-        presets=list(profiles.presets(s)),
+        presets=presets,
+        vtb=schedule.coverage(s, presets, prices),
         days=knowledge.comparable_days(s),
         parameters=[profiles.parameters(k) for k in profiles.ALFA],
         labels=profiles.LABELS,
@@ -740,7 +744,9 @@ class Compare(BaseModel):
 
 @app.post("/api/scenario")
 def scenario(q: scenarios.Scenario):
-    return scenarios.calculate(snapshots.read("docs", calculator=True), q)
+    return scenarios.calculate(
+        snapshots.read(*snapshots.CALCULATOR, calculator=True), q
+    )
 
 
 @app.post("/api/compare")

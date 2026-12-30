@@ -83,7 +83,7 @@ def calculator(state, day, q):
         # A reference from a current collection must pass the same checks
         # in Moscow as everywhere else. Never leak a weak calculator fallback
         # when the book is missing, stale, rejected or has a damaged text layer.
-        if row["bank"] == "tochka" or not row["evidence"]:
+        if row["bank"] == "tochka" or row.get("registration") or not row["evidence"]:
             continue
         doc = docs[row["evidence"][0]["doc"]]
         if not doc.get("url", "").startswith("https://") or not doc.get("capture"):

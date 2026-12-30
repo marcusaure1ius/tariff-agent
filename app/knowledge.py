@@ -6,7 +6,15 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from . import fingerprints as fp
-from . import portrait_advice, profiles, rko_history, scenarios, store, terms
+from . import (
+    portrait_advice,
+    profiles,
+    rko_history,
+    scenarios,
+    store,
+    terms,
+    vtb_portfolio,
+)
 from . import portrait_tariffs as ext
 
 SERVICE_CODES = {"cash": "withdraw", "transfers": "payment"}
@@ -54,11 +62,16 @@ def group(code):
 
 def rulebook(s):
     # Read the same edition-gated rules used by the calculator, including IP-only plans.
+    today = store.now()[:10]
+    schedule = vtb_portfolio.Schedule(s, today)
     bases, offers = scenarios.calculate(
-        s, scenarios.Scenario(segment="ИП", young_ip=True), all_bases=True
+        s,
+        scenarios.Scenario(segment="ИП", young_ip=True),
+        all_bases=True,
+        as_of=today,
+        schedule=schedule,
     )
     rejected = profiles.rejected_terms(s)
-    today = store.now()[:10]
     for row in bases + offers:
         ext.attach_support(s, row, today)
         bank, plan = row["bank"], row["plan"]
@@ -101,6 +114,10 @@ def rulebook(s):
             )
             if not profiles.blocked(rejected, row, "credit", refs):
                 yield record("credit", row["note"], refs)
+        if row.get("registration") and bank == "vtb":
+            for service, rule, refs in schedule.rules(plan):
+                yield record(service, rule, refs, "ИП" if service == "own" else segment)
+            continue
         if bank in ext.SUPPORT and not row.get("support"):
             continue
         for service, rule, pages in profiles.rules(row):
@@ -297,16 +314,21 @@ def catalogue(s):
     )
 
 
-def costs(s, *, hypothesis=None, capture=None):
+def costs(s, *, hypothesis=None, capture=None, schedule=None):
+    if capture:
+        schedule = capture.schedule
+    schedule = schedule or vtb_portfolio.Schedule(s, store.now()[:10])
     for preset in profiles.presets(s):
         rows = profiles.compare(
             s,
             profiles.Profile(**preset["profile"]),
             hypothesis=hypothesis,
-            as_of=capture.day if capture else None,
+            as_of=schedule.day,
+            schedule=schedule,
         )
         for row in rows:
-            if capture:
+            # Regional quotes are already recorded for both zones in Capture.finish().
+            if capture and not row.get("registration"):
                 capture.collect(preset, row)
             yield dict(
                 profile=preset["id"],
@@ -326,6 +348,11 @@ def costs(s, *, hypothesis=None, capture=None):
                     and profiles.book_id(row) in ("SP308", "SP313")
                     else {}
                 ),
+                **(
+                    {"pricingRevision": vtb_portfolio.MARK}
+                    if row.get("registration")
+                    else {}
+                ),
                 docs=list(
                     dict.fromkeys(x["doc"] for x in row["evidence"] if "doc" in x)
                 ),
@@ -337,9 +364,14 @@ def comparable_days(s):
     partial = ("alfa", scenarios.ALFA["SP313"][0])
     return {
         day: {
-            key: value
+            key: value[:3]
             for key, value in daily.items()
             if tuple(key.split("|")[1:3]) != partial
+            and (
+                day <= vtb_portfolio.LEGACY_END
+                or key.split("|")[1:2] != ["vtb"]
+                or value[3:] == [vtb_portfolio.MARK]
+            )
         }
         for day, daily in s.get("profile_days", {}).items()
     }
@@ -376,6 +408,8 @@ def checkpoint(s, stamp, *, update_index=True):
         key = identity(r)
         if not r.get("missingFee"):
             snapshot[key] = [r["total"], len(r["paid"]), r["access"]]
+            if r.get("pricingRevision") == vtb_portfolio.MARK:
+                snapshot[key].append(vtb_portfolio.MARK)
         seen.add(key)
         prev = last.get(key)
         # A calculation fix with unchanged evidence is not a bank price change.
@@ -392,7 +426,7 @@ def checkpoint(s, stamp, *, update_index=True):
             continue
         if (
             prev
-            and not (repriced and prev["docs"] == r["docs"])
+            and not (repriced and (prev["docs"] == r["docs"] or r["bank"] == "vtb"))
             and not prev.get("estimate")
             and not r["estimate"]
             and Decimal(prev["total"]) != Decimal(r["total"])
@@ -474,21 +508,37 @@ def alerts(s):
                         groups=sorted({group(k) for k in r["fields"]}),
                     )
                 )
-        missing = set()
+        # The archive retains every quote, even if a portrait was deleted
+        # or a package spelling changed. Compare coverage before alerting.
+        available = defaultdict(set)
+        gaps = defaultdict(list)
         for row in s.get("profile_prices", {}).values():
-            if (
-                row.get("missing")
-                and include(row["bank"], [group(k) for k in row["costs"]])
-                and (row["bank"], row["plan"]) not in missing
-            ):
-                missing.add((row["bank"], row["plan"]))
-                result.append(
-                    dict(
-                        type="missing",
-                        bank=row["bank"],
-                        plan=row["plan"],
-                        date=row["missing"],
-                        docs=row["docs"],
-                    )
+            if row["profile"] not in presets:
+                continue
+            plan = row["plan"]
+            if row["bank"] == "vtb" and plan == "Все включено":
+                plan = "Всё включено"
+            key = row["bank"], plan
+            if not row.get("missing"):
+                available[key].add((row["profile"], row["addon"]))
+            elif include(row["bank"], [group(k) for k in row["costs"]]):
+                gaps[key].append(row)
+        for key, rows in gaps.items():
+            absent = [
+                r for r in rows if (r["profile"], r["addon"]) not in available[key]
+            ]
+            if not absent:
+                continue
+            bank, plan = key
+            newest = max(absent, key=lambda r: r["missing"])
+            result.append(
+                dict(
+                    type="missing",
+                    bank=bank,
+                    plan=plan,
+                    date=newest["missing"],
+                    docs=newest["docs"],
+                    **({"partial": True} if available[key] else {}),
                 )
+            )
     return sorted(result, key=lambda r: r["date"], reverse=True)

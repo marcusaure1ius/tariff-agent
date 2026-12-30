@@ -506,3 +506,222 @@ def test_prompt_keeps_regions_distinct_from_bank_names_and_cities(text, place):
     from app import regions
 
     assert regions.question_area(text, {}) == place
+
+
+def with_previous(approved):
+    from app import scenarios, sources
+
+    s, _, _ = approved
+    for uid, link, sha in (
+        ("previous", sources.SUPPORT["vtb"][0], sources.SUPPORT["vtb"][2]),
+        ("leaflet", "https://www.vtb.ru/packages.pdf", scenarios.EDITIONS["vtb"]),
+    ):
+        s["docs"].append(
+            dict(
+                id=uid,
+                title=uid,
+                bank="vtb",
+                hash=sha,
+                url=link,
+                active=True,
+                date="2026-12-14",
+                rows=[],
+            )
+        )
+    return s
+
+
+def test_workbook_is_shared_by_calculator_knowledge_and_both_registration_groups(
+    approved, monkeypatch
+):
+    from app import knowledge, profiles, scenarios
+
+    monkeypatch.setattr(store, "now", lambda: AT)
+    s = with_previous(approved)
+    knowledge.checkpoint(s, AT)
+    assert len(s[rko_history.CALENDAR][DAY]["refs"]) == 5
+    rows = list(knowledge.costs(s))
+    assert len(rows) == 15 and all(item["docs"] == ["3" * 32] for item in rows)
+    rules = list(knowledge.rulebook(s))
+    assert len(rules) == 18 and all(x["evidence"][0]["doc"] == "3" * 32 for x in rules)
+    for key, preset in rko_history.BUILTINS.items():
+        options = quote_at(s, profile=key)["detail"]["options"].get("vtb", [])
+        prices = profiles.compare(s, profiles.Profile(**preset))
+        if preset["person"] > 150000:
+            assert prices == [] and not options
+            continue
+        keys = s[rko_history.CALENDAR][DAY]["refs"][key]
+        assert len(keys) == len(set(keys)) == 6
+        assert len(prices) == len(options) == 3
+        for price in prices:
+            row = next(x for x in options if x["plan"] == price["plan"])
+            assert price["registration"] == dict(
+                start=DAY, zone=bank.MAIN, method=portfolio.MARK
+            )
+            assert price["access"] == "existing" and not price["estimate"]
+            assert price["total"] == sum(price["costs"].values())
+            assert {k: str(v) for k, v in price["costs"].items()} == {
+                k: v for k, v in row["costs"].items() if k != "pro"
+            }
+            assert len(price["evidence"]) == 1 and "1_4" in price["evidence"][0]["loc"]
+            assert price["evidence"][0]["url"] == "/api/file/" + "3" * 32
+            assert ("own" in price["terms"]) == (preset["segment"] == "ИП")
+    _, simple = scenarios.calculate(s, scenarios.Scenario(payments=8), all_bases=True)
+    assert len(simple) == 3 and simple[0]["total"] == 1007 + 33
+    assert not scenarios.calculate(s, scenarios.Scenario(region=""), all_bases=True)[1]
+    assert all("/api/file/" + "3" * 32 == r["evidence"][0]["url"] for r in simple)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "unpublished",
+        "unknown",
+        "stale",
+        "missing",
+        "rejected",
+        "changed",
+        "unavailable",
+    ],
+)
+def test_no_fallback_to_old_leaflet_if_new_basis_fails(approved, monkeypatch, reason):
+    from app import knowledge, profiles, scenarios
+
+    monkeypatch.setattr(store, "now", lambda: AT)
+    s = with_previous(approved)
+    doc = s["docs"][0]
+    if reason == "unpublished":
+        s["official_pages"] = []
+    elif reason == "stale":
+        s["checks"]["vtb"]["date"] = "2026-12-27T04:30:00+03:00"
+        s["official_pages"][0]["last"] = s["checks"]["vtb"]["date"]
+    elif reason == "unknown":
+        s["docs"].append(dict(doc, id="other", hash="f" * 64))
+    elif reason == "missing":
+        s["checks"]["vtb"]["pageIds"] = []
+    elif reason == "rejected":
+        doc["rows"][0]["status"] = "rejected"
+    elif reason == "changed":
+        doc["hash"] = "a" * 64
+    else:
+        s["checks"]["vtb"]["attempts"][0]["state"] = "error"
+    assert not profiles.compare(s, profiles.Profile(**rko_history.BUILTINS["org1"]))
+    assert not scenarios.calculate(s, scenarios.Scenario(), all_bases=True)[1]
+    assert not list(knowledge.rulebook(s))
+    assert not list(knowledge.costs(s))
+    assert portfolio.Schedule(s, DAY).coverage(s, [], [])["status"] == "missing"
+
+
+def test_revised_pricing_does_not_generate_a_bank_change_and_old_prices_stay_auditable(
+    approved, monkeypatch
+):
+    from app import knowledge
+
+    monkeypatch.setattr(store, "now", lambda: AT)
+    s = with_previous(approved)
+    sample = next(x for x in knowledge.costs(s) if x["profile"] == "org1")
+    k = knowledge.identity(sample)
+    old = dict(sample, total="1", docs=["leaflet", "previous"])
+    old.pop("pricingRevision")
+    s["profile_prices"] = {k: old}
+    older = [old["total"], 0, "all"]
+    s["profile_days"] = {"2026-12-20": {k: older}, "2026-12-21": {k: older}}
+    knowledge.checkpoint(s, AT)
+    assert not s["profile_history"]
+    assert s["profile_days"]["2026-12-21"][k] == older
+    projected = knowledge.comparable_days(s)
+    assert projected["2026-12-20"][k] == older
+    assert k not in projected["2026-12-21"]
+    assert projected[DAY][k] == [sample["total"], len(sample["paid"]), "existing"]
+    assert s["profile_days"][DAY][k][3] == portfolio.MARK
+    # The method is now the same. A genuine new price still raises an event.
+    baseline = s["profile_prices"][k]
+    baseline["total"] = "2"
+    baseline["costs"]["monthly"] = "2"
+    knowledge.checkpoint(s, AT)
+    assert len(s["profile_history"]) == 1 and s["profile_history"][0]["fields"] == [
+        "monthly"
+    ]
+
+
+def test_missing_alert_distinguishes_a_partial_coverage_gap_from_expiry(
+    approved, monkeypatch
+):
+    from app import knowledge
+
+    s = with_previous(approved)
+    s["history"] = []
+    previous = "2026-12-19T12:00:00+03:00"
+    monkeypatch.setattr(store, "now", lambda: previous)
+    knowledge.checkpoint(s, previous)
+    assert len(s["profile_prices"]) == 48
+    monkeypatch.setattr(store, "now", lambda: AT)
+    knowledge.checkpoint(s, AT)
+    alerts = knowledge.alerts(s)
+    assert not s["profile_history"]
+    assert {a["plan"] for a in alerts if a.get("partial")} == {
+        "Самое важное",
+        "Всё включено",
+        "Большие обороты",
+    }
+    assert [a["plan"] for a in alerts if not a.get("partial")] == ["Всё по делу"]
+    # A historical spelling is not a second loss of coverage.
+    s["profile_prices"] = {
+        key: row for key, row in s["profile_prices"].items() if row["profile"] == "org1"
+    }
+    assert [a["plan"] for a in knowledge.alerts(s)] == ["Всё по делу"]
+    assert any(
+        row.get("missing") and row["plan"] == "Все включено"
+        for row in s["profile_prices"].values()
+    )
+    s["checks"] = {}
+    knowledge.checkpoint(s, AT)
+    assert len(knowledge.alerts(s)) == 4
+    assert not any(a.get("partial") for a in knowledge.alerts(s))
+
+
+def test_previous_auxiliary_schedule_has_closed_dates(approved):
+    from app import profiles
+
+    s = with_previous(approved)
+    p = profiles.Profile(**rko_history.BUILTINS["org0"])
+    assert not profiles.compare(s, p, as_of="2026-12-13")
+    for day in ("2026-12-14", "2026-12-20"):
+        legacy = profiles.compare(s, p, as_of=day)
+        assert len(legacy) == 4 and all("registration" not in row for row in legacy)
+    assert not profiles.compare(s, p, as_of="2026-12-21")
+    assert not profiles.compare(s, p, as_of="2026-12-29")
+    for uid in ("previous", "leaflet"):
+        doc = next(d for d in s["docs"] if d["id"] == uid)
+        doc["date"] = "2026-12-16T07:00:00+03:00"
+        assert not profiles.compare(s, p, as_of="2026-12-15")
+        assert len(profiles.compare(s, p, as_of="2026-12-16")) == 4
+        doc["date"] = "2026-12-14"
+
+
+def test_portrait_api_requires_a_published_edition(approved, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    monkeypatch.setattr(store, "now", lambda: AT)
+    with TestClient(main.app, headers={"X-Tariff": "local"}) as c:
+        s = with_previous(approved)
+        with store.LOCK:
+            store.commit(s)
+        panel = c.get("/api/profiles").json()
+        assert len(panel["prices"]) == 15
+        assert panel["vtb"]["start"] == DAY and len(panel["vtb"]["missing"]) == 7
+        assert panel["vtb"]["missing"]["ip4"] == portfolio.ABOVE
+        body = rko_history.BUILTINS["org1"]
+        rows = c.post("/api/profiles/calculate", json=body).json()
+        assert len(rows) == 3 and rows[0]["costs"]["cash"] == 835
+        assert (
+            c.post("/api/profiles/calculate", json=dict(body, own_count=3)).json() == []
+        )
+        with store.LOCK:
+            s["checks"].clear()
+            store.commit(s)
+        panel = c.get("/api/profiles").json()
+        assert not panel["prices"] and panel["vtb"]["status"] == "missing"
+        assert c.post("/api/profiles/calculate", json=body).json() == []

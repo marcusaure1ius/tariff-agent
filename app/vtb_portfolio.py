@@ -18,6 +18,11 @@ EDITIONS = {
 }
 SECTIONS = "f9131c3348230ab176f4c1d6ba5a66117b9d926773f088a7e772ec3a01ea72ac"
 MARK = "vtb-standard-month-v1"
+# The auxiliary workbook linked in sources.SUPPORT covers a closed period
+# in the bank's official SME archive. It cannot price subsequent profiles.
+LEGACY_START = "2026-12-14"
+LEGACY_END = "2026-12-20"
+PREVIOUS_END = {"2026-12-21": "2026-12-27"}
 ABOVE = "ВТБ · переводы физлицам свыше 150 000 ₽. Требуется сверка базы комиссии в п. 1.5.2.1.4."
 ASSUMPTION = (
     "ВТБ · регистрация совпадает с регионом сравнения. Обычный счёт МСБ, полный месяц без смены пакета, "
@@ -38,6 +43,9 @@ def sections(pages):
 
 def edition(state, day):
     """A newer unknown publication or two conflicting books must stop pricing."""
+    # The same-day check must bind both the dated workbook and its listing.
+    if (state.get("checks", {}).get("vtb", {}).get("date") or "")[:10] != day:
+        return
     by_date = {}
     docs = []
     for doc in state.get("docs", []):
@@ -50,7 +58,11 @@ def edition(state, day):
     if not by_date:
         return
     start = max(by_date)
-    if start not in EDITIONS or len(by_date[start]) != 1:
+    if (
+        start not in EDITIONS
+        or len(by_date[start]) != 1
+        or day > PREVIOUS_END.get(start, "9999")
+    ):
         return
     (doc,) = by_date[start]
     if (
@@ -101,6 +113,48 @@ def edition(state, day):
         return doc, start, packages
 
 
+def atm_charge(south):
+    return ("1", 100) if south else ("2", 500)
+
+
+def details(package):
+    n, fee, extra = package
+    south = fee["region"] == book.SOUTH
+    free = extra["limit"]
+    cash_limit = n == 276
+    rate, minimum = atm_charge(south)
+    if south:
+        atm = f"1_17 · строки {n + 52}–{n + 53}"
+    else:
+        atm = (
+            "1_17 · строки 340–342 и 366–369" if cash_limit else "1_4 · строки 212–213"
+        )
+    locs = [
+        "Titl · B36",
+        f"1_17 · строки {n - 1}–{n + 28}",
+        "1_17 · строки 1082–1086, 1475–1482"
+        if south
+        else "1_17 · строки 691, 1084–1086, 1475–1482",
+        "1_1 · строки 143–157, 172–183, 225–244",
+        "1_4 · строки 199–204, 325–326 и 407",
+        atm,
+    ]
+    cash_text = f"Одна операция в банкомате ВТБ. {rate}%, минимум {minimum} ₽."
+    if cash_limit:
+        cash_text = (
+            "Одна операция в банкомате ВТБ до 150 000 ₽ включительно без комиссии."
+        )
+    return locs, dict(
+        monthly="Пакет без аванса за несколько месяцев. Включены счёт в рублях и ВТБ Бизнес.",
+        credit="Обычные безналичные поступления без СБП и эквайринга. Исключены специальные отраслевые условия.",
+        transfers=f"Сначала обычные платежи ЮЛ через ДБО до 100 млн ₽ каждый. Включено {free}, далее {extra['amount']} ₽ за документ.",
+        own="ИП переводит доход на собственный счёт физлица в ВТБ с совпадающим ИНН.",
+        person="Обычный перевод в другой банк до 150 000 ₽. Поручение расходует оставшийся лимит платежей, сверх него оплачивается отдельно.",
+        cash=cash_text
+        + " Плата за карту включена в снятие один раз за месяц. 250 ₽ и 55 ₽ НДС.",
+    )
+
+
 def quote(profile, doc, start, package):
     """One ordinary month. The monthly ATM card charge includes VAT.
 
@@ -123,7 +177,7 @@ def quote(profile, doc, start, package):
     ):
         return
     cash_limit = cash_limit_for_large if n == 276 else 0
-    rate, minimum = ("1", 100) if south else ("2", 500)
+    rate, minimum = atm_charge(south)
     withdrawal = (
         max(Decimal(minimum), scenarios.charge(cash, rate))
         if cash > cash_limit
@@ -138,27 +192,7 @@ def quote(profile, doc, start, package):
         person=extra["amount"] if person and payments >= free else 0,
         cash=withdrawal + card,
     )
-    if south:
-        atm = f"1_17 · строки {n + 52}–{n + 53}"
-    else:
-        atm = (
-            "1_17 · строки 340–342 и 366–369" if cash_limit else "1_4 · строки 212–213"
-        )
-    locs = [
-        "Titl · B36",
-        f"1_17 · строки {n - 1}–{n + 28}",
-        "1_17 · строки 1082–1086, 1475–1482"
-        if south
-        else "1_17 · строки 691, 1084–1086, 1475–1482",
-        "1_1 · строки 143–157, 172–183, 225–244",
-        "1_4 · строки 199–204, 325–326 и 407",
-        atm,
-    ]
-    cash_text = f"Одна операция в банкомате ВТБ. {rate}%, минимум {minimum} ₽."
-    if cash_limit:
-        cash_text = (
-            "Одна операция в банкомате ВТБ до 150 000 ₽ включительно без комиссии."
-        )
+    locs, terms = details(package)
     return dict(
         bank="vtb",
         plan=fee["plan"],
@@ -167,15 +201,7 @@ def quote(profile, doc, start, package):
         limits=dict(transfers=free, own=None, person=150000, cash=cash_limit),
         total=sum(cost.values()),
         costs=cost,
-        terms=dict(
-            monthly="Пакет без аванса за несколько месяцев. Включены счёт в рублях и ВТБ Бизнес.",
-            credit="Обычные безналичные поступления без СБП и эквайринга. Исключены специальные отраслевые условия.",
-            transfers=f"Сначала обычные платежи ЮЛ через ДБО до 100 млн ₽ каждый. Включено {free}, далее {extra['amount']} ₽ за документ.",
-            own="ИП переводит доход на собственный счёт физлица в ВТБ с совпадающим ИНН.",
-            person="Обычный перевод в другой банк до 150 000 ₽. Поручение расходует оставшийся лимит платежей, сверх него оплачивается отдельно.",
-            cash=cash_text
-            + " Плата за карту включена в снятие один раз за месяц. 250 ₽ и 55 ₽ НДС.",
-        ),
+        terms=terms,
         note=ASSUMPTION
         + " Учтены только проверенные пакеты с подтверждёнными ценами на дату.",
         evidence=[dict(doc=doc["id"], loc=loc) for loc in locs],
@@ -189,3 +215,114 @@ def registration_scope(registration):
     if registration.get("zone") == book.MAIN:
         return [x for x in regions.REGISTRATION if x not in book.AREA]
     return []
+
+
+def citation(doc, locations):
+    return dict(
+        doc=doc["id"],
+        loc=" · ".join(locations),
+        date=doc["date"][:10],
+        title=doc.get("title") or "Сборник ВТБ для малого и среднего бизнеса",
+        url=f"/api/file/{doc['id']}",
+    )
+
+
+class Schedule:
+    """Only share a verified publication inside the current read transaction."""
+
+    def __init__(self, state, day):
+        self.day = day
+        self.publication = edition(state, day) if day > LEGACY_END else None
+        self.moscow = {}
+        if self.publication:
+            doc, start, packages = self.publication
+            for package in packages:
+                _, fee, _ = package
+                if fee["region"] == book.MAIN:
+                    self.moscow[fee["plan"]] = (doc, start, package)
+
+    def coverage(self, state, presets, prices):
+        if self.day <= LEGACY_END or not any(
+            d.get("bank") == "vtb" for d in state.get("docs", ())
+        ):
+            return None
+        if not self.moscow:
+            return dict(
+                status="missing",
+                note="ВТБ · на дату расчёта нет подтверждённых условий пакета. Суммы из прошлых редакций исключены из сравнения.",
+            )
+        quoted = {r["profile"] for r in prices if r["bank"] == "vtb"}
+        doc, start, _ = next(iter(self.moscow.values()))
+        return dict(
+            status="checked",
+            start=start,
+            document=citation(doc, ["Titl · B36", "1_17"]),
+            missing={
+                item["id"]: ABOVE
+                if item["profile"]["person"] > 150000
+                else "ВТБ · для этих операций нет полного проверенного расчёта."
+                for item in presets
+                if item["id"] not in quoted
+            },
+        )
+
+    def offers(self, payments):
+        for plan, (doc, start, package) in self.moscow.items():
+            n, fee, extra = package
+            free = extra["limit"]
+            transfers = max(0, payments - free) * extra["amount"]
+            yield dict(
+                bank="vtb",
+                plan=plan,
+                monthly=fee["amount"],
+                free=free,
+                price=extra["amount"],
+                credit=Decimal(0),
+                transfers=transfers,
+                total=Decimal(fee["amount"] + transfers),
+                registration=dict(start=start, zone=book.MAIN, method=MARK),
+                note="ВТБ · регистрация в Москве, действующий пакет, оплата за один месяц. Учтены обычные поручения до 100 млн ₽ каждое. Сборник от "
+                + ".".join(reversed(start.split("-")))
+                + ".",
+                evidence=[
+                    citation(doc, ["Titl · B36", f"1_17 · строки {n - 1}–{n + 28}"])
+                ],
+            )
+
+    def rules(self, plan):
+        doc, _, package = self.moscow[plan]
+        locs, rules = details(package)
+        for service in ("credit", "own", "person", "cash"):
+            yield service, rules[service], [citation(doc, locs)]
+
+    def portrait(self, plan, profile):
+        doc, start, package = self.moscow[plan]
+        if not any(x["profile"] == profile for x in profiles.presets()):
+            return
+        result = quote(profile, doc, start, package)
+        if not result:
+            return
+        if profile["segment"] != "ИП":
+            result["terms"].pop("own")
+        active = [
+            k
+            for k, field in (
+                ("credit", "income"),
+                ("transfers", "payments"),
+                ("own", "own"),
+                ("person", "person"),
+                ("cash", "cash"),
+            )
+            if profile[field]
+        ]
+        result.update(
+            paid=[k for k in active if result["costs"][k]],
+            active=len(active),
+            estimate=False,
+            evidence=[citation(doc, [e["loc"] for e in result["evidence"]])],
+            note="Регистрация в Москве. Сборник ВТБ от "
+            + ".".join(reversed(start.split("-")))
+            + ". "
+            + result["note"],
+        )
+        return result

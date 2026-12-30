@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import portrait_tariffs as ext
-from . import scenarios, store
+from . import scenarios, store, vtb_portfolio
 
 DECK = "https://docs.google.com/presentation/d/1TF1A1eKdsnAmqQCNMk-Z259ZG1x-QPhhvDqYTrKjj5A/edit#slide=id."
 SLIDES = {"ИП": "h6d0524afbaae79d8_50_548", "ЮЛ": "h6d0524afbaae79d8_50_694"}
@@ -571,13 +571,20 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
     )
 
 
-def compare(s, p, *, hypothesis=None, as_of=None):
+def compare(s, p, *, hypothesis=None, as_of=None, schedule=None):
     q = scenarios.Scenario(segment=p.segment, income=p.income, payments=p.payments)
-    bases, offers = scenarios.calculate(s, q, all_bases=True, as_of=as_of)
+    today = as_of or store.now()[:10]
+    schedule = schedule or vtb_portfolio.Schedule(s, today)
+    bases, offers = scenarios.calculate(
+        s, q, all_bases=True, as_of=today, schedule=schedule
+    )
     rejected = rejected_terms(s)
     results = []
-    today = as_of or store.now()[:10]
     for row in bases + offers:
+        if row.get("registration") and row["bank"] == "vtb":
+            if item := schedule.portrait(row["plan"], p.model_dump()):
+                results.append(item)
+            continue
         ext.attach_support(s, row, today)
         variants = (
             [False, True]

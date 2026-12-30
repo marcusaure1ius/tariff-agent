@@ -425,6 +425,68 @@ def check_journal(url):
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(ident))
 
 
+def check_portfolio_projection():
+    from app import scenarios, snapshots
+
+    # A newer, unrecognised workbook must still block the prior price.
+    # The read projection also needs the publication record and approvals.
+    proved = dict(status="approved", approved=True, cell="E140")
+    rejected = dict(status="rejected", approved=False, cell="E168")
+    unseen = dict(status="review", approved=False)
+    docs = [
+        dict(
+            id="cal-vtb",
+            bank="vtb",
+            active=True,
+            hash="1" * 64,
+            rows=[proved, rejected, unseen],
+        ),
+        dict(id="cal-new", bank="vtb", active=True, hash="2" * 64, rows=[]),
+        dict(id="cal-inactive", bank="vtb", active=False, hash="3" * 64, rows=[]),
+        dict(
+            id="cal-alfa",
+            bank="alfa",
+            active=True,
+            hash=scenarios.EDITIONS["SP397"],
+            rows=[proved, rejected],
+        ),
+    ]
+    keys = ("docs", "checks", "official_pages", "sources")
+    with store.LOCK:
+        s = store.load(*keys)
+        previous = {k: s.get(k, {}) if k == "checks" else s.get(k, []) for k in keys}
+        s.update(
+            docs=docs,
+            checks={"vtb": {"captureId": "cal"}},
+            official_pages=[{"id": "catalogue", "bank": "vtb"}],
+            sources=[
+                {"bank": "vtb", "kind": "terms", "url": "https://example.org/rates"}
+            ],
+        )
+        store.commit(s)
+    try:
+        for result in (
+            snapshots.profiles(),
+            snapshots.read(*snapshots.CALCULATOR, calculator=True),
+        ):
+            assert [(d["id"], d["rows"]) for d in result["docs"]] == [
+                ("cal-vtb", [proved, rejected]),
+                ("cal-new", []),
+                ("cal-alfa", [rejected]),
+            ]
+            assert result["checks"]["vtb"]["captureId"] == "cal"
+            assert (
+                result["official_pages"] == s["official_pages"]
+                and result["sources"] == s["sources"]
+            )
+        assert store.load("docs")["docs"] == docs
+    finally:
+        with store.LOCK:
+            restored = store.load(*keys)
+            restored.update(previous)
+            store.commit(restored)
+
+
 def check():
     url = os.environ["TEST_DATABASE_URL"]
     if not url.split("?")[0].endswith("/radar_ci"):
@@ -433,6 +495,7 @@ def check():
     with tempfile.TemporaryDirectory() as temp:
         store.ROOT = Path(temp)
         db.initialize()
+        check_portfolio_projection()
         doc = str(uuid4())
         with store.LOCK:
             s = store.load()

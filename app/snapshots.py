@@ -22,17 +22,19 @@ PRODUCTS = (
     "history",
     "briefing",
 )
-PROFILES = (
-    "docs",
+CALCULATOR = ("docs", "checks", "official_pages", "sources")
+PROFILE_FIELDS = (
     "custom_profiles",
     "profile_history",
     "profile_days",
     "profile_insights",
     "profile_prices",
 )
+PROFILES = (*CALCULATOR, *PROFILE_FIELDS)
 DASHBOARD = (
     *PRODUCTS,
-    *PROFILES[1:],
+    *PROFILE_FIELDS,
+    "official_pages",
     "digests",
     "queue",
     "preferences",
@@ -121,15 +123,19 @@ def read(
     projection = "payload"
     params = [[key for key in collections if key not in journal.NAMES]]
     if calculator:
-        # Only the currently supported editions and explicit reviewer exclusions
-        # can affect these calculators. Keep source order, dates, and all origins.
+        # The VTB calculator must see newly published workbooks, approved
+        # cells and conflicting rows even if a new digest is not supported.
+        # Keep the same ordering, dates and origins as the index.
         projection = """
             CASE WHEN collection = 'docs' THEN (
               SELECT coalesce(jsonb_agg(
-                jsonb_set(d, '{rows}', jsonb_path_query_array(d, '$.rows[*] ? (@.status == "rejected")'))
+                jsonb_set(d, '{rows}', CASE WHEN d->>'bank'='vtb'
+                  THEN jsonb_path_query_array(d, '$.rows[*] ? (@.approved == true || @.status == "rejected")')
+                  ELSE jsonb_path_query_array(d, '$.rows[*] ? (@.status == "rejected")')
+                END)
                 ORDER BY pos), '[]'::jsonb)
               FROM jsonb_array_elements(payload) WITH ORDINALITY AS books(d, pos)
-              WHERE d->'active'='true'::jsonb AND d->>'hash' = ANY(%s)
+              WHERE d->'active'='true'::jsonb AND (d->>'bank'='vtb' OR d->>'hash' = ANY(%s))
             ) ELSE payload END
         """
         params.insert(

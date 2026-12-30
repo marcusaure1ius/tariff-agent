@@ -1,4 +1,5 @@
 import { settingsStore } from "./ui";
+import { pricingVersion } from "./portraitModel";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ArrowDown } from "lucide-react";
 import { useApp, api, Select, Logo, money, External } from "./ui";
@@ -116,15 +117,11 @@ function Offer({ row: r, base = false, payments }) {
 export function Scenario() {
   const { db, bankName, go, initialBank } = useApp();
   const [q, set] = useState(initial),
-    [data, update] = useState(null),
+    [response, update] = useState(null),
     [bank, pick] = useState(initialBank),
     [error, fail] = useState("");
-  const version = db.docs
-    .filter((d) => d.active)
-    .map(
-      (d) => d.id + ":" + d.rows.filter((r) => r.status === "rejected").length,
-    )
-    .join(",");
+  const version = pricingVersion(db);
+  const data = response?.revision === version ? response : null;
   useEffect(() => {
     let stale = false;
     fail("");
@@ -141,7 +138,7 @@ export function Scenario() {
       })
         .then((value) => {
           if (stale) return;
-          update(value);
+          update({ ...value, revision: version });
           try {
             settingsStore.setItem(storageKey, JSON.stringify(q));
           } catch {

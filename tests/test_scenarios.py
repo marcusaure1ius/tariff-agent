@@ -18,6 +18,12 @@ from app import (
 from app.sources import SUPPORT
 
 
+@pytest.fixture
+def historical_books(monkeypatch):
+    """All four VTB plans below use the auxiliary December 14–20 workbook."""
+    monkeypatch.setattr(store, "now", lambda: "2026-12-18T12:00:00+03:00")
+
+
 def state():
     return dict(
         docs=[
@@ -61,6 +67,7 @@ def find(result, bank, plan):
     return next(x for x in result["offers"] if x["bank"] == bank and x["plan"] == plan)
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_profile():
     result = scenario()
     assert len(result["plans"]) == 8
@@ -366,6 +373,7 @@ def test_repricing_previous_atm_floor_does_not_announce_a_bank_change(different_
     assert len(s["profile_history"]) == int(different_source)
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_deck_profiles_and_evidence():
     presets = list(profiles.presets())
     assert len(set(r["id"] for r in presets)) == 12
@@ -419,6 +427,7 @@ def test_tiers_fixed_components_and_order():
     )
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_knowledge_refs_and_rejected_edition():
     s = state()
     rows = knowledge.catalogue(s)["rules"]
@@ -443,6 +452,7 @@ def test_knowledge_refs_and_rejected_edition():
     )
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_history_and_missing_checkpoint(monkeypatch):
     s = dict(state(), history=[])
     stamp = store.now()
@@ -483,6 +493,7 @@ def test_overnight_alerts(monkeypatch):
     assert len(knowledge.alerts(s)) == 3
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_profile_api_and_notification_preferences():
     from fastapi.testclient import TestClient
 
@@ -649,6 +660,7 @@ def test_portfolio_simulation_is_local_and_reprices_addons_and_shared_tiers():
         profiles.Hypothesis(plan="Простой", payments=5)
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_portfolio_day_and_saved_profile_api():
     from fastapi.testclient import TestClient
 
@@ -658,8 +670,8 @@ def test_portfolio_day_and_saved_profile_api():
         with store.LOCK:
             s = store.load()
             s.update(state())
-            knowledge.checkpoint(s, "2026-10-10T09:00:00+03:00")
-            knowledge.checkpoint(s, "2026-10-10T12:00:00+03:00")
+            knowledge.checkpoint(s, "2026-12-18T09:00:00+03:00")
+            knowledge.checkpoint(s, "2026-12-18T12:00:00+03:00")
             store.commit(s)
         a = c.get("/api/profiles").json()
         assert len(a["insights"]) == 12
@@ -670,7 +682,7 @@ def test_portfolio_day_and_saved_profile_api():
         ).json()["custom"]
         assert custom["rivals"][0]["estimate"] and len(custom["rivals"]) == 1
         assert len(a["days"]) == 1
-        assert len(a["days"]["2026-10-10"]) == 378
+        assert len(a["days"]["2026-12-18"]) == 378
         assert (
             len(a["prices"]) == 390
             and sum(bool(r.get("missingFee")) for r in a["prices"]) == 12
@@ -753,6 +765,7 @@ def test_increment_for_one_day_only(monkeypatch):
     assert polza.limit() == 500
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_all_presets_and_optional_supplements():
     for i in range(12):
         rows = portraits(i)
@@ -804,6 +817,7 @@ def test_wb_limits_are_independent():
     )
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_vtb_entire_order_and_external_payment():
     r = portraits(own=1000000, person=160000, cash=13000, payments=8)[
         "vtb", "Всё по делу", ""

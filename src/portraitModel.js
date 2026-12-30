@@ -1,3 +1,21 @@
+// A failed check can invalidate a dated price without changing the document.
+export function pricingVersion(db) {
+  return JSON.stringify([
+    db.today,
+    db.checks?.vtb?.freshness?.tariffs,
+    db.checks?.vtb?.captureId,
+    ...db.docs
+      .filter((doc) => doc.active)
+      .map((d) => [
+        d.id,
+        d.rows.filter((r) => r.status === "rejected").length,
+        d.bank === "vtb"
+          ? d.rows.filter((r) => r.approved).map((r) => r.id)
+          : null,
+      ]),
+  ]);
+}
+
 export const minimum = "Минимум для каждой строки";
 export const fit = "По лимитам";
 export const label = (r) => r.plan + (r.addon ? " + " + r.addon : "");

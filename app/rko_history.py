@@ -90,6 +90,7 @@ class Capture:
         self.day = stamp[:10]
         self.stamp = stamp
         self.state = state
+        self.schedule = vtb_portfolio.Schedule(state, self.day)
         self.docs = {
             d["id"]: d
             for d in state["docs"]
@@ -168,7 +169,7 @@ class Capture:
         if days.get(self.day, {}).get("observed", "") > self.stamp:
             return
         gaps = {}
-        if published := vtb_portfolio.edition(self.state, self.day):
+        if published := self.schedule.publication:
             doc, start, packages = published
             for key, profile in BUILTINS.items():
                 if profile["person"] > 150000:
@@ -207,8 +208,11 @@ def record(state, stamp):
     capture = Capture(state, stamp)
     for preset in profiles.presets():
         p = profiles.Profile(**preset["profile"])
-        for row in profiles.compare(state, p, as_of=stamp[:10]):
-            capture.collect(preset, row)
+        for row in profiles.compare(
+            state, p, as_of=stamp[:10], schedule=capture.schedule
+        ):
+            if not row.get("registration"):
+                capture.collect(preset, row)
     capture.finish()
 
 

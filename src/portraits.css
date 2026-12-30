@@ -72,6 +72,17 @@
   min-width: 145px;
   max-width: 230px;
 }
+.portraitGap summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.portraitGap[open] small {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 .portraitGrid button {
   width: 100%;
   cursor: pointer;

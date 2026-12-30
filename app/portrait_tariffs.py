@@ -63,8 +63,13 @@ BANKS = {"wb", "ozon", "vtb", "raif", "sber"}
 
 def attach_support(s, row, today):
     bank = row["bank"]
-    if bank not in SUPPORT:
+    if bank not in SUPPORT or row.get("registration"):
         return
+    if bank == "vtb":
+        from . import vtb_portfolio
+
+        if not vtb_portfolio.LEGACY_START <= today <= vtb_portfolio.LEGACY_END:
+            return
     doc = next(
         (
             d
@@ -72,6 +77,7 @@ def attach_support(s, row, today):
             if d["bank"] == bank
             and d["active"]
             and d["hash"] == SUPPORT[bank][2]
+            and (bank != "vtb" or (d.get("date") or "")[:10] <= today)
             and (d.get("start") or "") <= today <= (d.get("end") or "9999")
         ),
         None,

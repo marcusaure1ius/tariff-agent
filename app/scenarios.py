@@ -71,7 +71,9 @@ def charge(amount, rate):
     )
 
 
-def calculate(s, q, *, all_bases=False, as_of=None):
+def calculate(s, q, *, all_bases=False, as_of=None, schedule=None, bases_only=False):
+    from . import vtb_portfolio
+
     today = as_of or store.now()[:10]
     hashes = {v: k for k, v in EDITIONS.items()}
     books = {}
@@ -97,6 +99,11 @@ def calculate(s, q, *, all_bases=False, as_of=None):
                 not source.get("detached") and "/active/" in source["url"]
                 for source in [d, *d.get("origins", [])]
             )
+        ):
+            continue
+        if key == "vtb" and not (
+            vtb_portfolio.LEGACY_START <= today <= vtb_portfolio.LEGACY_END
+            and (d.get("date") or "")[:10] <= today
         ):
             continue
         books[key] = d
@@ -172,6 +179,9 @@ def calculate(s, q, *, all_bases=False, as_of=None):
             note = "Для действующих клиентов. Новое подключение ограничено."
             pages.append((key, 4))
         add(key, plan, monthly, free, price, pages, note, credit)
+
+    if bases_only:
+        return bases, []
 
     def refs(key, *pages):
         return [(key, page) for page in pages]
@@ -281,6 +291,12 @@ def calculate(s, q, *, all_bases=False, as_of=None):
                 + (" Зачисления облагаются комиссией 0,99%." if percent else ""),
                 charge(income, "0.99") if percent else Decimal(0),
             )
+    if today > vtb_portfolio.LEGACY_END:
+        if q.region == "Москва":
+            schedule = schedule or vtb_portfolio.Schedule(s, today)
+            if schedule.day != today:
+                raise ValueError("Дата проверки не совпадает с датой расчёта")
+            offers.extend(schedule.offers(n))
     if all_bases:
         return bases, offers
     base = (
