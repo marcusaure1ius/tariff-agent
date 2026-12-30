@@ -252,6 +252,23 @@ try {
     const excluded = probe.locator(".portraitPage .priceSources");
     await excluded.waitFor();
     await probe.setViewportSize({ width: 320, height: 780 });
+    const ownTransfer = probe.getByLabel("ИП себе, ₽");
+    await ownTransfer.fill("464000");
+    await probe.locator(".profileDraft").waitFor();
+    assert(
+      await probe
+        .locator(".profileDraft")
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().right <= innerWidth &&
+            el.scrollWidth <= el.clientWidth + 1 &&
+            document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+    );
+    await probe
+      .getByRole("button", { name: "Сбросить параметры", exact: true })
+      .click();
+    await probe.locator(".profileDraft").waitFor({ state: "detached" });
     await excluded.locator("summary").click();
     const stalePlan = excluded.locator("li").filter({ hasText: "Бизнес Лайт" });
     await stalePlan.waitFor();

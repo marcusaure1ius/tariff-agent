@@ -348,6 +348,12 @@ def costs(s, *, hypothesis=None, capture=None, schedule=None, sources=None):
                 total=str(row["total"]),
                 costs={k: str(v) for k, v in row["costs"].items()},
                 estimate=row.get("estimate", False),
+                **({"cashNotice": True} if row.get("cashNotice") else {}),
+                **(
+                    {"transferReview": row["transferBoundary"]["service"]}
+                    if row.get("transferBoundary")
+                    else {}
+                ),
                 **({"missingFee": row["missingFee"]} if row.get("missingFee") else {}),
                 **(
                     {"pricingRevision": "atm-first-band"}
@@ -366,12 +372,30 @@ def costs(s, *, hypothesis=None, capture=None, schedule=None, sources=None):
             )
 
 
+def prime_eligible(s):
+    return {
+        row["id"]
+        for row in profiles.presets(s)
+        if profiles.confirmed_prime(row["profile"])
+    }
+
+
+def confirmed_event(r, eligible):
+    return not r.get("estimate") and (
+        (r.get("bank"), r.get("plan")) != ("sber", "Бизнес Прайм")
+        or r.get("profile") in eligible
+    )
+
+
+def comparable_history(s):
+    eligible = prime_eligible(s)
+    return [r for r in s.get("profile_history", []) if confirmed_event(r, eligible)]
+
+
 def comparable_days(s):
     # Older triples only store total, number of paid services and access.
     partial = ("alfa", scenarios.ALFA["SP313"][0])
-    cashless = {
-        row["id"] for row in profiles.presets(s) if row["profile"].get("cash") == 0
-    }
+    confirmed = prime_eligible(s)
 
     def eligible(key, value, day):
         fields = key.split("|")
@@ -379,9 +403,8 @@ def comparable_days(s):
         if bank_plan == partial:
             return False
         if bank_plan == ("sber", "Бизнес Прайм"):
-            # Old Sber triples do not say whether the ATM notice was used.
-            # Only a known cashless portrait can exclude this dependency.
-            return fields[0] in cashless
+            # An archived triple has no fee basis or ATM source.
+            return fields[0] in confirmed
         return (
             day <= vtb_portfolio.LEGACY_END
             or fields[1:2] != ["vtb"]
@@ -401,8 +424,8 @@ def identity(r):
 
 
 def insights(s, prices):
-    # v2 excludes preliminary amounts from recommendations in existing snapshots.
-    signature = fp.digest([2, list(profiles.presets(s)), prices])
+    # v3 also excludes transfers straddling a shared allowance.
+    signature = fp.digest([3, list(profiles.presets(s)), prices])
     cached = s.get("profile_insights", {})
     if cached.get("signature") == signature:
         return cached
@@ -505,10 +528,11 @@ def alerts(s):
             result.append(dict(r, type="rate", group=group(r["service"])))
     if watch.get("profiles", True):
         presets = {item["id"]: item for item in profiles.presets(s)}
+        eligible = prime_eligible(s)
         for r in s.get("profile_history", []):
             if (
                 recent(r["date"])
-                and not r.get("estimate")
+                and confirmed_event(r, eligible)
                 and include(r["bank"], [group(k) for k in r["fields"]])
                 and abs(Decimal(r["total"]) - Decimal(r["before"]))
                 >= watch.get("threshold", 0)
@@ -534,7 +558,7 @@ def alerts(s):
         available = defaultdict(set)
         gaps = defaultdict(list)
         for row in s.get("profile_prices", {}).values():
-            if row["profile"] not in presets or row.get("estimate"):
+            if row["profile"] not in presets or not confirmed_event(row, eligible):
                 continue
             plan = row["plan"]
             if row["bank"] == "vtb" and plan == "Все включено":

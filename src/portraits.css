@@ -202,6 +202,14 @@
 .portraitPage .portraitDetails .filters {
   gap: 16px;
 }
+.profileDraft {
+  color: #815000;
+  font-size: 13px;
+  line-height: 1.45;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .portraitPage .productHint .link {
   display: inline;
 }

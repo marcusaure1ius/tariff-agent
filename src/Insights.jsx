@@ -99,6 +99,44 @@ function Diff({ base, rival }) {
   );
 }
 
+function TransferBoundary({ item }) {
+  if (!item) return null;
+  const title = item.service === "own" ? "себе" : "другому физлицу";
+  const rate = format(Number(item.rate)) + "%";
+  return (
+    <section
+      className="paymentOption"
+      aria-label="Комиссия при пересечении лимита"
+    >
+      <strong>
+        Перевод {title} · {money(item.amount)}
+      </strong>
+      <div>
+        {item.count > 1 && (
+          <>
+            Операция {item.number} из {item.count}.{" "}
+          </>
+        )}
+        Из общего лимита {money(item.limit)} осталось {money(item.remaining)}.
+      </div>
+      <dl>
+        <dt>
+          С превышения · {rate} от {money(item.excess)}
+        </dt>
+        <dd>{money(item.excessFee)}</dd>
+        <dt>
+          Со всей операции · {rate} от {money(item.amount)}
+        </dt>
+        <dd>{money(item.entireFee)}</dd>
+      </dl>
+      <span>
+        В таблице показана комиссия с превышения. Нужно уточнить у банка, с
+        какой суммы он берёт комиссию при переходе через лимит.
+      </span>
+    </section>
+  );
+}
+
 function PriceCell({ quote, field, values }) {
   if (!quote) return <td>—</td>;
   const v = values[field === "transfers" ? "payments" : field];
@@ -244,8 +282,8 @@ export function Details({
           Сохранить как новый портрет
         </Btn>
         {changed && (
-          <span className="tag amber">
-            Свой сценарий · мониторинг исходного портрета сохранён
+          <span className="profileDraft">
+            Свой сценарий. Радар продолжает следить за исходным портретом.
           </span>
         )}
       </div>
@@ -267,10 +305,14 @@ export function Details({
       ) : (
         <>
           {b?.estimate && (
-            <p className="productHint">
-              Снятие рассчитано по уведомлению банка. Пока комиссия не
-              подтверждена сборником, сравнение цен и рекомендации недоступны.
-            </p>
+            <>
+              <p className="productHint">
+                {b.cashNotice && "Снятие рассчитано по уведомлению банка. "}
+                {b.transferBoundary && "Один перевод пересекает общий лимит. "}
+                До проверки комиссии сравнение цен и рекомендации недоступны.
+              </p>
+              <TransferBoundary item={b.transferBoundary} />
+            </>
           )}
           {canCompare && (
             <>

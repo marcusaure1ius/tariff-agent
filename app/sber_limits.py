@@ -31,6 +31,56 @@ SCOPE = (
 )
 
 
+def allowance(segment):
+    return 500_000 if segment == "ИП" else 300_000
+
+
+def crossing(profile):
+    """Find the single order that straddles the common own/third-party allowance.
+
+    Match the equal instalment convention in portrait_tariffs.running: when
+    rubles do not divide evenly the earlier orders receive the remainder.
+    Finishing exactly on the boundary and starting exactly there are unambiguous.
+    """
+    from .scenarios import charge
+
+    free = allowance(profile.segment)
+    if profile.own + profile.person <= free:
+        return None
+    used = 0
+    for service, rate in (("own", "2.5"), ("person", "3.5")):
+        total = getattr(profile, service)
+        if used + total <= free:
+            used += total
+            continue
+        if used == free:
+            return None
+        count = getattr(profile, service + "_count")
+        base, extra = divmod(total, count)
+        for number in range(1, count + 1):
+            amount = base + int(number <= extra)
+            remaining = free - used
+            if amount == remaining:
+                return None
+            if amount > remaining:
+                excess = amount - remaining
+                return dict(
+                    service=service,
+                    limit=free,
+                    number=number,
+                    count=count,
+                    rate=rate,
+                    amount=amount,
+                    used=used,
+                    remaining=remaining,
+                    excess=excess,
+                    excessFee=charge(excess, rate),
+                    entireFee=charge(amount, rate),
+                )
+            used += amount
+    return None
+
+
 def component(payments):
     """Quote the exact requested limit, capped at the last published row."""
     if payments <= FIRST:

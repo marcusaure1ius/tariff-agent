@@ -217,7 +217,9 @@ def analyze(s, q):
     sources = observations.PriceSources(s)
     for item in items:
         p = profiles.Profile(**item["profile"])
-        prices = profiles.compare(s, p, as_of=day, schedule=schedule, sources=sources)
+        prices = profiles.compare(
+            s, p, as_of=day, schedule=schedule, sources=sources, details=False
+        )
         offers = {}
         for k in order:
             if q.bank and k not in ("alfa", q.bank):

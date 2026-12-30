@@ -588,8 +588,9 @@ export function Profiles() {
       {tab !== "matrix" &&
         data.prices.some((r) => r.bank === "sber" && r.estimate) && (
           <p className="productHint">
-            Сбер · при снятии наличных есть только предварительная оценка. В
-            динамике и симуляторе учитываем цены с подтверждёнными комиссиями.
+            Сбер · при снятии наличных или пересечении лимита одной операцией
+            показываем оценку. В динамике и симуляторе учитываем цены с
+            подтверждёнными комиссиями.
           </p>
         )}
       {tab === "sim" ? (
@@ -735,8 +736,12 @@ export function Profiles() {
                 </p>
                 {sberEstimate && (
                   <p className="productHint">
-                    Сбер · комиссию за снятие взяли из уведомления банка. До
-                    сверки со сборником оценка не влияет на место Альфы.{" "}
+                    Сбер ·{" "}
+                    {sberEstimate.offers.sber.cashNotice &&
+                      "комиссия за снятие взята из уведомления банка. "}
+                    {sberEstimate.offers.sber.transferReview &&
+                      "Нужно уточнить комиссию за перевод, который пересёк лимит. "}
+                    Оценка не влияет на место Альфы.{" "}
                     <button
                       className="link"
                       onClick={() => choose(sberEstimate.p, "sber", true)}

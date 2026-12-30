@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from . import scenarios
+from . import sber_limits, scenarios
 from .sources import SUPPORT
 
 SBER_NOTICE = "https://www.sberbank.ru/ru/s_m_business/bankingservice/rko/news/article?blockID=121002071&lang=ru&newsID=d955dec7-96bb-4ab0-86c7-8a68544b840e&regionID=77&type=NEWS"
@@ -191,12 +191,12 @@ def rule_text(row, describe, rub, segment):
     elif bank == "sber":
         yield (
             "own",
-            "Внутри Сбера до 500 тыс. ₽, далее 2,5%. Общий лимит ИП, без премиального обслуживания.",
+            "Перевод себе в Сбере. Общий лимит ИП 500 тыс. ₽ без премиального обслуживания. Ставка при превышении — 2,5%.",
             [1, 4],
         )
         yield (
             "person",
-            "За пределами Сбера 3,5% сверх общего лимита. Для ИП 500 тыс. ₽, для ЮЛ 300 тыс. ₽.",
+            "Перевод физлицу в другой банк. Общий лимит ИП 500 тыс. ₽, ЮЛ 300 тыс. ₽. Ставка при превышении — 3,5%.",
             [1, 2, 4],
         )
         # Cash has a separate public notice. Never publish it as a verified rate.
@@ -292,14 +292,16 @@ def price(row, p, costs, limits):
         )
         note += "Обычный перевод физлицу, без зарплаты и дивидендов. Для ИП совпадают реквизиты владельца."
     elif bank == "sber":
-        free = 500000 if p.segment == "ИП" else 300000
+        free = sber_limits.allowance(p.segment)
         limits.update(own=free, person=max(0, free - p.own), cash=0)
         costs["own"] = running([(free, 0), (None, 2.5)], 0, p.own, p.own_count)
         costs["person"] = running(
             [(free, 0), (None, 3.5)], p.own, p.person, p.person_count
         )
         costs["cash"] = max(400, scenarios.charge(p.cash, "2")) if p.cash else 0
-        note = "Сначала перевод себе. При пересечении лимита считаем комиссию на превышение."
+        note = "Переводы физлицам расходуют общий лимит." + (
+            " Сначала ИП переводит себе." if p.own else ""
+        )
         if p.cash:
             note += " Предварительно. Снятие рассчитано по уведомлению банка от 15.10.2025. Требуется сверка с действующим тарифным альбомом."
     return note

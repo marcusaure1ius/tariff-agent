@@ -9,7 +9,7 @@ export function PaymentOption({ option: o }) {
       <strong>
         Платежи в другие банки · {o.payments.toLocaleString("ru-RU")} шт.
       </strong>
-      <dl>
+      <dl className="paymentDelta">
         <dt>
           Включено {o.included}, остальные по {money(o.extraPrice)}
         </dt>

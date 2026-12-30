@@ -526,8 +526,11 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
         [page for k, _, pages in terms for page in pages],
     )
     refs.extend(row.get("support", []))
-    estimate = bank == "sber" and bool(p.cash)
-    if estimate:
+    crossing = sber_limits.crossing(p) if bank == "sber" else None
+    if crossing:
+        note += " Одна операция пересекает лимит. Предварительная сумма рассчитана с превышения. Базу комиссии нужно подтвердить."
+    cash_notice = bank == "sber" and bool(p.cash)
+    if cash_notice:
         terms.append(
             (
                 "cash",
@@ -555,7 +558,9 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
     paid = [k for k, v in active.items() if v and costs[k] > 0]
     return dict(
         limits=dict(limits, transfers=free),
-        estimate=estimate or bool(row.get("missingFee")),
+        estimate=bool(cash_notice or crossing or row.get("missingFee")),
+        **({"transferBoundary": crossing} if crossing else {}),
+        **({"cashNotice": True} if cash_notice else {}),
         **({"missingFee": row["missingFee"]} if row.get("missingFee") else {}),
         access=access,
         paid=paid,
@@ -571,13 +576,27 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
     )
 
 
-def compare(s, p, *, hypothesis=None, as_of=None, schedule=None, sources=None):
+def confirmed_prime(profile):
+    """Historical cost summaries cannot reveal which transfer crossed a limit."""
+    if not isinstance(profile, dict) or profile.get("cash") != 0:
+        return False
+    try:
+        p = Profile.model_validate(profile)
+    except ValueError:
+        return False
+    return sber_limits.crossing(p) is None
+
+
+def compare(
+    s, p, *, hypothesis=None, as_of=None, schedule=None, sources=None, details=True
+):
     """Only quotes whose supporting documents passed the latest relevant check."""
     sources = sources or observations.PriceSources(s)
     day = as_of or store.now()[:10]
     rows = observed(s, p, hypothesis=hypothesis, as_of=day, schedule=schedule)
     current = [row for row in rows if sources.current(row)]
-    sber_limits.annotate(s, current, p.payments, day)
+    if details:
+        sber_limits.annotate(s, current, p.payments, day)
     return current
 
 

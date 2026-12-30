@@ -7,8 +7,8 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
+from . import profiles, sources, vtb_portfolio
 from . import rko_history as history
-from . import sources, vtb_portfolio
 from . import tariff_bundles as bundles
 from .model_gateway import Strict
 
@@ -137,7 +137,17 @@ def offers(s, q, day, record):
         row = s[history.OFFERS].get(code)
         if not row or (bank := row["bank"]) not in by:
             continue
-        adjusted, reason = bundles.composition(row, q.terms, day)
+        if (
+            bank == "sber"
+            and row["plan"] == "Бизнес Прайм"
+            and not profiles.confirmed_prime(record.get("inputs", {}).get(q.profile))
+        ):
+            adjusted, reason = (
+                None,
+                "Для этого портрета не подтверждена комиссия за перевод или снятие",
+            )
+        else:
+            adjusted, reason = bundles.composition(row, q.terms, day)
         if adjusted:
             reason = history.scope(row, record, q.terms.region, day.isoformat())
         if adjusted:

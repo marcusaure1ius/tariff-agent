@@ -492,7 +492,7 @@ def presets():
         days=knowledge.comparable_days(s),
         parameters=[profiles.parameters(k) for k in profiles.ALFA],
         labels=profiles.LABELS,
-        history=s.get("profile_history", []),
+        history=knowledge.comparable_history(s),
         prices=prices,
         insights=knowledge.insights(s, prices)["rows"],
     )
