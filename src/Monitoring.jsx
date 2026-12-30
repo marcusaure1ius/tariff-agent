@@ -367,6 +367,8 @@ export function gapPrices({ references, counts, issue, other }) {
   return references.filter(
     (x) =>
       x.kind !== "closed" &&
+      !x.restricted &&
+      !x.counterUnclear &&
       !x.warning &&
       !x.comparable &&
       x.doc &&
@@ -409,6 +411,13 @@ function ReferenceSummary({ items, id }) {
             <span>
               Сверх {x.limit} платежей{" "}
               {x.kind === "scan" ? "за период" : "в месяц"}
+            </span>
+          )}
+          {x.qualifier && <span>{x.qualifier}</span>}
+          {x.waiver?.metric === "monthlyIncomingAtMost" && (
+            <span>
+              0 ₽ при зачислениях до {x.waiver.atMost.toLocaleString("ru-RU")} ₽
+              включительно за месяц
             </span>
           )}
           {x.waiver?.metric === "monthlyIncoming" && (
@@ -493,9 +502,14 @@ export function Gap({
   );
 }
 function isBook(item) {
-  return ["published", "printed", "closed", "scan", "paired"].includes(
-    item.kind,
-  );
+  return [
+    "published",
+    "printed",
+    "closed",
+    "scan",
+    "paired",
+    "alfaBook",
+  ].includes(item.kind);
 }
 function Companion({ item }) {
   const fee = item.service === "monthly";
@@ -528,7 +542,12 @@ function PackageList({ items }) {
   return (
     <section className="publicPackages" aria-label="Цены из сборника">
       <h3>Цены из сборника</h3>
-      {title.kind === "paired" ? (
+      {title.kind === "alfaBook" ? (
+        <p>
+          У каждого пакета своя редакция. Дата начала действия и регион требуют
+          подтверждения. Эти цены не влияют на сравнение и рейтинг.
+        </p>
+      ) : title.kind === "paired" ? (
         <p>
           АО «Точка» указывает плату за лицензию, Банк Точка — цену перевода. У
           каждого документа своя дата начала действия. Регион не подтверждён.
@@ -571,8 +590,23 @@ function PackageList({ items }) {
       {items.map((x) => (
         <details key={x.plan} className="sourceContext">
           <summary>
-            {x.plan} · {rateLabel(x)}
+            <span>
+              {x.plan} · {rateLabel(x)}
+              {(x.restricted || x.qualifier) && (
+                <small>
+                  {[x.restricted && "По решению банка", x.qualifier]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              )}
+            </span>
+            <ChevronRight size={16} aria-hidden="true" />
           </summary>
+          {x.edition && (
+            <small>
+              Редакция от {x.edition.split("-").reverse().join(".")}
+            </small>
+          )}
           {x.publishedStart && (
             <small>
               Редакция от {x.publishedStart.split("-").reverse().join(".")}
@@ -586,10 +620,15 @@ function PackageList({ items }) {
           {x.limit != null && (
             <p>
               Сверх {x.limit} включённых платежей{" "}
-              {x.kind === "scan" ? "за период обслуживания" : "в месяц"}
+              {x.counterUnclear
+                ? "· период не подтверждён"
+                : x.kind === "scan"
+                  ? "за период обслуживания"
+                  : "в месяц"}
             </p>
           )}
           <p>{x.note}</p>
+          {x.serviceScope && <p>{x.serviceScope}</p>}
           {x.prepaid?.length > 0 && (
             <dl className="prepaidPrices">
               {x.prepaid.map((v) => (
@@ -608,18 +647,21 @@ function PackageList({ items }) {
           <details className="bookPassages">
             <summary>
               {x.kind === "scan" ? "Как читать таблицу" : "Фрагменты документа"}
+              <ChevronRight size={16} aria-hidden="true" />
             </summary>
-            {[x, x.allowance, x.exclusions].filter(Boolean).map((y, i) => (
-              <div key={i}>
-                <External href={fileTarget(x.doc, y.loc)}>{y.loc}</External>
-                <pre>{y.quote}</pre>
-              </div>
-            ))}
+            {[x, x.allowance, x.exclusions, ...(x.conditions || [])]
+              .filter(Boolean)
+              .map((y, i) => (
+                <div key={i}>
+                  <External href={fileTarget(x.doc, y.loc)}>{y.loc}</External>
+                  <pre>{y.quote}</pre>
+                </div>
+              ))}
           </details>
           {x.companion && <Companion item={x.companion} />}
           <div className="flex">
             <External href={fileTarget(x.doc, x.loc)}>Цена · {x.loc}</External>
-            {x.rule !== x.loc && (
+            {x.rule && x.rule !== x.loc && (
               <External href={fileTarget(x.doc, x.rule)}>
                 Условия · {x.rule}
               </External>
@@ -650,8 +692,10 @@ export function GapPanel({
   const check = db.checks[bank]?.freshness?.tariffs;
   const list = references.filter(isBook);
   const calculator = references.filter((x) => !isBook(x));
+  const fromAlfaBook =
+    !issue && kind === "scope" && list[0]?.kind === "alfaBook";
   return (
-    <Panel title="Почему нет ставки">
+    <Panel title={fromAlfaBook ? "Условия пакетов" : "Почему нет ставки"}>
       <div className="flex">
         <Logo bank={bank} />
         <b>
@@ -659,12 +703,21 @@ export function GapPanel({
         </b>
       </div>
       <small>
-        {[plan, filters.as_of, filters.region, filters.segment]
+        {[
+          plan,
+          filters.as_of?.split("-").reverse().join("."),
+          filters.region,
+          filters.segment,
+        ]
           .filter(Boolean)
           .join(" · ")}
       </small>
-      <h3>{reasons[kind][0]}</h3>
-      <p>{issue?.reason || reasons[kind][1]}</p>
+      {!fromAlfaBook && (
+        <>
+          <h3>{reasons[kind][0]}</h3>
+          <p>{issue?.reason || reasons[kind][1]}</p>
+        </>
+      )}
       {issue?.source && (
         <External href={issue.source}>Региональный источник</External>
       )}

@@ -1,4 +1,5 @@
 import { choose } from "./select-helper.mjs";
+import { checkBookGaps } from "./alfa-books.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -526,6 +527,7 @@ try {
     await setArea("Москва");
     await regional.filter({ hasText: "30 ₽" }).waitFor();
     assert.equal(await regional.count(), 1);
+    await checkBookGaps(page);
   }
   if (fixture) {
     await page

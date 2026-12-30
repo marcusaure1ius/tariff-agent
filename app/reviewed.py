@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 
 from . import (
+    alfa_packages,
     observations,
     published_packages,
     reference_fees,
@@ -20,11 +21,7 @@ def quote(bank, plan, service, row, pages, segment):
     if not value or value != int(value):
         return None
     money = f"{int(value):,}".replace(",", r"\s*")
-    if bank == "alfa" and service == "payment" and free:
-        pattern = rf"с\s+1\s+по\s+{free}\s+перевод\s+\(включительно\)\s+0\s+руб\.\s+-\s+с\s+{free + 1}\s+перевода\s+{money}\s+руб\.\s+За\s+каждый\s+перевод"
-    elif bank == "alfa" and service == "monthly":
-        pattern = rf"Ежемесячное обслуживание \(при неавансовой форме\s+оплаты\)\s+{money}\s+руб\."
-    elif bank == "vtb" and service == "payment" and free:
+    if bank == "vtb" and service == "payment" and free:
         pattern = rf"{free} платежей;\s+с {free + 1}-го платежа –\s+{money} ₽"
     elif bank == "vtb" and service == "monthly":
         pattern = r"Стоимость пакета:[^\n]{1,180}"
@@ -56,6 +53,7 @@ def quote(bank, plan, service, row, pages, segment):
 
 def offers(state, day, q):
     result = calculator(state, day, q)
+    alfa_packages.add_offers(result, state, day, q)
     published_packages.add_offers(result, state, day, q)
     reference_fees.add_offers(result, state, day, q)
     tochka_fees.add_offers(result, state, day, q)
@@ -77,11 +75,14 @@ def calculator(state, day, q):
     if segment not in ("ИП", "ЮЛ"):
         return {}
     sample = scenarios.Scenario(region="Москва", segment=segment)
-    bases, others = scenarios.calculate(state, sample, all_bases=True)
+    _, others = scenarios.calculate(state, sample, all_bases=True)
     docs = {d["id"]: d for d in state["docs"]}
     sources = defaultdict(dict)
     originals = {}
-    for row in bases + others:
+    for row in others:
+        # A reference from a current collection must pass the same checks
+        # in Moscow as everywhere else. Never leak a weak calculator fallback
+        # when the book is missing, stale, rejected or has a damaged text layer.
         if row["bank"] == "tochka" or not row["evidence"]:
             continue
         doc = docs[row["evidence"][0]["doc"]]

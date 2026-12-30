@@ -1,12 +1,9 @@
 """Alfa Bank RKO books describe service fees, not a savings account yield."""
 
 import hashlib
-import re
-from datetime import date
 
-from . import observations, scenarios, sources, store
-from .documents import MAX_BYTES
-from .reference_fees import received
+from . import alfa_books, observations, scenarios
+from .alfa_books import book_urls as book_urls
 
 # Both the approved PDF (scenarios.EDITIONS) and the actual quoted page
 # must match. Each tuple is the printed page number and its UTF-8 SHA-256.
@@ -70,45 +67,15 @@ PAGES = {
 }
 
 
-def book_urls():
-    return {
-        url: code
-        for url in sources.COLLECTIONS["alfa"]
-        if (code := url.rsplit("/", 1)[1].removesuffix(".pdf")) in PAGES
-    }
-
-
-def original(book, url, check, code):
-    doc = book.item
-    digest = scenarios.EDITIONS[code]
-    if (
-        book.bank != "alfa"
-        or book.url != url
-        or doc.get("url") != url
-        or doc.get("hash") != digest
-        or doc.get("clipped")
-        or doc.get("referenceOnly")
-        or not re.fullmatch(
-            digest + r"(?:\.[a-f0-9]{64})?", doc.get("textKey", digest) or ""
-        )
-        or not received(doc, check, url)
-    ):
-        return False
-    path = store.ROOT / "files" / (digest + ".pdf")
-    if (
-        path.is_symlink()
-        or not path.is_file()
-        or not 0 < path.stat().st_size <= MAX_BYTES
-    ):
-        return False
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
-
-
 def read(book, url, check, code, product, today):
-    if not book or not original(book, url, check, code):
+    if (
+        not book
+        or book.bank != "alfa"
+        or book.url != url
+        or not alfa_books.intact(book.item, url, check, code)
+    ):
         return None
-    revision = date(2026, 12, 11) if code == "SP377" else date(2026, 11, 13)
+    revision = alfa_books.issue(code)
     if revision > today:
         return None
     page, expected = PAGES[code][product]
