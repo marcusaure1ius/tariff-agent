@@ -74,7 +74,7 @@ def extract(text):
 def build(folder, expected):
     folder = book_pool.root(folder)
     frame = book_pool.verified_json(folder, "frame.json", expected)
-    actual = book_pool.frame(folder, frame["capture"])
+    actual = book_pool.replay(folder, frame)
     if (
         digest(labels.encoded(actual)) != expected
         or frame["eligible"] is not False

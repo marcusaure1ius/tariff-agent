@@ -10,10 +10,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 if __package__:
-    from .choices import digit_scores
+    from .choices import bound_cache, option_scores, require_space
     from .fetch import MODELS, ROOT
 else:
-    from choices import digit_scores
+    from choices import bound_cache, option_scores, require_space
     from fetch import MODELS, ROOT
 
 PRODUCTS = ("rko", "savings", "deposit", "overnight", "tax")
@@ -77,7 +77,7 @@ def parse(scores):
 
 
 def classify(engine, tok, text, model):
-    return digit_scores(
+    return option_scores(
         engine, tok, question(text, model), OPTIONS, chat=not model.startswith("Qwen")
     )
 
@@ -209,13 +209,18 @@ def run(folder, expected, model):
         HF_HUB_DISABLE_IMPLICIT_TOKEN="1",
         TOKENIZERS_PARALLELISM="false",
     )
+    require_space(folder, starting=True)
+    import mlx.core as mx
     from mlx_lm import load
+
+    bound_cache(mx)
 
     engine, tok = load(str(ROOT / model), tokenizer_config={"trust_remote_code": False})
     with (folder / (model + ".jsonl")).open("a", encoding="utf-8") as out:
         for n, (key, row) in enumerate(rows.items(), 1):
             if key in previous:
                 continue
+            require_space(folder)
             raw = classify(engine, tok, row["text"], model)
             entry = annotation(row, model, expected, raw)
             print(json.dumps(entry, ensure_ascii=False), file=out, flush=True)

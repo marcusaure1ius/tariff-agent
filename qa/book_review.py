@@ -12,7 +12,7 @@ from qa.labels import book_label as labels
 from qa.news_pool import save
 
 
-def selection(rows, answers, seed, *, all_rows=False):
+def selection(rows, answers, seed, *, all_rows=False, words=False):
     if set(answers) != set(labels.MODELS) or any(
         set(v) != set(rows) for v in answers.values()
     ):
@@ -28,7 +28,11 @@ def selection(rows, answers, seed, *, all_rows=False):
             disputes.add(key)
             continue
         consensus[key] = values.pop()
-        if row["kind"] != "date" or consensus[key] != 3:
+        if (
+            row["kind"] != "date"
+            or consensus[key] != 3
+            or (words and not labels.book_words.cited(row))
+        ):
             mandatory.add(key)
 
     def order(k):
@@ -52,7 +56,7 @@ def selection(rows, answers, seed, *, all_rows=False):
     )
 
 
-def assemble(folder, expected, *, all_rows=False):
+def assemble(folder, expected, *, all_rows=False, words=False):
     questions, sources = book_passages.build(folder, expected)
     target = folder / book_passages.VERSION
     rows = labels.load_questions(target, sources["questions"])
@@ -61,11 +65,11 @@ def assemble(folder, expected, *, all_rows=False):
     ) != labels.encoded(sources):
         raise ValueError("Разметка не соответствует оригиналам или страницам")
     answers = {
-        m: labels.validated(target, sources["questions"], rows, m)
+        m: labels.validated(target, sources["questions"], rows, m, words=words)
         for m in labels.MODELS
     }
     selected, consensus, sample, summary = selection(
-        rows, answers, expected, all_rows=all_rows
+        rows, answers, expected, all_rows=all_rows, words=words
     )
     frame = book_pool.verified_json(folder, "frame.json", expected)
     links = {
@@ -94,10 +98,11 @@ def assemble(folder, expected, *, all_rows=False):
     binding = labels.encoded(
         dict(
             protocol=labels.PROTOCOL,
+            **(dict(reader=labels.book_words.READER) if words else {}),
             frame=expected,
             sources=labels.sha(labels.encoded(sources)),
             replies={
-                m: labels.sha(labels.content(target / (m + ".jsonl")))
+                m: labels.sha(labels.content(labels.replies(target, m, words=words)))
                 for m in labels.MODELS
             },
             prompts=labels.QUESTIONS,
@@ -129,9 +134,11 @@ def render(packet):
     return template.replace("/*BATCH*/", payload)
 
 
-def publish(folder, expected, *, all_rows=False):
-    packet, summary, _, _ = assemble(folder, expected, all_rows=all_rows)
-    name = "review-all.html" if all_rows else "review.html"
+def publish(folder, expected, *, all_rows=False, words=False):
+    packet, summary, _, _ = assemble(folder, expected, all_rows=all_rows, words=words)
+    name = (
+        "review" + ("-words" if words else "") + ("-all" if all_rows else "") + ".html"
+    )
     dest = folder / book_passages.VERSION / name
     if dest.is_symlink():
         raise ValueError("Нельзя заменить ссылку результатом сверки")
@@ -175,17 +182,20 @@ def main():
     parser.add_argument("frame")
     parser.add_argument("--all", action="store_true", dest="all_rows")
     parser.add_argument("--answers", type=Path)
+    parser.add_argument("--words", action="store_true")
     args = parser.parse_args()
     if args.answers:
         packet, _, consensus, sample = assemble(
-            args.folder, args.frame, all_rows=args.all_rows
+            args.folder, args.frame, all_rows=args.all_rows, words=args.words
         )
         results = json.loads(
             labels.content(args.answers), object_pairs_hook=labels.unique
         )
         report = check(packet, results, consensus, sample)
     else:
-        report = publish(args.folder, args.frame, all_rows=args.all_rows)
+        report = publish(
+            args.folder, args.frame, all_rows=args.all_rows, words=args.words
+        )
     print(json.dumps(report, ensure_ascii=False))
 
 

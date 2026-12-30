@@ -11,8 +11,10 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 
 if __package__:
+    from .choices import bound_cache, require_space
     from .fetch import MODELS, ROOT
 else:
+    from choices import bound_cache, require_space
     from fetch import MODELS, ROOT
 
 # Locate a section by its caption, never by the answer.
@@ -177,14 +179,18 @@ def run(model_name, rows, folder, anchored):
         HF_HUB_DISABLE_IMPLICIT_TOKEN="1",
         TOKENIZERS_PARALLELISM="false",
     )
+    require_space(folder, starting=True)
+    import mlx.core as mx
     from mlx_lm import generate, load
     from mlx_lm.sample_utils import make_sampler
 
+    bound_cache(mx)
     model, tok = load(
         str(ROOT / model_name), tokenizer_config={"trust_remote_code": False}
     )
     with (folder / (model_name + ".jsonl")).open("x", encoding="utf-8") as stream:
         for sample in rows:
+            require_space(folder)
             formatted = tok.apply_chat_template(
                 [
                     dict(

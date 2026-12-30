@@ -8,10 +8,12 @@ import re
 from pathlib import Path
 
 if __package__:
-    from .choices import digit_scores
+    from . import book_words
+    from .choices import bound_cache, option_scores, require_space
     from .fetch import MODELS, ROOT
 else:
-    from choices import digit_scores
+    import book_words
+    from choices import bound_cache, option_scores, require_space
     from fetch import MODELS, ROOT
 
 PROTOCOL = "rko-passages-v1"
@@ -129,7 +131,11 @@ def load_questions(folder, expected):
     return dict(sorted(packet["questions"].items()))
 
 
-def question(row, model):
+def question(row, model, *, words=False):
+    if model not in MODELS:
+        raise ValueError("Неизвестная модель разметки")
+    if words:
+        return book_words.question(row, model, EXAMPLES)
     topic = row["kind"]
     menu = "\n".join(f"{i} — {label}" for i, label in enumerate(CHOICES[topic]))
 
@@ -161,7 +167,13 @@ def answer(row, scores):
     return scores.index(max(scores)) if max(scores) >= CONFIDENCE else None
 
 
-def annotation(row, model, expected, scores):
+def replies(folder, model, *, words=False):
+    if model not in MODELS:
+        raise ValueError("Неизвестная модель разметки")
+    return folder / (model + (".words" if words else "") + ".jsonl")
+
+
+def annotation(row, model, expected, scores, *, words=False):
     return dict(
         id=identity(row),
         protocol=PROTOCOL,
@@ -169,14 +181,19 @@ def annotation(row, model, expected, scores):
         model=model,
         revision=MODELS[model],
         weights=WEIGHTS[model],
-        prompt=sha(question(row, model).encode()),
+        prompt=sha(question(row, model, words=words).encode()),
+        **(
+            dict(reader=book_words.READER, options=book_words.options(row), chat=False)
+            if words
+            else {}
+        ),
         scores=scores,
         answer=answer(row, scores),
     )
 
 
-def validated(folder, expected, rows, model, *, partial=False):
-    path = folder / (model + ".jsonl")
+def validated(folder, expected, rows, model, *, partial=False, words=False):
+    path = replies(folder, model, words=words)
     answers = {}
     if partial and not path.exists() and not path.is_symlink():
         return answers
@@ -186,7 +203,9 @@ def validated(folder, expected, rows, model, *, partial=False):
         if i >= len(keys) or not isinstance(entry, dict):
             raise ValueError("Лишняя строка разметки")
         ref = keys[i]
-        canonical = annotation(rows[ref], model, expected, entry.get("scores"))
+        canonical = annotation(
+            rows[ref], model, expected, entry.get("scores"), words=words
+        )
         if encoded(canonical) != encoded(entry):
             raise ValueError("Проверьте состав, порядок, модель и ответы")
         answers[ref] = entry["answer"]
@@ -212,10 +231,10 @@ def check_files(model):
     return folder
 
 
-def run(folder, expected, model):
+def run(folder, expected, model, *, words=False):
     os.umask(0o077)
     rows = load_questions(folder, expected)
-    previous = validated(folder, expected, rows, model, partial=True)
+    previous = validated(folder, expected, rows, model, partial=True, words=words)
     if len(previous) == len(rows):
         print(model, len(rows), "complete")
         return
@@ -227,31 +246,39 @@ def run(folder, expected, model):
         HF_HUB_DISABLE_IMPLICIT_TOKEN="1",
         TOKENIZERS_PARALLELISM="false",
     )
+    require_space(folder, starting=True)
+    import mlx.core as mx
     from mlx_lm import load
 
+    bound_cache(mx)
+
     engine, tok = load(str(path), tokenizer_config={"trust_remote_code": False})
-    dest = folder / (model + ".jsonl")
+    dest = replies(folder, model, words=words)
     fd = os.open(dest, os.O_WRONLY | os.O_NOFOLLOW | os.O_APPEND | os.O_CREAT, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         for i, (key, row) in enumerate(rows.items(), 1):
             if key in previous:
                 continue
-            scores = digit_scores(
+            require_space(folder)
+            scores = option_scores(
                 engine,
                 tok,
-                question(row, model),
-                "01234",
-                chat=not model.startswith("Qwen"),
+                question(row, model, words=words),
+                book_words.options(row) if words else "01234",
+                chat=not words and not model.startswith("Qwen"),
                 max_tokens=1200,
             )
             print(
-                json.dumps(annotation(row, model, expected, scores), allow_nan=False),
+                json.dumps(
+                    annotation(row, model, expected, scores, words=words),
+                    allow_nan=False,
+                ),
                 file=f,
                 flush=True,
             )
             if i % 20 == 0 or i == len(rows):
                 print(model, i, "/", len(rows), flush=True)
-    validated(folder, expected, rows, model)
+    validated(folder, expected, rows, model, words=words)
 
 
 if __name__ == "__main__":
@@ -259,5 +286,10 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("fingerprint")
     parser.add_argument("model", choices=list(MODELS))
+    parser.add_argument(
+        "--words",
+        action="store_true",
+        help="Use the word labels without replacing the first pilot.",
+    )
     args = parser.parse_args()
-    run(args.folder, args.fingerprint, args.model)
+    run(args.folder, args.fingerprint, args.model, words=args.words)

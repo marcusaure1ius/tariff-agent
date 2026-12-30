@@ -292,6 +292,49 @@ def bundle_members(raw):
         return []
 
 
+EXCLUSIONS = "blocked-at-intake.txt"
+
+
+def registry_bytes(excluded):
+    return "\n".join(sorted(excluded)).encode("ascii")
+
+
+def pin_registry(folder, report):
+    data = registry_bytes(release.known_editions())
+    dest = root(folder) / EXCLUSIONS
+    if digest(data) != report["blocked"] or dest.is_symlink():
+        raise ValueError("Проверьте реестр исключений при отборе")
+    save(dest, data)
+
+
+def replay(folder, reference):
+    """Always select again with current exclusions, even when the archive is old."""
+    actual = frame(folder, reference["capture"])
+    if actual["blocked"] == reference["blocked"]:
+        return actual
+    path = root(folder) / EXCLUSIONS
+    if (
+        path.is_symlink()
+        or not path.is_file()
+        or not 0 < path.stat().st_size <= 8_000_000
+    ):
+        raise ValueError("Нужен исходный реестр исключений")
+    raw = path.read_bytes()
+    old = set(raw.decode("ascii").splitlines())
+    current = release.known_editions()
+    if (
+        not old
+        or digest(raw) != reference["blocked"]
+        or registry_bytes(old) != raw
+        or not old < current
+        or digest(registry_bytes(current)) != actual["blocked"]
+    ):
+        raise ValueError("Изменился исходный реестр исключений")
+    # The caller compares the entire regenerated frame with the pinned hash.
+    # If even one new exclusion affects this series, that comparison must fail.
+    return {**actual, "blocked": reference["blocked"]}
+
+
 def frame(folder, expected):
     design, visits = read(folder, expected)
     excluded = release.known_editions()
@@ -381,7 +424,7 @@ def frame(folder, expected):
         stats=stats,
         registry=design["source"],
         started=design["started"],
-        blocked=digest("\n".join(sorted(excluded)).encode()),
+        blocked=digest(registry_bytes(excluded)),
         entries=entries,
         gaps=gaps,
         overlap=conflicts,
@@ -408,6 +451,7 @@ def main():
         report = frame(args.folder, args.sha256)
         from qa.book_view import render
 
+        pin_registry(args.folder, report)
         sha = dump(args.folder / "frame.json", report)
         save(args.folder / "index.html", render(report).encode())
         print(

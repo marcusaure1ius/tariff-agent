@@ -1,7 +1,22 @@
-"""Score only the specified digit tokens, without free generation or tool calls."""
+"""Score only the specified single tokens, without free generation or tool calls."""
+
+from pathlib import Path
+from shutil import disk_usage
 
 
-def digit_scores(engine, tok, prompt, options, *, chat, max_tokens=None):
+def require_space(folder, *, starting=False):
+    # The model and the output can live on different volumes. Leave room for swap.
+    minimum = 4_000_000_000 if starting else 2_500_000_000
+    if min(disk_usage(path).free for path in (folder, Path.home())) < minimum:
+        raise RuntimeError("Мало свободного места для локальной разметки")
+
+
+def bound_cache(mx):
+    # Repeated prefill with variable input shapes retains large reusable buffers.
+    mx.set_cache_limit(192 * 1024**2)
+
+
+def option_scores(engine, tok, prompt, options, *, chat, max_tokens=None):
     import mlx.core as mx
 
     ids = []
@@ -9,6 +24,8 @@ def digit_scores(engine, tok, prompt, options, *, chat, max_tokens=None):
         (token,) = tok.encode(option, add_special_tokens=False)
         if tok.decode([token]) != option:
             raise ValueError("Категория не представлена одним токеном")
+        if token in ids:
+            raise ValueError("Варианты ответа должны соответствовать разным токенам")
         ids.append(token)
     if chat:
         prompt = tok.apply_chat_template(

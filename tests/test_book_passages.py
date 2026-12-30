@@ -306,3 +306,78 @@ def test_actual_page_is_embedded_once_and_points_to_the_exact_text(tmp_path):
     rows[0]["offset"] += 1
     with pytest.raises(ValueError, match="фрагмент"):
         proof.illustrated(tmp_path, dict(passages=rows))
+
+
+def test_added_tuning_editions_require_verified_snapshot_and_same_selection(
+    tmp_path, monkeypatch
+):
+    old = {"a" * 64, "b" * 64}
+    monkeypatch.setattr(pool.release, "known_editions", lambda: old)
+    folder, ref = fixture(tmp_path, monkeypatch)
+    source = json.loads((folder / "frame.json").read_bytes())
+    original = passages.build(folder, ref)
+    extra = "c" * 64
+    expanded = old | {extra}
+    monkeypatch.setattr(pool.release, "known_editions", lambda: expanded)
+    with pytest.raises(ValueError, match="исключений"):
+        passages.build(folder, ref)
+    with pytest.raises(ValueError):
+        pool.pin_registry(folder, source)
+    monkeypatch.setattr(pool.release, "known_editions", lambda: old)
+    pool.pin_registry(folder, source)
+    monkeypatch.setattr(pool.release, "known_editions", lambda: expanded)
+    assert passages.build(folder, ref) == original
+    expanded.add(source["entries"][0]["digest"])
+    with pytest.raises(ValueError):
+        passages.build(folder, ref)
+    expanded.remove(source["entries"][0]["digest"])
+    expanded.remove("b" * 64)
+    with pytest.raises(ValueError):
+        passages.build(folder, ref)
+    expanded.add("b" * 64)
+    (folder / pool.EXCLUSIONS).write_text("b" * 64)
+    with pytest.raises(ValueError):
+        passages.build(folder, ref)
+
+
+def test_new_scores_cannot_replace_prior_answers_or_expert_decisions(
+    tmp_path, monkeypatch
+):
+    folder, ref, stamp, rows = answered(tmp_path, monkeypatch)
+    target = folder / passages.VERSION
+    old, _, _, _ = review.assemble(folder, ref)
+    for model in labels.MODELS:
+        path = labels.replies(target, model, words=True)
+        path.write_bytes(labels.replies(target, model).read_bytes())
+        with pytest.raises(ValueError):
+            labels.validated(target, stamp, rows, model, words=True)
+        entries = [
+            labels.annotation(row, model, stamp, [0, 0, 0, 1, 0], words=True)
+            for row in rows.values()
+        ]
+
+        def store(first):
+            path.write_text(
+                "".join(json.dumps(entry) + "\n" for entry in [first, *entries[1:]])
+            )
+
+        for bad in [
+            dict(options=["1"] * 5),
+            dict(chat=0),
+            dict(reader="old"),
+            dict(prompt="0" * 64),
+        ]:
+            store({**entries[0], **bad})
+            with pytest.raises(ValueError):
+                labels.validated(target, stamp, rows, model, words=True)
+        store(entries[0])
+    packet, _, agreed, sample = review.assemble(folder, ref, words=True)
+    assert packet["key"] != old["key"] and packet["passages"] == old["passages"]
+    assert review.assemble(folder, ref)[0] == old
+    with pytest.raises(ValueError):
+        review.check(
+            packet,
+            dict(key=old["key"], version=1, answers=dict.fromkeys(rows, "3")),
+            agreed,
+            sample,
+        )
