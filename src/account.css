@@ -204,3 +204,43 @@
   border: 1px solid #dce0e6;
   font: inherit;
 }
+
+.acKeysBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 7px 0 14px;
+}
+.acKeysBody .acInvite {
+  margin: 0;
+  gap: 12px;
+}
+.acKeysBody a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #205ca7;
+  font-weight: 500;
+}
+.acKeysBody code {
+  overflow-wrap: anywhere;
+  color: #243145;
+}
+.acKeysBody input[readonly] {
+  font-family: monospace;
+  font-size: 13px;
+}
+.acKeysBody .acLine button {
+  color: #ac3528;
+}
+.acKeysBody .acRow > label {
+  min-width: 0;
+}
+.acKeysBody .acRow > label:nth-child(2) {
+  flex-grow: 1.4;
+}
+@media (max-width: 540px) {
+  .acKeysBody .acRow > input {
+    flex-basis: 100%;
+  }
+}

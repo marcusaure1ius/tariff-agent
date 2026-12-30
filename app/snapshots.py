@@ -72,7 +72,7 @@ class Capacity:
         if (
             scope["type"] == "http"
             and (
-                path.startswith("/api/")
+                path.startswith(("/api/", "/v1/"))
                 or path
                 in (
                     "/internal/v1/ask",

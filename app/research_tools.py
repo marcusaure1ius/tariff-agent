@@ -13,6 +13,7 @@ from . import (
     assistant,
     browser_grants,
     change_notes,
+    exchange,
     feed,
     indices,
     indices_api,
@@ -82,6 +83,7 @@ class Read(BaseModel):
     page: task_page.Page = ""
     scenario: Scenario | None = None
     portfolio: indices.Window | None = None
+    published: exchange.Published | None = None
     group: str = Field(default="", max_length=90)
 
 
@@ -165,6 +167,8 @@ def result(entries, caption, empty="По выбранным условиям д�
 
 def execute(request: Read):
     tool = request.tool
+    if request.published:
+        return exchange.publish(request.published, tool)
     if tool == "indices":
         return portfolio_report(request)
     if tool == "page":

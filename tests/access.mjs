@@ -129,6 +129,69 @@ try {
     .getByText("Переводы физическим лицам сверх лимита по пакету Контроль")
     .waitFor({ timeout: 12000 });
   await openProfile(admin);
+  const keys = admin.locator(".acKeys");
+  await keys.locator("summary").click();
+  await keys.getByLabel("Название интеграции").fill("Проверка отчёта");
+  await keys.getByLabel("Срок действия").selectOption("1");
+  await keys.getByText("Создать ключ").click();
+  const secret = await keys.getByLabel("Новый ключ интеграции").inputValue();
+  assert.ok(secret.startsWith("tr1_"));
+  const auth = { Authorization: "Bearer " + secret };
+  assert.equal(
+    (
+      await admin.request.get(url + "/v1/directory", { headers: auth })
+    ).status(),
+    200,
+  );
+  await keys.getByText("Скрыть ключ").click();
+  assert.ok(!(await admin.content()).includes(secret));
+  await keys.getByText("Проверка отчёта", { exact: true }).waitFor();
+  await capture(admin, "keys");
+  const docsPromise = admin.waitForEvent("popup");
+  await keys.getByText("Схема API в Swagger").click();
+  const swagger = await docsPromise;
+  const ext = [];
+  swagger.on("request", (req) => {
+    if (new URL(req.url()).origin !== url && req.url().startsWith("http"))
+      ext.push(new URL(req.url()).origin);
+  });
+  swagger.on("pageerror", (e) => errors.push(e.name));
+  await swagger
+    .locator("#operations-Условия_и_события-tariffs, .opblock")
+    .first()
+    .waitFor({ timeout: 12000 });
+  assert.equal(await swagger.locator(".opblock").count(), 8);
+  await swagger.locator("button.authorize").first().click();
+  await swagger.locator(".auth-container input").fill(secret);
+  await swagger.locator(".auth-btn-wrapper button.authorize").click();
+  await swagger.locator(".auth-btn-wrapper .btn-done").click();
+  const directory = swagger
+    .locator(".opblock")
+    .filter({ has: swagger.locator('[data-path="/directory"]') });
+  await directory.locator(".opblock-summary-control").click();
+  await directory.locator(".try-out__btn").click();
+  const replied = swagger.waitForResponse(url + "/v1/directory");
+  await directory.locator(".execute").click();
+  assert.equal((await replied).status(), 200);
+  assert.deepEqual(ext, []);
+  assert.ok(
+    !(
+      await swagger.evaluate(() =>
+        JSON.stringify([localStorage, sessionStorage]),
+      )
+    ).includes(secret),
+  );
+  await swagger.close();
+  admin.once("dialog", (d) => d.accept());
+  await keys.getByText("Отозвать ключ").click();
+  await keys.getByText("Доступ по ключу закрыт.").waitFor();
+  assert.equal(
+    (
+      await admin.request.get(url + "/v1/directory", { headers: auth })
+    ).status(),
+    401,
+  );
+  await keys.locator("summary").click();
   const connector = admin.locator(".acConnector");
   await connector.locator("summary").click();
   await connector.locator("input[name=name]").fill("Сводка отдела");

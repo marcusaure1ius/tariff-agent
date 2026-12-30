@@ -16,6 +16,7 @@ PERSONAL_POSTS = {
     "/api/login",
     "/api/activate",
     "/api/access/password",
+    "/api/access/clients",
     "/api/access/preferences",
     "/api/profiles/insights",
     "/api/comparison-groups",
@@ -51,6 +52,7 @@ LEAD_POSTS = {
 
 PERSONAL_GETS = {
     "access",
+    "access/clients",
     "research",
     "tasks",
     "inbox",

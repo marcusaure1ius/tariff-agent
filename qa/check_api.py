@@ -1,0 +1,280 @@
+"""Prove contract parity on a test build. Always revoke the short-lived keys."""
+
+import argparse
+import asyncio
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import httpx
+import httpx2
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from openai import OpenAI
+from pydantic import BaseModel
+
+from qa.parallel import STAGE
+
+BASE = STAGE + "/v1"
+FILTER = dict(
+    as_of="2027-01-01",
+    region="Москва",
+    bank="bspb",
+    plan="Деловой.Мобильный",
+    segment="ЮЛ",
+    service="person",
+)
+
+
+class Source(BaseModel):
+    source: str
+    sha256: str
+    cell: str
+    locator: str
+
+
+class Row(BaseModel):
+    bank: str
+    plan: str
+    service: str
+    region: str
+    segment: str
+    amount: str
+    unit: str
+    status: str
+    valid_from: str
+    valid_to: str | None
+    freshness: str
+    evidence: Source
+
+
+class Matrix(BaseModel):
+    as_of: str
+    total: int
+    items: list[Row]
+
+
+def bearer(token):
+    return {"authorization": "Bearer " + token}
+
+
+async def from_mcp(token, expected, changes):
+    async with httpx2.AsyncClient(
+        headers=bearer(token), timeout=45, trust_env=False, follow_redirects=False
+    ) as transport:
+        async with Client(
+            streamable_http_client(BASE + "/mcp", http_client=transport),
+            read_timeout_seconds=45,
+        ) as consumer:
+            tools = await consumer.list_tools()
+            assert all(t.annotations.read_only_hint for t in tools.tools)
+            result = await consumer.call_tool("tariffs", {"query": FILTER})
+            assert not result.is_error and result.structured_content == expected
+            changes_result = await consumer.call_tool(
+                "changes", {"query": {"bank": "bspb"}}
+            )
+            assert changes_result.structured_content == changes
+            print(
+                "MCP · условия и история совпадают ·", len(tools.tools), "инструментов"
+            )
+
+
+def run(browser, revision):
+    def build():
+        b = browser.get("/api/build").raise_for_status().json()
+        assert b["test"] and len(revision) >= 12 and b["commit"] == revision[:12]
+
+    def manage(**data):
+        return browser.post("/api/access/clients", json=data).raise_for_status().json()
+
+    build()
+    user, secret = Path(".local/test-stage/access.txt").read_text().splitlines()[:2]
+    browser.post(
+        "/api/login", json=dict(username=user, password=secret)
+    ).raise_for_status()
+    created = {}
+    try:
+        for scope in ("data", "agent", "mcp"):
+            created[scope] = manage(
+                action="create",
+                label="Проверка API " + revision[:12],
+                audience=scope,
+                hours=1,
+            )
+        with httpx.Client(
+            base_url=BASE + "/",
+            headers=bearer(created["data"]["token"]),
+            trust_env=False,
+            timeout=50,
+        ) as data:
+            spec = data.get("openapi.json").raise_for_status().json()
+            assert spec["servers"] == [{"url": "/v1"}]
+            urls = {
+                path.get("get", {}).get("operationId"): route
+                for route, path in spec["paths"].items()
+                if "get" in path
+            }
+            assert FILTER.keys() <= {
+                p["name"] for p in spec["paths"][urls["tariffs"]]["get"]["parameters"]
+            }
+            assert data.get("responses/resp_" + "a" * 32).status_code == 403
+            assert browser.get("/v1/directory").status_code == 401
+            values = data.get(urls["tariffs"], params=FILTER).raise_for_status().json()
+            expected = Matrix.model_validate(values)
+            assert expected.total == 1 and expected.items[0].amount == "1.9"
+            row = expected.items[0]
+            assert (
+                row.unit == "%"
+                and row.evidence.cell == "F31"
+                and row.status == "verified"
+            )
+            reference = (
+                browser.post(
+                    "/api/compare",
+                    json={k: v for k, v in FILTER.items() if k != "bank"},
+                )
+                .raise_for_status()
+                .json()
+            )
+            [ui] = [
+                item
+                for item in reference
+                if item["bank"] == "bspb" and item.get("cell") == "F31"
+            ]
+            assert ui["approved"] and ui["digest"] == row.evidence.sha256
+            assert (
+                ui["source"],
+                ui["start"],
+                ui.get("end") or None,
+                ui["amount"],
+                ui["unit"],
+            ) == (
+                row.evidence.source,
+                row.valid_from,
+                row.valid_to,
+                float(row.amount),
+                row.unit,
+            )
+            print(
+                "Матрица и OpenAPI ·",
+                row.bank,
+                row.evidence.cell,
+                row.valid_from,
+                "совпадают",
+                flush=True,
+            )
+            changes = (
+                data.get(urls["changes"], params={"bank": "bspb"})
+                .raise_for_status()
+                .json()
+            )
+            assert any(
+                x["previous"] == "1.8" and x["amount"] == "1.9" and x["unit"] == "%"
+                for x in changes["items"]
+            )
+            news = data.get(urls["news"]).raise_for_status().json()
+            assert all(item["status"] == "signal" for item in news["items"])
+            day = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
+            chart = (
+                data.post(
+                    "indices",
+                    json=dict(
+                        start=day,
+                        end=day,
+                        terms={"region": "Москва", "customer": "existing"},
+                    ),
+                )
+                .raise_for_status()
+                .json()
+            )
+            assert len(chart["members"]) == 20
+            for product, days in (
+                ("savings", 30),
+                ("deposit", 30),
+                ("overnight", 1),
+                ("tax", 30),
+            ):
+                scenario = dict(product=product, days=days, start=day, amount="1000000")
+                if product == "tax":
+                    scenario.update(share="6")
+                results = (
+                    data.post("placements", json=dict(scenario=scenario))
+                    .raise_for_status()
+                    .json()
+                )
+                assert results["banks"] == 20 and all(
+                    r["comparable"] or r["income"] is None for r in results["items"]
+                )
+                print(product, results["compared"], "из", results["banks"])
+            print(
+                "Data API ·",
+                len(spec["paths"]),
+                "операций,",
+                len(chart["quotes"]),
+                "котировок,",
+                news["total"],
+                "публикаций",
+                flush=True,
+            )
+        with OpenAI(
+            api_key=created["agent"]["token"],
+            base_url=BASE,
+            timeout=50,
+            max_retries=0,
+            http_client=httpx2.Client(trust_env=False, follow_redirects=False),
+        ) as sdk:
+            req = dict(
+                model="radar-local",
+                input="Какие условия в пакете на указанную дату?",
+                metadata=FILTER,
+            )
+            result = sdk.responses.parse(**req, text_format=Matrix, store=False)
+            assert result.output_parsed == expected
+            entry = sdk.responses.create(
+                **req,
+                text={"format": {"type": "json_object"}},
+                background=True,
+                extra_headers={"Idempotency-Key": "acceptance-" + revision[:12]},
+            )
+            until = time.monotonic() + 120
+            while (
+                entry.status in ("queued", "in_progress") and time.monotonic() < until
+            ):
+                time.sleep(1)
+                entry = sdk.responses.retrieve(entry.id)
+            assert entry.status == "completed", entry.status
+            found = json.loads(entry.output_text)
+            assert found["local"] and found["tariffs"] == values
+            print("OpenAI · синхронный и фоновый ответы совпадают", flush=True)
+        asyncio.run(from_mcp(created["mcp"]["token"], values, changes))
+        build()
+    finally:
+        try:
+            failures = 0
+            for key in created.values():
+                try:
+                    manage(action="revoke", id=key["id"])
+                    assert (
+                        browser.get(
+                            "/v1/directory", headers=bearer(key["token"])
+                        ).status_code
+                        == 401
+                    )
+                except Exception:
+                    failures += 1
+            assert not failures, "Проверьте отзыв ключей в разделе «Профиль и доступ»"
+            print("Временные ключи отозваны ·", len(created), flush=True)
+        finally:
+            browser.post("/api/logout").raise_for_status()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("revision")
+    args = parser.parse_args()
+    with httpx.Client(
+        base_url=STAGE, headers={"x-tariff": "local"}, trust_env=False, timeout=50
+    ) as client:
+        run(client, args.revision)

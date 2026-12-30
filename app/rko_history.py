@@ -35,6 +35,7 @@ def reference(doc):
     areas = RAIF if raif else [area] if area else []
     return dict(
         id=doc["id"],
+        source=doc.get("url", ""),
         hash=doc["hash"],
         title=doc["title"][:240],
         areas=areas,

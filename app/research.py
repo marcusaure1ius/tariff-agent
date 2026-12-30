@@ -359,6 +359,16 @@ def change(key, *, resume):
 
 def allowed(c, row, state):
     try:
+        if (row["origin"] or "").startswith("response:"):
+            allowed_key = c.one(
+                """SELECT a.id FROM api_responses r JOIN api_clients a ON a.id=r.client
+                WHERE r.run=? AND r.owner=? AND a.owner=r.owner AND a.audience='agent'
+                AND a.revoked IS NULL AND a.expires>? AND r.expires>?""",
+                (row["id"], row["owner"], identity.now(), identity.now()),
+            )
+            if not allowed_key:
+                raise identity.AccessError()
+
         actor = workspaces.principal(c, row["owner"], row["team"])
         workspaces.ensure_tools(
             c,

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { api, Panel, Btn, date } from "./ui";
 import ConnectorSettings from "./ConnectorSettings";
+import IntegrationKeys from "./IntegrationKeys";
 import ModelSettings from "./ModelSettings";
 import "./account.css";
 
@@ -321,6 +322,9 @@ export function AccountPanel() {
               </div>
             </div>
             <CredentialForm run={run} busy={busy} />
+            {(team || data.user.admin) && (
+              <IntegrationKeys key={data.user.id + message} />
+            )}
             <h3>Рабочие пространства</h3>
             {!team && (
               <p>

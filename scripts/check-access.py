@@ -102,6 +102,36 @@ def check_accounts():
     finished = research.details(task["id"])
     assert finished["status"] == "done" and len(finished["outputs"]) == 2
     assert {r["tool"] for r in finished["outputs"]} == {"news", "coverage"}
+    from app import api_keys, federation, responses
+
+    # The customer's integration receives one result across replay and schema init.
+    issued = api_keys.update(
+        api_keys.Issue(action="create", label="Аналитика", audience="agent")
+    )
+    credential = "Bearer " + issued["token"]
+    api = api_keys.validate(credential, "agent")
+    handle = api_keys.current.set(api)
+    try:
+        message = responses.Request(
+            input="Какие новости рынка?",
+            metadata={"resource": "news"},
+            model="radar-local",
+            background=True,
+        )
+        pending = responses.create(message, "retry")
+        identity_db.initialize()
+        assert responses.create(message, "retry").id == pending.id
+        assert research.once()
+        result = responses.get(pending.id)
+        assert result.status == "completed" and len(result.output) == 1
+    finally:
+        api_keys.current.reset(handle)
+        api_keys.update(api_keys.Issue(action="revoke", id=issued["id"]))
+    os.environ["RADAR_SSO_ISSUER"] = "https://sso.example.org"
+    verified = federation.Verified(os.environ["RADAR_SSO_ISSUER"], uuid4().hex)
+    federation.provision(owner.id, verified)
+    assert federation.resolve(verified).id == owner.id
+    assert research.details(task["id"])["status"] == "done"
     from app import book_skills as skills
 
     target = "Переводы физическим лицам"

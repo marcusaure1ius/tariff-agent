@@ -1446,6 +1446,8 @@ dependencies = [
     { name = "fastapi" },
     { name = "feedparser" },
     { name = "httpx" },
+    { name = "jsonschema" },
+    { name = "mcp" },
     { name = "openpyxl" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "pdfplumber" },
@@ -1463,6 +1465,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "openai" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "strands-agents-evals" },
@@ -1478,6 +1481,8 @@ requires-dist = [
     { name = "fastapi" },
     { name = "feedparser" },
     { name = "httpx" },
+    { name = "jsonschema", specifier = ">=4.26,<5" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "openpyxl" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46.1" },
     { name = "pdfplumber", specifier = ">=0.11.11" },
@@ -1495,6 +1500,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "openai", specifier = ">=3.68,<4" },
     { name = "pytest" },
     { name = "ruff" },
     { name = "strands-agents-evals", specifier = ">=1.13.2" },

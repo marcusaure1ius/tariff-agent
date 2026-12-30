@@ -262,6 +262,10 @@ def change_password(old, new):
         ):
             raise AccessError("Пароль уже изменён. Войдите заново.", 409)
         c.run("DELETE FROM sessions WHERE account=?", (ident,))
+        c.run(
+            "UPDATE api_clients SET revoked=? WHERE owner=? AND revoked IS NULL",
+            (now(), ident),
+        )
         trail(c, ident, "password.changed", ident)
         return session(c, ident, None)
 
@@ -388,6 +392,10 @@ def membership(team, ident, role):
             )
         else:
             c.run("DELETE FROM membership WHERE team=? AND account=?", (team, ident))
+            c.run(
+                "UPDATE api_clients SET revoked=? WHERE owner=? AND revoked IS NULL",
+                (now(), ident),
+            )
         trail(c, actor.id, "membership", ident, team, role or "removed")
 
 
@@ -399,6 +407,10 @@ def set_active(ident, active):
             raise AccessError()
         c.run("UPDATE accounts SET active=? WHERE id=?", (int(active), ident))
         if not active:
+            c.run(
+                "UPDATE api_clients SET revoked=? WHERE owner=? AND revoked IS NULL",
+                (now(), ident),
+            )
             c.run("DELETE FROM sessions WHERE account=?", (ident,))
             c.run(
                 "UPDATE invitations SET revoked=? WHERE issuer=? AND claimed_by IS NULL AND revoked IS NULL",

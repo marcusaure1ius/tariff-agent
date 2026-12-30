@@ -153,6 +153,21 @@ CREATE TABLE IF NOT EXISTS assignment_steps (
     run TEXT NOT NULL REFERENCES assignment_runs(id), study TEXT NOT NULL UNIQUE REFERENCES research(id),
     product TEXT NOT NULL, PRIMARY KEY(run,product)
 );
+CREATE TABLE IF NOT EXISTS api_clients (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES accounts(id),
+    label TEXT NOT NULL, audience TEXT NOT NULL CHECK(audience IN ('data','agent','mcp')),
+    digest TEXT NOT NULL UNIQUE, created BIGINT NOT NULL, expires BIGINT NOT NULL,
+    revoked BIGINT
+);
+CREATE INDEX IF NOT EXISTS client_owner ON api_clients(owner,created);
+CREATE TABLE IF NOT EXISTS api_responses (
+    id TEXT PRIMARY KEY, client TEXT NOT NULL REFERENCES api_clients(id),
+    owner TEXT NOT NULL REFERENCES accounts(id), run TEXT REFERENCES research(id),
+    request_key TEXT, request_fingerprint TEXT NOT NULL,
+    created BIGINT NOT NULL, expires BIGINT NOT NULL,
+    options TEXT NOT NULL, snapshot TEXT, UNIQUE(client,request_key)
+);
+CREATE INDEX IF NOT EXISTS response_expiry ON api_responses(expires);
 CREATE TABLE IF NOT EXISTS migration_archive (
     id TEXT PRIMARY KEY, at BIGINT NOT NULL, payload TEXT NOT NULL
 );

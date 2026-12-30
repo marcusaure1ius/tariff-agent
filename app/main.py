@@ -20,6 +20,7 @@ from . import (
     access_transition,
     agent,
     agent_service,
+    api_keys,
     assignments,
     assistant,
     auth,
@@ -29,6 +30,7 @@ from . import (
     cadence,
     catalog,
     change_notes,
+    client_api,
     comparison_groups,
     config,
     connectors,
@@ -95,8 +97,11 @@ async def lifespan(app):
         and os.getenv("RADAR_WORKER", "embedded") == "embedded"
     ):
         threading.Thread(target=jobs.loop, args=(stop,), daemon=True).start()
-    yield
-    stop.set()
+    try:
+        async with client_api.mcp_endpoint.endpoint.running(identity.enabled()):
+            yield
+    finally:
+        stop.set()
 
 
 app = FastAPI(lifespan=lifespan, title="Тарифный радар")
@@ -116,6 +121,8 @@ app.add_middleware(snapshots.Capacity)
 
 app.add_exception_handler(identity.AccessError, access_api.problem)
 app.include_router(access_api.router)
+app.include_router(api_keys.router)
+app.mount("/v1", client_api.app)
 app.include_router(assignments.router)
 app.include_router(comparison_groups.router)
 app.include_router(indices_api.router)
@@ -131,6 +138,8 @@ app.include_router(research_api.router)
 @app.middleware("http")
 async def local(request, call_next):
     path = request.scope["path"]
+    if path.startswith("/v1/"):
+        return await call_next(request)
     if request.method == "POST" and request.headers.get("x-tariff") != "local":
         return JSONResponse({"detail": "Нужен локальный клиент"}, 403)
     personal = identity.enabled()

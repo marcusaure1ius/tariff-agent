@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from . import indices
+from . import exchange, indices
 from . import model_gateway as gateway
 from . import research_tools as tools
 from .public_http import RemoteFailure
@@ -28,6 +28,7 @@ class Request(gateway.Strict):
     ] = Field(default_factory=list, max_length=6)
     scenario: Scenario | None = None
     portfolio: indices.Window | None = None
+    published: exchange.Published | None = None
     group: str = Field(default="", max_length=90)
     steps: int = Field(default=3, ge=1, le=6, strict=True)
     tokens: int = Field(default=18000, ge=1, le=100000, strict=True)
@@ -50,6 +51,24 @@ class Request(gateway.Strict):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.published:
+            selected = {
+                key
+                for key in ("rates", "changes", "news")
+                if getattr(self.published, key)
+            }
+            if (
+                not selected
+                or set(self.readers) != selected
+                or self.product != "rko"
+                or self.connector
+                or self.skill
+                or self.portfolio
+                or self.browser
+                or self.page
+                or self.scenario
+            ):
+                raise ValueError("Выберите доступные опубликованные данные")
         if self.portfolio:
             if self.product != "rko" or self.scenario:
                 raise ValueError("Расчёт по портрету доступен для РКО")
@@ -196,6 +215,7 @@ def read_request(req, state, tool):
         page=req.page if tool == "page" else "",
         scenario=req.scenario,
         portfolio=req.portfolio if tool == "indices" else None,
+        published=req.published,
         group=req.group,
     )
 
