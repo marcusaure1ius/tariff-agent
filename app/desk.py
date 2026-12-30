@@ -331,6 +331,13 @@ def compact(payload):
         )
 
     payload["docs"] = [document(d) for d in payload["docs"]]
+    if payload.get("newsCount", 0) > len(payload.get("news", ())):
+        # The product panel needs all launches. Market Watch ranks just
+        # five matching stories on the server when opening the feed.
+        info = payload["intelligence"]
+        info["highlights"] = [
+            n for n in info["highlights"] if n["kind"] in ("launch", "feature", "found")
+        ]
     checks = {}
     for key, c in payload["checks"].items():
         areas.update(r["region"] for r in c.get("attempts", []) if r.get("region"))

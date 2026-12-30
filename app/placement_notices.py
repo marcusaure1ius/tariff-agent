@@ -4,11 +4,13 @@ An exact, contiguous paragraph can support a limit, a headline ceiling or a
 published indication. No notice can produce an Offer, an accrual, or a rank.
 """
 
+import hashlib
+import json
 import re
 from decimal import Decimal
 
 from . import deposit_grid, observations
-from .source_map import PLACEMENTS
+from .source_map import PLACEMENTS, SOVCOM_SAVINGS_RULES
 from .source_map import TOCHKA_AUTO_RULES as AUTO_RULES
 
 SITE = "На сайте банка"
@@ -85,7 +87,52 @@ def recent(files, product, url, now, kind):
     return m
 
 
+# The posted form has no effective date. The two payment schedules are
+# useful to an analyst but the bank reserves the right to change the
+# welcome period and rates without updating this file.
+SOVCOM_DOCX = "14d40b3c132d8eaea122c68716ced6a42ddbe369f12a7d1343492695186d9a9d"
+SOVCOM_TEXT = "fc81ebf1e65fccf547b80b89ad353c4be99f65f8e99992a9feb8bdf467446b49"
+
+
+def text_digest(blocks):
+    raw = json.dumps(blocks, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def sovcom_savings(book):
+    if (
+        book is None
+        or book.bank != "sovcom"
+        or book.item.get("kind") != "docx"
+        or book.item.get("hash") != SOVCOM_DOCX
+        or book.item.get("ocr")
+        or book.item.get("clipped")
+        or text_digest(book.blocks) != SOVCOM_TEXT
+    ):
+        return None
+    locations = [f"Абзац {i}" for i in (5, 13, 77, 78, 79, 80, 81, 86, 87)]
+    if not all(book.blocks.get(loc) for loc in locations):
+        return None
+    return dict(
+        title="Два варианта начисления по накопительному счёту",
+        summary=(
+            "В обоих вариантах банк считает проценты ежедневно по остатку на начало операционного дня. "
+            "Для варианта «Каждый день» в документе указан один счёт с лимитом 10 млн ₽. "
+            "Для «Каждый месяц» выплата приходится на число открытия счёта. "
+            "Приветственная ставка предусмотрена только для первого счёта с таким начислением."
+        ),
+        action=(
+            "В документе не заполнена дата начала действия. Проверьте применимую редакцию, "
+            "ставку и срок приветственного периода у банка. Доход и место в сравнении не рассчитаны."
+        ),
+        proof=[book.evidence(loc, book.blocks[loc]) for loc in locations],
+        observed=book.last,
+    )
+
+
 def notice(bank, product, files, now, *, check=None):
+    if (bank, product) == ("sovcom", "savings"):
+        return sovcom_savings(recent(files, product, SOVCOM_SAVINGS_RULES, now, "book"))
     if bank == "alfa" and product in {"savings", "tax"}:
         from . import alfa_savings
 

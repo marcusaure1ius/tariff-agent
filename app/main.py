@@ -356,8 +356,8 @@ def read_state(
             officialPages=[x for x in s.get("official_pages", []) if x["active"]],
         )
     elif view == "products":
-        s = news_archive.preview(
-            snapshots.read(*snapshots.PRODUCTS, facts=True, news_bytes=True)
+        s = snapshots.news_projection(
+            news_archive.preview, *snapshots.PRODUCTS, facts=True
         )
         result = dict(
             products=list(catalog.products(s)),

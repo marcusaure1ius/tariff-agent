@@ -50,6 +50,7 @@ export function useNewsArchive(enabled, controls, story, revision) {
             ...data,
             key,
             revision: before.revision,
+            highlights: before.highlights,
             loading: false,
             items,
             refresh: before.total !== data.total,

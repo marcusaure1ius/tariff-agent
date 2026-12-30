@@ -1,14 +1,13 @@
 """Market Watch read model. The start page and feed share the same evidence."""
 
 from collections import deque
-from contextlib import closing
 from datetime import timedelta
 from hashlib import sha256
+from heapq import nlargest
 
-from psycopg.types.json import set_json_loads
 from pydantic_core import from_json, to_json
 
-from . import db, feed, market_watch, publications, store
+from . import briefing, db, feed, market_watch, publications, snapshots, store
 from .collect import SIGNAL_TOPICS
 from .sources import registry
 
@@ -26,10 +25,17 @@ def reviewed(items, banks, *, skip_duplicates=True):
     context = (
         sha256(to_json([market_watch.REVISION, banks])).digest() if cache else None
     )
+    seen = set()
     for raw in items:
         item = decode(raw)
-        if skip_duplicates and item.get("duplicate"):
-            continue
+        if skip_duplicates:
+            # Mirror the UI key for imported stories. Two visible rows with
+            # the same key would pin the next-page cursor to the first one.
+            key = item.get("id") or item.get("url")
+            if item.get("duplicate") or (key and key in seen):
+                continue
+            if key:
+                seen.add(key)
         if cache and isinstance(raw, bytes) and feed.stale_rule(item):
             key = sha256(raw).digest()
             patch = cache.get(context, key)
@@ -41,6 +47,20 @@ def reviewed(items, banks, *, skip_duplicates=True):
             yield {**item, **label}
         else:
             yield from feed.current_context((item,), banks)
+
+
+def ranked(rows, limit, key):
+    """Count the whole result and keep only its leading window, stable on ties."""
+    total = 0
+
+    def counted():
+        nonlocal total
+        for item in rows:
+            total += 1
+            yield item
+
+    items = nlargest(limit, counted(), key=key)
+    return items, total
 
 
 def fragments(rows, *, fields=None):
@@ -80,13 +100,10 @@ def preview(state, *, retain=False):
     total = recent = signals = 0
     selected = []
     context = []
-    items = deque(state.pop("news", []))
+    items = state.pop("news", [])
     if retain:
         state["_archive"] = items
-    rows = reviewed(
-        items if retain else (items.popleft() for _ in range(len(items))),
-        registry(state),
-    )
+    rows = reviewed(items, registry(state))
     for n in rows:
         total += 1
         published = publications.wall_time(n.get("date"))
@@ -160,48 +177,56 @@ def select(
     end=None,
     story="",
     after="",
+    context=None,
 ):
     banks = {b for b in bank.split(",") if b}
     items = []
     found = 0
     remaining = 0
     waiting = bool(after)
-    for n in rows:
-        if story:
-            if n.get("id") != story:
+    if story:
+        picked = next((n for n in rows if n.get("id") == story), None)
+        return dict(
+            items=[picked] if picked else [],
+            total=int(bool(picked)),
+            more=None,
+            reset=False,
+        )
+
+    def matching():
+        nonlocal found, waiting, remaining
+        for n in rows:
+            if not matches(n, topic, banks, product, start, end):
                 continue
-            return dict(items=[n], total=1, more=None, reset=False)
-        if not matches(n, topic, banks, product, start, end):
-            continue
-        found += 1
-        if waiting:
-            waiting = token(n) != after
-            continue
-        remaining += 1
-        if len(items) < size:
-            items.append(n)
+            found += 1
+            if waiting:
+                waiting = token(n) != after
+                continue
+            remaining += 1
+            if len(items) < size:
+                items.append(n)
+            yield n
+
+    extra = {}
+    if context is not None and not after:
+        extra["highlights"] = briefing.top_stories(context, matching())
+    else:
+        deque(matching(), maxlen=0)
     return dict(
         items=items,
         total=found,
         more=token(items[-1]) if items and remaining > len(items) else None,
         reset=waiting,
+        **extra,
     )
 
 
 def page(**filters):
     """Apply filters before pagination. A new top story does not shift a cursor."""
-    if not db.url():
-        s = store.load("sources", "news")
-        return select(reviewed(s["news"], registry(s)), **filters)
-    with db.connect() as conn, conn.cursor() as cursor:
-        # Source mapping and publications are a single consistent read.
-        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        row = cursor.execute(
-            "SELECT payload FROM radar WHERE collection='sources'"
-        ).fetchone()
-        banks = registry({"sources": row[0] if row else []})
-        set_json_loads(bytes, cursor)
-        with closing(
-            cursor.stream("SELECT payload FROM radar_news ORDER BY position")
-        ) as articles:
-            return select(reviewed((r[0] for r in articles), banks), **filters)
+
+    def render(state):
+        return select(
+            reviewed(state.pop("news"), registry(state)), context=state, **filters
+        )
+
+    return snapshots.news_projection(render, "sources", "news", "briefing")

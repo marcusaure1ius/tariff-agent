@@ -15,9 +15,9 @@ from . import (
     change_notes,
     exchange,
     fee_watch,
-    feed,
     indices,
     indices_api,
+    news_archive,
     observations,
     placements,
     regions,
@@ -167,6 +167,67 @@ def result(entries, caption, empty="По выбранным условиям д�
     )
 
 
+def chosen_banks(request, data):
+    banks = sources.registry(data)
+    selected = request.banks or (
+        list(banks) if request.market else banks_for(request.question, banks)
+    )
+    if set(selected) - banks.keys():
+        raise ValueError("Банк не входит в реестр")
+    selected = selected or list(banks)
+    return banks, selected
+
+
+def market_report(request, data):
+    banks, selected = chosen_banks(request, data)
+    product = request.product or product_for(request.question)
+
+    def candidates():
+        for n in news_archive.reviewed(data["news"], banks):
+            if (
+                (not request.independent and n.get("topic") not in SIGNAL_TOPICS)
+                or n.get("duplicate")
+                or (product and product not in n.get("directions", []))
+                or (
+                    request.independent
+                    and request.query
+                    and request.query.casefold()
+                    not in " ".join(
+                        str(n.get(k, "")) for k in ("title", "summary", "meaning")
+                    ).casefold()
+                )
+            ):
+                continue
+            if (n.get("bank") or len(selected) != len(banks)) and n.get(
+                "bank"
+            ) not in selected:
+                continue
+            if not public_url(n.get("url")):
+                continue
+            yield cite(
+                n.get("bank", ""),
+                n.get("title"),
+                n.get("meaning") or n.get("reason") or n.get("summary", ""),
+                n["url"],
+                "news",
+                "" if n.get("undated") else n.get("date", ""),
+                n.get("source") or "Публикация",
+                reason=(n.get("reason") or "")[:250],
+                event=n.get("event", ""),
+            )
+
+    items, count = news_archive.ranked(candidates(), 12, key=lambda x: x["date"])
+    report = result(
+        items,
+        f"Сигналов рынка · {count}. Публикации сами по себе не подтверждают ставку.",
+        "По этому запросу в доступных источниках нет публикаций."
+        if request.independent
+        else "В выбранной части ленты нет сигналов с подходящими источниками.",
+    )
+    report["count"] = count
+    return report
+
+
 def execute(request: Read):
     tool = request.tool
     if request.published:
@@ -177,11 +238,14 @@ def execute(request: Read):
         if not request.page:
             raise ValueError("Нужна ссылка на страницу")
         return task_page.read(request.page, request.query)
+    if tool == "news":
+        return snapshots.news_projection(
+            lambda s: market_report(request, s), "sources", "news"
+        )
     keys = {
         "browser": ("docs", "sources"),
         "changes": ("history", "sources", "docs", "checks", "check_history"),
         "rates": snapshots.TARIFFS,
-        "news": ("news", "sources"),
         "coverage": ("checks", "sources"),
         "documents": ("docs", "sources"),
         "placement": (
@@ -192,13 +256,7 @@ def execute(request: Read):
         ),
     }[tool]
     data = snapshots.read(*keys)
-    banks = sources.registry(data)
-    selected = request.banks or (
-        list(banks) if request.market else banks_for(request.question, banks)
-    )
-    if set(selected) - banks.keys():
-        raise ValueError("Банк не входит в реестр")
-    selected = selected or list(banks)
+    banks, selected = chosen_banks(request, data)
     query = request.question
     product = request.product or product_for(query)
     items = []
@@ -293,49 +351,6 @@ def execute(request: Read):
             f"Банков в выборке · {len(selected)}. Успешных проверок за сутки · {recent}. Ошибок · {missed}.",
             totalErrors=missed,
             totalRead=recent,
-        )
-    if tool == "news":
-        for n in feed.current_context(data["news"], banks):
-            if (
-                (not request.independent and n.get("topic") not in SIGNAL_TOPICS)
-                or n.get("duplicate")
-                or (product and product not in n.get("directions", []))
-                or (
-                    request.independent
-                    and request.query
-                    and request.query.casefold()
-                    not in " ".join(
-                        str(n.get(k, "")) for k in ("title", "summary", "meaning")
-                    ).casefold()
-                )
-            ):
-                continue
-            if (n.get("bank") or len(selected) != len(banks)) and n.get(
-                "bank"
-            ) not in selected:
-                continue
-            if not public_url(n.get("url")):
-                continue
-            items.append(
-                cite(
-                    n.get("bank", ""),
-                    n.get("title"),
-                    n.get("meaning") or n.get("reason") or n.get("summary", ""),
-                    n["url"],
-                    "news",
-                    "" if n.get("undated") else n.get("date", ""),
-                    n.get("source") or "Публикация",
-                    reason=(n.get("reason") or "")[:250],
-                    event=n.get("event", ""),
-                )
-            )
-        items.sort(key=lambda x: x["date"], reverse=True)
-        return result(
-            items,
-            f"Сигналов рынка · {len(items)}. Публикации сами по себе не подтверждают ставку.",
-            "По этому запросу в доступных источниках нет публикаций."
-            if request.independent
-            else "В выбранной части ленты нет сигналов с подходящими источниками.",
         )
     if tool == "documents":
         term = request.query or next(

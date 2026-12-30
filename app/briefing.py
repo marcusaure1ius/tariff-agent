@@ -5,6 +5,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import date, timedelta
+from heapq import nlargest
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -29,10 +30,23 @@ from .sources import registry
 
 
 def effective(title):
-    if re.search(r"\b(не|перенос\w*|отмен\w*)\b", title, re.I):
+    if re.search(
+        r"\b(не|перенос\w*|отмен\w*|возможно|может|могут|планиру\w*)\b", title, re.I
+    ):
         return None
-    match = re.search(
-        r"(?:вступ\w* в (?:силу|действие)|(?:измен\w*|действу\w*|условия|тарифы) с)\s+("
+    # Only an explicit effective date can raise the priority of a report.
+    # Multiple dates, proposals and a simple publication stamp are insufficient.
+    if len(list(publications.DATE.finditer(title))) != 1:
+        return None
+    match = re.match(
+        r"^\s*с\s+("
+        + publications.DATE.pattern
+        + r")\s+(?:(?:меня(?:ют|ет)ся|измен(?:ят|ит|яю?т|яет)ся)|вступа\w+\s+в\s+силу|действуют|вводятся)\s+"
+        r"(?:нов\w+\s+)?(?:комисси\w*|тариф\w*|плат\w*|лимит\w*|услови\w*|ставк\w*)\b",
+        title,
+        re.I,
+    ) or re.search(
+        r"(?:вступ\w* в (?:силу|действие)(?: с)?|(?:измен\w*|действу\w*|условия|тарифы) с)\s+("
         + publications.DATE.pattern
         + r")",
         title,
@@ -177,6 +191,33 @@ ACTIONS = {
 }
 
 
+def advise(item, notes, action):
+    item["advice"] = action
+    if notes and (note := notes.get(fingerprint(item))):
+        item["score"] += note["boost"]
+        item["question"] = note["question"]
+    return item
+
+
+def top_stories(context, filtered, today=None):
+    """Rank the whole filtered month, independently of the first page size."""
+    today = today or date.fromisoformat(store.now()[:10])
+    soon = (today + timedelta(days=7)).isoformat()
+    current = today.isoformat()
+    notes = context.get("briefing", {}).get("notes", {})
+
+    def key(item):
+        urgent = (
+            item["kind"] == "terms" and current <= (item.get("effective") or "") <= soon
+        )
+        return urgent, item["score"], item["date"]
+
+    rows = stories(dict(context, news=filtered), today)
+    return nlargest(
+        5, (advise(row, notes, ACTIONS[row["kind"]]) for row in rows), key=key
+    )
+
+
 def build(s, today=None, *, listed=None):
     today = today or date.fromisoformat(store.now()[:10])
     listed = listings(s, listed)
@@ -197,10 +238,7 @@ def build(s, today=None, *, listed=None):
             and "alfa" not in lookup.get(key, {}).get("cells", {})
         ):
             action = "Проверить, есть ли аналог у Альфы. В собранных источниках он пока не найден."
-        item["advice"] = action
-        if note := notes.get(fingerprint(item)):
-            item["score"] += note["boost"]
-            item["question"] = note["question"]
+        advise(item, notes, action)
     items.sort(key=lambda i: (i["score"], i["date"]), reverse=True)
     for row in rows:
         row["launches"] = sorted(launches[row["key"]])

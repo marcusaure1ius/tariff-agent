@@ -151,18 +151,14 @@ def public_changes(s):
 
 
 def common():
-    return list(
-        public_changes(
-            snapshots.read(
-                "history",
-                "notifications",
-                "sources",
-                "news",
-                "digests",
-                digest_view="inbox",
-                news_bytes=True,
-            )
-        )
+    return snapshots.news_projection(
+        lambda s: list(public_changes(s)),
+        "history",
+        "notifications",
+        "sources",
+        "news",
+        "digests",
+        digest_view="inbox",
     )
 
 

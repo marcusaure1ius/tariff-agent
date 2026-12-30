@@ -981,7 +981,7 @@ export function PublicTerms({ notice, compact = false }) {
         <summary>
           Что написано у банка · {date(notice.observed, true)} МСК
         </summary>
-        {notice.balanceSheets || notice.packages ? (
+        {notice.balanceSheets || notice.packages || notice.proof.length > 3 ? (
           <BalanceSources proof={notice.proof} />
         ) : (
           notice.proof.map((e, i) => <Proof key={e.id + i} p={e} />)

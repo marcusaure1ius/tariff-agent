@@ -99,7 +99,6 @@ def save_check(key, result):
             "sources",
             "products",
             "events",
-            *(["news"] if press else []),
             "checks",
             "references",
             "official_pages",
@@ -131,7 +130,14 @@ def save_check(key, result):
         else:
             s["check_history"].append(entry)
         if press:
-            feed.merge(s, press, at=stamp)
+            if db.url():
+                store.LOCK.edit_articles(
+                    lambda batch: feed.merge(dict(s, news=batch), press, at=stamp),
+                    urls=[n["url"] for n in press],
+                    merge=True,
+                )
+            else:
+                feed.merge(s, press, at=stamp)
         merge_products(s, key, result, items, announce=bool(previous.get("discovered")))
         store.commit(s)
 
@@ -331,13 +337,19 @@ def digest(s, at=None, partial=False):
     cov = coverage(s)
     events = [e for e in s["history"] if recent(e["date"]) or e.get("start") == day]
     future = [e for e in s["history"] if e.get("start", "") > day]
-    news = [
+    # Most of the archive is outside today's window. Resolve the release
+    # time before applying any new editorial rules to a stale label.
+    latest = (
         n
-        for n in feed.current_context(s["news"], registry(s))
-        if n["topic"] in SIGNAL_TOPICS
-        and not n.get("duplicate")
+        for n in s["news"]
+        if not n.get("duplicate")
         and (appeared := publications.release_time(n))
         and at - timedelta(days=1) < appeared <= at
+    )
+    news = [
+        n
+        for n in feed.current_context(latest, registry(s))
+        if n["topic"] in SIGNAL_TOPICS
     ]
     missing = [
         c["name"]
@@ -417,7 +429,6 @@ def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
             "products",
             "events",
             "history",
-            "news",
             "rulings",
             "watch",
             "queue",
@@ -431,7 +442,10 @@ def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
         )
         if db.url():
             s["check_history"] = store.LOCK.history_for_publish()
+            s["news"] = store.LOCK.articles()
         data = digest(s, at, partial)
+        if db.url():
+            del s["news"]
         if cutoff:
             data.update(cutoff=cutoff, outstanding=outstanding)
             if outstanding:

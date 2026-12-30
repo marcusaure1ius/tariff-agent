@@ -191,9 +191,11 @@ export function News({ compact = false }) {
   const empty =
     !items.length && !archive?.loading && !archive?.error && !archive?.refresh;
   const ids = new Set(items.map((n) => n.id));
-  const picks = (db.intelligence?.highlights || []).filter(
-    (n) => n.kind !== "found" && ids.has(n.id),
-  );
+  const picks = archive
+    ? archive.highlights
+    : (db.intelligence?.highlights || []).filter(
+        (n) => n.kind !== "found" && ids.has(n.id),
+      );
   const filtered = !!(
     controls.banks.length ||
     controls.dates.dateFrom ||
@@ -207,7 +209,9 @@ export function News({ compact = false }) {
           Ко всей ленте Market Watch
         </button>
       )}
-      {!compact && !story && <MarketBrief items={picks} filtered={filtered} />}
+      {!compact && !story && picks && (
+        <MarketBrief items={picks} filtered={filtered} />
+      )}
       {!compact && !story && <NewsFilters {...controls} />}
       <section className={compact ? "card" : "card newsPage"}>
         <div className="spread">

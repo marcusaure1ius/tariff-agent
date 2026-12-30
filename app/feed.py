@@ -2,9 +2,19 @@
 
 import re
 from difflib import SequenceMatcher
+from heapq import nsmallest
 from urllib.parse import urlsplit
 
-from . import config, market_watch, polza, publications, rss_updates, store
+from . import (
+    config,
+    db,
+    market_watch,
+    news_changes,
+    polza,
+    publications,
+    rss_updates,
+    store,
+)
 from .catalog import CATEGORIES, category
 from .collect import rules
 from .sources import registry
@@ -263,7 +273,10 @@ def reconcile_copies(items, updated):
 def merge(s, items, *, at=None):
     banks = registry(s)
     seen = {market_watch.identifier(n): n for n in s["news"]}
-    titles = [(re.sub(r"\W", "", n["title"].casefold()), n) for n in s["news"][:500]]
+    titles = [
+        (re.sub(r"\W", "", n["title"].casefold()), n)
+        for n in s["news"][: news_changes.HEADLINES]
+    ]
     for n in items:
         if (
             n.get("bank")
@@ -372,12 +385,18 @@ def merge(s, items, *, at=None):
 def enrich(limit=60):
     from concurrent.futures import ThreadPoolExecutor
 
-    s = store.load("news", "sources")
-    banks = registry(s)
-    candidates = sorted(
-        [n for n in s["news"] if not n.get("duplicate") and n.get("model") != "Jev"],
+    banks = registry(store.load("sources"))
+    candidates = nsmallest(
+        limit,
+        (
+            n
+            for n in store.LOCK.articles()
+            if not n.get("duplicate") and n.get("model") != "Jev"
+        ),
         key=lambda n: (not n.get("bank"), n.get("topic") == "ignore"),
-    )[:limit]
+    )
+    if not candidates:
+        return 0
 
     def key(n):
         return (
@@ -396,12 +415,19 @@ def enrich(limit=60):
 
     with ThreadPoolExecutor(2) as pool:
         results = dict(pool.map(polza.tracked(run), candidates))
-    with store.LOCK:
-        s = store.load("news")
+
+    def apply(items):
         applied = 0
-        for n in s["news"]:
+        for n in items:
             if not n.get("duplicate") and (result := results.get(key(n))):
                 n.update(result)
                 applied += int(result.get("model") == "Jev")
+        return applied
+
+    with store.LOCK:
+        if db.url():
+            return store.LOCK.edit_articles(apply, urls=[k[0] for k in results])
+        s = store.load("news")
+        applied = apply(s["news"])
         store.commit(s)
-    return applied
+        return applied

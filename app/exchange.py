@@ -353,9 +353,7 @@ def changes(q: EventQuery) -> Changes:
     return Changes(**paginate(rows, q))
 
 
-def stories(q: FeedQuery) -> Market:
-    state = snapshots.read("news", "sources", news_bytes=True)
-    rows = []
+def articles(q, state):
     for r in news_archive.reviewed(
         state.get("news", []), sources.registry(state), skip_duplicates=False
     ):
@@ -373,23 +371,35 @@ def stories(q: FeedQuery) -> Market:
         url = public(r.get("url") or "")
         if not url:
             continue
-        rows.append(
-            Article(
-                id=r["id"],
-                title=r["title"],
-                source=url,
-                published_at=publication or None,
-                bank=r.get("bank") or "",
-                topic=r.get("topic") or "",
-                event=r.get("event") or "",
-                directions=r.get("directions") or [],
-                reason=r.get("reason")
-                or r.get("rule")
-                or "Публикация из наблюдаемого источника",
-            )
+        yield Article(
+            id=r["id"],
+            title=r["title"],
+            source=url,
+            published_at=publication or None,
+            bank=r.get("bank") or "",
+            topic=r.get("topic") or "",
+            event=r.get("event") or "",
+            directions=r.get("directions") or [],
+            reason=r.get("reason")
+            or r.get("rule")
+            or "Публикация из наблюдаемого источника",
         )
-    rows.sort(key=lambda x: (x.published_at or "", x.id), reverse=True)
-    return Market(**paginate(rows, q))
+
+
+def stories(q: FeedQuery) -> Market:
+    def render(state):
+        last = q.offset + q.limit
+        rows, count = news_archive.ranked(
+            articles(q, state), last, key=lambda x: (x.published_at or "", x.id)
+        )
+        return Market(
+            total=count,
+            offset=q.offset,
+            next_offset=last if last < count else None,
+            items=rows[q.offset :],
+        )
+
+    return snapshots.news_projection(render, "news", "sources")
 
 
 class Published(Strict):

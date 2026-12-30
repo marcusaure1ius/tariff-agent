@@ -827,6 +827,22 @@ try {
       await page
         .locator(".newsFilters")
         .screenshot({ path: ".local/reports/watch-products.png" });
+      await choose(page, "Тематика", "Вся лента");
+      await selectedStories.nth(39).waitFor();
+      const lead = page
+        .locator(".marketBrief h3")
+        .filter({ hasText: "по учебному пакету" });
+      await lead.waitFor();
+      assert.equal(
+        await selectedStories.filter({ hasText: "по учебному пакету" }).count(),
+        0,
+      );
+      await page
+        .getByRole("button", { name: "Показать ещё", exact: true })
+        .click();
+      await selectedStories.nth(79).waitFor();
+      await selectedStories.filter({ hasText: "по учебному пакету" }).waitFor();
+      assert.ok(await lead.isVisible());
       await choose(page, "Тематика", "Вне темы");
       await page.getByText("Найдено 135", { exact: true }).waitFor();
       assert.equal(await selectedStories.count(), 40);

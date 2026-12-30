@@ -39,6 +39,16 @@ def initialize(conn):
         conn.execute(CREATE)
 
 
+def articles(conn, *, undated=False):
+    """A read-only iterator. Never retain earlier payloads or writable versions."""
+    query = "SELECT payload FROM radar_news"
+    if undated:
+        query += """ WHERE payload->'undated' = 'true'::jsonb"""
+    with conn.cursor() as cursor:
+        for (row,) in cursor.stream(query + " ORDER BY position"):
+            yield row
+
+
 def recent(conn, source, limit):
     """Fetch only the address and text needed for an RSS window fingerprint."""
     return [
@@ -105,18 +115,23 @@ def anchors(previous, versions):
 def layout(previous, versions):
     """Return exact order without assigning a new position to every item."""
     kept = list(anchors(previous, versions)) if previous else []
+    return spread(len(versions), kept)
+
+
+def spread(length, kept):
+    """Fit unmatched rows in the gaps between increasing retained positions."""
     if not kept:
-        return [START + (i + 1) * STEP for i in range(len(versions))]
+        return [START + (i + 1) * STEP for i in range(length)]
     positions = []
     left = 0
-    for index, right in [*kept, (len(versions), MAX)]:
+    for index, right in [*kept, (length, MAX)]:
         count = index - len(positions)
         if count:
             # Only a pathological number of consecutive splits of the same
             # gap needs a resequence. The new rows are still streamed.
             stride = min(STEP, (right - left) // (count + 1))
             if not stride:
-                return layout([], versions)
+                return spread(length, [])
             start = right - stride * (count + 1) if not left else left
             positions.extend(start + i * stride for i in range(1, count + 1))
         if right != MAX:

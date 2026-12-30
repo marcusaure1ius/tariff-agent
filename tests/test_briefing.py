@@ -234,3 +234,22 @@ def test_general_claims_by_a_magazine_do_not_define_the_publishers_terms():
     assert all(
         h["kind"] == "report" and h["effective"] is None for h in result["highlights"]
     )
+
+
+def test_effective_date_requires_a_single_definite_change():
+    for verb in ("меняются", "изменятся", "вступают в силу", "действуют"):
+        assert briefing.effective(
+            "С 31.12.2026 " + verb + " новые комиссии для ИП"
+        ) == date(2026, 12, 31)
+    assert briefing.effective("Изменения вступают в силу с 1 января 2027 года") == date(
+        2027, 1, 1
+    )
+    for headline in (
+        "С 31.12.2026 меняется режим работы офиса",
+        "С 31.12.2026 могут измениться комиссии",
+        "С 31.12.2026 не меняются комиссии",
+        "С 31.12.2026 меняются тарифы с 01.01.2027",
+        "С 31.02.2026 вводятся тарифы",
+        "31.12.2026 Изменения в тарифах",
+    ):
+        assert briefing.effective(headline) is None

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import bcrypt
@@ -146,6 +147,35 @@ def seed():
             )
         )
         original = next(n for n in s["news"] if n["url"].endswith("/news/rules"))
+        # In the full feed a tariff announcement behind several dozen
+        # recent reviews must still lead the filtered 30-day brief.
+        now = datetime.fromisoformat(store.now())
+        s["news"].extend(
+            dict(
+                id=f"QA-review-{i:03}",
+                source="Тестовый архив",
+                title=f"Уточняется тема № {i:03}",
+                date=now.isoformat(),
+                observed=now.isoformat(),
+                url=f"https://example.org/qa/review/{i}",
+                topic="review",
+                directions=[],
+            )
+            for i in range(45)
+        )
+        s["news"].append(
+            dict(
+                id="QA-next",
+                bank="tbank",
+                source="Т-Банк",
+                title=f"С {now + timedelta(days=2):%d.%m.%Y} меняются комиссии по учебному пакету",
+                date=(now - timedelta(days=1)).isoformat(),
+                observed=(now - timedelta(days=1)).isoformat(),
+                url="https://www.tbank.ru/business/news/qa-example/",
+                topic="tariff",
+                directions=["rko"],
+            )
+        )
         s["news"].extend(
             dict(
                 id=f"QA-archive-{i:03}",

@@ -89,6 +89,137 @@ def check_news(articles, evidence):
     assert evidence() == before
 
 
+def check_news_edits(articles, evidence):
+    from copy import deepcopy
+    from unittest.mock import patch
+
+    from app import feed, publications, rss_updates
+
+    def put(rows):
+        with store.LOCK:
+            store.commit({"news": rows})
+
+    def read():
+        return store.load("news")["news"]
+
+    prior = evidence()
+    current = "2026-12-28T10:00:00+03:00"
+    later = "2026-12-29T10:00:00+03:00"
+    older = "2026-12-25T02:00:00+03:00"
+    base = [
+        dict(
+            articles[0],
+            id=str(i),
+            url=f"https://example.org/r/{i}",
+            date=current,
+            title=f"Сводка {i}",
+        )
+        for i in range(640)
+    ]
+    first = dict(
+        base[-1],
+        id="initial",
+        url="https://example.org/earlier?utm_source=bank",
+        date=older,
+        title="Банк запустил новую услугу для ИП",
+        summary="В середине месяца",
+    )
+    copies = [
+        dict(
+            first,
+            id="copy" + str(i),
+            url=f"https://example.org/mirror/{i}",
+            duplicate=first["url"],
+        )
+        for i in range(2)
+    ]
+    last = dict(first, id="no-day", url="https://example.org/unknown", undated=True)
+    rows = [*base, first, *copies, last]
+    put(rows)
+    assert list(store.LOCK.articles(undated=True)) == [last]
+    incoming = [
+        dict(
+            first,
+            title="Уточнены комиссии за переводы предпринимателям",
+            url="https://example.org/earlier?utm_campaign=changed",
+            rssPrior=rss_updates.version(first),
+        ),
+        dict(
+            first, url="https://example.org/middle", title="Новость дня", date=current
+        ),
+        dict(
+            first, url="https://example.org/top", title="Ещё один продукт", date=later
+        ),
+    ]
+    reference = {"news": deepcopy(rows), "sources": []}
+
+    def merge(data):
+        with patch.object(store, "uid", side_effect=["entry1", "entry2"]):
+            feed.merge(data, deepcopy(incoming), at=later)
+
+    merge(reference)
+
+    def update(batch):
+        assert len(batch) == 503 and batch[-1]["id"] == "copy1"
+        merge(dict(news=batch, sources=[]))
+
+    with store.LOCK:
+        store.LOCK.edit_articles(update, urls=[r["url"] for r in incoming], merge=True)
+    actual = read()
+    assert actual == reference["news"]
+    assert actual[0]["id"] == "entry2" and actual[641]["id"] == "entry1"
+    assert (
+        not actual[-3].get("duplicate") and actual[-2]["duplicate"] == copies[0]["url"]
+    )
+    assert actual[-4]["rssEdit"]["number"] == 1
+    publications.apply_updates(
+        {last["url"]: dict(date=later, undated=False, title="Разный текст")}
+    )
+    actual = read()
+    assert actual[1]["id"] == "no-day" and actual[1]["title"] == last["title"]
+    assert not list(store.LOCK.articles(undated=True))
+    with patch.object(feed, "classify", return_value=dict(topic="market", model="Jev")):
+        assert feed.enrich(limit=3) == 3
+    assert len([r for r in read() if r.get("model") == "Jev"]) == 3
+    before = evidence()
+    for invalid in (
+        lambda batch: batch.clear(),
+        lambda batch: batch[0].update(date=older),
+    ):
+        try:
+            with store.LOCK:
+                store.LOCK.edit_articles(invalid, urls=[last["url"]])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Unsafe update")
+        assert before == evidence()
+
+    # Force an insertion between adjacent positions. The reordered rows
+    # include one unchanged article outside the selected links.
+    tight = [dict(base[0], date=later), dict(base[1], date=older), last]
+    put(tight)
+    with db.connect() as c:
+        c.execute("""UPDATE radar_news SET position=sub.ord FROM
+          (SELECT position AS original,row_number() over (ORDER BY position) AS ord FROM radar_news) sub
+          WHERE position=sub.original""")
+    compact = evidence()
+    try:
+        with store.LOCK:
+            publications.apply_updates({last["url"]: dict(date=current, undated=False)})
+            assert [r["id"] for r in store.LOCK.articles()] == ["0", "no-day", "1"]
+            raise RuntimeError("rollback")
+    except RuntimeError as exc:
+        if str(exc) != "rollback":
+            raise
+    assert read() == tight and evidence() == compact
+    publications.apply_updates({last["url"]: dict(date=current, undated=False)})
+    assert [r["id"] for r in read()] == ["0", "no-day", "1"]
+    put(articles)
+    assert evidence() == prior
+    print("Sparse feed updates, ties, date moves, corrections, copies and rollback OK")
+
+
 def check_journal(url):
     import json
 
@@ -169,6 +300,7 @@ def check_journal(url):
                     return c.execute(query).fetchone()[0]
 
             check_news(articles, evidence)
+            check_news_edits(articles, evidence)
             before = evidence()
             assert len(before) == 64
             assert db.LOCK.captured("b") == checks[1]

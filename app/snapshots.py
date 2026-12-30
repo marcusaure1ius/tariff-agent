@@ -2,6 +2,7 @@
 
 import json
 import os
+from contextlib import closing, nullcontext
 
 from psycopg.types.json import set_json_loads
 from pydantic_core import from_json
@@ -104,6 +105,7 @@ def read(
     digest_view=None,
     facts=False,
     news_bytes=False,
+    _connection=None,
 ):
     if sum((calculator, queue_counts, digest_view is not None, facts)) > 1:
         raise ValueError("Choose one snapshot projection")
@@ -135,7 +137,8 @@ def read(
         )
     cache = db.shared_reads
     rest = " FROM radar WHERE collection = ANY(%s)"
-    with db.connect() as connection, connection.cursor() as cursor:
+    conn = db.connect() if _connection is None else nullcontext(_connection)
+    with conn as connection, connection.cursor() as cursor:
         entries = journal.Rows()
         result = {}
         if cache is None or not read_cache.PUBLIC.intersection(collections):
@@ -192,17 +195,48 @@ def read(
         return store.defaults(entries.finish(result))
 
 
+def news_projection(render, *collections, **options):
+    """Stream the archive and registry from one consistent read.
+
+    The callback must finish consuming articles before returning. The connection
+    is released before the HTTP layer serializes or sends a response.
+    """
+    if not {"sources", "news"}.issubset(collections):
+        raise ValueError("A feed projection needs sources and news")
+    if not db.url():
+        return render(read(*collections, **options))
+    with db.connect() as connection, connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        state = read(
+            *(key for key in collections if key != "news"),
+            _connection=connection,
+            **options,
+        )
+        set_json_loads(bytes, cursor)
+        with closing(
+            cursor.stream("SELECT payload FROM radar_news ORDER BY position")
+        ) as records:
+            state["news"] = (row[0] for row in records)
+            return render(state)
+
+
 def profiles():
     return read(*PROFILES, calculator=True)
 
 
 def dashboard(*, queue_counts=False, news_preview=False, retain_news=False):
     """Only the morning views need a count. Agent and worker keep the entire queue."""
-    state = read(*DASHBOARD, queue_counts=queue_counts, news_bytes=news_preview)
     if news_preview:
         from . import news_archive
 
-        news_archive.preview(state, retain=retain_news)
+    if news_preview and not retain_news:
+        state = news_projection(
+            news_archive.preview, *DASHBOARD, queue_counts=queue_counts
+        )
+    else:
+        state = read(*DASHBOARD, queue_counts=queue_counts, news_bytes=news_preview)
+        if news_preview:
+            news_archive.preview(state, retain=True)
     if queue_counts:
         state["queue"] = queue_metrics.summarize(state["queue"])
     return state

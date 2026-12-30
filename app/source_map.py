@@ -112,6 +112,7 @@ UBRR_PROMOTION = (
     "https://www.ubrr.ru/sites/default/files/ue/akciya-svoi-v-pribyli-po-15.01.2027.pdf"
 )
 TOCHKA_AUTO_RULES = "https://tochka.com/links/autoplacement"
+SOVCOM_SAVINGS_RULES = "https://sovcombank.ru/document/18111"
 
 # Product help and individual product pages complement (never replace) the catalogue.
 PLACEMENT_PAGES = {
@@ -146,6 +147,12 @@ PSB_FOLDER = (
 PSB_DECEMBER = PSB_FOLDER + "tarify_s_28122026.docx"
 PSB_JANUARY = PSB_FOLDER + "tarify_s_11012027.docx"
 PLACEMENT_FILES = {
+    "sovcom": {
+        SOVCOM_SAVINGS_RULES: [
+            "Накопительный счёт · порядок начисления и выплаты процентов",
+            ["savings"],
+        ]
+    },
     "psb": {
         PSB_DECEMBER: ["«Деньги в деле» с 28 декабря 2026 года", ["savings"]],
         PSB_JANUARY: ["«Деньги в деле» с 11 января 2027 года", ["savings"]],

@@ -4,11 +4,12 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from heapq import nsmallest
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, Comment
 
-from . import store
+from . import db, store
 from .collect import SIGNAL_TOPICS, fetch, trusted
 from .documents import clean
 from .sources import EXTRA, PRESS, feeds, registry
@@ -192,20 +193,20 @@ def archive_entry(item):
     return bool(first and published and (first.date() - published.date()).days >= 30)
 
 
-def sort_news(items):
-    def order(n):
-        dt = datetime.fromisoformat(n["date"])
-        return not n.get("undated", False), (
-            dt if dt.tzinfo else dt.replace(tzinfo=store.TZ)
-        ).timestamp()
+def order(date, undated):
+    published = wall_time(date)
+    if not published:
+        return False, float("-inf")
+    return not undated, published.timestamp()
 
-    items.sort(key=order, reverse=True)
+
+def sort_news(items):
+    items.sort(key=lambda n: order(n.get("date"), n.get("undated")), reverse=True)
 
 
 def apply_updates(updates):
-    with store.LOCK:
-        state = store.load("news")
-        for item in state["news"]:
+    def apply(rows):
+        for item in rows:
             if item["url"] in updates and item.get("undated"):
                 patch = updates[item["url"]]
                 if item.get("rss"):
@@ -215,18 +216,25 @@ def apply_updates(updates):
                         k: v for k, v in patch.items() if k not in ("title", "summary")
                     }
                 item.update(patch)
-        sort_news(state["news"])
+        sort_news(rows)
+
+    with store.LOCK:
+        if db.url():
+            return store.LOCK.edit_articles(apply, urls=list(updates), reorder=True)
+        state = store.load("news")
+        apply(state["news"])
         store.commit(state)
 
 
 def fill_missing(limit=36, bank=None):
-    state = store.load("news", "sources")
+    state = store.load("sources")
     banks = registry(state)
     rss = feeds(state)
-    candidates = sorted(
+    candidates = nsmallest(
+        limit,
         (
             n
-            for n in state["news"]
+            for n in store.LOCK.articles(undated=True)
             if n.get("undated")
             and not n.get("duplicate")
             and (not bank or n.get("bank") == bank)
@@ -236,7 +244,7 @@ def fill_missing(limit=36, bank=None):
             n["topic"] not in SIGNAL_TOPICS,
             n["topic"] == "ignore",
         ),
-    )[:limit]
+    )
     if not candidates:
         return 0
 

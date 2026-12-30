@@ -213,6 +213,27 @@ class Transaction:
         )
         return data
 
+    def articles(self, *, undated=False):
+        """Read progressively, using the held snapshot during publication."""
+        if not url():
+            yield from self.read("news").get("news", [])
+            return
+        held = getattr(self._local, "conn", None)
+        with nullcontext(held) if held is not None else connect() as conn:
+            yield from news_storage.articles(conn, undated=undated)
+
+    def edit_articles(self, change, *, urls, merge=False, reorder=False):
+        """Keep a targeted change atomic with its check and other collections."""
+        from . import news_changes
+
+        local = self._local
+        if not url() or not getattr(local, "depth", 0):
+            raise RuntimeError("Article edit outside transaction")
+        if "news" in local.before:
+            raise RuntimeError("Cannot mix targeted edits with a loaded archive")
+        local.appended.add("news")
+        return news_changes.edit(local.conn, change, urls, merge=merge, reorder=reorder)
+
     def captured(self, request):
         if not url():
             raise RuntimeError("PostgreSQL required")
@@ -275,6 +296,10 @@ class Transaction:
         if url():
             for k, v in data.items():
                 if k == "news":
+                    if k in local.appended:
+                        raise RuntimeError(
+                            "Cannot replace the archive after targeted edits"
+                        )
                     local.before[k] = news_storage.write(
                         local.conn, v, local.before.get(k)
                     )

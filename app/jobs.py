@@ -300,10 +300,10 @@ def _execute(jid):
     ):
         update(jid, stage="Классификация новостей")
         feed.enrich(int(os.getenv("NEWS_BATCH", "200")))
-        fresh = store.load("news", "sources")
+        fresh = store.load("sources")
         for key in {
             n.get("bank")
-            for n in fresh["news"]
+            for n in store.LOCK.articles()
             if n["topic"] == "tariff" and n.get("observed", "") >= job["created"]
         }:
             if (

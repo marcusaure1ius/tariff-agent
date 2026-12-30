@@ -328,6 +328,10 @@ def check_resume_and_digests():
             publications, "article", return_value=dict(date=stamp, undated=False)
         ),
         patch.object(store, "load", side_effect=narrow),
+        patch.object(store.LOCK, "articles", wraps=store.LOCK.articles) as streams,
+        patch.object(
+            store.LOCK, "edit_articles", wraps=store.LOCK.edit_articles
+        ) as edits,
         patch.object(jobs.process_capture, "run", side_effect=AssertionError),
         patch.object(jobs, "run_one", side_effect=AssertionError),
     ):
@@ -335,11 +339,20 @@ def check_resume_and_digests():
     after = store.load()
     item = next(n for n in after["news"] if n["url"] == link)
     assert not item["undated"] and item["date"] == stamp
-    assert (
-        ("news", "sources") in reads
-        and ("news",) in reads
-        and ("docs", "queue") in reads
+    assert ("sources",) in reads and ("docs", "queue") in reads
+    assert all("news" not in keys for keys in reads)
+    assert streams.call_count >= 4 and any(
+        call.kwargs.get("undated") for call in streams.call_args_list
     )
+    assert any(
+        call.kwargs.get("reorder") and link in call.kwargs["urls"]
+        for call in edits.call_args_list
+    )
+    assert any(
+        not call.kwargs.get("reorder") and link in call.kwargs["urls"]
+        for call in edits.call_args_list
+    )
+    assert any(row["url"] == link for row in after["digests"][0]["news"])
     job = next(j for j in after["jobs"] if j["id"] == latest)
     assert (
         job["datesChecked"]
