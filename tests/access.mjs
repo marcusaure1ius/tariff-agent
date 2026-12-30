@@ -683,6 +683,45 @@ try {
     .click();
   await guest.locator(".rsFocus .rsState.done").waitFor();
   await guest.goto(url + "/#inbox");
+  const selector = guest.getByRole("button", { name: /^Сайты банков 1$/ });
+  await selector.click();
+  const site = guest
+    .locator(".inboxItem")
+    .filter({ hasText: "Депозит с плавающей ставкой" });
+  assert.equal(await guest.locator(".inboxItem").count(), 1);
+  assert.match(await site.innerText(), /до 10,05% → до 10,75% годовых/);
+  assert.match(
+    await site.innerText(),
+    /Сверьте действующие условия со сборником/,
+  );
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await site.scrollIntoViewIfNeeded();
+  await capture(guest, "site");
+  await site.getByRole("button", { name: "Сравнить редакции" }).click();
+  const panel = guest.locator("dialog .pageVersion");
+  await panel.locator(".priorText").waitFor();
+  assert.match(await panel.locator(".priorText").innerText(), /10,05%/);
+  assert.match(await panel.locator(".currentText").innerText(), /10,75%/);
+  await capture(guest, "site-diff");
+  await panel.getByRole("button", { name: /Предыдущая редакция/ }).click();
+  await panel.locator(".termsText").filter({ hasText: "10,05%" }).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /10,75%/);
+  await guest
+    .locator("dialog")
+    .getByRole("button", { name: "Закрыть" })
+    .click();
+  await site.getByRole("button", { name: "Вернуть в непрочитанные" }).waitFor();
+  await guest.reload();
+  await site.getByRole("button", { name: "Вернуть в непрочитанные" }).waitFor();
+  const other = await (await admin.request.get(url + "/api/inbox")).json();
+  assert.ok(
+    other.items.some((entry) => entry.kind === "site" && !entry.readAt),
+  );
   const message = guest
     .locator(".inboxItem")
     .filter({ hasText: "События банка" });

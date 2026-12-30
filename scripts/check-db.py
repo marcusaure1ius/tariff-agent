@@ -687,6 +687,71 @@ def check_page_history():
             store.commit(restored)
 
 
+def check_site_edits():
+    """A version and its alert commit together and survive the SQL projection."""
+    from app import inbox, market, official_pages
+    from app.source_map import PLACEMENTS
+
+    keys = (
+        "checks",
+        "check_history",
+        "official_pages",
+        "notifications",
+        "history",
+        "news",
+        "digests",
+    )
+    link = PLACEMENTS["sber"]["deposit"]
+    prior_note = dict(
+        kind="document.revised",
+        id="earlier",
+        date="2026-12-01",
+        body="Документ",
+        url=link,
+    )
+    with store.LOCK:
+        initial = dict.fromkeys(keys)
+        initial.update(store.load(*keys))
+        for k in keys:
+            if initial[k] is None:
+                initial[k] = {} if k == "checks" else []
+        store.commit(
+            {**{k: [] for k in keys}, "checks": {}, "notifications": [prior_note]}
+        )
+    try:
+        for day, rate in [(1, "12"), (2, "13"), (2, "16"), (3, "13")]:
+            page = official_pages.sample(
+                f"<p>До {rate}% годовых Для новых клиентов по депозиту с плавающей ставкой</p>",
+                dict(url=link, kind="page"),
+                link,
+            )
+            market.save_check(
+                "sber",
+                dict(
+                    date=f"2026-12-0{day}T14:00:00+03:00",
+                    captureId=f"web-qa-{day}",
+                    attempts=[dict(url=link, kind="page", state="ok")],
+                    officialPages=[page],
+                    count=0,
+                    logs=[],
+                ),
+            )
+        final = store.load(*keys)
+        new, old = final["official_pages"]
+        assert len(final["check_history"]) == 3
+        assert not final["history"] and not final["news"]
+        note, kept = final["notifications"]
+        assert kept == prior_note and note["event"] == new["id"]
+        entry, doc = inbox.common()
+        assert doc["kind"] == "document"
+        assert entry["kind"] == "site" and entry["previous"] == old["id"]
+        assert entry["body"] == "до 12% → до 13% годовых"
+        assert new["latestCheck"] == "web-qa-3" and new["siteReceipt"] == "web-qa-2"
+    finally:
+        with store.LOCK:
+            store.commit(initial)
+
+
 def check():
     url = os.environ["TEST_DATABASE_URL"]
     if not url.split("?")[0].endswith("/radar_ci"):
@@ -698,6 +763,7 @@ def check():
         check_portfolio_projection()
         check_price_history()
         check_page_history()
+        check_site_edits()
         doc = str(uuid4())
         with store.LOCK:
             s = store.load()

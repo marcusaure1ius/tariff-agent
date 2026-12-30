@@ -163,6 +163,25 @@ URAL_DIGEST = "eae72340d469000a44158b1fba080df43c6b19d95f08ac536197f206a051f9a3"
 URAL_TEXT = "b9a0f781531060325e3743ea3c5d5df3ef99cb1b0f7065b942686e67e050c65f"
 
 
+def classic_section(text):
+    lines = text.splitlines()
+    start, stop = "Депозит «Классический»", "Посмотреть все условия"
+    if lines.count(start) != 1 or lines.count(stop) != 1:
+        return None
+    section = lines[lines.index(start) : lines.index(stop) + 1]
+    if len(section) != 30 or "[…]" in section:
+        return None
+    match = re.fullmatch(r"до " + RATE + r"%", section[1])
+    template = "\n".join([start, "RATE", *section[2:]])
+    if (
+        not match
+        or not 0 < Decimal(match[1].replace(",", ".")) < 100
+        or hashlib.sha256(template.encode()).hexdigest() != URAL_TEMPLATE
+    ):
+        return None
+    return section, match[1].replace(".", ",")
+
+
 def classic_deposit(page, book):
     if (
         not page
@@ -179,21 +198,9 @@ def classic_deposit(page, book):
     text = page.blocks.get(SITE, "")
     if hashlib.sha256(text.encode()).hexdigest() != page.item.get("hash"):
         return None
-    lines = text.splitlines()
-    start, stop = "Депозит «Классический»", "Посмотреть все условия"
-    if lines.count(start) != 1 or lines.count(stop) != 1:
+    if not (found := classic_section(text)):
         return None
-    section = lines[lines.index(start) : lines.index(stop) + 1]
-    if len(section) != 30 or "[…]" in section:
-        return None
-    match = re.fullmatch(r"до " + RATE + r"%", section[1])
-    template = "\n".join([start, "RATE", *section[2:]])
-    if (
-        not match
-        or not 0 < Decimal(match[1].replace(",", ".")) < 100
-        or hashlib.sha256(template.encode()).hexdigest() != URAL_TEMPLATE
-    ):
-        return None
+    section, rate = found
     seven = book.blocks.get("Стр. 7", "").splitlines()
     eight = book.blocks.get("Стр. 8", "").splitlines()
     if (
@@ -214,7 +221,7 @@ def classic_deposit(page, book):
     ]
     return dict(
         title="Депозит «Классический» в рублях",
-        summary=f"От 500 000 ₽ на срок от одного дня до 36 месяцев. На сайте указано до {match[1].replace('.', ',')}% годовых. Точную ставку фиксируют в заявке.",
+        summary=f"От 500 000 ₽ на срок от одного дня до 36 месяцев. На сайте указано до {rate}% годовых. Точную ставку фиксируют в заявке.",
         action="Проценты можно получать ежемесячно или в конце срока. Есть вариант с ежемесячной капитализацией.",
         program="uralsib-classic",
         proof=proof,
@@ -237,6 +244,35 @@ def classic_eligibility(scenario):
     if scenario.promo:
         reasons.append("Для выбранной акции нет подтверждённых условий.")
     return " ".join(reasons) if reasons else "Сумма и срок подходят."
+
+
+def headline(pattern, text):
+    found = unique(pattern, text)
+    if not found:
+        return None
+    if pattern is not PRIME:
+        raw = found[1].replace(".", ",")
+        if not 0 < Decimal(raw.replace(",", ".")) < 100:
+            return None
+        if pattern is FLOATING:
+            if (
+                len(
+                    re.findall(
+                        r"^До .+? годовых Для новых клиентов по депозиту", text, re.M
+                    )
+                )
+                != 1
+            ):
+                return None
+        else:
+            eligible = unique(ELIGIBLE, text)
+            if (
+                not eligible
+                or text.count("Условия размещения автоовернайта") != 1
+                or text.count("годовых Независимо от суммы размещения") != 1
+            ):
+                return None
+    return found
 
 
 def notice(bank, product, files, now, *, check=None):
@@ -284,8 +320,7 @@ def notice(bank, product, files, now, *, check=None):
     if not page or page.bank != bank:
         return None
     text = page.blocks.get(SITE, "")
-    found = unique(pattern, text)
-    if not found:
+    if not (found := headline(pattern, text)):
         return None
     proof = [page.evidence(SITE, found[0])]
     if pattern is PRIME:
@@ -294,29 +329,12 @@ def notice(bank, product, files, now, *, check=None):
         action = "Проверьте ставку на нужный срок и стоимость подписки."
     else:
         raw = found[1].replace(".", ",")
-        if not 0 < Decimal(raw.replace(",", ".")) < 100:
-            return None
         if pattern is FLOATING:
-            if (
-                len(
-                    re.findall(
-                        r"^До .+? годовых Для новых клиентов по депозиту", text, re.M
-                    )
-                )
-                != 1
-            ):
-                return None
             title = "Плавающая ставка для новых клиентов"
             summary = f"Банк указывает верхнюю границу до {raw}% годовых."
             action = "Уточните формулу ставки, срок её действия и условия для нового клиента."
         else:
             eligible = unique(ELIGIBLE, text)
-            if (
-                not eligible
-                or text.count("Условия размещения автоовернайта") != 1
-                or text.count("годовых Независимо от суммы размещения") != 1
-            ):
-                return None
             proof.append(page.evidence(SITE, eligible[0]))
             title = "Автоматический овернайт"
             summary = f"На сайте указано {raw}% годовых для резидентов РФ. Диапазон от 3 млн до 1 млрд ₽ зависит от свободного остатка. Есть ограничения по тарифу."

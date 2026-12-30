@@ -12,6 +12,7 @@ from . import (
     knowledge,
     observations,
     official_pages,
+    page_alerts,
     publications,
     roster,
     store,
@@ -120,6 +121,11 @@ def save_check(key, result):
         observations.update(
             result, previous, is_feed=key in feeds(s), tables=len(unique_tables)
         )
+        alerts = list(page_alerts.revisions(s, result))
+        if alerts:
+            if db.url() and "notifications" not in s:
+                s.update(store.load("notifications"))
+            s.setdefault("notifications", [])[:0] = alerts
         result.update(roster.breakdown(s, key, result))
         s["checks"][key] = result
         if verify_index:

@@ -6,6 +6,7 @@ import {
   Check,
   ArrowRight,
   Files,
+  Globe,
   History,
   ListChecks,
   Newspaper,
@@ -78,6 +79,7 @@ const types = {
   task: "Задания",
   rate: "Тарифы",
   document: "Документы",
+  site: "Сайты банков",
   market: "Market Watch",
   daily: "Сводки",
 };
@@ -85,6 +87,7 @@ const icons = {
   task: ListChecks,
   rate: History,
   document: Files,
+  site: Globe,
   market: Newspaper,
   daily: CalendarDays,
 };
@@ -114,19 +117,23 @@ function Notice({ entry: r }) {
   const daily = r.kind === "daily",
     market = r.kind === "market",
     task = r.kind === "task";
-  const action = task
-    ? "Открыть результат"
-    : row
-      ? "Сравнить условия"
-      : market
-        ? "В Market Watch"
-        : daily
-          ? "Весь обзор"
-          : "";
+  const action =
+    r.kind === "site" && docId(r.page)
+      ? "Сравнить редакции"
+      : task
+        ? "Открыть результат"
+        : row
+          ? "Сравнить условия"
+          : market
+            ? "В Market Watch"
+            : daily
+              ? "Весь обзор"
+              : "";
   const bankName = db.banks[r.bank]?.[0];
   async function open() {
     if (!r.readAt && !(await inbox.mark([r]))) return;
-    if (task) go(taskLink(r));
+    if (r.kind === "site") show({ type: "official", id: r.page });
+    else if (task) go(taskLink(r));
     else if (row) show({ type: "rate", row });
     else if (market)
       go("news" + (r.article ? "?story=" + encodeURIComponent(r.article) : ""));
@@ -170,6 +177,12 @@ function Notice({ entry: r }) {
           {r.start && " · с " + dayLabel(r.start)}
           {r.scope && " · " + r.scope}
         </p>
+        {r.kind === "site" && (
+          <small>
+            Радар заметил изменение на сайте. Сверьте действующие условия со
+            сборником.
+          </small>
+        )}
         {r.kind === "document" && (
           <small>О новой цене сообщим после проверки условий.</small>
         )}

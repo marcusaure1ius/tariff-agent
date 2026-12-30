@@ -27,6 +27,30 @@ from app import (
 )
 
 
+def seed_site_edit():
+    """A public page is a prompt to compare editions, not a verified rate."""
+    from app.source_map import PLACEMENTS
+
+    url = PLACEMENTS["sber"]["deposit"]
+    for day, number in [(3, "10,05"), (4, "10,75"), (5, "10,75")]:
+        sample = official_pages.sample(
+            f"<h1>Депозиты для бизнеса</h1><p>До {number}% годовых Для новых клиентов по депозиту с плавающей ставкой</p>",
+            {"kind": "page", "url": url},
+            url,
+        )
+        market.save_check(
+            "sber",
+            dict(
+                date=f"2026-12-0{day}T12:30:00+03:00",
+                captureId=store.uid(),
+                logs=[],
+                count=0,
+                attempts=[dict(kind="page", url=url, state="ok")],
+                officialPages=[sample],
+            ),
+        )
+
+
 def seed_product_gap():
     from app.source_map import PLACEMENTS
 
@@ -667,6 +691,7 @@ def run(personal=False):
 
             os.environ.update(RADAR_ACCESS="personal", RADAR_BUILD="personal-ci")
             access_transition.migrate("owner", "Администратор", password)
+            seed_site_edit()
             content = "Переводы физическим лицам сверх лимита по пакету Контроль"
             store.ingest(
                 "alfa",

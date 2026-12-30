@@ -29,10 +29,11 @@ from .research_tools import public_url
 router = APIRouter(prefix="/api/inbox", tags=["Уведомления"])
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 LIMIT = 100
+KINDS = ("task", "rate", "document", "site", "market", "daily")
 
 
 class Mark(Strict):
-    events: list[Key] = Field(min_length=1, max_length=500)
+    events: list[Key] = Field(min_length=1, max_length=LIMIT * len(KINDS))
     read: bool = Field(strict=True)
 
 
@@ -89,7 +90,22 @@ def public_changes(s):
             examples=change.get("examples", [])[:3],
         )
     for note in s.get("notifications", []):
-        if note.get("kind") == "document.revised" and note.get("id"):
+        if note.get("kind") == "site.revised" and note.get("id"):
+            yield item(
+                "site",
+                note["id"],
+                moment(note.get("date")),
+                note["title"],
+                note["body"],
+                bank=note["bank"],
+                url=public_url(note["url"]),
+                page=note["event"],
+                previous=note["previous"],
+                scope=" · ".join(
+                    filter(None, [note.get("region"), note.get("segment")])
+                ),
+            )
+        elif note.get("kind") == "document.revised" and note.get("id"):
             yield item(
                 "document",
                 note["id"],

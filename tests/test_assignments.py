@@ -523,6 +523,33 @@ def test_public_read_limited_to_granted_users_and_approved_url(users, monkeypatc
     assert task_page.read(good.page, "")["unavailable"]
 
 
+def test_inbox_can_mark_every_visible_notification_after_adding_site_changes(
+    users, monkeypatch
+):
+    from app import inbox
+
+    entries = [
+        inbox.item(k, number, number, "Сообщение", "Текст")
+        for k in ("site", "document", "rate", "daily", "market", "task")
+        for number in range(101)
+    ]
+    monkeypatch.setattr(inbox, "common", lambda: entries)
+    current = inbox.view()
+    assert current["unread"] == 600
+    ids = [r["id"] for r in current["items"]]
+    with pytest.raises(ValidationError):
+        inbox.Mark(events=ids + [ids[0]], read=True)
+    assert inbox.mark(inbox.Mark(events=ids, read=True))["marked"] == 600
+    assert not inbox.view()["unread"]
+    token = identity.current.set(users["observer"])
+    try:
+        assert inbox.view()["unread"] == 600
+    finally:
+        identity.current.reset(token)
+    assert inbox.mark(inbox.Mark(events=ids, read=False))["marked"] == 600
+    assert inbox.view()["unread"] == 600
+
+
 def test_inbox_private_team_and_receipt_scope(users, monkeypatch):
     from app import inbox, task_runner
 
