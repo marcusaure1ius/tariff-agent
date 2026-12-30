@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from bs4 import BeautifulSoup
 
-from . import official_pages, press_cards, publications, regions, supplement
+from . import link_order, official_pages, press_cards, publications, regions, supplement
 from .browser import Browser, installer, valid_url
 from .catalog import category, navigation
 from .collect import BrowserTimeout, error_text, fetch, trusted
@@ -607,23 +607,13 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
         initial = set(pages)
         maxpages = int(os.getenv("CRAWL_PAGES", "12"))
         maxfiles = int(os.getenv("CRAWL_FILES", "16"))
-        # Give old queued links a turn even if roots fill the entire budget.
-        # Keep all configured primary pages when they fit.
-        waiting = {u: n for n, (k, u, t) in enumerate(pending) if k != "file"}
-
-        def priority(pair):
-            url, kind = pair
-            rotate = len(regular) >= maxpages
-            if not rotate and url in regular:
-                return (0, 0)
-            if url in waiting:
-                return (1, waiting[url])
-            return (2, kind not in ("terms", "press"))
-
-        for i, (u, kind) in enumerate(sorted(pages.items(), key=priority)):
+        plan = link_order.order(pages, regular, pending, maxpages)
+        requested_pages = set()
+        for i, (u, kind) in enumerate(plan.entries):
             if i >= maxpages or timeouts.postpone(kind, u):
                 deferred.append([kind, u, carried_titles.get(u, "")])
                 continue
+            requested_pages.add(u)
             profiles = [s for s in configured if s["url"] == u]
             for profile in profiles or [{}]:
                 process(
@@ -691,6 +681,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             timeouts.finish("file", u, double_timeout)
     filtered.difference_update(files, initial, pages, found)
     return dict(
+        pagePriority=plan.summary(requested_pages),
         timeoutDeferred=timeouts.paused,
         filteredNavigation=len(filtered),
         count=len(resolved),

@@ -134,6 +134,51 @@ def seed():
             ],
         ),
     )
+    # An optional tariff page started at the tail of the queue. It was
+    # requested ahead of a generic product, but returned no readable text.
+    first = "https://example.org/qa/help"
+    other = "https://example.org/qa/product"
+    terms = "https://example.org/qa/tariffs"
+    remaining = ("product", other, "Сервисы")
+    market.save_check(
+        "mkb",
+        dict(
+            date="2026-12-17T06:04:00+03:00",
+            logs=[],
+            count=0,
+            skipped=3,
+            pending=[
+                ("product", first, "Бизнес"),
+                remaining,
+                ("terms", terms, "Тарифы"),
+            ],
+        ),
+    )
+    blank = (
+        "На странице нет доступного текста · Истекло время ожидания страницы в браузере"
+    )
+    market.save_check(
+        "mkb",
+        dict(
+            date="2026-12-18T06:04:00+03:00",
+            logs=[[terms, blank]],
+            failed=[terms],
+            count=0,
+            skipped=1,
+            pending=[remaining],
+            pagePriority=dict(candidates=1, requested=1, promoted=1),
+            attempts=[
+                dict(url=first, kind="product", state="ok", method="HTTP"),
+                dict(
+                    url=terms,
+                    kind="terms",
+                    state="error",
+                    reason=blank,
+                    method="HTTP + Chromium",
+                ),
+            ],
+        ),
+    )
     timed_out = [f"https://example.org/qa/file-{n}.pdf" for n in range(3)]
     later = "https://example.org/qa/delayed.pdf"
     market.save_check(

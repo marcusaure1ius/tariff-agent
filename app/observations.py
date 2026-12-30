@@ -374,6 +374,10 @@ CAUSES = {
         "Сайт перенаправляет по кругу",
         "Сверьте конечный адрес публичного документа.",
     ),
+    "emptyPage": (
+        "На странице нет читаемого текста",
+        "Адрес открылся, но прочитать содержимое не удалось. Сверьте страницу в журнале и проверьте, есть ли прямая ссылка на документ банка.",
+    ),
     "transport": (
         "Не удалось получить ответ",
         "Подробности запроса есть в журнале источника.",
@@ -402,6 +406,8 @@ def failure_cause(record):
         return "notFound"
     if any(k in reason for k in ["http 401", "http 403", "ограничил доступ"]):
         return "access"
+    if "на странице нет доступного текста" in reason:
+        return "emptyPage"
     if "сертификат" in reason or "err_cert" in reason:
         return "certificate"
     if "тайм-аут" in reason or "ожидания" in reason or "timeout" in reason:

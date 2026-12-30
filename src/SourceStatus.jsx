@@ -156,6 +156,16 @@ function Progress({ check }) {
               · {followUp.waiting}.
             </small>
           )}
+          {check.pagePriority?.candidates > 0 && (
+            <small>
+              В прошлой очереди выбрали страницы с признаками тарифов или
+              накоплений. Запросили {check.pagePriority.requested} из{" "}
+              {check.pagePriority.candidates}.
+              {check.pagePriority.promoted > 0 && (
+                <> Вне очереди · {check.pagePriority.promoted}.</>
+              )}
+            </small>
+          )}
           {check.timeoutDeferred?.length > 0 && (
             <small>
               После трёх тайм-аутов подряд отложили дополнительные ссылки ·{" "}

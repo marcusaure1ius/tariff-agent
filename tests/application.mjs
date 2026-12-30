@@ -883,6 +883,19 @@ try {
       assert.match(await item.locator(".channelGrid").innerText(), /14 дек/);
       assert.match(await item.locator(".channelGrid").innerText(), /18 дек/);
       assert.equal(await item.locator(".sourceHistory article").count(), 2);
+      const priority = page.locator("#source-mkb");
+      if (!(await priority.evaluate((e) => e.open)))
+        await priority.locator(":scope > summary").click();
+      await priority.getByText(/Вне очереди · 1/).waitFor();
+      assert.match(
+        await priority.locator(".channelGrid").innerText(),
+        /На странице нет читаемого текста/,
+      );
+      await priority.getByRole("button", { name: "Не загружено · 1" }).click();
+      assert.match(
+        await priority.locator(".sourceAttempts").innerText(),
+        /Истекло время ожидания страницы/,
+      );
       const delayed = page.locator("#source-hlynov");
       if (!(await delayed.evaluate((e) => e.open)))
         await delayed.locator(":scope > summary").click();

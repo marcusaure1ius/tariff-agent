@@ -183,6 +183,9 @@ def test_distinct_failures_and_no_assumption_about_unfamiliar_status():
         "HTTP 429": "limit",
         "Тайм-аут": "timeout",
         "HTTP 498": "transport",
+        "На странице нет доступного текста · Истекло время ожидания": "emptyPage",
+        "HTTP 403 · На странице нет доступного текста": "access",
+        "На странице нет доступного текста · Chromium HTTP 403": "access",
         "Не подтверждён сертификат": "certificate",
         "Слишком много перенаправлений": "redirect",
     }

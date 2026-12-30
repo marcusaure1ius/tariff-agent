@@ -285,8 +285,18 @@ def placement_input(bank, ref, blob):
         bank=bank, id=ref.digest, hash=ref.digest, url=ref.url, date=date, active=True
     )
     if ref.format == "html":
+        # Match the public profile used by the collector. Only an exact
+        # registered terms index can supply a dated rules entry.
+        kind = (
+            "terms"
+            if any(
+                item["kind"] == "terms" and item["url"] == ref.url
+                for item in sources.inventory({}, bank)
+            )
+            else "page"
+        )
         sample = official_pages.sample(
-            blob.decode("utf-8", "replace"), dict(kind="page", url=ref.url), ref.url
+            blob.decode("utf-8", "replace"), dict(kind=kind, url=ref.url), ref.url
         )
         if not sample:
             return None
@@ -299,7 +309,9 @@ def placement_input(bank, ref, blob):
             return None
         blocks = pages.blocks
         kind = "book"
-    m = placement_data.Material(bank, topics, kind, item, dict(state="ok", at=date))
+    m = placement_data.Material(
+        bank, topics, kind, item, dict(state="ok", at=date, url=ref.url)
+    )
     m.__dict__["blocks"] = blocks
     return m
 
@@ -319,10 +331,22 @@ def placement_values(offer, observed, issues):
         0
     ] == "verified" and not placement_terms.conflicts(offer, issues)
 
-    def locate(early):
+    def locate(early, share):
         # Point to the actual price grid, not the cover sheet of the agreement.
         evidence = offer.proof
-        if offer.code.startswith("tbank-classic-"):
+        if offer.code == "sber-reserve" and share:
+            proof = next(
+                p
+                for p in evidence
+                if p["kind"] == "page" and "автопополнение от" in p["quote"].lower()
+            )
+        elif offer.code in {"sber-demand", "sber-reserve"}:
+            proof = next(
+                p
+                for p in evidence
+                if p["kind"] == "book" and "процентная ставка" in p["quote"].lower()
+            )
+        elif offer.code.startswith("tbank-classic-"):
             proof = evidence[5 if early else 2]
         elif offer.code == "bspb-tax" and not early and rules.base:
             proof = next(
@@ -343,15 +367,19 @@ def placement_values(offer, observed, issues):
         return member.item["id"][:12] + " · " + proof["loc"]
 
     def rate(amount, criteria, unit="% годовых", *, early=False):
+        share = unit == "% поступления"
+        # Interest and automatic transfers can be published separately.
+        # Neither the other clause's date nor first observation dates this one.
+        applicable = offer.transfer_from if share else offer.rate_from
         return Fact(
-            anchor=locate(early),
+            anchor=locate(early, share),
             number=amount,
             unit=unit,
             service=offer.product,
             plan=offer.title,
             region="",
             segment="",
-            start=offer.start,
+            start=applicable or offer.start,
             end=offer.end,
             condition=" · ".join(filter(None, [rules.currency, condition, criteria])),
             auto=approved,
@@ -396,8 +424,8 @@ def read_facts(obs, ref, directory):
             materials.append(m)
     if not materials or not any(m.item["id"] == ref.digest for m in materials):
         return []
-    found, issues = placement_terms.extract(materials)
     now = datetime.fromisoformat(stamp(ref)).astimezone(ZoneInfo("Europe/Moscow"))
+    found, issues = placement_terms.extract(materials, now=now)
     return [
         f
         for o in found
