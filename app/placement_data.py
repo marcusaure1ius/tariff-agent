@@ -136,7 +136,16 @@ def attempts(s, banks=None):
                 priority.get(previous["state"], 0),
             ) >= (parsed(when), priority.get(item.get("state"), 0)):
                 continue
-            index[key] = dict(item, at=when)
+            visit = dict(item, at=when)
+            if "pageIds" in check or check.get("captureId"):
+                # Keep the manifest on its own visit, even if a newer
+                # partial check only touched another address.
+                visit["_pages"] = (
+                    check.get("pageIds") or (),
+                    check.get("captureId"),
+                    check.get("date"),
+                )
+            index[key] = visit
     for key, at in latest_slot.items():
         if key not in index:
             index[key] = dict(
@@ -261,7 +270,24 @@ def materials(s, index):
                     segment=profile.get("segment", ""),
                 )
             )
-            yield Material(bank, topics, kind, item, index.get((bank, scope), {}))
+            visit = index.get((bank, scope), {})
+            if (
+                kind == "page"
+                and item.get("active")
+                and visit.get("state") == "ok"
+                and "_pages" in visit
+            ):
+                # A 200 response (e.g. an empty JS shell) is not evidence
+                # that the previous version was observed again.
+                saved, capture, date = visit["_pages"]
+                if (
+                    not isinstance(saved, (tuple, list))
+                    or item.get("id") not in saved
+                    or (capture and item.get("latestCheck") != capture)
+                    or (date and item.get("last") != date)
+                ):
+                    continue
+            yield Material(bank, topics, kind, item, visit)
 
 
 @dataclass(frozen=True)

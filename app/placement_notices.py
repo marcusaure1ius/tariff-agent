@@ -130,7 +130,52 @@ def sovcom_savings(book):
     )
 
 
+# The bank describes a target amount derived from accounting tasks. Navigation
+# around the FAQ can change. Keep the entire uninterrupted explanation together.
+TOCHKA_TASKS = "3d77417c17e0c7f2f3b944cca1151621a93e8c7263da053331f620668c185ec0"
+
+
+def task_reserve(page):
+    if not page or page.bank != "tochka":
+        return None
+    text = page.blocks.get(SITE, "")
+    if page.item.get("hash") != hashlib.sha256(text.encode()).hexdigest():
+        return None
+    lines = text.splitlines()
+    first = "Что такое Копилка на налоги"
+    last = "Как подключить Копилку на налоги"
+    if lines.count(first) != 1 or lines.count(last) != 1:
+        return None
+    section = lines[lines.index(first) : lines.index(last) + 1]
+    if (
+        len(section) != 39
+        or "[…]" in section
+        or hashlib.sha256("\n".join(section).encode()).hexdigest() != TOCHKA_TASKS
+    ):
+        return None
+    return dict(
+        title="Копилка на налоги · по предстоящим платежам",
+        summary=(
+            "Для ИП на УСН «Доходы» с платной Онлайн-бухгалтерией. "
+            "Исключены тарифы с сотрудниками и АУСН. Точка учитывает доходные "
+            "поступления и прекращает отчисления, когда собрана нужная сумма. "
+            "За 14 дней до уплаты взносов сервис резервирует максимум доступных средств."
+        ),
+        reserveMode="tasks",
+        action=(
+            "Для расчёта нужны суммы и сроки платежей из Онлайн-бухгалтерии. "
+            "Ставка на остаток по этому описанию не подтверждена."
+        ),
+        proof=[page.evidence(SITE, section[i]) for i in (11, 1, 3, 4, 12, 35, 37)],
+        observed=page.last,
+    )
+
+
 def notice(bank, product, files, now, *, check=None):
+    if (bank, product) == ("tochka", "tax"):
+        return task_reserve(
+            recent(files, product, PLACEMENTS[bank][product], now, "page")
+        )
     if (bank, product) == ("sovcom", "savings"):
         return sovcom_savings(recent(files, product, SOVCOM_SAVINGS_RULES, now, "book"))
     if bank == "alfa" and product in {"savings", "tax"}:

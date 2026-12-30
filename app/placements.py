@@ -343,6 +343,11 @@ def order(rows):
 
 def public_terms(bank, name, notice, scenario):
     indication = dict(notice, bank=bank, bankName=name)
+    if notice.get("reserveMode") == "tasks" and scenario.product == "tax":
+        share = format(scenario.share.normalize(), "f").replace(".", ",")
+        indication["action"] = (
+            f"Доля {share}% из сценария здесь не применяется. " + notice["action"]
+        )
     if grid := notice.get("grid"):
         indication["selection"] = deposit_grid.selection(
             grid, scenario.amount, scenario.days
@@ -407,7 +412,15 @@ def comparison(s, query: Comparison, now=None):
             bank=bank,
             name=banks[bank],
             status=v["status"],
-            reason=missing.get(bank) or v["reason"],
+            reason=missing.get(bank)
+            or (
+                "Сумма отчислений зависит от предстоящих платежей."
+                if (v.get("notice") or {}).get("reserveMode") == "tasks"
+                and scenario.start == now.date()
+                and scenario.currency == "RUB"
+                and v["status"] == "review"
+                else v["reason"]
+            ),
         )
         for bank, v in pairs.items()
         if bank not in seen

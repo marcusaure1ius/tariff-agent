@@ -31,9 +31,9 @@ def inspect(folder):
             folder / "originals",
         )
     )
-    if (output.nonce, output.dataset) != (nonce, digest) or set(output.results) != {
+    if (output.nonce, output.dataset) != (nonce, digest) or list(output.results) != [
         o.id for o in rows
-    }:
+    ]:
         raise ValueError("Изменился состав контрольных вопросов")
     groups = defaultdict(Counter)
     seen = set()

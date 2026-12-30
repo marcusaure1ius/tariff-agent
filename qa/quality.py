@@ -366,8 +366,8 @@ def evaluate(corpus, predicted, revision, nonce, dataset, evidence):
         dataset,
     ):
         raise ValueError("Подменены сборка, запуск или эталон")
-    if set(predicted.results) != {c.observation.id for c in corpus.cases}:
-        raise ValueError("Ответы пропущены или добавлены посторонние")
+    if list(predicted.results) != [c.observation.id for c in corpus.cases]:
+        raise ValueError("Изменился состав или порядок ответов")
     groups = {p: {k: Bucket() for k in LIMITS} for p in PRODUCTS}
     for case in corpus.cases:
         obs = case.observation

@@ -611,3 +611,39 @@ def test_repeated_timestamps_are_decoded_once_and_timezone_order_is_preserved(
         waiting,
     )
     assert sorted(calls) == sorted([first, failed, waiting])
+
+
+def test_each_page_uses_manifest_for_its_own_scope_not_bank_latest():
+    state = store.defaults({})
+    item = page(state, "Ставки по депозиту для бизнеса не публикуются")
+    item["latestCheck"] = "round-one"
+    relevant = dict(
+        key="alfa",
+        date=NOW.isoformat(),
+        captureId="round-one",
+        pageIds=[item["id"]],
+        attempts=[source()],
+    )
+    state["check_history"] = [relevant]
+    newer = NOW + timedelta(minutes=5)
+    partial = dict(
+        date=newer.isoformat(),
+        captureId="round-two",
+        pageIds=[],
+        attempts=[
+            source(product="tax", timestamp=newer),
+            dict(source(timestamp=newer), region="Москва"),
+        ],
+    )
+    state["checks"]["alfa"] = partial
+    before = find(state, at=newer)
+    assert before["status"] == "private" and len(before["proof"]) == 1
+    partial["attempts"].append(source(timestamp=newer))
+    blank = find(state, at=newer)
+    assert blank["status"] == "review" and not blank["proof"] and not blank["materials"]
+    assert not blank["complete"] and not blank["comparable"]
+    assert item in state["official_pages"] and item["active"]
+    partial["pageIds"] = [item["id"]]
+    assert find(state, at=newer)["status"] == "review"
+    item.update(last=partial["date"], latestCheck=partial["captureId"])
+    assert find(state, at=newer)["status"] == "private"
