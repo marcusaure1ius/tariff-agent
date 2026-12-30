@@ -91,6 +91,75 @@ try {
     await dialog.getByText("Агент в приложении").waitFor();
     await page.keyboard.press("Escape");
   }
+  if (fixture) {
+    await page.locator('a[href="#indices"]').click();
+    const stats = page.locator(".ixStats");
+    const costIndex = stats.locator("strong").nth(1);
+    await costIndex.filter({ hasText: /^95$/ }).waitFor();
+    const field = (label) => page.getByLabel(label, { exact: true });
+    const start = await field("Начало периода").inputValue();
+    const end = await field("Конец периода").inputValue();
+    assert.notEqual(start, end);
+    assert.match(
+      await page.locator(".ixDetail").innerText(),
+      /Быстрое развитие/,
+    );
+    await field("Регион сравнения").fill("Казань");
+    await page.getByRole("button", { name: "Фиксированный пакет" }).click();
+    await costIndex.filter({ hasText: /^120$/ }).waitFor();
+    assert.equal(await field("Регион сравнения").inputValue(), "Казань");
+    assert.equal(await field("Начало периода").inputValue(), start);
+    assert.equal(await field("Конец периода").inputValue(), end);
+    assert.equal(await field("Портрет клиента").inputValue(), "ip0");
+    await page.getByRole("button", { name: "Лучший пакет" }).click();
+    await costIndex.filter({ hasText: /^95$/ }).waitFor();
+    const pageLink = await page
+      .locator(".ixDetail .ixLinks a")
+      .first()
+      .getAttribute("href");
+    assert.match(pageLink, /^\/api\/file\/[a-f0-9]{32}#page=1$/);
+    assert.equal((await page.request.get(url + pageLink)).status(), 200);
+    await page.getByRole("button", { name: "Предыдущий день" }).click();
+    await costIndex.filter({ hasText: /^100$/ }).waitFor();
+    assert.equal(await field("Дата детализации").inputValue(), start);
+    await page.getByRole("button", { name: "Следующий день" }).click();
+    await costIndex.filter({ hasText: /^95$/ }).waitFor();
+    await field("Группа сравнения").selectOption("key");
+    await page.locator(".ixBanks tbody tr:nth-child(6)").waitFor();
+    await page.getByRole("button", { name: "Индекс", exact: true }).click();
+    await page.locator(".ixLegend").getByText(/Рынок/).waitFor();
+    await page.screenshot({
+      path: ".local/reports/indices.png",
+      fullPage: true,
+    });
+    await page.locator(".ixResults .ixTo").click();
+    await page.locator("table.matrix thead th:nth-child(7)").waitFor();
+    assert.equal(await page.locator("table.matrix thead th").count(), 7);
+    await page.locator(".ixMatrixSummary").waitFor();
+    assert.match(
+      await page.locator(".ixMatrixSummary").innerText(),
+      /Медиана\s+1\s*000\s*₽/u,
+    );
+    assert.match(
+      await page.locator(".ixMatrixSummary").innerText(),
+      /Место Альфы\s+1 из 4/,
+    );
+    await page.locator("#rates .ixTo").click();
+    await page.locator(".ixStats").waitFor();
+    assert.equal(await field("Группа сравнения").inputValue(), "key");
+    assert.equal(await field("Регион сравнения").inputValue(), "Казань");
+    await field("Начало периода").fill(
+      new Date(Date.parse(start) - 86400000).toISOString().slice(0, 10),
+    );
+    await costIndex.filter({ hasText: "—" }).waitFor();
+    await field("Портрет клиента").selectOption("org4");
+    await page.locator(".ixNoPlot").waitFor();
+    assert.equal(
+      await page.locator(".ixStats strong").first().innerText(),
+      "—",
+    );
+    console.log("Индексы · 95, 120, документы, пробелы и переход к матрице OK");
+  }
   await page.locator('a[href="#matrix"]').click();
   await page.locator(".matrix").waitFor();
   if (fixture) {

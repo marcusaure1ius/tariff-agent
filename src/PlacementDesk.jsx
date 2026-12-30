@@ -1,3 +1,4 @@
+import { useGroup, GroupPicker } from "./ComparisonGroups";
 import React, { useState, useEffect, useRef } from "react";
 import {
   ArrowRight,
@@ -236,6 +237,8 @@ function Hypothesis({ form, change }) {
 }
 
 function ScenarioForm({ form, change, submit, data, reset, loading }) {
+  const groups = useGroup("");
+
   const { product, currency, start } = form;
   const fields = { form, change };
   const tax = product === "tax",
@@ -286,7 +289,14 @@ function ScenarioForm({ form, change, submit, data, reset, loading }) {
     <form className="card plForm" onSubmit={submit}>
       <div className="plHead">
         <h2>{titles[product]}</h2>
-        <button className="link" type="button" onClick={reset}>
+        <button
+          className="link"
+          type="button"
+          onClick={() => {
+            groups.select("");
+            reset();
+          }}
+        >
           <RotateCcw size={15} /> Сбросить
         </button>
       </div>
@@ -406,10 +416,21 @@ function ScenarioForm({ form, change, submit, data, reset, loading }) {
                   ? bankLabels[form.banks[0]]
                   : "Выбрано · " + form.banks.length
             }
-            onChange={(banks) => change({ banks })}
+            onChange={(banks) => {
+              groups.select("");
+              change({ banks });
+            }}
           />
         </Field>
       </div>
+      <GroupPicker
+        directory={groups}
+        allowEmpty="Все или вручную"
+        label="Группа банков для размещения"
+        onChange={(id) =>
+          change({ banks: groups.groups.find((g) => g.id === id)?.banks || [] })
+        }
+      />
       {form.profile && (
         <p className="savMeta">
           Скопировали месячные поступления портрета как{" "}

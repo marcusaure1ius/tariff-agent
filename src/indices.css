@@ -1,0 +1,750 @@
+.ixDesk {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+  --ixMuted: #595f6a;
+  --ixBlue: #174fa2;
+  --ixSoft: #f4f6f9;
+}
+.ixDesk .card {
+  padding: 24px;
+  border-radius: 20px;
+}
+.ixDesk small,
+.ixMuted,
+.ixGroupEdit small,
+.ixPortfolio small {
+  color: var(--ixMuted, #595f6a);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.ixDesk :is(h2, h3, p) {
+  margin: 0;
+}
+.ixDesk h2 {
+  font-size: 23px;
+  line-height: 1.23;
+  letter-spacing: -0.3px;
+}
+.ixDesk h3 {
+  font-size: 17px;
+  line-height: 1.3;
+  letter-spacing: normal;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ixRow,
+.ixBtns,
+.ixGroupBar,
+.ixInputs,
+.ixDay,
+.ixLegend,
+.ixLinks,
+.ixOption,
+.ixTo,
+.ixRefresh {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.ixDesk .ixRow h2,
+.ixDesk .ixRow h3 {
+  margin-right: auto;
+}
+.ixRow:has(.ixField),
+.ixGroupBar {
+  align-items: flex-end;
+}
+.ixControl,
+.ixGroupEdit,
+.ixPortfolio,
+.ixHistory,
+.ixExplain,
+.ixDetail,
+.ixSources,
+.ixBanks {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.ixField,
+.ixDesk .ixField,
+.ixPortfolio .ixRow label.ixField,
+.ixGroupBar label.ixField {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+  color: #555b65;
+  flex: 1 1 136px;
+}
+.ixRow label.ixField.ixGrow,
+.ixGroupBar label.ixField.ixGrow {
+  flex: 2 1 225px;
+}
+.ixGroupBar .ixField {
+  flex-basis: 178px;
+}
+.ixField input,
+.ixField select,
+.ixDay select,
+.ixChoose,
+.ixPortfolio .ixField input,
+.ixPortfolio .ixField select,
+.ixGroupBar label.ixField select {
+  display: block;
+  appearance: auto;
+  background-color: #f1f3f6;
+  color: #181b21;
+  font-size: 14px;
+  line-height: 1.25;
+  font-weight: 400;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  height: 40px;
+  min-width: 0;
+  width: 100%;
+  padding: 0 11px;
+  margin: 0;
+  text-overflow: ellipsis;
+  font-family: inherit;
+  max-width: 100%;
+}
+.ixDesk .ixField :is(select, input):hover,
+.ixChoose:hover {
+  border-color: #d2d6de;
+  background-color: #ecf0f5;
+}
+.ixDay select,
+.ixChoose {
+  width: auto;
+  height: 36px;
+  max-width: 100%;
+}
+.ixDesk input[type="date"] {
+  color-scheme: light;
+  min-inline-size: 0;
+}
+.ixDesk label:has(input[type="date"]) {
+  flex: 1 1 144px;
+}
+.ixMode {
+  display: inline-flex;
+  align-items: stretch;
+  width: fit-content;
+  gap: 3px;
+  border-radius: 11px;
+  background: #f0f2f5;
+  max-width: 100%;
+  padding: 3px;
+}
+.ixMode button {
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-weight: 500;
+  font-size: 14px;
+  color: #4d5461;
+  line-height: 1.3;
+}
+.ixMode button[aria-pressed="true"] {
+  background: white;
+  color: #15181d;
+  box-shadow: 0 1px 4px #1c243924;
+}
+.ixMode button:hover {
+  color: #101317;
+}
+.ixDanger,
+.ixError {
+  color: #ac281c;
+}
+.ixError {
+  overflow-wrap: anywhere;
+}
+.ixInputs {
+  color: #606670;
+  font-size: 13px;
+  gap: 7px 19px;
+}
+.ixInputs b {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ixGroupBar {
+  min-width: 0;
+}
+.ixControl > .ixGroupBar {
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+.filters > .ixGroupBar {
+  gap: 8px;
+  flex: 0 1 auto;
+  align-items: end;
+}
+.filters > .ixGroupBar > .ixField {
+  min-width: 145px;
+  max-width: 186px;
+}
+.plForm .ixGroupBar {
+  margin: 14px 0;
+}
+.ixTerms summary,
+.ixDesk summary {
+  cursor: pointer;
+  color: #24589a;
+  font-weight: 500;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.ixDesk details[open] > summary,
+.ixTerms[open] > summary {
+  margin-bottom: 10px;
+}
+.ixTerms > summary,
+.ixMethod > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+.ixTerms summary::-webkit-details-marker,
+.ixMethod summary::-webkit-details-marker {
+  display: none;
+}
+.ixTerms[open] > summary svg,
+.ixMethod[open] > summary svg {
+  transform: rotate(180deg);
+}
+.ixTerms .ixRow {
+  margin: 10px 0;
+}
+.ixTerms .ixField {
+  flex-basis: 205px;
+}
+.ixTerms small,
+.ixPortfolio small,
+.ixDesk td small,
+.ixDesk th small {
+  display: block;
+}
+.ixPortfolio {
+  grid-column: 1/-1;
+  gap: 12px;
+  margin: 12px 0;
+  background: white;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: 14px;
+}
+.ixTerms .ixOption,
+.ixPortfolio label.ixOption,
+.ixGroupEdit .ixChecks label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 400;
+  cursor: pointer;
+}
+.ixPortfolio .ixOption input[type="checkbox"],
+.ixTerms .ixOption input,
+.ixChecks input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  accent-color: #2159a0;
+  margin: 0;
+}
+.ixGroupEdit {
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  padding: 16px 0;
+}
+.ixChecks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(159px, 1fr));
+  gap: 13px;
+}
+.ixBtns .ixDanger {
+  margin-left: auto;
+}
+.ixDesk .ixWarning {
+  padding: 10px 14px;
+  background: #fff6df;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #72520f;
+  margin-top: 10px;
+}
+.ixDesk .ixWarning:first-child {
+  margin-top: 0;
+}
+.ixStats {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr 1.42fr 1fr 0.88fr;
+  gap: 12px;
+  margin: 23px 0;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.ixStats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 16px;
+  border-left: 1px solid var(--rule);
+  min-width: 0;
+}
+.ixStats > div:first-child {
+  padding: 0;
+  border: none;
+}
+.ixStats select,
+.ixStats small {
+  font: inherit;
+  color: var(--ixMuted);
+  font-size: 14px;
+  padding: 0;
+  background: white;
+  border: 0;
+  height: 22px;
+  width: fit-content;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.ixStats select {
+  color: #24589a;
+  margin-left: -3px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.ixStats strong {
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  font-size: clamp(19px, 1.75vw, 28px);
+  line-height: 1.34;
+  overflow-wrap: anywhere;
+}
+.ixStats span {
+  font-size: 13px;
+  color: var(--ixMuted);
+  overflow-wrap: anywhere;
+}
+.ixColumns {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: minmax(0, 1.8fr) minmax(255px, 1fr);
+}
+.ixExplain {
+  padding-left: 22px;
+  border-left: 1px solid var(--rule);
+  gap: 9px;
+  line-height: 1.47;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.ixExplain h3 {
+  margin-bottom: 6px;
+}
+.ixExplain .ixMoves {
+  max-height: 285px;
+  overflow: auto;
+}
+.ixMoves > div {
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+.ixRefresh,
+.ixTo,
+.ixDoc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #24589a;
+  font-size: 14px;
+  font-weight: 500;
+}
+.ixRefresh:hover,
+.ixTo:hover,
+.ixDoc:hover,
+.ixLinks a:hover {
+  text-decoration: underline;
+}
+.ixLegend {
+  font-size: 13px;
+  gap: 8px 16px;
+}
+.ixLegend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ixMuted);
+}
+.ixLegend strong {
+  color: var(--ink);
+}
+.ixLegend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.ixPlot {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+.ixPlot svg {
+  width: 100%;
+  min-width: 470px;
+  display: block;
+  color: var(--ixMuted);
+  cursor: crosshair;
+}
+.ixPlot text {
+  fill: currentColor;
+  font-size: 15px;
+}
+.ixNoPlot {
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  background: var(--ixSoft);
+  padding: 17px;
+  border-radius: 12px;
+  gap: 6px;
+  color: var(--ixMuted);
+}
+.ixNoPlot b {
+  color: var(--ink);
+  font-size: 16px;
+}
+.ixDay {
+  gap: 7px;
+}
+.ixDay button {
+  display: grid;
+  place-items: center;
+  background: var(--ixSoft);
+  border-radius: 9px;
+  height: 36px;
+  width: 36px;
+}
+.ixDay button:disabled {
+  opacity: 0.38;
+}
+.ixDay small {
+  margin-left: auto;
+}
+.ixScroll {
+  max-width: 100%;
+  overflow: auto;
+  max-height: 510px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.ixScroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: 390px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ixScroll :is(td, th) {
+  padding: 10px 8px;
+  text-align: right;
+  vertical-align: top;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  font-weight: 400;
+  white-space: nowrap;
+  background: white;
+  position: static;
+  color: var(--ink);
+  line-height: 1.38;
+}
+.ixScroll th:first-child {
+  white-space: normal;
+  text-align: left;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ixScroll thead th {
+  position: sticky;
+  top: 0;
+  color: var(--ixMuted);
+  background: #f4f6f9;
+  font-size: 13px;
+  z-index: 1;
+}
+.ixScroll th small {
+  margin-top: 3px;
+  line-height: 1.34;
+  font-size: 12px;
+}
+.ixScroll tr.ixChosen :is(td, th) {
+  background: #edf4ff;
+}
+.ixScroll tr.ixChosen th:first-child {
+  box-shadow: inset 3px 0 #255caa;
+}
+.ixScroll th button {
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ixScroll .logo,
+.ixDetail .logo {
+  flex: 0 0 21px;
+  width: 21px;
+  height: 21px;
+}
+.ixDesk .logo img {
+  width: 100%;
+  height: 100%;
+}
+.ixBanks .ixScroll {
+  max-height: 620px;
+}
+.ixBanks .ixScroll th:first-child {
+  min-width: 174px;
+}
+.ixDayList .ixScroll {
+  max-height: 245px;
+}
+.ixPrices {
+  grid-template-columns: minmax(0, 1.2fr) minmax(375px, 1fr);
+}
+.ixDetail {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  gap: 12px;
+}
+.ixDetail label.ixField {
+  flex: none;
+}
+.ixDetail > .ixScroll,
+.ixDetail .ixScroll {
+  max-height: none;
+}
+.ixDetail .ixScroll table {
+  min-width: 365px;
+}
+.ixDetail tfoot :is(td, th) {
+  font-weight: 600;
+}
+.ixDetail th summary,
+.ixDesk .ixSources summary {
+  font-size: 12px;
+  font-weight: 400;
+}
+.ixSources {
+  gap: 12px;
+}
+.ixSources > div {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--ixSoft);
+}
+.ixSources p,
+.ixSources details {
+  margin-top: 6px;
+  color: var(--ixMuted);
+  font-size: 13px;
+}
+.ixLinks {
+  gap: 5px 11px;
+  margin-top: 8px;
+}
+.ixLinks a {
+  font-size: 13px;
+  color: #24589a;
+}
+.ixVariants > details {
+  border-top: 1px solid var(--rule);
+  padding: 9px 0;
+}
+.ixVariants > p {
+  color: var(--ixMuted);
+  margin: 7px 0;
+  font-size: 13px;
+}
+.ixMethod p {
+  max-width: 94ch;
+  font-size: 14px;
+  margin-top: 8px;
+}
+@media (max-width: 1200px) {
+  .ixColumns {
+    grid-template-columns: 1fr;
+  }
+  .ixExplain {
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+    padding: 14px 0 0;
+  }
+  .ixDesk .ixStats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 20px;
+  }
+  .ixStats > div:nth-child(4) {
+    border: 0;
+    padding: 0;
+  }
+  .ixDesk .ixHistory,
+  .ixDesk .ixDetail,
+  .ixDesk .ixBanks {
+    width: 100%;
+  }
+}
+@media (max-width: 720px) {
+  .ixDesk {
+    gap: 12px;
+  }
+  .ixDesk .card {
+    padding: 16px;
+    border-radius: 16px;
+  }
+  .ixDesk .ixRow,
+  .ixGroupBar {
+    gap: 9px;
+  }
+  .ixDesk h2 {
+    font-size: 20px;
+  }
+  .ixControl .ixMode {
+    order: 3;
+    width: 100%;
+  }
+  .ixMode button {
+    flex: auto;
+    padding: 8px 9px;
+    text-align: center;
+    font-size: 13px;
+  }
+  .ixDesk .ixStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 18px 0;
+    gap: 14px 10px;
+  }
+  .ixStats > div:nth-child(n) {
+    border: 0;
+    padding: 0;
+  }
+  .ixStats strong {
+    font-size: 21px;
+  }
+  .ixStats select,
+  .ixStats small {
+    font-size: 13px;
+  }
+  .ixColumns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 17px;
+  }
+  .ixHistory .ixRow {
+    justify-content: space-between;
+  }
+  .ixHistory .ixRow .ixMode {
+    order: 3;
+  }
+  .ixPlot svg {
+    min-width: 340px;
+  }
+  .ixPlot text {
+    font-size: 20px;
+  }
+  .ixTerms .ixRow label,
+  .ixTerms .ixRow label.ixField:has(input[type="date"]) {
+    flex-basis: 100%;
+  }
+  .ixDay small {
+    margin: 0;
+    width: 100%;
+  }
+  .ixDay select {
+    flex: 1;
+    min-width: 0;
+  }
+  .ixControl .ixField.ixGrow {
+    flex-basis: 100%;
+  }
+  .ixDesk .ixField input[type="date"] {
+    padding: 0 6px;
+  }
+  .ixScroll :is(th, td) {
+    font-size: 13px;
+    padding: 9px 6px;
+  }
+  .ixScroll thead th {
+    font-size: 12px;
+  }
+  .ixGroupBar .ixField {
+    flex-basis: 100%;
+  }
+  .ixBtns .ixDanger {
+    margin-left: 0;
+  }
+  .ixGroupEdit .ixChecks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ixReport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 14px 0;
+  font-size: 14px;
+}
+.ixReport :is(h4, p) {
+  margin: 0;
+}
+.ixReport .ixScroll {
+  width: 100%;
+  min-width: 0;
+}
+.ixReport details > summary {
+  cursor: pointer;
+  color: #24589a;
+  font-size: 14px;
+  font-weight: 500;
+}
+.ixReport details > * + * {
+  margin-top: 8px;
+}
+.ixReport .ixSources > div {
+  background: #f4f6f9;
+  overflow-wrap: anywhere;
+}
+.ixReport .ixSources p {
+  color: #595f6a;
+}
+.ixMatrixSummary {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0;
+  padding: 15px 16px;
+  border-radius: 14px;
+  background: #f5f7fa;
+  font-size: 14px;
+}
+.ixMatrixSummary .ixInputs {
+  font-size: 14px;
+}
+.ixMatrixSummary small {
+  color: #585f6a;
+}

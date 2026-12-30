@@ -1,3 +1,5 @@
+import { useDirectory } from "./ComparisonGroups";
+import { PortfolioInput } from "./PortfolioFields";
 import Dictation from "./Dictation";
 import React, { useRef, useState } from "react";
 import {
@@ -174,7 +176,7 @@ export default function TaskEditor({
   seed,
   team,
   list,
-  groups,
+  groups: loadedGroups,
   busy,
   save,
   cancel,
@@ -183,6 +185,8 @@ export default function TaskEditor({
   const [voice, talk] = useState(false);
   const [value, change] = useState(seed.task);
   const [owner, setOwner] = useState(team);
+  const alternate = useDirectory(owner || "", team !== owner);
+  const groups = owner === team ? loadedGroups : alternate.groups;
   const stamp = useRef(crypto.randomUUID());
   const set = (delta) => change((prev) => ({ ...prev, ...delta }));
   const terms = (delta) => set({ terms: { ...value.terms, ...delta } });
@@ -219,6 +223,7 @@ export default function TaskEditor({
   const placement = value.products.some((p) => p !== "rko");
   const currency = value.products.includes("tax");
   const mandatory =
+    Number(!!value.portfolio) +
     Number(!!value.page) +
     Number(value.browser) +
     Number(!!value.connector) +
@@ -227,7 +232,7 @@ export default function TaskEditor({
     value.sources.length +
     (c?.kind === "news" && !value.sources.includes("news")
       ? 1
-      : c?.bank && !value.sources.includes("placement")
+      : c?.bank && !value.portfolio && !value.sources.includes("placement")
         ? 1
         : 0);
   const min = Math.max(1, mandatory + needs);
@@ -299,6 +304,15 @@ export default function TaskEditor({
           onChange={(id) => {
             setOwner(id);
             set({
+              ...(value.group
+                ? {
+                    group: "",
+                    banks: [],
+                    ...(value.portfolio
+                      ? { portfolio: { ...value.portfolio, fixed: {} } }
+                      : {}),
+                  }
+                : {}),
               connector: null,
               requireConnector: false,
               skill: null,
@@ -508,8 +522,20 @@ export default function TaskEditor({
           label="Продукты"
           items={products}
           selected={value.products}
-          change={(products) => set({ products })}
+          change={(products) =>
+            set({
+              products,
+              ...(products.length === 1 && products[0] === "rko"
+                ? {}
+                : { portfolio: null }),
+            })
+          }
         />
+        {alternate.error && (
+          <p className="rsError" role="alert">
+            {alternate.error}
+          </p>
+        )}
         <Menu
           label="Группа сравнения"
           choices={{
@@ -626,7 +652,23 @@ export default function TaskEditor({
         {value.products.includes("overnight") && (
           <small>Базовый срок овернайта всегда один день.</small>
         )}
-        {(!placement || value.products.includes("rko")) && (
+        {value.products.length === 1 && value.products[0] === "rko" && (
+          <PortfolioInput
+            portfolio={value.portfolio}
+            set={(portfolio) =>
+              set({
+                portfolio,
+                area: portfolio?.terms.region || "",
+                segment: portfolio
+                  ? portfolio.profile.startsWith("ip")
+                    ? "ИП"
+                    : "ЮЛ"
+                  : "",
+              })
+            }
+          />
+        )}
+        {!value.portfolio && (!placement || value.products.includes("rko")) && (
           <div className="taskFields">
             <label>
               Регион РКО

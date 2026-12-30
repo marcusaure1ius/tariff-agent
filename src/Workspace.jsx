@@ -1,3 +1,10 @@
+import {
+  lastCalculation,
+  rememberCalculation,
+  matrixRequest,
+  MatrixCosts,
+} from "./MatrixCosts";
+import { GroupPicker, useGroup, groupLink } from "./ComparisonGroups";
 import { Alerts, MonthlyCosts, usePortraits } from "./Insights";
 import { Gap, Monitor } from "./Monitoring";
 import { Scenario } from "./Scenario";
@@ -326,18 +333,22 @@ export function Matrix() {
 }
 function RatesMatrix() {
   const { db, bankName, show, go, initialBank } = useApp();
-  const [peer, setPeer] = useState(
+  const cohort = useGroup(
     initialBank && initialBank !== "alfa" ? initialBank : "auto",
   );
+  const peer = cohort.key;
+  const [previous] = useState(lastCalculation);
+
   const [missing, setMissing] = useState({});
   const [references, setReferences] = useState({});
   const [loading, setLoading] = useState(true);
   const [filters, set] = useState({
-    segment: "",
-    region: "Москва",
+    segment: previous ? (previous.profile.startsWith("org") ? "ЮЛ" : "ИП") : "",
+    region: previous?.terms.region || "Москва",
     category: "",
-    as_of: db.today,
+    as_of: previous?.on || previous?.end || db.today,
   });
+  const calculation = matrixRequest(cohort.group, filters, previous);
   const [confirmed, update] = useState([]),
     [issues, setIssues] = useState([]),
     [zones, setZones] = useState([]),
@@ -412,13 +423,19 @@ function RatesMatrix() {
   const covered = new Set(confirmed.map((r) => r.bank));
   const ids = [
     "alfa",
-    ...(peer === "all"
-      ? peers
-      : peer === "auto"
+    ...(cohort.group
+      ? cohort.group.banks.filter((k) => k !== "alfa")
+      : peer === "all"
         ? peers
-            .toSorted((a, b) => Number(covered.has(b)) - Number(covered.has(a)))
-            .slice(0, 4)
-        : [peer]),
+        : peer === "auto"
+          ? peers
+              .toSorted(
+                (a, b) => Number(covered.has(b)) - Number(covered.has(a)),
+              )
+              .slice(0, 4)
+          : peers.includes(peer)
+            ? [peer]
+            : []),
   ];
   const services = Object.keys(db.services).filter(
     (k) =>
@@ -462,6 +479,7 @@ function RatesMatrix() {
           "Все регионы",
           unique([
             "Москва",
+            filters.region,
             ...(db.knownAreas ||
               db.docs.flatMap((d) => d.rows.map((r) => r.region))),
             ...db.sources.map((s) => s.region),
@@ -471,18 +489,25 @@ function RatesMatrix() {
           ]),
         )}
         {filter("category", "Все направления", db.categories)}
-        <Select
+        <GroupPicker
+          asAlfa
+          directory={cohort}
           label="Банки в матрице"
-          options={{
+          extra={{
             auto: "Альфа и 4 банка",
             all: "Все банки",
             ...Object.fromEntries(
               peers.map((k) => [k, "Альфа и " + bankName(k)]),
             ),
           }}
-          value={peer}
-          onChange={setPeer}
         />
+        <a
+          className="ixTo"
+          href={groupLink("indices", cohort)}
+          onClick={() => rememberCalculation(cohort, calculation)}
+        >
+          Расходы и индексы <ArrowRight size={16} />
+        </a>
         <input
           type="date"
           aria-label="На дату"
@@ -493,12 +518,14 @@ function RatesMatrix() {
           }}
         />
       </div>
+      {cohort.group && <MatrixCosts query={calculation} />}
       <p className="hint">
         {loading ? (
           <span role="status">Загружаю ставки…</span>
         ) : error ? null : (
           <>
-            Сверенные ставки есть у {covered.size} из {peers.length + 1} банков.{" "}
+            Сверенные ставки есть у {ids.filter((b) => covered.has(b)).length}{" "}
+            из {ids.length} банков.{" "}
             {!plan && "Выберите пакет Альфы для расчёта разницы. "}Нажмите
             ячейку, чтобы увидеть источник или причину пропуска.
           </>

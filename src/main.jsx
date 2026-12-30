@@ -2,6 +2,7 @@ import Dictation from "./Dictation";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Research from "./Research";
+import Indices from "./Indices";
 import Tasks from "./Tasks";
 import Inbox, { useInbox } from "./Inbox";
 import { AccountPanel } from "./AccountPanel";
@@ -12,6 +13,7 @@ import { SectionData } from "./SectionData";
 import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
 import { Input } from "@alfalab/core-components-input";
 import {
+  ChartNoAxesCombined,
   RefreshCw,
   FileSearch,
   ListChecks,
@@ -54,6 +56,7 @@ import { Products, ProductPanel } from "./Products";
 import "./radar.css";
 import "./products.css";
 import "./portraits.css";
+import "./indices.css";
 
 import { Schedule } from "./RunSchedule";
 
@@ -257,6 +260,7 @@ const pages = {
   overview: ["Обзор", Dashboard],
   inbox: ["Уведомления", Inbox],
   profiles: ["Портреты", Profiles],
+  indices: ["Индексы", Indices],
   knowledge: ["База знаний", Knowledge],
   matrix: ["Матрица", Matrix],
   savings: ["Накопления", Savings],
@@ -270,6 +274,14 @@ const pages = {
   sources: ["Источники", Manage],
 };
 function SectionIcon({ name }) {
+  if (name === "indices")
+    return (
+      <ChartNoAxesCombined
+        className="sectionIcon"
+        size={22}
+        aria-hidden="true"
+      />
+    );
   if (name === "inbox")
     return <Bell className="sectionIcon" size={22} aria-hidden="true" />;
   if (name === "tasks")
@@ -581,7 +593,7 @@ function App() {
     busy,
     run,
     notice,
-    bankName: (key) => db.banks[key][0],
+    bankName: (key) => db.banks[key]?.[0] || key,
   };
   return (
     <Context.Provider value={ctx}>
