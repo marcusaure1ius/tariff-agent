@@ -9,7 +9,7 @@ import { GroupPicker, useGroup, groupLink } from "./ComparisonGroups";
 import { Alerts, MonthlyCosts, usePortraits } from "./Insights";
 import { Gap, Monitor } from "./Monitoring";
 import { Scenario } from "./Scenario";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import { ArrowRight, Plus } from "lucide-react";
 import {
   api,
@@ -345,8 +345,9 @@ function RatesMatrix() {
     plan = prefs[key] || "";
   const [plans, choose] = useState({});
   const selection = { ...plans, alfa: plan };
-  useEffect(() => {
-    let stale = false;
+  // Clear the previous quotes before the browser can paint a new date or scope.
+  useLayoutEffect(() => {
+    const request = new AbortController();
     setLoading(true);
     update([]);
     setIssues([]);
@@ -354,9 +355,14 @@ function RatesMatrix() {
     setReferences({});
     setZones([]);
     fail("");
-    api("compare", { ...filters, plan, detail: true })
+    api("compare", { ...filters, plan, detail: true }, request.signal)
       .then((r) => {
-        if (!stale) {
+        if (!request.signal.aborted) {
+          if (r.asOf !== filters.as_of) {
+            throw Error(
+              "Сервис вернул ставки на другую дату. Запросите данные ещё раз.",
+            );
+          }
           update(r.rows);
           setMissing(r.missing);
           setReferences(r.references || {});
@@ -365,14 +371,12 @@ function RatesMatrix() {
         }
       })
       .catch((e) => {
-        if (!stale) fail(e.message);
+        if (!request.signal.aborted) fail(e.message);
       })
       .finally(() => {
-        if (!stale) setLoading(false);
+        if (!request.signal.aborted) setLoading(false);
       });
-    return () => {
-      stale = true;
-    };
+    return () => request.abort();
   }, [key, filters.as_of, plan, db.desk.asOf, attempt]);
   const filter = (id, label, opts) => (
     <Select
@@ -608,7 +612,11 @@ function RatesMatrix() {
         </details>
       )}
       <div className="scroll ratesGrid">
-        <table className="matrix" aria-busy={loading}>
+        <table
+          className="matrix"
+          aria-busy={loading}
+          data-as-of={loading || error ? undefined : filters.as_of}
+        >
           <thead>
             <tr>
               <th>Услуга</th>

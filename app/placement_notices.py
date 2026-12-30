@@ -7,7 +7,7 @@ published indication. No notice can produce an Offer, an accrual, or a rank.
 import re
 from decimal import Decimal
 
-from . import observations
+from . import deposit_grid, observations
 from .source_map import PLACEMENTS
 
 SITE = "На сайте банка"
@@ -86,6 +86,16 @@ def recent(files, product, url, now, kind):
 
 
 def notice(bank, product, files, now):
+    if (bank, product) == ("ubrr", "deposit"):
+        catalog = recent(files, product, PLACEMENTS[bank][product], now, "page")
+        if not catalog or catalog.bank != bank:
+            return None
+        return deposit_grid.notice(
+            catalog,
+            recent(files, product, deposit_grid.DETAIL, now, "page"),
+            recent(files, product, deposit_grid.PROMOTION, now, "book"),
+            now,
+        )
     pattern = SUPPORTED.get((bank, product))
     if not pattern:
         return None

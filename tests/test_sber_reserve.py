@@ -33,6 +33,8 @@ def pair(body=SERVICE):
     pdf.item["hash"] = terms.SBER
     home = page("sber", "tax", balances.MONEYBOX, body)
     pdf.topics = home.topics = ("savings", "tax")
+    for m in (pdf, home):
+        m.attempt["url"] = m.url
     return pdf, home
 
 
@@ -178,3 +180,22 @@ def test_changed_wording_leaves_the_deposit_alone(changed):
     assert [o.code for o in matches] == ["sber-demand"] and errors == [home]
     assert not terms.conflicts(matches[0], errors)
     assert bool(matches[0].balance_difference) == (changed != "минимальная сумма")
+
+
+@pytest.mark.parametrize(
+    "issue", ["redirect", "future", "other-region", "old-page", "ocr"]
+)
+def test_reject_incorrect_scope_and_timestamp_for_cross_source_calculations(issue):
+    pdf, home = pair()
+    if issue == "redirect":
+        home.item.update(source=balances.MONEYBOX, url="https://www.sberbank.ru/other")
+    elif issue == "future":
+        home.attempt["at"] = "2026-12-31T09:00:00+03:00"
+    elif issue == "other-region":
+        home.item["profile"] = dict(region="Москва")
+    elif issue == "old-page":
+        home.item["last"] = "2026-12-28T09:00:00+03:00"
+    else:
+        pdf.item["ocr"] = True
+    [o], errors = terms.extract([pdf, home], now=NOW)
+    assert not errors and not o.balance_difference and o.code == "sber-demand"

@@ -7,7 +7,7 @@ from statistics import median
 
 from pydantic import Field
 
-from . import observations, profiles, sources, store
+from . import deposit_grid, observations, profiles, sources, store
 from . import placement_data as coverage
 from . import placement_terms as terms
 from .operating_days import REFERENCES
@@ -335,6 +335,15 @@ def order(rows):
     return summaries
 
 
+def public_terms(bank, name, notice, scenario):
+    indication = dict(notice, bank=bank, bankName=name)
+    if grid := notice.get("grid"):
+        indication["selection"] = deposit_grid.selection(
+            grid, scenario.amount, scenario.days
+        )
+    return indication
+
+
 def comparison(s, query: Comparison, now=None):
     now = now or datetime.now(store.TZ)
     scenario = query.scenario
@@ -415,7 +424,7 @@ def comparison(s, query: Comparison, now=None):
         rows=rows,
         gaps=gaps,
         notices=[
-            dict(v["notice"], bank=bank, bankName=banks[bank])
+            public_terms(bank, banks[bank], v["notice"], scenario)
             for bank, v in pairs.items()
             if bank not in seen
             and v.get("notice")

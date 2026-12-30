@@ -355,8 +355,22 @@ try {
       await page.keyboard.press("Escape");
       await d.waitFor({ state: "hidden" });
     }
+    // Waiting for an idle table alone may see the previous date before React
+    // has registered the replacement request. Check the response and the UI.
+    const past = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/api/compare") &&
+        r.request().method() === "POST" &&
+        r.request().postDataJSON()?.as_of === "2026-12-24",
+    );
     await input.fill("2026-12-24");
-    await grid.waitFor();
+    const earlier = await past;
+    assert.equal(earlier.status(), 200);
+    const payload = await earlier.json();
+    assert.equal(payload.asOf, "2026-12-24");
+    assert(!payload.references?.ubrr);
+    await grid.locator("tbody > tr").first().waitFor();
+    assert.equal(await grid.getAttribute("data-as-of"), "2026-12-24");
     assert.equal(
       await grid
         .locator('button.gapButton[aria-label^="УБРиР"]')
@@ -387,6 +401,19 @@ try {
         .filter({ hasText: "Плавающая ставка для новых клиентов" });
       await offer.waitFor();
       assert((await offer.innerText()).includes("верхнюю границу"));
+      if (process.argv.includes("--ubrr-grid")) {
+        const grid = page
+          .locator(".plNotices .plNotice")
+          .filter({ hasText: "айДепозит" });
+        await grid.waitFor();
+        assert.match(await grid.innerText(), /1–180 дней/);
+        await grid.locator(":scope > details > summary").click();
+        assert.match(
+          await grid.locator(".plProof").first().innerText(),
+          /Онлайн депозит/,
+        );
+        await grid.locator(":scope > details > summary").click();
+      }
     }
     const classic = page
       .locator(".plOffer")
@@ -432,6 +459,39 @@ try {
       assert.equal((await response).status(), 200);
       await page.locator(".plResult").waitFor();
     };
+    if (process.argv.includes("--ubrr-table")) {
+      const grid = page
+        .locator(".plNotices .plNotice")
+        .filter({ hasText: "айДепозит" });
+      const summary = grid.locator(".plGrid summary");
+      await grid.getByText(/Сумма на границе двух диапазонов/).waitFor();
+      assert.equal(await grid.locator(".plGrid li").count(), 2);
+      await summary.click();
+      assert.equal(await grid.locator("tbody tr").count(), 14);
+      assert.equal(await grid.locator("mark").count(), 2);
+      await page
+        .getByLabel("Сумма размещения", { exact: true })
+        .fill("2200000");
+      await page.getByLabel("Срок", { exact: true }).fill("14");
+      await calculate();
+      await grid
+        .getByText(/Для выбранной суммы/)
+        .first()
+        .waitFor();
+      if (!(await grid.locator(".plGrid details").evaluate((d) => d.open)))
+        await summary.click();
+      assert.equal(await grid.locator("mark").count(), 1);
+      assert.equal(await grid.locator("mark").innerText(), "10,45%");
+      assert.match(await grid.innerText(), /Свои в прибыли/);
+      await summary.scrollIntoViewIfNeeded();
+      await shot("ubrr-table");
+      await expectFit();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await grid.locator("mark").scrollIntoViewIfNeeded();
+      await expectFit();
+      await shot("ubrr-table-phone");
+      await page.setViewportSize({ width: 1480, height: 940 });
+    }
     if (extended) {
       await choose(page, "Валюта", "CNY · юань");
       await page

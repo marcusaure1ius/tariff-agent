@@ -660,6 +660,59 @@ function Statement({ r, unit }) {
   );
 }
 
+function DepositGrid({ grid, selection }) {
+  const { headers, rows } = grid;
+  const n = selection?.row;
+  const selected = rows[n];
+  return (
+    <div className="plGrid">
+      {selection?.note && <p>{selection.note}</p>}
+      {selected && selection.adjacent && (
+        <ul>
+          {selection.adjacent.map((j) => (
+            <li key={j}>
+              {headers[j]} ₽ · {rate(selected.values[j])}
+            </li>
+          ))}
+        </ul>
+      )}
+      {selected && selection.annual != null && (
+        <p>
+          Для выбранной суммы и срока банк указывает{" "}
+          <b>{rate(selection.annual)} годовых</b>. Диапазон ·{" "}
+          {headers[selection.column]} ₽, срок · {selected.start}–{selected.end}{" "}
+          дн.
+        </p>
+      )}
+      <details>
+        <summary>
+          Ставки по суммам и срокам · {headers.length * rows.length}
+        </summary>
+        <Table
+          headers={["Срок в днях", ...headers.map((x) => x + " ₽")]}
+          rows={rows.map((r, i) => [
+            i === n ? (
+              <b>
+                {r.start}–{r.end}
+              </b>
+            ) : (
+              r.start + "–" + r.end
+            ),
+            ...r.values.map((v, j) =>
+              i === n &&
+              (j === selection.column || selection.adjacent?.includes(j)) ? (
+                <mark>{rate(v)}</mark>
+              ) : (
+                rate(v)
+              ),
+            ),
+          ])}
+        />
+      </details>
+    </div>
+  );
+}
+
 export function PublicTerms({ notice, compact = false }) {
   return (
     <article className="plNotice">
@@ -673,7 +726,11 @@ export function PublicTerms({ notice, compact = false }) {
         <strong>{notice.title}</strong>
       </div>
       <p>{notice.summary}</p>
+      {notice.grid && (
+        <DepositGrid grid={notice.grid} selection={notice.selection} />
+      )}
       <p className="savMeta">{notice.action}</p>
+      {notice.campaign && <p className="plCampaign">{notice.campaign}</p>}
       <details>
         <summary>
           Что написано у банка · {date(notice.observed, true)} МСК

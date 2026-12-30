@@ -218,6 +218,49 @@ try {
       .locator("table.matrix tbody button")
       .filter({ hasText: "Эталон QA" });
     assert.match(await cell.innerText(), /791/);
+    const anotherDay = before === "2026-02-17" ? "2026-02-18" : "2026-02-17";
+    // Hold the dated query open, then return a successful but mistimed payload.
+    let release;
+    const hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      "**/api/compare",
+      async (route) => {
+        await hold;
+        await route.fulfill({
+          status: 200,
+          json: {
+            asOf: before,
+            rows: [],
+            missing: {},
+            references: {},
+            issues: [],
+            zones: [],
+          },
+        });
+      },
+      { times: 1 },
+    );
+    await limit.fill(anotherDay);
+    const matrix = page.locator("table.matrix");
+    try {
+      assert.equal(await matrix.getAttribute("aria-busy"), "true");
+      assert.equal(await matrix.getAttribute("data-as-of"), null);
+      assert.equal(await cell.count(), 0);
+    } finally {
+      release();
+    }
+    await retry.waitFor();
+    assert.match(
+      await page.locator("#rates [role=alert]").innerText(),
+      /другую дату/,
+    );
+    assert.equal(await cell.count(), 0);
+    await limit.fill(before);
+    await cell.waitFor();
+    assert.equal(await matrix.getAttribute("data-as-of"), before);
+    assert.match(await cell.innerText(), /791/);
     await cell.click();
     const detail = page.locator("dialog[open]");
     assert.match(await detail.innerText(), /2026-01-01/);

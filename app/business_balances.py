@@ -27,10 +27,22 @@ def current_pair(book, page, now):
     return all(
         m.item["active"]
         and not m.item.get("clipped")
+        and not m.item.get("ocr")
+        and m.item.get("url") == m.url == m.attempt.get("url")
+        and not any(
+            (m.item.get("profile") or m.item).get(k) for k in ("region", "segment")
+        )
         and m.attempt.get("state") == "ok"
         and not m.attempt.get("deferredAt")
         and m.attempt.get("at")
-        and (now is None or not observations.age(m.attempt["at"], now))
+        and m.last
+        and (
+            now is None
+            or all(
+                not observations.age(when, now) and observations.instant(when) <= now
+                for when in (m.last, m.attempt["at"])
+            )
+        )
         for m in (*book.sources, page)
     )
 
