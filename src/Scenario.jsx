@@ -60,7 +60,9 @@ function Offer({ row: r, base = false, payments }) {
         </span>
         <b>{money(r.total)}</b>
         {base ? (
-          <b>База</b>
+          <b>{r.missingFee ? "Частично" : "База"}</b>
+        ) : r.delta == null ? (
+          <b aria-label="Разница не рассчитана">—</b>
         ) : (
           <b className={delta < 0 ? "cheaper" : delta > 0 ? "costlier" : ""}>
             {delta > 0 ? "+" : ""}
@@ -284,6 +286,11 @@ export function Scenario() {
         <p>Считаем стоимость…</p>
       ) : (
         <>
+          {base.missingFee && (
+            <p className="productHint">
+              {base.missingFee} Сравнение с другими банками приостановлено.
+            </p>
+          )}
           <div className="offerGrid headings">
             <span>Банк и пакет</span>
             <span>Пакет</span>
@@ -318,8 +325,8 @@ export function Scenario() {
           )}
           <div className="spread footnote">
             <small>
-              Пакетов конкурентов · {shown.length}. Минус означает, что у
-              конкурента дешевле.
+              Пакетов конкурентов · {shown.length}.{" "}
+              {!base.missingFee && "Минус означает, что у конкурента дешевле."}
             </small>
             <button
               className="link"

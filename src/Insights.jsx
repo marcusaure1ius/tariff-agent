@@ -460,7 +460,7 @@ export function MonthlyCosts({ data, error }) {
   const item = presets.find((r) => r.id === choice);
   if (!item) return null;
   const p = item.profile;
-  const rows = data.prices.filter((r) => r.profile === choice);
+  const rows = data.prices.filter((r) => r.profile === choice && available(r));
   const prices = [...new Set(rows.map((r) => r.bank))].map((bank) =>
     rows.find((r) => r.bank === bank),
   );

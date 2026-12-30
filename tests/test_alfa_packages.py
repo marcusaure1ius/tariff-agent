@@ -24,7 +24,7 @@ NOW = DAY + "T17:30:00+03:00"
 def synthetic_pages(code):
     plan, fee, limit, rate, monthly, transfer = scenarios.ALFA[code]
     foot = "\n".join(f"Контрольная сноска {i}" for i in range(85))
-    pages = {f"Стр. {n}": foot for n in (3, 4, 7, 30, transfer - 1)}
+    pages = {f"Стр. {n}": foot for n in (3, 4, 7, 15, 30, transfer - 1)}
     if code in ("SP383", "SP384"):
         line = "1.3.19.1.Ежемесячное обслуживание (при неавансовой форме оплаты) "
         if code == "SP384":
@@ -125,6 +125,8 @@ def test_waivers_paid_credits_and_unknown_payment_period_stay_attached(books):
     groups = offers(books)
     fees = {r["doc"]: r for r in groups["monthly"]}
     payments = {r["doc"]: r for r in groups["payment"]}
+    assert scenarios.RISK_NOTE in fees["SP313"]["note"]
+    assert sum(r["loc"] == "Стр. 15" for r in fees["SP313"]["conditions"]) == 2
     assert fees["SP384"]["amount"] == 990
     assert fees["SP384"]["waiver"] == dict(
         metric="monthlyIncomingAtMost", atMost=1000000, amount=0

@@ -482,7 +482,7 @@ def presets():
     prices = list(knowledge.costs(s))
     return dict(
         presets=list(profiles.presets(s)),
-        days=s.get("profile_days", {}),
+        days=knowledge.comparable_days(s),
         parameters=[profiles.parameters(k) for k in profiles.ALFA],
         labels=profiles.LABELS,
         history=s.get("profile_history", []),
@@ -505,7 +505,10 @@ def calculate_profile(profile: profiles.Profile):
 def simulate(h: profiles.Hypothesis):
     s = access_api.private(snapshots.profiles())
     before = list(knowledge.costs(s))
-    if not any(r["bank"] == "alfa" and r["plan"] == h.plan for r in before):
+    if not any(
+        r["bank"] == "alfa" and r["plan"] == h.plan and not r.get("missingFee")
+        for r in before
+    ):
         raise HTTPException(422, "Нет сверенной редакции пакета")
     return dict(before=before, after=list(knowledge.costs(s, hypothesis=h)))
 

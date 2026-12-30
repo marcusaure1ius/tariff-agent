@@ -270,6 +270,102 @@ def portraits(index=0, s=None, **changes):
     }
 
 
+@pytest.mark.parametrize(
+    "code,pivot,minimum,upper,access",
+    [("SP313", 200000, 159, 150, "new"), ("SP308", 1000000, 199, 50, "existing")],
+)
+def test_atm_floor_is_only_in_first_shared_band(code, pivot, minimum, upper, access):
+    plan = scenarios.ALFA[code][0]
+
+    def withdrawal(prior, first=False, cash=1000):
+        row = portraits(person=prior, person_count=1, cash=cash, cash_first=first)[
+            "alfa", plan, ""
+        ]
+        assert row["access"] == access
+        assert "только при использовании диапазона" in row["terms"]["cash"]
+        return row["costs"]["cash"]
+
+    assert withdrawal(pivot - 100) == minimum
+    assert withdrawal(pivot) == withdrawal(pivot + 1) == upper
+    assert withdrawal(pivot, first=True) == minimum
+    assert withdrawal(pivot, cash=0) == 0
+    assert withdrawal(pivot - 100, cash=10100) == (
+        Decimal("1504") if code == "SP313" else Decimal("502.2")
+    )
+
+
+def test_flat_atm_with_shared_turnover_still_keeps_its_floor():
+    assert profiles.parameters("SP385")["shared"]
+    assert not profiles.parameters("SP188")["shared"]
+    assert profiles.minimum_limit("SP385") is None
+    assert (
+        portraits(person=1000000, cash=1000)["alfa", scenarios.ALFA["SP385"][0], ""][
+            "costs"
+        ]["cash"]
+        == 229
+    )
+
+
+def test_mandatory_fee_retains_evidence_but_cannot_win_or_set_a_price_difference():
+    from datetime import date
+
+    from app import tariff_bundles
+
+    plan = scenarios.ALFA["SP313"][0]
+    month = scenario(plan=plan)
+    assert month["base"]["missingFee"] == scenarios.RISK_NOTE
+    assert month["offers"] and all(x["delta"] is None for x in month["offers"])
+    assert {"Стр. 4", "Стр. 15"}.issubset({x["loc"] for x in month["base"]["evidence"]})
+    row = portraits()["alfa", plan, ""]
+    assert row["estimate"] and row["missingFee"] == scenarios.RISK_NOTE
+    for mode in ("price", "fit", plan):
+        assert portrait_advice.select([row], mode) is None
+    assert portrait_advice.explain({}, None, row, [{}], [])["missing"] == "alfa"
+    # Legacy data contain no missingFee or estimate field.
+    legacy = dict(bank="alfa", plan=plan)
+    for candidate in (row, legacy):
+        assert tariff_bundles.composition(candidate, None, date(2026, 12, 30)) == (
+            None,
+            scenarios.RISK_NOTE,
+        )
+    k = f"ip0|alfa|{plan}|"
+    s = {
+        "profile_days": {
+            "2026-12-30": {k: ["2990", 0, "all"], "other": ["10", 1, "new"]}
+        }
+    }
+    assert list(knowledge.comparable_days(s)["2026-12-30"]) == ["other"]
+    assert k in s["profile_days"]["2026-12-30"]
+
+
+@pytest.mark.parametrize("different_source", [False, True])
+def test_repricing_previous_atm_floor_does_not_announce_a_bank_change(different_source):
+    preset = next(profiles.presets())["profile"] | dict(
+        person=1000000, person_count=1, cash=1000
+    )
+    s = dict(state(), custom_profiles=[dict(id="custom", name="Тест", profile=preset)])
+    current = next(
+        r
+        for r in knowledge.costs(s)
+        if r["profile"] == "custom" and r["plan"] == scenarios.ALFA["SP308"][0]
+    )
+    assert Decimal(current["costs"]["cash"]) == 50
+    prior = dict(
+        current,
+        costs=dict(current["costs"], cash="199"),
+        total=str(Decimal(current["total"]) + 149),
+    )
+    del prior["pricingRevision"]
+    if different_source:
+        prior["docs"] = ["previous-edition"]
+    key = knowledge.identity(prior)
+    s["profile_prices"] = {key: prior}
+    knowledge.checkpoint(s, store.now(), update_index=False)
+    knowledge.checkpoint(s, store.now(), update_index=False)
+    assert s["profile_prices"][key]["costs"] == current["costs"]
+    assert len(s["profile_history"]) == int(different_source)
+
+
 def test_deck_profiles_and_evidence():
     presets = list(profiles.presets())
     assert len(set(r["id"] for r in presets)) == 12
@@ -574,7 +670,18 @@ def test_portfolio_day_and_saved_profile_api():
         ).json()["custom"]
         assert custom["rivals"][0]["estimate"] and len(custom["rivals"]) == 1
         assert len(a["days"]) == 1
-        assert len(a["days"]["2026-10-10"]) == 390
+        assert len(a["days"]["2026-10-10"]) == 378
+        assert (
+            len(a["prices"]) == 390
+            and sum(bool(r.get("missingFee")) for r in a["prices"]) == 12
+        )
+        assert (
+            c.post(
+                "/api/profiles/simulate",
+                json={"plan": scenarios.ALFA["SP313"][0], "monthly": 0},
+            ).status_code
+            == 422
+        )
         payload = {
             "name": "Мой клиент",
             "profile": a["presets"][0]["profile"],
@@ -659,7 +766,13 @@ def test_all_presets_and_optional_supplements():
             "ozon",
             "vtb",
         }
-        assert [x["bank"] for x in rows.values() if x["estimate"]] == ["sber"]
+        assert sorted(x["bank"] for x in rows.values() if x["estimate"]) == [
+            "alfa",
+            "sber",
+        ]
+        assert [x["plan"] for x in rows.values() if x.get("missingFee")] == [
+            scenarios.ALFA["SP313"][0]
+        ]
         assert all(r["terms"]["cash"] and r["terms"]["person"] for r in rows.values())
     s = state()
     for doc in s["docs"]:

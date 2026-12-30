@@ -5,6 +5,34 @@ import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 
 import { restoreEvidence } from "../src/rateAreas.js";
+import { pick as pickPortrait, fit, minimum } from "../src/portraitModel.js";
+
+const incompleteFee = {
+  bank: "alfa",
+  plan: "Частичная",
+  total: 1,
+  paid: [],
+  missingFee: "Отдельная комиссия",
+  access: "new",
+};
+const fullFee = {
+  bank: "alfa",
+  plan: "Полная",
+  total: 200,
+  paid: ["cash"],
+  access: "all",
+};
+for (const mode of [fit, minimum]) {
+  assert.equal(
+    pickPortrait([incompleteFee, fullFee], "alfa", mode, "new"),
+    fullFee,
+  );
+  assert.equal(pickPortrait([incompleteFee], "alfa", mode), undefined);
+}
+assert.equal(
+  pickPortrait([incompleteFee, fullFee], "alfa", incompleteFee.plan),
+  undefined,
+);
 
 // Shared text never overrides a region's price, document or filter metadata.
 const legacy = { rows: [{ region: "Уфа" }] };

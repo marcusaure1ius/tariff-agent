@@ -24,6 +24,7 @@ def label(r):
 
 
 def select(rows, choice):
+    rows = [r for r in rows if not r.get("missingFee")]
     if choice not in ("fit", "price"):
         return next((r for r in rows if label(r) == choice), None)
     return min(
@@ -149,8 +150,11 @@ def summary(row):
 
 
 def explain(s, p, a, rivals, alternatives):
-    if not a or not rivals:
-        return dict(status="missing", missing="alfa" if not a else "rival")
+    if not a or a.get("missingFee"):
+        return dict(status="missing", missing="alfa")
+    rivals = [r for r in rivals if not r.get("missingFee")]
+    if not rivals:
+        return dict(status="missing", missing="rival")
     rivals = sorted(rivals, key=lambda r: r["total"])
     best = rivals[0]
     gap = a["total"] - best["total"]

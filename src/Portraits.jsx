@@ -9,7 +9,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { Input } from "@alfalab/core-components-input";
-import { api, Btn, useApp, Logo, money, Select } from "./ui";
+import { api, Btn, useApp, Logo, money, Select, External } from "./ui";
 import { Details, preferenceKey, useLoad } from "./Insights";
 import {
   available,
@@ -413,6 +413,10 @@ export function Profiles() {
   }, [data, id]);
   if (!data)
     return <section className="card">{error || "Загружаем портреты…"}</section>;
+  const incomplete = data.prices.find(
+    (r) =>
+      r.missingFee && (!access || r.access === access || r.access === "all"),
+  );
   const quotes = data.prices.filter((r) => available(r, access));
   const active = Object.keys(db.banks).filter((k) =>
     quotes.some((r) => r.bank === k),
@@ -538,12 +542,30 @@ export function Profiles() {
   return (
     <div className="portraitPage">
       {nav}
-      {tab !== "matrix" && data.prices.some((r) => r.estimate) && (
+      {incomplete && (
         <p className="productHint">
-          Сбер · стоимость портретов со снятием наличных предварительная.
-          Комиссия взята из уведомления банка.
+          Пакет «{incomplete.plan}» исключён из сравнения.{" "}
+          {incomplete.missingFee}{" "}
+          {incomplete.docs?.[0] && (
+            <External
+              href={
+                "/api/file/" +
+                encodeURIComponent(incomplete.docs[0]) +
+                "#page=15"
+              }
+            >
+              Условия на стр. 15
+            </External>
+          )}
         </p>
       )}
+      {tab !== "matrix" &&
+        data.prices.some((r) => r.bank === "sber" && r.estimate) && (
+          <p className="productHint">
+            Сбер · стоимость портретов со снятием наличных предварительная.
+            Комиссия взята из уведомления банка.
+          </p>
+        )}
       {tab === "sim" ? (
         <Simulation seed={seed} data={data} mode={mode} access={access} />
       ) : (

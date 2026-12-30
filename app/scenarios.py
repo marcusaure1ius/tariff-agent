@@ -41,6 +41,10 @@ ALFA = {
     "SP188": ("Все, что надо", 11990, 500, 19, 9, 33),
 }
 DEFAULT = ALFA["SP384"][0]
+RISK_NOTE = (
+    "Цена не включает обязательный при подключении «Индикатор риска». "
+    "Плата зависит от даты первого подключения, льготного периода и наличия счёта списания."
+)
 
 
 class Scenario(BaseModel):
@@ -139,6 +143,7 @@ def calculate(s, q, *, all_bases=False, as_of=None):
                 transfers=transfers,
                 credit=credit,
                 total=total,
+                **({"missingFee": RISK_NOTE} if key == "SP313" else {}),
                 note=note,
                 evidence=evidence,
             )
@@ -160,6 +165,9 @@ def calculate(s, q, *, all_bases=False, as_of=None):
             )
             note = "Зачисления по частям суммы по п. 2.3.1. До 750 тыс. ₽ — 1%, далее до 2 млн ₽ — 2,25%, сверх — 3,5%."
             pages.extend([(key, 29), (key, 30)])
+        if key == "SP313":
+            note = "Подключение для новых клиентов. " + RISK_NOTE
+            pages.extend([(key, 4), (key, 15)])
         if key in ("SP385", "SP308", "SP188"):
             note = "Для действующих клиентов. Новое подключение ограничено."
             pages.append((key, 4))
@@ -289,7 +297,9 @@ def calculate(s, q, *, all_bases=False, as_of=None):
         offers = []
         base = None
     for offer in offers:
-        offer["delta"] = offer["total"] - base["total"]
+        offer["delta"] = (
+            None if base.get("missingFee") else offer["total"] - base["total"]
+        )
     return dict(
         plans=[r["plan"] for r in bases],
         profile=q.model_dump(),

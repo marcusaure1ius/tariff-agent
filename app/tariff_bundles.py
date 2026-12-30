@@ -125,6 +125,11 @@ def pro_charge(terms, code, day):
 
 
 def composition(row, terms, day):
+    # Snapshots recorded before the mandatory service was flagged have no marker.
+    if row.get("missingFee") or (
+        row.get("bank") == "alfa" and row.get("plan") == scenarios.ALFA["SP313"][0]
+    ):
+        return None, row.get("missingFee") or scenarios.RISK_NOTE
     if row.get("estimate"):
         return None, "По части услуг есть только предварительная оценка"
     if row["access"] not in ("all", terms.customer):

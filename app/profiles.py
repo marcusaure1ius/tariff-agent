@@ -130,7 +130,7 @@ ALFA = {
         159,
         True,
     ),
-    "SP385": ((30, 33, 43), scale(300000, 1.8), scale(0, 1.8), scale(0, 3), 229, False),
+    "SP385": ((30, 33, 43), scale(300000, 1.8), scale(0, 1.8), scale(0, 3), 229, True),
     "SP308": (
         (30, 33, 43),
         scale(200000, 1.8),
@@ -179,7 +179,13 @@ def rub(n):
     return f"{n:,}".replace(",", " ") + " ₽"
 
 
-def describe(tiers, fixed=0, minimum=0):
+def minimum_limit(code):
+    # In these tables the minimum is printed only in the first band.
+    _, _, _, cash, minimum, _ = ALFA[code]
+    return cash[0][0] if minimum else None
+
+
+def describe(tiers, fixed=0, minimum=0, *, minimum_through=None):
     parts = []
     for upper, rate in tiers:
         pos = "до " + rub(upper) if upper is not None else "далее" if parts else ""
@@ -189,25 +195,34 @@ def describe(tiers, fixed=0, minimum=0):
         ", ".join(parts)
         + (f" + {rub(fixed)} за платный перевод" if fixed else "")
         + (f", мин. {rub(minimum)}" if minimum else "")
+        + (
+            f" только при использовании диапазона до {rub(minimum_through)} включительно"
+            if minimum and minimum_through is not None
+            else ""
+        )
     )
 
 
-def marginal(tiers, start, value, fixed=0, minimum=0):
+def marginal(tiers, start, value, fixed=0, minimum=0, *, minimum_through=None):
     if not value:
         return Decimal(0)
     end = start + value
     fee = Decimal(0)
     chargeable = False
+    floor = 0
     for upper, rate in tiers:
         bound = min(end, upper) if upper is not None else end
         if bound > start:
             chargeable |= bool(rate)
+            if rate and (minimum_through is None or start < minimum_through):
+                # If a withdrawal crosses bands, apply the floor once to their sum.
+                floor = minimum
             fee += scenarios.charge(bound - start, str(rate))
             start = bound
         if start >= end:
             break
     return (
-        max(Decimal(minimum), fee + fixed if fee else fee) if chargeable else Decimal(0)
+        max(Decimal(floor), fee + fixed if fee else fee) if chargeable else Decimal(0)
     )
 
 
@@ -265,7 +280,8 @@ def rules(row, segment=None):
         yield "person", describe(person, fixed) + shared_text, [pages[1] - 1, pages[1]]
         yield (
             "cash",
-            describe(cash, minimum=minimum) + shared_text,
+            describe(cash, minimum=minimum, minimum_through=minimum_limit(key))
+            + shared_text,
             [pages[2] - 1, pages[2]],
         )
         if compatible(key, segment) or (segment is None and key in ADDONS):
@@ -403,7 +419,7 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
             "existing"
             if key in {"SP385", "SP308", "SP188"}
             else "new"
-            if key == "SP384"
+            if key in {"SP384", "SP313"}
             else "all"
         )
         h = hypothesis if hypothesis and hypothesis.plan == plan else None
@@ -448,6 +464,7 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
             p.person - covered_other if shared and not p.cash_first else 0,
             p.cash,
             minimum=minimum,
+            minimum_through=minimum_limit(key),
         )
         limits.update(
             own=covered_self + allowance(own),
@@ -538,7 +555,8 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
     paid = [k for k, v in active.items() if v and costs[k] > 0]
     return dict(
         limits=dict(limits, transfers=free),
-        estimate=estimate,
+        estimate=estimate or bool(row.get("missingFee")),
+        **({"missingFee": row["missingFee"]} if row.get("missingFee") else {}),
         access=access,
         paid=paid,
         active=sum(bool(v) for v in active.values()),

@@ -99,6 +99,9 @@ def monthly(code, pages):
         )
         note = "Стоимость обслуживания рублёвого счёта за месяц при авансовой оплате."
         options["qualifier"] = "При оплате авансом"
+        if code == "SP313":
+            note += " " + scenarios.RISK_NOTE
+            proof.extend([passage(pages, 15, 36, 42), passage(pages, 15, 54, 63)])
         if int(price[1]) != amount:
             raise ValueError("Цена расходится с проверенной редакцией")
         options["prepaid"] = []

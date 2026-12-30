@@ -13,7 +13,7 @@ export const titleFor = (p) =>
     " плат.";
 export const cent = (x) => Math.round(x * 100) / 100;
 export const available = (r, access) =>
-  !access || r.access === "all" || r.access === access;
+  !r.missingFee && (!access || r.access === "all" || r.access === access);
 export function pick(rows, bank, mode, access = "") {
   const candidates = rows.filter(
     (r) =>

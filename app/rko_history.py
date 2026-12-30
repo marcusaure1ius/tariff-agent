@@ -153,6 +153,7 @@ class Capture:
             access=row["access"],
             limits=row["limits"].copy(),
             estimate=row.get("estimate", False),
+            **({"missingFee": row["missingFee"]} if row.get("missingFee") else {}),
             evidence=list(references.values()),
             note=row["note"],
         )

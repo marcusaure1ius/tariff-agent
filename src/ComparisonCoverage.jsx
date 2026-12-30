@@ -69,7 +69,9 @@ function BankComparison({ row, filter, portraits }) {
   const one = filter && !ratesMode && !groupsMode;
   const profileCount = portraits?.presets.filter(({ id }) =>
     [bank, "alfa"].every((b) =>
-      portraits.prices.some((r) => r.profile === id && r.bank === b),
+      portraits.prices.some(
+        (r) => r.profile === id && r.bank === b && !r.missingFee,
+      ),
     ),
   ).length;
   return (
@@ -176,9 +178,9 @@ function BankComparison({ row, filter, portraits }) {
                 : "Нет сопоставимых ставок.")}
           </p>
         )}
-        {portraits?.prices.some((r) => r.bank === bank && r.estimate) && (
-          <p>Портреты со снятием наличных рассчитаны предварительно.</p>
-        )}
+        {portraits?.prices.some(
+          (r) => r.bank === bank && r.estimate && !r.missingFee,
+        ) && <p>Портреты со снятием наличных рассчитаны предварительно.</p>}
         <div className="coverageLinks">
           {!base && profileCount > 0 && (
             <button className="link" onClick={() => go("profiles", bank)}>

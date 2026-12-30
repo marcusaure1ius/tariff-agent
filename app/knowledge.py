@@ -319,10 +319,30 @@ def costs(s, *, hypothesis=None, capture=None):
                 total=str(row["total"]),
                 costs={k: str(v) for k, v in row["costs"].items()},
                 estimate=row.get("estimate", False),
+                **({"missingFee": row["missingFee"]} if row.get("missingFee") else {}),
+                **(
+                    {"pricingRevision": "atm-first-band"}
+                    if row["bank"] == "alfa"
+                    and profiles.book_id(row) in ("SP308", "SP313")
+                    else {}
+                ),
                 docs=list(
                     dict.fromkeys(x["doc"] for x in row["evidence"] if "doc" in x)
                 ),
             )
+
+
+def comparable_days(s):
+    # Older triples only store total, number of paid services and access.
+    partial = ("alfa", scenarios.ALFA["SP313"][0])
+    return {
+        day: {
+            key: value
+            for key, value in daily.items()
+            if tuple(key.split("|")[1:3]) != partial
+        }
+        for day, daily in s.get("profile_days", {}).items()
+    }
 
 
 def identity(r):
@@ -354,18 +374,25 @@ def checkpoint(s, stamp, *, update_index=True):
     s["profile_insights"] = dict(insights(s, prices), date=stamp)
     for r in prices:
         key = identity(r)
-        snapshot[key] = [r["total"], len(r["paid"]), r["access"]]
+        if not r.get("missingFee"):
+            snapshot[key] = [r["total"], len(r["paid"]), r["access"]]
         seen.add(key)
         prev = last.get(key)
+        # A calculation fix with unchanged evidence is not a bank price change.
+        repriced = prev and prev.get("pricingRevision") != r.get("pricingRevision")
         if (
             prev
             and all(r[k] == prev[k] for k in ("costs", "docs"))
+            and not repriced
+            and prev.get("access") == r["access"]
+            and prev.get("missingFee") == r.get("missingFee")
             and prev.get("estimate", False) == r["estimate"]
             and not prev.get("missing")
         ):
             continue
         if (
             prev
+            and not (repriced and prev["docs"] == r["docs"])
             and not prev.get("estimate")
             and not r["estimate"]
             and Decimal(prev["total"]) != Decimal(r["total"])
