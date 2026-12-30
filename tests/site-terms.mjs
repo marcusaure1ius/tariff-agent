@@ -100,6 +100,24 @@ try {
     );
     await page.getByRole("button", { name: /Предыдущая редакция/ }).click();
     await page.getByText("Учебный пример 11,02%").waitFor();
+    const panel = page.locator("dialog");
+    await panel.getByText(/Прежний заголовок страницы — «Вклады»/).waitFor();
+    await panel
+      .getByText(/В прошлый раз сохранились только фрагменты/)
+      .waitFor();
+    await panel.getByText(/Сохранённый текст совпадает/).waitFor();
+    assert.equal(await panel.getByText(/Изменился порядок строк/).count(), 0);
+    await panel.getByRole("button", { name: /Предыдущая редакция/ }).click();
+    await panel.getByText(/Предыдущую копию не удалось прочитать/).waitFor();
+    await panel.getByText("Сохранённые фрагменты").waitFor();
+    await panel.getByText("Учебный пример 11,02%").waitFor();
+    assert.equal(
+      await panel.getByRole("button", { name: /Предыдущая редакция/ }).count(),
+      0,
+    );
+    assert.equal(await panel.locator(".currentText, .priorText").count(), 0);
+    await panel.getByRole("button", { name: "К новой редакции" }).click();
+    await panel.getByText(/Сохранённый текст совпадает/).waitFor();
     await page.getByRole("button", { name: "К новой редакции" }).click();
     await grid.waitFor();
     await page

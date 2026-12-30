@@ -25,6 +25,7 @@ export function PageVersions({ bank }) {
               p.region,
               p.segment,
               "Получено " + date(p.last, true),
+              p.clipped && "Сохранены фрагменты",
               p.previous ? "Есть история" : "Первое наблюдение",
             ]
               .filter(Boolean)
@@ -153,26 +154,37 @@ export function PagePanel({ id, onDismiss, selectedTerms }) {
             {p.previous && (
               <div className="versionDiff">
                 <h4>Что изменилось</h4>
-                <button
-                  className="link"
-                  onClick={() => visit([...history, p.previous])}
-                >
-                  Предыдущая редакция от {date(p.previousDate, true)}
-                </button>
-                {p.packageChanges?.length > 0 || p.termChanges?.length > 0 ? (
-                  <>
-                    <PublishedChanges
-                      page={p}
-                      selectedTerms={id === p.id ? selectedTerms : undefined}
-                    />
-                    <details>
-                      <summary>Разница в тексте страницы</summary>
-                      <TextChanges p={p} />
-                    </details>
-                  </>
+                {p.previousUnavailable ? (
+                  <p className="pageWarning">
+                    Предыдущую копию не удалось прочитать. Сравнение временно
+                    недоступно. Ниже можно проверить текущий текст.
+                  </p>
                 ) : (
-                  <TextChanges p={p} />
+                  <>
+                    <button
+                      className="link"
+                      onClick={() => visit([...history, p.previous])}
+                    >
+                      Предыдущая редакция от {date(p.previousDate, true)}
+                    </button>
+                    <EditionContext page={p} />
+                  </>
                 )}
+                {!p.previousUnavailable &&
+                  (p.packageChanges?.length > 0 || p.termChanges?.length > 0 ? (
+                    <>
+                      <PublishedChanges
+                        page={p}
+                        selectedTerms={id === p.id ? selectedTerms : undefined}
+                      />
+                      <details>
+                        <summary>Разница в тексте страницы</summary>
+                        <TextChanges p={p} />
+                      </details>
+                    </>
+                  ) : (
+                    <TextChanges p={p} />
+                  ))}
               </div>
             )}
             <h4>{p.clipped ? "Сохранённые фрагменты" : "Текст с условиями"}</h4>
@@ -186,6 +198,25 @@ export function PagePanel({ id, onDismiss, selectedTerms }) {
         )}
       </section>
     </Panel>
+  );
+}
+
+function EditionContext({ page }) {
+  const { clipped, previousClipped, previousTitle } = page;
+  return (
+    <>
+      {previousTitle && previousTitle !== page.title && (
+        <p>Прежний заголовок страницы — «{previousTitle}».</p>
+      )}
+      {page.addressChanged && <p>Изменился адрес источника или страницы.</p>}
+      {previousClipped !== undefined && clipped !== previousClipped && (
+        <p className="pageWarning">
+          {clipped
+            ? "Теперь сохранились только фрагменты. Часть ограничений могла остаться за их пределами."
+            : "В прошлый раз сохранились только фрагменты. В этой копии удалось прочитать весь блок условий."}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -210,7 +241,11 @@ function TextChanges({ p }) {
         </small>
       )}
       {!p.added.length && !p.removed.length && (
-        <p>Изменился порядок строк или адрес страницы.</p>
+        <p>
+          {p.sameText
+            ? "Сохранённый текст совпадает с предыдущей копией."
+            : "Изменился порядок строк или адрес страницы."}
+        </p>
       )}
     </>
   );

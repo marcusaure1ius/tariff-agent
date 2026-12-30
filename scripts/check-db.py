@@ -689,7 +689,7 @@ def check_page_history():
 
 def check_site_edits():
     """A version and its alert commit together and survive the SQL projection."""
-    from app import inbox, market, official_pages, research_tools
+    from app import inbox, market, official_pages, research_tools, snapshots
     from app.source_map import PLACEMENTS
 
     keys = (
@@ -755,6 +755,36 @@ def check_site_edits():
         assert signal["page"] == new["id"] and signal["url"] == link
         assert response["siteProduct"] == "deposit" and signal["text"] == entry["body"]
         assert new["latestCheck"] == "web-qa-3" and new["siteReceipt"] == "web-qa-2"
+        # Same bytes, different extent. Keep the original alert tied to its
+        # original two editions, even after a preview and a full retry.
+        for day, clipped in [(4, True), (5, True), (6, False)]:
+            market.save_check(
+                "sber",
+                dict(
+                    date=f"2026-12-0{day}T14:00:00+03:00",
+                    captureId=f"web-qa-{day}",
+                    attempts=[dict(url=link, kind="page", state="ok")],
+                    officialPages=[dict(page, clipped=clipped)],
+                    count=0,
+                    logs=[],
+                ),
+            )
+        for state in (store.load(*keys), snapshots.read(*keys, facts=True)):
+            latest, excerpt, past, first = state["official_pages"]
+            assert (past, first) == (dict(new, active=False), old)
+            assert latest["active"] and not latest["clipped"]
+            assert (
+                latest["previous"] == excerpt["id"] and excerpt["previous"] == new["id"]
+            )
+            assert (
+                excerpt["latestCheck"] == "web-qa-5"
+                and excerpt["siteReceipt"] == "web-qa-4"
+            )
+            assert [row["hash"] for row in [latest, excerpt, past]] == [new["hash"]] * 3
+            diff = official_pages.details(latest, state["official_pages"])
+            assert diff["previousClipped"] and diff["sameText"]
+            assert state["notifications"] == [note, kept]
+            assert len(state["check_history"]) == 6
     finally:
         with store.LOCK:
             store.commit(initial)

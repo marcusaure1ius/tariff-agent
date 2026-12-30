@@ -58,7 +58,12 @@ const old = {
   termChanges: [],
   added: [],
   removed: [],
-  previous: null,
+  previous: "3".repeat(32),
+  clipped: false,
+  previousClipped: true,
+  previousTitle: "Вклады",
+  previousDate: "2026-12-02T12:30:00+03:00",
+  sameText: true,
   first: base.previousDate,
   last: base.previousDate,
 };
@@ -77,6 +82,20 @@ const entry = {
 const db = { banks: { demo: ["Тестовый банк"] }, history: [] };
 window.fetch = async (r) => {
   const key = String(r).replace("/api/sources/pages/", "");
+  if (key === old.previous) {
+    return {
+      ok: true,
+      json: async () => ({
+        ...old,
+        id: old.previous,
+        previous: "1".repeat(32),
+        title: old.previousTitle,
+        clipped: true,
+        sameText: false,
+        previousUnavailable: true,
+      }),
+    };
+  }
   if (![id, previous].includes(key)) throw new Error("unexpected request");
   return { ok: true, json: async () => (key === id ? base : old) };
 };
