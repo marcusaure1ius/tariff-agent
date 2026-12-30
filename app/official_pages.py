@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from . import bspb_rules, store
+from . import bspb_rules, site_packages, store
 from . import fingerprints as fp
 from .browser import valid_url
 from .collect import trusted
@@ -214,8 +214,12 @@ def details(item, versions):
     now.pop("[…]", None)
     added = list((now - prior).elements()) if before else []
     removed = list((prior - now).elements())
+    changes = []
+    if site_packages.same_scope(before, item):
+        changes = site_packages.edits(item["bank"], item["url"], old, current)
     return dict(
         **item,
+        packageChanges=changes,
         text=current,
         previousDate=before["last"] if before else None,
         limited=(len(added) > 30 or len(removed) > 30),

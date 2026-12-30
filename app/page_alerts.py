@@ -1,10 +1,9 @@
 """Recognise a change of published wording without creating a rate or a news story."""
 
 import re
-from datetime import datetime
 from decimal import Decimal
 
-from . import official_pages, roster, sources
+from . import official_pages, roster, site_packages, sources
 from . import placement_notices as terms
 from .source_map import PLACEMENTS, URAL_CLASSIC
 
@@ -74,14 +73,8 @@ def fee_rows(text):
     return lines, found
 
 
-OUTSIDE = re.compile(
-    r"для (?:физических лиц|физлиц|частных лиц)|архив(?:ный|ные|ная)? (?:вклад|депозит|условия|редакция)|пример расч[её]та|промоставк|условия акции|пример тарифа",
-    re.I,
-)
-
-
 def describe(bank, url, older, newer, *, complete):
-    if OUTSIDE.search(older) or OUTSIDE.search(newer):
+    if site_packages.OUTSIDE.search(older) or site_packages.OUTSIDE.search(newer):
         return None
     if sources.placement_topics(bank, url):
         prev = advertised(bank, url, older)
@@ -95,6 +88,10 @@ def describe(bank, url, older, newer, *, complete):
             return None
         title, prefix, raw = now
         return title, f"{prefix}{prev[2]}% → {prefix}{raw}% годовых"
+    if (bank, url) in site_packages.PANELS:
+        changes = site_packages.edits(bank, url, older, newer)
+        if changes:
+            return site_packages.summary(changes)
     if not complete or url not in sources.BANKS.get(bank, ("", ()))[1]:
         return None
     earlier, later = fee_rows(older), fee_rows(newer)
@@ -147,16 +144,7 @@ def revisions(state, check):
             continue
         p["siteReceipt"] = capture
         old = versions.get(p["previous"])
-        if (
-            not old
-            or not old.get("siteReceipt")
-            or old["siteReceipt"] == capture
-            or old["url"] != link
-            or old["series"] != p["series"]
-            or old["title"] != p["title"]
-            or OUTSIDE.search(p["title"])
-            or datetime.fromisoformat(p["last"]) <= datetime.fromisoformat(old["last"])
-        ):
+        if not site_packages.same_scope(old, p):
             continue
         try:
             prior = official_pages.read_text(old)

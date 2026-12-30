@@ -35,6 +35,50 @@ export function PageVersions({ bank }) {
   );
 }
 
+function PackageChanges({ rows }) {
+  return (
+    <section className="pagePrices" aria-label="По пакетам РКО">
+      <p>
+        Банк изменил данные на странице. Для расчёта сверьте тарифный сборник и
+        регион.
+      </p>
+      {rows.map(({ plan, service, before, after }) => (
+        <article key={plan + " · " + service}>
+          <b>
+            {plan} · {service}
+          </b>
+          <div
+            className={
+              before.length === 1 &&
+              before[0].length < 14 &&
+              after[0].length < 14
+                ? "pagePair concise"
+                : "pagePair"
+            }
+          >
+            <div className="priorText">
+              <b>Было</b>
+              {before.map((x, i) => (
+                <p key={i} className={x === after[i] ? "" : "pageNumber"}>
+                  {x}
+                </p>
+              ))}
+            </div>
+            <div className="currentText">
+              <b>Стало</b>
+              {after.map((x, i) => (
+                <p key={i} className={x === before[i] ? "" : "pageNumber"}>
+                  {x}
+                </p>
+              ))}
+            </div>
+          </div>
+        </article>
+      ))}
+    </section>
+  );
+}
+
 export function PagePanel({ id }) {
   const { bankName } = useApp();
   const [history, visit] = useState([id]);
@@ -97,26 +141,16 @@ export function PagePanel({ id }) {
                 >
                   Предыдущая редакция от {date(p.previousDate, true)}
                 </button>
-                {p.removed.length > 0 && (
-                  <div className="priorText">
-                    <b>Было</b>
-                    <pre>{p.removed.join("\n")}</pre>
-                  </div>
-                )}
-                {p.added.length > 0 && (
-                  <div className="currentText">
-                    <b>Стало</b>
-                    <pre>{p.added.join("\n")}</pre>
-                  </div>
-                )}
-                {p.limited && (
-                  <small>
-                    Первые 30 строк каждого списка. Остальное доступно в тексте
-                    редакции.
-                  </small>
-                )}
-                {!p.added.length && !p.removed.length && (
-                  <p>Изменился порядок строк или адрес страницы.</p>
+                {p.packageChanges?.length > 0 ? (
+                  <>
+                    <PackageChanges rows={p.packageChanges} />
+                    <details>
+                      <summary>Разница в тексте страницы</summary>
+                      <TextChanges p={p} />
+                    </details>
+                  </>
+                ) : (
+                  <TextChanges p={p} />
                 )}
               </div>
             )}
@@ -131,5 +165,32 @@ export function PagePanel({ id }) {
         )}
       </section>
     </Panel>
+  );
+}
+
+function TextChanges({ p }) {
+  return (
+    <>
+      {p.removed.length > 0 && (
+        <div className="priorText">
+          <b>Было</b>
+          <pre>{p.removed.join("\n")}</pre>
+        </div>
+      )}
+      {p.added.length > 0 && (
+        <div className="currentText">
+          <b>Стало</b>
+          <pre>{p.added.join("\n")}</pre>
+        </div>
+      )}
+      {p.limited && (
+        <small>
+          Первые 30 строк каждого списка. Остальное доступно в тексте редакции.
+        </small>
+      )}
+      {!p.added.length && !p.removed.length && (
+        <p>Изменился порядок строк или адрес страницы.</p>
+      )}
+    </>
   );
 }

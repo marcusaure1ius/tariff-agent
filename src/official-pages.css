@@ -45,3 +45,40 @@
   margin: 10px 0;
   border-radius: 8px;
 }
+
+.pagePrices {
+  container-type: inline-size;
+}
+.pagePrices article {
+  margin: 14px 0;
+}
+.pagePair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.pagePair > div {
+  min-width: 0;
+  margin: 6px 0 0;
+}
+.pagePair p {
+  margin: 4px 0 0;
+}
+.pagePair .pageNumber {
+  font-weight: 600;
+}
+@container (max-width:380px) {
+  .pagePair:not(.concise) {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+.versionDiff summary {
+  cursor: pointer;
+  color: var(--action);
+}
+.pagePrices article > b {
+  font-weight: 600;
+}
