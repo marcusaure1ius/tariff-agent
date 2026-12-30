@@ -6,11 +6,13 @@ from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from . import (
+    db,
     extraction,
     feed,
     knowledge,
     observations,
     official_pages,
+    publications,
     roster,
     store,
     supplement,
@@ -98,14 +100,15 @@ def save_check(key, result):
             "products",
             "events",
             "news",
-            "check_history",
             "checks",
             "references",
             "official_pages",
         )
         capture = result.get("captureId")
-        if capture and any(
-            row.get("captureId") == capture for row in s["check_history"]
+        if capture and (
+            store.LOCK.captured(capture)
+            if db.url()
+            else any(row.get("captureId") == capture for row in s["check_history"])
         ):
             return
         supplement.merge(s, result.pop("references", []), stamp)
@@ -122,7 +125,11 @@ def save_check(key, result):
         s["checks"][key] = result
         if verify_index:
             verification.reconcile(s, key)
-        s["check_history"].append(dict(result, key=key))
+        entry = dict(result, key=key)
+        if db.url():
+            store.LOCK.append_check(entry)
+        else:
+            s["check_history"].append(entry)
         feed.merge(s, press)
         merge_products(s, key, result, items, announce=bool(previous.get("discovered")))
         store.commit(s)
@@ -326,10 +333,10 @@ def digest(s, at=None, partial=False):
     news = [
         n
         for n in feed.current_context(s["news"], registry(s))
-        if not n.get("undated")
-        and recent(n["date"])
-        and n["topic"] in SIGNAL_TOPICS
+        if n["topic"] in SIGNAL_TOPICS
         and not n.get("duplicate")
+        and (appeared := publications.release_time(n))
+        and at - timedelta(days=1) < appeared <= at
     ]
     missing = [
         c["name"]
@@ -405,7 +412,6 @@ def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
         s = store.load(
             "sources",
             "checks",
-            "check_history",
             "docs",
             "products",
             "events",
@@ -414,7 +420,6 @@ def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
             "rulings",
             "watch",
             "queue",
-            "digests",
             "custom_profiles",
             "profile_prices",
             "profile_history",
@@ -423,6 +428,8 @@ def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
             rko_history.CALENDAR,
             rko_history.OFFERS,
         )
+        if db.url():
+            s["check_history"] = store.LOCK.history_for_publish()
         data = digest(s, at, partial)
         if cutoff:
             data.update(cutoff=cutoff, outstanding=outstanding)
@@ -445,10 +452,21 @@ def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
                 )
         knowledge.checkpoint(s, data["created"])
         data["alerts"] = knowledge.alerts(s)
-        old = next((d for d in s["digests"] if d["day"] == data["day"]), None)
+        if db.url():
+            # This is a projection, never a replacement for the full checks.
+            del s["check_history"]
+        old = (
+            store.LOCK.latest_digest(data["day"])
+            if db.url()
+            else next((d for d in s["digests"] if d["day"] == data["day"]), None)
+        )
         if old and all(old.get(k) == v for k, v in data.items() if k != "created"):
             store.commit(s)
             return old
-        s["digests"].insert(0, dict(data, revision=(old or {}).get("revision", 0) + 1))
+        entry = dict(data, revision=(old or {}).get("revision", 0) + 1)
+        if db.url():
+            store.LOCK.append_digest(entry)
+        else:
+            s["digests"].insert(0, entry)
         store.commit(s)
-        return s["digests"][0]
+        return entry

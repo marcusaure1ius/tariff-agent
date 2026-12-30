@@ -11,6 +11,7 @@ import psycopg
 from psycopg.rows import tuple_row
 from psycopg_pool import ConnectionPool
 
+from . import journal
 from .read_cache import SharedReads
 
 SQL = """
@@ -120,6 +121,7 @@ def initialize():
         with connect() as db:
             db.execute("SELECT pg_advisory_xact_lock(80361854)")
             db.execute(SQL)
+            journal.initialize(db)
 
 
 def local_read(root):
@@ -160,6 +162,7 @@ class Transaction:
                 local.file = stack.enter_context((path() / ".lock").open("a"))
                 fcntl.flock(local.file, fcntl.LOCK_EX)
             local.depth = 1
+            local.appended = set()
             local.before = {}
             local.stack = stack
         except BaseException as exc:
@@ -192,28 +195,88 @@ class Transaction:
         if not url():
             return local_read(path())
         local = self._local
-        query = "SELECT collection,payload FROM radar"
-        params = ()
-        if collections:
-            query += " WHERE collection = ANY(%s)"
-            params = (list(collections),)
         if not getattr(local, "depth", 0):
             with connect() as c:
-                return dict(c.execute(query, params).fetchall())
-        data = dict(local.conn.execute(query, params).fetchall())
+                return journal.read(c, collections)
+        data = journal.read(local.conn, collections)
         local.before.update(
             {
-                k: _snapshot_id(json.dumps(v, ensure_ascii=False))
+                k: journal.versions(k, v)
+                if k in journal.NAMES
+                else _snapshot_id(json.dumps(v, ensure_ascii=False))
                 for k, v in data.items()
             }
         )
         return data
 
+    def captured(self, request):
+        if not url():
+            raise RuntimeError("PostgreSQL required")
+        local = self._local
+        if getattr(local, "depth", 0):
+            return journal.captured(local.conn, request)
+        with connect() as c:
+            return journal.captured(c, request)
+
+    def published(self, day, *, cutoff=False):
+        if not url():
+            return any(
+                row["day"] == day and (not cutoff or row.get("cutoff"))
+                for row in self.read("digests").get("digests", [])
+            )
+        local = self._local
+        if getattr(local, "depth", 0):
+            return journal.published(local.conn, day, cutoff)
+        with connect() as c:
+            return journal.published(c, day, cutoff)
+
+    def history_for_publish(self):
+        """Read the same edition warnings as the dashboard under the writer lock."""
+        local = self._local
+        if not url() or not getattr(local, "depth", 0):
+            raise RuntimeError("Digest preparation outside transaction")
+        with local.conn.cursor() as cur:
+            rows = cur.stream(
+                f"SELECT {journal.HISTORY} FROM radar_journal WHERE collection='check_history' ORDER BY position"
+            )
+            return [row for (row,) in rows]
+
+    def latest_digest(self, day):
+        local = self._local
+        if not url() or not getattr(local, "depth", 0):
+            raise RuntimeError("Digest version lookup outside transaction")
+        return journal.latest_digest(local.conn, day)
+
+    def append_check(self, entry):
+        self._append("check_history", entry)
+
+    def append_digest(self, entry):
+        self._append("digests", entry)
+
+    def _append(self, name, entry):
+        local = self._local
+        if not url() or not getattr(local, "depth", 0):
+            raise RuntimeError("Journal append outside transaction")
+        # A held full snapshot must not silently erase a concurrent append
+        # from a nested write. All normal captures use this path exclusively.
+        if name in local.before:
+            raise RuntimeError("Write the already loaded journal instead")
+        journal.append(local.conn, name, entry)
+        local.appended.add(name)
+
     def write(self, data):
-        if not getattr(self._local, "depth", 0):
+        local = self._local
+        if not getattr(local, "depth", 0):
             raise RuntimeError("Write outside transaction")
         if url():
             for k, v in data.items():
+                if k in journal.NAMES:
+                    if k in local.appended:
+                        raise RuntimeError("Cannot replace journal after an append")
+                    local.before[k] = journal.write(
+                        local.conn, k, v, local.before.get(k)
+                    )
+                    continue
                 value = json.dumps(v, ensure_ascii=False, allow_nan=False)
                 fingerprint = _snapshot_id(value)
                 if self._local.before.get(k) != fingerprint:

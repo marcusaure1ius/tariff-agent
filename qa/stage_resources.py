@@ -97,20 +97,12 @@ def sample(role, rev):
     )
 
 
-def capture(rev):
-    if (
-        Path.cwd() != Path("/opt/tariff-radar-test")
-        or any(os.getenv(v) for v in ("DOCKER_HOST", "DOCKER_CONTEXT"))
-        or not re.fullmatch("[0-9a-f]{12}", rev)
-    ):
-        raise ValueError("Expected the local test stack and a commit")
-    begin = stamp()
-    services = {k: sample(k, rev) for k in ROLES}
-    connections = docker(
+def statement(db, sql):
+    return docker(
         "exec",
         "-e",
         "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=3000",
-        services["db"]["id"],
+        db,
         "psql",
         "-XAt",
         "-v",
@@ -120,12 +112,60 @@ def capture(rev):
         "-d",
         "radar_test",
         "-c",
+        sql,
+    )
+
+
+def running(db):
+    """Only a single in-flight manual sweep. Never emit an ID or raw source data."""
+    fields = statement(
+        db,
+        """
+        SELECT encode(sha256(convert_to(j->>'id','UTF8')), 'hex'),
+               j->>'started', jsonb_array_length(j->'keys'), jsonb_array_length(j->'done')
+        FROM radar a CROSS JOIN LATERAL jsonb_array_elements(a.payload) j
+        WHERE a.collection='jobs' AND j->>'status'='running'
+          AND j->>'target'='all' AND j->>'scheduled' IS NULL
+          AND (SELECT count(DISTINCT key) FROM jsonb_array_elements_text(j->'keys') key)
+                 = jsonb_array_length(j->'keys')
+          AND (SELECT count(DISTINCT key) FROM jsonb_array_elements_text(j->'done') key
+               WHERE (j->'keys') ? key) = jsonb_array_length(j->'done')
+    """,
+    )
+    if len(fields.splitlines()) != 1:
+        raise ValueError("Ожидается один запущенный вручную полный обход")
+    digest, started, total, done = fields.split("|")
+    if (
+        not re.fullmatch("[0-9a-f]{64}", digest)
+        or not datetime.fromisoformat(started).tzinfo
+    ):
+        raise ValueError("Не удалось определить текущий запуск")
+    return dict(digest=digest, started=started, total=int(total), done=int(done))
+
+
+def capture(rev, progress=False):
+    if (
+        Path.cwd() != Path("/opt/tariff-radar-test")
+        or any(os.getenv(v) for v in ("DOCKER_HOST", "DOCKER_CONTEXT"))
+        or not re.fullmatch("[0-9a-f]{12}", rev)
+    ):
+        raise ValueError("Expected the local test stack and a commit")
+    begin = stamp()
+    services = {k: sample(k, rev) for k in ROLES}
+    connections = statement(
+        services["db"]["id"],
         "SELECT count(*),count(*) FILTER(WHERE state='active'),current_setting('max_connections') FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()",
     )
-    return dict(
-        build=rev, begin=begin, end=stamp(), services=services, connections=connections
-    )
+    snapshot = dict(build=rev, begin=begin, services=services, connections=connections)
+    if progress:
+        snapshot["progress"] = running(services["db"]["id"])
+    snapshot["end"] = stamp()
+    return snapshot
 
 
 if __name__ == "__main__":
-    print(json.dumps(capture(sys.argv[1]), sort_keys=True))
+    if len(sys.argv) not in (2, 3) or (
+        len(sys.argv) == 3 and sys.argv[2] != "progress"
+    ):
+        raise SystemExit("python3 - SHORT_SHA [progress]")
+    print(json.dumps(capture(sys.argv[1], progress=len(sys.argv) == 3), sort_keys=True))

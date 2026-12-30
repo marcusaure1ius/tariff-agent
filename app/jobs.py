@@ -322,7 +322,7 @@ def _execute(jid):
 
 def tick(dt):
     dt = dt.astimezone(store.TZ)
-    s = store.defaults(store.LOCK.read("jobs", "schedule", "digests"))
+    s = store.defaults(store.LOCK.read("jobs", "schedule"))
     schedule = s["schedule"]
     today = dt.date().isoformat()
     if dt.weekday() not in schedule["days"]:
@@ -341,13 +341,13 @@ def tick(dt):
             planned=start.isoformat(),
             created=dt.isoformat(timespec="seconds"),
         )
-    if dt.strftime("%H:%M") >= schedule["publish"] and not any(
-        d["day"] == today and d.get("cutoff") for d in s["digests"]
+    if dt.strftime("%H:%M") >= schedule["publish"] and not store.LOCK.published(
+        today, cutoff=True
     ):
         with store.LOCK:
-            current = store.load("jobs", "digests")
-            if any(d["day"] == today and d.get("cutoff") for d in current["digests"]):
+            if store.LOCK.published(today, cutoff=True):
                 return
+            current = store.load("jobs")
             runs = [
                 j
                 for j in current["jobs"]

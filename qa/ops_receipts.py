@@ -36,6 +36,7 @@ def validate(rev, before, log, roll):
     ):
         raise ValueError("Копия, история и сборка не совпадают")
     one(log, r"verified_role_rules 6")
+    one(log, r"journal_checks [1-9]\d* digests [1-9]\d* verified_permissions 6")
     one(log, r"verified_progress_permissions 3")
     one(log, r"restored_members [1-9]\d* restored_bytes [1-9]\d*")
     one(log, r"research \d+ tasks \d+")

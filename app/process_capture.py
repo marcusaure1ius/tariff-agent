@@ -40,13 +40,17 @@ def submit(conn, req):
 def project(check, read):
     key = check.source
     # save_check is the final projection checkpoint, independent of the receipt.
-    previous = next(
-        (
-            r
-            for r in reversed(store.load("check_history")["check_history"])
-            if r.get("captureId") == check.request_id
-        ),
-        None,
+    previous = (
+        store.LOCK.captured(check.request_id)
+        if db.url()
+        else next(
+            (
+                r
+                for r in reversed(store.load("check_history")["check_history"])
+                if r.get("captureId") == check.request_id
+            ),
+            None,
+        )
     )
     if previous:
         return (

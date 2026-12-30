@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from bs4 import BeautifulSoup
 
-from . import official_pages, publications, regions, supplement
+from . import official_pages, press_cards, publications, regions, supplement
 from .browser import Browser, installer, valid_url
 from .catalog import category, navigation
 from .collect import BrowserTimeout, error_text, fetch, trusted
@@ -96,13 +96,34 @@ def page_tables(doc, u, profile=None):
 
 
 def banking_links(
-    html, base, domains, press=False, cards=None, *, file_captions=None, filtered=None
+    html,
+    base,
+    domains,
+    press=False,
+    cards=None,
+    *,
+    file_captions=None,
+    filtered=None,
+    listed=None,
 ):
     # HTMLParser otherwise decodes the "&reg" prefix in raw "&regionID=" as ®.
-    if isinstance(html, bytes):
-        html = html.decode("utf-8", "replace")
-    html = re.sub(r"&(?=[a-zA-Z0-9_-]{1,80}=)", "&amp;", html)
-    soup = BeautifulSoup(html, "html.parser")
+    if isinstance(html, BeautifulSoup):
+        soup = html
+    else:
+        if isinstance(html, bytes):
+            html = html.decode("utf-8", "replace")
+        html = re.sub(r"&(?=[a-zA-Z0-9_-]{1,80}=)", "&amp;", html)
+        soup = BeautifulSoup(html, "html.parser")
+    if press and (listing := press_cards.listing(soup, base, domains)) is not None:
+        if listed is not None:
+            listed.update(listing)
+        for i, (link, fields) in enumerate(listing.items()):
+            if i >= press_cards.WINDOW:
+                break
+            if cards is not None:
+                cards[link] = fields
+            yield "news", link, fields["title"]
+        return
     if tag := soup.select_one("base[href]"):
         proposed = urljoin(base, tag["href"])
         if trusted(proposed, domains):
@@ -408,9 +429,11 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
         saved.add(u)
         record(u, msg, method=method, profile=scope)
 
-    def scan(html, u, kind, profile=None):
+    def scan(html, u, kind, profile=None, *, listed=None):
         if isinstance(html, bytes):
             html = html.decode("utf-8", "replace")
+        if kind == "press":
+            html = re.sub(r"&(?=[a-zA-Z0-9_-]{1,80}=)", "&amp;", html)
         doc = BeautifulSoup(html, "html.parser")
         for tag in doc.select("script,style,noscript,template"):
             tag.decompose()
@@ -438,7 +461,13 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             htmltables.extend(page_tables(doc, u, profile))
         cards = {}
         for typ, link, title in banking_links(
-            html, u, domains, kind == "press", cards, filtered=filtered
+            doc if kind == "press" else html,
+            u,
+            domains,
+            kind == "press",
+            cards,
+            filtered=filtered,
+            listed=listed,
         ):
             if typ == "news":
                 entry = news.setdefault(
@@ -493,6 +522,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
 
     def process(u, kind, render, profile=None):
         stories = set()
+        listed = set()
         profile = profile or {}
         success = False
         http_timeout = double_timeout = False
@@ -509,7 +539,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                     accept(u, body, "Документ")
                     timeouts.finish(kind, u)
                     return
-                articles = scan(body, final, kind, profile)
+                articles = scan(body, final, kind, profile, listed=listed)
                 del body
                 stories.update(articles)
                 if kind == "press" and complete_newsroom(bank, u, final, articles):
@@ -529,7 +559,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                 if kind == "press":
                     attachments = {}
                 if html or not attachments:
-                    stories.update(scan(html, final, kind, profile))
+                    stories.update(scan(html, final, kind, profile, listed=listed))
                 for link, content in attachments.items():
                     accept(link, content, "Документ из браузера", "Chromium", profile)
                 method = "Chromium"
@@ -560,6 +590,8 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                 if story_count
                 else "Страница открылась, ссылки на публикации не найдены"
             )
+            if listed - stories:
+                note = f"Взято карточек из списка банка · {story_count} из {len(listed | stories)}. Лимит на одну страницу · {press_cards.WINDOW}."
             message = " · ".join(filter(None, [message.strip(), note]))
         record(
             u,

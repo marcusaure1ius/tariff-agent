@@ -6,7 +6,7 @@ import os
 from psycopg.types.json import set_json_loads
 from pydantic_core import from_json
 
-from . import db, desk_sql, queue_metrics, read_cache, scenarios, store
+from . import db, desk_sql, journal, queue_metrics, read_cache, scenarios, store
 from .loop_lock import LoopLock
 from .sources import SUPPORT
 
@@ -108,16 +108,11 @@ def read(
         return store.defaults(store.LOCK.read(*collections))
     # One SQL statement preserves snapshot consistency. Streaming avoids buffering
     # the rest of the result alongside already decoded Python objects.
-    projection = {
-        None: "payload",
-        "inbox": desk_sql.INBOX,
-        "archive": desk_sql.ARCHIVE,
-    }[digest_view]
-    if queue_counts:
-        projection = desk_sql.DESK
-    elif facts:
-        projection = desk_sql.FACTS
-    params = [list(collections)]
+    tail = desk_sql.journal_queries(
+        collections, queue_counts=queue_counts, facts=facts, digest_view=digest_view
+    )
+    projection = "payload"
+    params = [[key for key in collections if key not in journal.NAMES]]
     if calculator:
         # Only the currently supported editions and explicit reviewer exclusions
         # can affect these calculators. Keep source order, dates, and all origins.
@@ -136,11 +131,17 @@ def read(
     cache = db.shared_reads
     rest = " FROM radar WHERE collection = ANY(%s)"
     with db.connect() as connection, connection.cursor() as cursor:
+        entries = journal.Rows()
+        result = {}
         if cache is None or not read_cache.PUBLIC.intersection(collections):
             set_json_loads(decode, cursor)
-            return store.defaults(
-                dict(cursor.stream("SELECT collection, " + projection + rest, params))
-            )
+            query = "SELECT collection, NULL::text, " + projection + rest + tail
+            for name, pos, value in cursor.stream(query, params):
+                if name in journal.NAMES:
+                    entries.add(name, pos, value)
+                else:
+                    result[name] = value
+            return store.defaults(entries.finish(result))
         known = cache.known(collections, calculator, desk=queue_counts or facts)
         if (
             queue_counts
@@ -155,8 +156,11 @@ def read(
             f"THEN NULL ELSE {projection} END" + rest
         )
         set_json_loads(bytes, cursor)
-        result = {}
-        for name, revision, data in cursor.stream(statement, params):
+        for name, revision, data in cursor.stream(statement + tail, params):
+            if name in journal.NAMES:
+                entries.add(name, revision, decode(data))
+                del data
+                continue
             if queue_counts and name == "queue":
                 if data is not None:
                     metrics = queue_metrics.summarize(decode(data))
@@ -174,7 +178,7 @@ def read(
             )
             result[name] = decode(raw)
             del raw, data
-        return store.defaults(result)
+        return store.defaults(entries.finish(result))
 
 
 def profiles():
@@ -200,10 +204,9 @@ def source_history(key):
     with db.connect() as connection, connection.cursor() as cursor:
         set_json_loads(decode, cursor)
         rows = cursor.stream(
-            """SELECT c FROM radar
-            CROSS JOIN LATERAL jsonb_array_elements(payload) WITH ORDINALITY AS checks(c,pos)
-            WHERE collection='check_history' AND c->>'key'=%s
-            ORDER BY pos DESC""",
+            """SELECT payload FROM radar_journal
+            WHERE collection='check_history' AND payload->>'key'=%s
+            ORDER BY position DESC""",
             (key,),
         )
         return [r[0] for r in rows]

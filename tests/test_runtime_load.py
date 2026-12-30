@@ -353,3 +353,103 @@ def test_reject_mismatched_panel_samples(evidence, bad):
         del evidence[5]["services"]["speech"]
     with pytest.raises(ValueError):
         load.panel(REV, *evidence)
+
+
+def test_progress_read_only_anonymous_single_full_run(monkeypatch):
+    values = [f"{'b' * 64}|{clock('05:55:00')}|23|11"]
+
+    def docker(*args):
+        assert args[0] == "exec" and args[3] == "test-db"
+        assert "default_transaction_read_only=on" in args[2]
+        assert all(
+            s in args[-1]
+            for s in ("'jobs'", "'all'", "'running'", "sha256(", "scheduled")
+        )
+        return "\n".join(values)
+
+    monkeypatch.setattr(stage_resources, "docker", docker)
+    row = stage_resources.running("test-db")
+    assert row == dict(digest="b" * 64, started=clock("05:55:00"), total=23, done=11)
+    values *= 2
+    with pytest.raises(ValueError):
+        stage_resources.running("test-db")
+    values.clear()
+    with pytest.raises(ValueError):
+        stage_resources.running("test-db")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        "job",
+        "build",
+        "window",
+        "done",
+        "total",
+        "boolean",
+        "identity",
+        "counter",
+        "missing",
+    ],
+)
+def test_progress_counts_never_pass_a_gate(evidence, tmp_path, monkeypatch, bad):
+    from planning import board
+
+    folder = tmp_path / REV / "checks"
+    folder.mkdir(parents=True)
+    a, b, run, base, _, sample = evidence
+    p = dict(
+        digest=load.hashlib.sha256(JOB.encode()).hexdigest(),
+        started=run["started"],
+        total=run["banks"] + run["feeds"],
+        done=11,
+        private="sensitive",
+    )
+    sample["progress"] = p
+    sample["services"]["db"]["oomKill"] = 1
+    if bad == "job":
+        p["digest"] = "f" * 64
+    if bad == "build":
+        sample["build"] = "c" * 12
+    if bad == "window":
+        p["started"] = clock("06:12:00")
+    if bad == "done":
+        p["done"] = p["total"] + 1
+    if bad == "total":
+        p["total"] += 1
+    if bad == "boolean":
+        p["done"] = True
+    if bad == "identity":
+        sample["services"]["db"]["id"] = "0" * 12
+    if bad == "counter":
+        base["services"]["db"]["oomKill"] = 2
+    if bad == "missing":
+        del sample["services"]["agent"]
+    for name, row in [
+        (f"idle-{BUILD}.log", a),
+        (f"active-{BUILD}.log", b),
+        (f"resource-{BUILD}-baseline.json", base),
+        (f"resource-{BUILD}-progress.json", sample),
+    ]:
+        (tmp_path / name).write_text(json.dumps(row))
+    records = []
+    monkeypatch.setattr(board, "technical_state", records.append)
+    load.receipts.publish(folder, REV)
+    data = records[0]
+    assert data["statuses"]["runtime_load"] == "missing"
+    assert "sweep" not in data
+    assert not list(folder.iterdir())
+    if bad:
+        assert "sweepProgress" not in data
+    else:
+        assert data["sweepProgress"] == dict(
+            measuredAt=sample["end"],
+            total=p["total"],
+            done=11,
+            incidents=[dict(service="db", event="oomKill", count=1)],
+        )
+        assert not any(
+            v in str(data) for v in ("sensitive", JOB, p["digest"], "private")
+        )
+        assert load.local_progress(folder, "b" * 40) is None

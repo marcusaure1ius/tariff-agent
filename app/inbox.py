@@ -11,6 +11,7 @@ from . import (
     feed,
     identity,
     market_watch,
+    publications,
     regions,
     snapshots,
     sources,
@@ -102,6 +103,7 @@ def public_changes(s):
         if (
             n.get("duplicate")
             or n.get("topic") not in SIGNAL_TOPICS
+            or publications.archive_entry(n)
             or not public_url(n.get("url"))
         ):
             continue

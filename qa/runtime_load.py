@@ -155,6 +155,31 @@ def validate(revision, idle, active, run, baseline, mixed, end):
     return result
 
 
+def sample_incidents(build, samples):
+    if any(
+        item["build"] != build or set(item["services"]) != set(ROLES)
+        for item in samples
+    ):
+        raise ValueError("Сборка или состав контейнеров изменились")
+    incidents = []
+    for name in ROLES:
+        entries = [s["services"][name] for s in samples]
+        if (
+            any(not re.fullmatch("[0-9a-f]{12}", e["id"]) for e in entries)
+            or len({e["id"] for e in entries}) != 1
+        ):
+            raise ValueError("Контейнер заменён")
+        for key in ("oomKill", "restarts"):
+            values = [e[key] for e in entries]
+            if any(type(n) is not int or n < 0 for n in values) or values != sorted(
+                values
+            ):
+                raise ValueError("Счётчик сброшен")
+            if delta := values[-1] - values[0]:
+                incidents.append(dict(service=name, event=key, count=delta))
+    return incidents
+
+
 def panel(revision, idle, active, run, baseline, mixed, end):
     """Only public counts, never job IDs, individual logs or sampled private text.
 
@@ -166,24 +191,7 @@ def panel(revision, idle, active, run, baseline, mixed, end):
     if type(run["seconds"]) is not int:
         raise ValueError("Неверная длительность")
     samples = (baseline, mixed, end)
-    if any(
-        item["build"] != build or set(item["services"]) != set(ROLES)
-        for item in samples
-    ):
-        raise ValueError("Сборка или состав контейнеров изменились")
-    incidents = []
-    for name in ROLES:
-        entries = [s["services"][name] for s in samples]
-        if len({e["id"] for e in entries}) != 1:
-            raise ValueError("Контейнер заменён")
-        for key in ("oomKill", "restarts"):
-            values = [e[key] for e in entries]
-            if any(type(n) is not int or n < 0 for n in values) or values != sorted(
-                values
-            ):
-                raise ValueError("Счётчик сброшен")
-            if delta := values[-1] - values[0]:
-                incidents.append(dict(service=name, event=key, count=delta))
+    incidents = sample_incidents(build, samples)
     return dict(
         total=total,
         read=run["registered"]["read"],
@@ -220,6 +228,60 @@ def local_panel(folder, revision):
             return None
         return panel(revision, *(json.loads(x, object_pairs_hook=unique) for x in raw))
     except (OSError, ValueError, AttributeError, KeyError, TypeError, OverflowError):
+        return None
+
+
+def local_progress(folder, revision):
+    """Show a dated sample only. This has no effect on validation or receipts."""
+    if folder.parent.name != revision or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        return None
+    build = revision[:12]
+    try:
+        idle, active, baseline, current = (
+            json.loads(load_file(folder.parent.parent / name), object_pairs_hook=unique)
+            for name in (
+                f"idle-{build}.log",
+                f"active-{build}.log",
+                f"resource-{build}-baseline.json",
+                f"resource-{build}-progress.json",
+            )
+        )
+        sweep = current["progress"]
+        if (
+            compare_load.compare(idle, active)["build"] != build
+            or idle.get("job") is not None
+            or not re.fullmatch("[0-9a-f]{32}", active["job"])
+            or hashlib.sha256(active["job"].encode()).hexdigest() != sweep["digest"]
+            or not moment(baseline["begin"])
+            <= moment(baseline["end"])
+            <= moment(idle["started"])
+            or not moment(idle["ended"])
+            <= moment(sweep["started"])
+            <= moment(active["started"])
+            or not moment(active["ended"])
+            <= moment(current["begin"])
+            <= moment(current["end"])
+            or type(sweep["total"]) is not int
+            or type(sweep["done"]) is not int
+            or sweep["total"] != len(registry({})) + len(feeds({}))
+            or not 0 <= sweep["done"] <= sweep["total"]
+        ):
+            return None
+        return dict(
+            measuredAt=moment(current["end"]).isoformat(timespec="seconds"),
+            done=sweep["done"],
+            total=sweep["total"],
+            incidents=sample_incidents(build, (baseline, current)),
+        )
+    except (
+        OSError,
+        ValueError,
+        AttributeError,
+        KeyError,
+        TypeError,
+        OverflowError,
+        IndexError,
+    ):
         return None
 
 

@@ -315,6 +315,9 @@ def check_resume_and_digests():
 
     def narrow(*keys):
         assert keys, "A full snapshot in the processor can exhaust the memory limit"
+        assert "digests" not in keys, (
+            "Publishing must not load the entire digest archive"
+        )
         reads.append(keys)
         return real_load(*keys)
 

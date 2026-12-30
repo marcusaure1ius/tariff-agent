@@ -1102,6 +1102,19 @@ details[open][data-rel="past-checks"] > summary::before,
   }
 }
 
+.stageBuild {
+  margin: 10px 0;
+  border-left: 3px solid #26738b;
+  padding: 2px 0 2px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.stageBuild p {
+  margin: 3px 0;
+}
+.stageBuild .runError {
+  color: #ab392d;
+}
 .manualSweep {
   padding: 12px 0 6px;
   font-size: 13px;

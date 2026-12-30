@@ -92,7 +92,9 @@ def test_offline_retry_no_duplicates_and_no_double_write():
     assert cache["releases"] == [{"tag": "v0.5.0"}]
     assert cache["tags"] == [dict(tag="v0.6.0", rev="a" * 40)]
     gh.sent = []
-    sync.synchronize(gh, p, cache, "branch", True)
+    cache["deployment"] = dict(commit="a" * 12, version="1.0.0-dev")
+    synced = sync.synchronize(gh, p, cache, "branch", True)
+    assert synced["deployment"] == cache["deployment"]
     assert not gh.sent
     gh.issues.append(dict(gh.issues[0], number=2))
     both = sync.synchronize(gh, p, cache, "branch", True)

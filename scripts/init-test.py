@@ -37,7 +37,7 @@ def provision():
             GRANT INSERT ON capture_blobs,capture_results,capture_attempts TO radar_capture;
             GRANT UPDATE(finished_at,error,progress) ON capture_attempts TO radar_capture;
             GRANT USAGE,SELECT ON SEQUENCE capture_attempts_id_seq TO radar_capture;
-            GRANT SELECT ON radar,fragments,concepts,spend TO radar_reader;
+            GRANT SELECT ON radar,radar_journal,fragments,concepts,spend TO radar_reader;
         """)
     print("Test storage ready")
 

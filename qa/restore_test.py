@@ -19,10 +19,16 @@ DB_IMAGE = "pgvector/pgvector:pg17"
 NAME = "radar_recovery"
 
 HISTORY = """
-SELECT encode(sha256(convert_to(string_agg(collection || ':' ||
-       encode(sha256(convert_to(payload::text,'UTF8')), 'hex'), ',' order by collection collate "C"), 'UTF8')), 'hex')
-FROM public.radar WHERE collection IN
-('docs','history','news','rko_days','rko_offers')
+SELECT encode(sha256(convert_to(string_agg(collection || ':' || pos || ':' || signature,
+                   ',' order by collection collate "C",pos), 'UTF8')), 'hex')
+FROM (
+  SELECT collection, 0::bigint as pos,
+         encode(sha256(convert_to(payload::text,'UTF8')), 'hex') as signature
+  FROM public.radar WHERE collection IN ('docs','history','news','rko_days','rko_offers')
+  UNION ALL
+  SELECT collection, position, encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
+  FROM public.radar_journal WHERE collection IN ('check_history','digests')
+) protected
 """
 
 UNPACK = r"""
@@ -66,6 +72,19 @@ with db.connect() as c:
         assert c.execute("select has_table_privilege(%s,%s,%s)",(role,table,access)).fetchone()[0] is expected
     assert not c.execute("select count(*) from pg_constraint where not convalidated").fetchone()[0]
     print("verified_role_rules",6)
+    for role,access,expected in [
+        ("radar_reader","SELECT",True),
+        ("radar_reader","UPDATE",False),
+        ("radar_reader","INSERT",False),
+        ("radar_reader","DELETE",False),
+        ("radar_capture","SELECT",False),
+        ("radar_capture","INSERT",False),
+    ]:
+        assert c.execute("select has_table_privilege(%s,'public.radar_journal',%s)",(role,access)).fetchone()[0] is expected
+    checks,briefs=c.execute("SELECT count(*) FILTER(WHERE collection='check_history'), "
+      "count(*) FILTER(WHERE collection='digests') FROM public.radar_journal").fetchone()
+    assert checks>0 and briefs>0
+    print("journal_checks",checks,"digests",briefs,"verified_permissions",6)
     for role,column,access,expected in [
         ("radar_capture","progress","UPDATE",True),
         ("radar_capture","request_id","UPDATE",False),

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from qa import collector_rollback
 from qa import restore_test as recovery
 from qa import snapshot_test as snapshot
 
@@ -13,10 +14,21 @@ COMMIT = "abc123" * 2
 
 def test_history_proof_is_required_for_the_index():
     assert snapshot.HISTORY == recovery.HISTORY
+    assert snapshot.HISTORY in collector_rollback.IDLE
     compile(recovery.VERIFY, "probe", "exec")
     assert all(
         k in snapshot.HISTORY
-        for k in ("docs", "history", "news", "rko_days", "rko_offers")
+        for k in (
+            "docs",
+            "history",
+            "news",
+            "rko_days",
+            "rko_offers",
+            "radar_journal",
+            "position",
+            "check_history",
+            "digests",
+        )
     )
     for key in ("", "A" * 64, "h", ".."):
         with pytest.raises(ValueError):

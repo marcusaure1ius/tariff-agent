@@ -344,6 +344,11 @@ def publish(folder, revision):
 
         if details := local_panel(folder, revision):
             snapshot["sweep"] = details
+    elif statuses["runtime_load"] == "missing":
+        from qa.runtime_load import local_progress
+
+        if pending := local_progress(folder, revision):
+            snapshot["sweepProgress"] = pending
     board.technical_state(snapshot)
 
 

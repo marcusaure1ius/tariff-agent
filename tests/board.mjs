@@ -7,7 +7,7 @@ const browser = await chromium.launch({
 });
 // A clean CI checkout has no private monitoring reports. Render an isolated
 // fixture in memory as well as checking the operator's unchanged dashboard.
-const fixture = async (width, height) => {
+const fixture = async (width, height, pending = false) => {
   const doc = await readFile("planning/index.html", "utf8");
   const marker =
     /<script id="snapshot" type="application\/json">([\s\S]*?)<\/script>/;
@@ -85,6 +85,11 @@ const fixture = async (width, height) => {
         ],
       },
     },
+    deployment: {
+      version: "1.0.0-dev",
+      commit: (pending ? "b" : "a").repeat(12),
+      at: "2026-12-30T11:00:00Z",
+    },
     monitoring: {
       day: "2026-12-30",
       at: "2026-12-30T09:30:00+03:00",
@@ -126,6 +131,14 @@ const fixture = async (width, height) => {
       ],
     },
   };
+  const technical = data.github.technical;
+  technical.sweepProgress = {
+    measuredAt: "2026-12-30T11:00:00Z",
+    done: 11,
+    total: 23,
+    incidents: technical.sweep.incidents,
+  };
+  if (pending) technical.statuses.runtime_load = "missing";
   const test = await browser.newPage({ viewport: { width, height } });
   test.setDefaultTimeout(3500);
   test.on("pageerror", (e) => errors.push(e.message));
@@ -137,8 +150,29 @@ const fixture = async (width, height) => {
         ),
       ),
     );
+    const installed = test.locator(".technical .stageBuild");
+    assert.match(await installed.innerText(), /На тесте 1\.0\.0-dev/);
+    assert.equal(await installed.locator(".runError").count(), pending ? 1 : 0);
+    assert.equal(
+      await installed.locator("a").innerText(),
+      data.github.deployment.commit + " ↗",
+    );
     const loads = test.locator(".manualSweep");
     const details = await loads.innerText();
+    if (pending) {
+      assert.match(details, /Обработано источников · 11 из 23/);
+      assert.match(details, /Снимок на .+14:00 МСК/);
+      assert.match(details, /Итогового отчёта пока нет/);
+      assert.match(details, /Сборщик.+нехватки памяти · 4/);
+      assert(
+        !/unsafe|Проверка пройдена|Проверка не пройдена|111 из/.test(details),
+      );
+      assert(
+        await loads.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      );
+      return;
+    }
+    assert(!details.includes("11 из 23"));
     assert.match(details, /Прочитано 111 из 167.+Ошибок 56/);
     assert.match(details, /Сборщик.+нехватки памяти · 4/);
     assert.match(details, /Проверка не пройдена/);
@@ -207,12 +241,52 @@ const fixture = async (width, height) => {
     await test.close();
   }
 };
+const reconnect = async () => {
+  const tab = await browser.newPage();
+  try {
+    const source = await readFile("planning/index.html", "utf8");
+    let retries = 0;
+    await tab.clock.install();
+    await tab.route("http://localhost:8740/**", (route) => {
+      if (route.request().url().endsWith("/board.json")) {
+        retries++;
+        return retries === 1
+          ? route.fulfill({ status: 503 })
+          : route.fulfill({ json: model });
+      }
+      return route.fulfill({ contentType: "text/html", body: source });
+    });
+    const model = JSON.parse(
+      source.match(
+        /<script id="snapshot" type="application\/json">([\s\S]*?)<\/script>/,
+      )[1],
+    );
+    await tab.goto("http://localhost:8740/");
+    const wait = async (fragment) => {
+      await tab.clock.fastForward(5100);
+      await tab
+        .locator("#stamp")
+        .filter({ hasText: fragment })
+        .waitFor({ state: "attached", timeout: 2500 });
+    };
+    await wait("прервана");
+    await tab.locator('[data-view="releases"]').first().click();
+    assert.match(await tab.locator("#stamp").innerText(), /прервана/);
+    await wait("автообновление");
+    assert.equal(retries, 2);
+  } finally {
+    await tab.close();
+  }
+};
 const page = await browser.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.setDefaultTimeout(3500);
 try {
+  await reconnect();
   await fixture(320, 740);
+  await fixture(320, 740, true);
+  await fixture(1400, 920, true);
   for (const [width, height] of [
     [1400, 920],
     [390, 840],

@@ -131,9 +131,11 @@ try {
         await page.getByLabel("Услуга РКО", { exact: true }).inputValue(),
         "person",
       );
-      assert.equal(
+      // The numeric editor can retain a decimal scale (2 and 2.0).
+      // Match the entire value without rounding, coercion or parseFloat.
+      assert.match(
         await page.getByLabel("Порог комиссии, %").inputValue(),
-        example === "low" ? "0.2" : "2",
+        example === "low" ? /^0\.20*$/ : /^2(?:\.0+)?$/,
       );
       const chosen = page.locator(".taskBankList summary");
       assert.match(await chosen.innerText(), /Альфа/);

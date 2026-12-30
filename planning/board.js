@@ -104,6 +104,58 @@ function radar(ts) {
  ${ts.map((t, i) => `<path d="M160 57a103 103 0 0 1 ${103 * Math.sin(((2 * Math.PI) / n) * 0.91)} ${103 * (1 - Math.cos(((2 * Math.PI) / n) * 0.91))}" stroke="${t.status === "done" ? "#84e1c6" : t.status === "doing" ? "white" : "#6694a4"}" stroke-width="8" fill="none" transform="rotate(${90 + (i * 360) / n} 160 160)"/>`).join("")}
  <text x="160" y="167" font-size="21" text-anchor="middle">${done(ts)}/${n}</text></svg>`;
 }
+function sweepIncidents(incidents) {
+  const labels = {
+    collector: "Сборщик",
+    processor: "Обработчик",
+    speech: "Распознавание речи",
+    agent: "Агент",
+    browser: "Браузер",
+    db: "База",
+    web: "Веб-приложение",
+  };
+  const count = {
+    oomKill: "Процессов завершено из-за нехватки памяти",
+    restarts: "Перезапусков контейнера",
+  };
+  return incidents
+    .filter(
+      (r) =>
+        r &&
+        Object.hasOwn(labels, r.service) &&
+        Object.hasOwn(count, r.event) &&
+        Number.isSafeInteger(r.count) &&
+        r.count > 0,
+    )
+    .map(
+      (r) =>
+        `<p class="runError"><b>${esc(labels[r.service])}</b> · ${esc(count[r.event])} · ${r.count}</p>`,
+    )
+    .join("");
+}
+function sweepProgress(state) {
+  const p = state.sweepProgress;
+  if (
+    !p ||
+    state.statuses.runtime_load !== "missing" ||
+    !Number.isSafeInteger(p.done) ||
+    !Number.isSafeInteger(p.total) ||
+    p.total <= 0 ||
+    p.done < 0 ||
+    p.done > p.total ||
+    typeof p.measuredAt !== "string" ||
+    !Number.isFinite(Date.parse(p.measuredAt)) ||
+    !Array.isArray(p.incidents)
+  )
+    return "";
+  return `<section class="manualSweep" aria-label="Ход обхода на тесте">
+    <div class="split"><b>Обход под нагрузкой</b><span>${p.done} из ${p.total}</span></div>
+    <div class="progress" aria-hidden="true"><span class="run" style="width:${(100 * p.done) / p.total}%"></span></div>
+    <p>Обработано источников · ${p.done} из ${p.total} (банки и ленты)</p>
+    <p class="source">Снимок на ${esc(date(p.measuredAt))}. Итогового отчёта пока нет.</p>
+    ${sweepIncidents(p.incidents)}
+  </section>`;
+}
 function sweepDetails(state) {
   const s = state.sweep;
   if (
@@ -118,35 +170,9 @@ function sweepDetails(state) {
     !Array.isArray(s.incidents)
   )
     return "";
-  const labels = {
-    collector: "Сборщик",
-    processor: "Обработчик",
-    speech: "Распознавание речи",
-    agent: "Агент",
-    browser: "Браузер",
-    db: "База",
-    web: "Веб-приложение",
-  };
-  const count = {
-    oomKill: "Процессов завершено из-за нехватки памяти",
-    restarts: "Перезапусков контейнера",
-  };
   const seconds = (n) =>
     n.toLocaleString("ru-RU", { maximumFractionDigits: 3 }) + " с";
-  const details = s.incidents
-    .filter(
-      (r) =>
-        r &&
-        Object.hasOwn(labels, r.service) &&
-        Object.hasOwn(count, r.event) &&
-        Number.isSafeInteger(r.count) &&
-        r.count > 0,
-    )
-    .map(
-      (r) =>
-        `<p class="runError"><b>${esc(labels[r.service])}</b> · ${esc(count[r.event])} · ${r.count}</p>`,
-    )
-    .join("");
+  const details = sweepIncidents(s.incidents);
   return `<section class="manualSweep" aria-label="Контрольный обход на тесте">
     <div class="split"><b>Обход под нагрузкой</b><span>${Math.floor(s.seconds / 60)} мин ${s.seconds % 60} с</span></div>
     <p>Прочитано ${s.read} из ${s.total} адресов · Ошибок ${s.errors}</p>
@@ -261,6 +287,25 @@ function quality() {
  <div class="qaColumns"><div>${independentPanel(q)}<section class="panel decision"><h2>Решение о выпуске</h2><p>Выпуск требует всех технических проверок, независимой оценки и личного подтверждения владельца.</p><button class="link" data-id="REL-001">Критерии выпуска ${icon("arrow")}</button></section></div>${technicalPanel()}</div></div>`;
 }
 
+function deploymentStamp(revision) {
+  const b = data.github?.deployment;
+  if (
+    !b ||
+    typeof b.commit !== "string" ||
+    !/^[0-9a-f]{12}$/.test(b.commit) ||
+    typeof b.version !== "string" ||
+    !/^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[a-z0-9.-]{1,24})?$/.test(b.version) ||
+    typeof b.at !== "string" ||
+    !Number.isFinite(Date.parse(b.at))
+  )
+    return "";
+  const mismatch = revision && !revision.startsWith(b.commit);
+  return `<div class="stageBuild">
+    <p>На тесте <b>${esc(b.version)}</b> · ${link("/commit/" + b.commit, b.commit)}</p>
+    <p class="source">Последняя проверка стенда · ${esc(date(b.at))}</p>
+    ${mismatch ? '<p class="runError">Проверки ниже относятся к другой сборке.</p>' : ""}
+  </div>`;
+}
 function technicalPanel() {
   const state = data.github?.technical;
   if (!state?.statuses || !/^[a-f0-9]{40}$/.test(state.revision)) return "";
@@ -321,7 +366,8 @@ function technicalPanel() {
   const complete = passed(names);
   return `<section class="panel technical" aria-label="Техническая приёмка">
     <div class="split"><h2>Технические проверки</h2><b class="score">${complete} / ${names.length}</b></div>
-    <p class="source">Сборка ${link("/commit/" + state.revision, version)} · ${esc(date(state.at))}</p>
+    ${deploymentStamp(state.revision)}
+    <p class="source">Проверяемая сборка ${link("/commit/" + state.revision, version)} · ${esc(date(state.at))}</p>
     <div class="progress" aria-hidden="true"><span style="width:${(100 * complete) / names.length}%"></span></div>
     <table><thead><tr><th scope="col">Продукт</th>${Object.values(columns)
       .map((label) => `<th scope="col">${label}</th>`)
@@ -348,7 +394,7 @@ function technicalPanel() {
             .join("")}</details>`,
       )
       .join("")}
-    ${sweepDetails(state)}
+    ${sweepDetails(state) || sweepProgress(state)}
     <p class="source">Прочерк означает, что для этой сборки нет отчёта. Для выпуска нужны независимая оценка по пяти направлениям и решение владельца.</p>
     ${view === "overview" ? `<button class="link" data-view="quality">Покрытие и качество ${icon("arrow")}</button>` : ""}
   </section>`;
@@ -532,6 +578,7 @@ function releases(ts) {
         (e) => e.tag === r.version || e.tag === "v" + r.version,
       );
       return `<section class="panel"><div class="split"><h2>${esc(r.version)} · ${esc(r.title)}</h2>${pill(r.state, r.state === "active" ? "В работе" : r.state === "planned" ? "План" : r.state === "review" ? "На проверке" : "Готово")}</div>
+ ${r.state === "active" ? deploymentStamp() : ""}
  <p>${r.stage === "first" ? "Первый выпуск · цель 15 января 2027" : r.stage === "test" ? "Только тестовый контур" : "Выпуск с личным подтверждением"} · ${done(list)} из ${list.length} задач</p>${meter(list)}
  <div class="line subhead">${pill(r.test ? "review" : "todo", "Тест · " + (r.test || "нет сборки"))}${pill("todo", "Решение · " + (r.approval || "не запрошено"))}${pill(r.prod ? "success" : "todo", "Прод · " + (r.prod || "не выпускали"))}${r.test ? stageLink : ""}${ref ? link("/releases/tag/" + encodeURIComponent(ref.tag), "GitHub Release") : ""}${tag ? link("/commit/" + encodeURIComponent(tag.rev), "Тег " + esc(tag.tag) + " · " + esc(tag.rev.slice(0, 7))) : ""}</div>
  <details><summary class="link">Состав версии ${icon("arrow")}</summary>${list.map(item).join("")}</details></section>`;
@@ -572,6 +619,8 @@ function detail(id) {
   dialog.scrollTop = 0;
   dialog.querySelector("button").focus({ preventScroll: true });
 }
+let localOffline = false;
+let refreshing = false;
 function render() {
   let sync = data.github.asOf;
   $("#repo").innerHTML =
@@ -613,7 +662,6 @@ function render() {
   const conflicts = Object.entries(data.github.tasks || {}).filter(
     ([, v]) => v.conflict,
   );
-  const delayed = data.tasks.filter(pending);
   $("#alert").innerHTML = conflicts.length
     ? "Расхождения с GitHub · " + conflicts.map(([id]) => dep(id)).join(" ")
     : "";
@@ -622,6 +670,17 @@ function render() {
       "beforeend",
       "<div>GitHub недоступен. Локальные изменения сохранены.</div>",
     );
+  stamp();
+}
+function stamp() {
+  if (localOffline) {
+    $("#stamp").textContent =
+      "Связь с локальной панелью прервана. Показан последний снимок от " +
+      date(data.asOf);
+    return;
+  }
+  const sync = data.github.asOf;
+  const delayed = data.tasks.filter(pending);
   $("#stamp").textContent =
     (location.protocol === "file:"
       ? "Снимок · обновите страницу после сборки"
@@ -683,11 +742,19 @@ window.addEventListener("hashchange", () => {
 render();
 if (location.protocol !== "file:")
   setInterval(async () => {
-    if (document.hidden) return;
+    if (document.hidden || refreshing) return;
+    refreshing = true;
     try {
-      const resp = await fetch("/board.json", { cache: "no-store" });
+      const resp = await fetch("/board.json", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(8000),
+      });
       if (!resp.ok) throw Error();
       const next = await resp.json();
+      if (localOffline) {
+        localOffline = false;
+        stamp();
+      }
       if (JSON.stringify(next) !== JSON.stringify(data)) {
         const expanded = [...document.querySelectorAll("details[open]")].map(
           (x) => x.dataset.rel,
@@ -701,8 +768,9 @@ if (location.protocol !== "file:")
         if (selected) detail(selected);
       }
     } catch {
-      $("#stamp").textContent =
-        "Связь с локальной панелью прервана. Показан последний снимок от " +
-        date(data.asOf);
+      localOffline = true;
+      stamp();
+    } finally {
+      refreshing = false;
     }
   }, 5000);

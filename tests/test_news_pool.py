@@ -3,6 +3,7 @@ import json
 import pytest
 
 from qa import news_pool as pool
+from qa import press_replay
 from qa.labels import news_label as lab
 from qa.labels import news_review as audit
 
@@ -47,6 +48,45 @@ def answers(folder, key, rows):
         with (folder / (model + ".jsonl")).open("x") as out:
             for row in rows.values():
                 print(json.dumps(lab.annotation(row, model, key, NO)), file=out)
+
+
+def test_offline_link_replay_tracks_missing_cards_and_inaccessible_sources(
+    tmp_path, monkeypatch
+):
+    folder, key, state = make(tmp_path, monkeypatch, 30)
+
+    def forbidden(*args):
+        pytest.fail("Offline replay cannot request data or call a model")
+
+    monkeypatch.setattr(pool.collect, "fetch", forbidden)
+    monkeypatch.setattr(pool.collect, "classify", forbidden)
+    result = press_replay.replay(folder, key)
+    stats = result["totals"]
+    assert not result["eligible"] and stats["pages"] == 2 and stats["failed"] == 1
+    assert stats["matched"] == stats["sampled"] == 22 and not result["missed"]
+    assert stats["dated"] == 0
+    monkeypatch.setattr(press_replay.crawl, "banking_links", lambda *args: iter(()))
+    unseen = press_replay.replay(folder, key)
+    assert unseen["totals"]["empty"] == 1
+    assert unseen["missed"] == [i["digest"] for i in state["items"]]
+    with pytest.raises(ValueError):
+        press_replay.replay(folder, "0" * 64)
+
+
+def test_offline_rss_counts_dates_and_never_calls_a_model(monkeypatch):
+    monkeypatch.setattr(
+        pool.collect, "classify", lambda *args: pytest.fail("No classifier")
+    )
+    source = {"kind": "rss", "url": "https://example.org/feed", "bank": "Новости"}
+    raw = """<rss version="2.0"><channel>
+    <item><title>Первая</title><link>https://example.org/1</link><pubDate>Sun, 06 Dec 2026 03:30:00 GMT</pubDate></item>
+    <item><title>Вторая</title><link>https://example.org/2</link></item>
+    <item><title>Третья</title><link>https://another.example/3</link></item>
+    </channel></rss>"""
+    assert press_replay.observed(source, raw.encode()) == {
+        press_replay.key("https://example.org/1"): True,
+        press_replay.key("https://example.org/2"): False,
+    }
 
 
 def test_sampling_stops_at_window_and_includes_failures(tmp_path, monkeypatch):

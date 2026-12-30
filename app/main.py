@@ -1037,8 +1037,7 @@ def approve(doc_id: str, item: Mapping):
         raise HTTPException(409, "Версия уже изменилась")
     except ValueError as e:
         raise HTTPException(422, str(e))
-    s = store.load("digests")
-    if s["digests"] and s["digests"][0]["day"] == store.now()[:10]:
+    if store.LOCK.published(store.now()[:10]):
         market.publish()
     return dict(ok=True)
 
@@ -1072,8 +1071,7 @@ def resolve(question: str, item: Ruling):
         raise HTTPException(409, str(e))
     except ValueError as e:
         raise HTTPException(422, str(e))
-    s = store.load("digests")
-    if s["digests"] and s["digests"][0]["day"] == store.now()[:10]:
+    if store.LOCK.published(store.now()[:10]):
         market.publish()
     return dict(ok=True, ruling=ruling)
 

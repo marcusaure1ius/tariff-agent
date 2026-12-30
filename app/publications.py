@@ -3,7 +3,7 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, Comment
@@ -148,6 +148,44 @@ def article(html, title):
         if len(main) >= 12 and title.startswith(main + " "):
             result.update(title=main, summary=title[len(main) :].strip())
     return result
+
+
+def release_time(item):
+    """Time for the daily brief, without changing the displayed publication date.
+
+    A source often gives just a day. A story labelled midnight might first
+    appear in the noon crawl, after the morning brief. Accept the original
+    observation for the same or next Moscow day. A fresh import of an older
+    archive cannot turn old headlines into today's news.
+    """
+    if item.get("undated") or not item.get("date"):
+        return None
+    published = wall_time(item["date"])
+    if not published:
+        return None
+    first = wall_time(item.get("observed"))
+    if not first:
+        return published
+    if first.date() - published.date() > timedelta(days=1):
+        return None
+    return max(published, first)
+
+
+def wall_time(raw):
+    try:
+        dt = datetime.fromisoformat(raw)
+        return dt.astimezone(store.TZ) if dt.tzinfo else dt.replace(tzinfo=store.TZ)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def archive_entry(item):
+    """A retrospective import remains searchable without creating an inbox alert."""
+    if not item.get("pressCard") or item.get("undated"):
+        return False
+    first = wall_time(item.get("observed"))
+    published = wall_time(item.get("date"))
+    return bool(first and published and (first.date() - published.date()).days >= 30)
 
 
 def sort_news(items):

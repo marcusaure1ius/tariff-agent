@@ -181,18 +181,61 @@ def current_context(items, banks):
             yield item
 
 
+def add_press_metadata(existing, card, banks):
+    """Upgrade an older generic link in place. Preserve the first observation."""
+    existing["pressCard"] = True
+    if card.get("discoveredAt"):
+        existing["discoveredAt"] = card["discoveredAt"]
+    # A visible date field is more reliable than a date embedded in a headline.
+    # Keep an article timestamp and never guess a missing year.
+    if (
+        card.get("dateSource") == "card"
+        and not card.get("undated")
+        and (
+            existing.get("undated") or existing.get("dateSource") in (None, "headline")
+        )
+    ):
+        for key in ("date", "undated", "dayOnly", "dateSource"):
+            if card.get(key) is not None:
+                existing[key] = card[key]
+    if not existing.get("model", "Правила").startswith("Правила"):
+        return
+    before = (existing["title"], existing.get("summary", ""))
+    existing["title"] = card["title"]
+    if card.get("summary"):
+        existing["summary"] = card["summary"]
+    if before != (existing["title"], existing.get("summary", "")):
+        text = existing["title"] + " " + existing.get("summary", "")
+        existing.update(topic=rules(text), category=category(text))
+        annotate(existing, banks)
+
+
 def merge(s, items):
     banks = registry(s)
     seen = {market_watch.identifier(n): n for n in s["news"]}
     titles = [(re.sub(r"\W", "", n["title"].casefold()), n) for n in s["news"][:500]]
     for n in items:
-        if n.get("bank") and not n.get("rss") and not n.get("dateSource"):
+        if (
+            n.get("bank")
+            and not n.get("rss")
+            and not n.get("dateSource")
+            and not n.get("pressCard")
+        ):
             n.update(publications.headline(n["title"]))
         n.setdefault("undated", not n.get("date"))
         identity = market_watch.identifier(n)
         existing = seen.get(identity)
         if existing:
-            if not n["undated"] and (
+            before = existing["title"]
+            if n.get("pressCard"):
+                if (
+                    not n.get("bank")
+                    or existing.get("bank") != n["bank"]
+                    or existing.get("rss")
+                ):
+                    continue
+                add_press_metadata(existing, n, banks)
+            elif not n["undated"] and (
                 existing.get("undated")
                 or (n.get("dateSource") == "card" and not existing.get("dateSource"))
             ):
@@ -206,6 +249,14 @@ def merge(s, items):
                 ):
                     if n.get(k) is not None:
                         existing[k] = n[k]
+            if existing["title"] != before:
+                for i, (_, entry) in enumerate(titles):
+                    if entry is existing:
+                        titles[i] = (
+                            re.sub(r"\W", "", existing["title"].casefold()),
+                            existing,
+                        )
+                        break
             if (
                 not existing.get("rule")
                 or existing.get("topic") == "ignore"

@@ -188,6 +188,16 @@ def classify(text):
 
 def read_news(source, url, seen):
     body, _ = fetch(url, [urlsplit(url).hostname])
+    results = listing_entries(source, url, seen, body)
+    for entry in results:
+        entry["topic"], entry["model"] = classify(
+            entry["title"] + " " + entry["summary"]
+        )
+    return results
+
+
+def listing_entries(source, url, seen, body):
+    """Decode a previously fetched RSS listing without contacting any classifier."""
     entries = feedparser.parse(body).entries
     if not entries:
         raise ValueError("Нет записей RSS")
@@ -204,7 +214,6 @@ def read_news(source, url, seen):
         snippet = BeautifulSoup(e.get("summary", ""), "html.parser").get_text(
             " ", strip=True
         )[:500]
-        topic, model = classify(title + " " + snippet)
         dated = e.get("published_parsed") or e.get("updated_parsed")
         published = (
             e.get("published_parsed") or e.get("updated_parsed") or time.gmtime()
@@ -217,8 +226,6 @@ def read_news(source, url, seen):
                 undated=not dated,
                 url=link,
                 title=title,
-                topic=topic,
-                model=model,
                 date=datetime(*published[:6], tzinfo=timezone.utc).isoformat(),
             )
         )

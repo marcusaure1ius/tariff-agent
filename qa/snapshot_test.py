@@ -32,10 +32,16 @@ SELECT (select count(*) from radar cross join lateral
 """
 # Keep this identical to the recovery check. No individual values leave the DB.
 HISTORY = """
-SELECT encode(sha256(convert_to(string_agg(collection || ':' ||
-       encode(sha256(convert_to(payload::text,'UTF8')), 'hex'), ',' order by collection collate "C"), 'UTF8')), 'hex')
-FROM public.radar WHERE collection IN
-('docs','history','news','rko_days','rko_offers')
+SELECT encode(sha256(convert_to(string_agg(collection || ':' || pos || ':' || signature,
+                   ',' order by collection collate "C",pos), 'UTF8')), 'hex')
+FROM (
+  SELECT collection, 0::bigint as pos,
+         encode(sha256(convert_to(payload::text,'UTF8')), 'hex') as signature
+  FROM public.radar WHERE collection IN ('docs','history','news','rko_days','rko_offers')
+  UNION ALL
+  SELECT collection, position, encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
+  FROM public.radar_journal WHERE collection IN ('check_history','digests')
+) protected
 """
 
 
