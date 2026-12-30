@@ -323,6 +323,14 @@ try {
     const condition = page.locator(".plVariant select");
     await condition.waitFor();
     assert.equal(await condition.locator("option").count(), 8);
+    const notices = process.argv.includes("--notices");
+    if (notices) {
+      const offer = page
+        .locator(".plNotices .plNotice")
+        .filter({ hasText: "Плавающая ставка для новых клиентов" });
+      await offer.waitFor();
+      assert((await offer.innerText()).includes("верхнюю границу"));
+    }
     const classic = page
       .locator(".plOffer")
       .filter({ hasText: "Классический" })
@@ -408,6 +416,36 @@ try {
       /17:00/,
     );
     assert.equal(await night.filter({ hasText: "21:00" }).count(), 2);
+    if (notices) {
+      const publicTerms = page.locator(".plNotices");
+      await publicTerms.getByText("Минимум зависит от подписки").waitFor();
+      const auto = publicTerms
+        .locator(".plNotice")
+        .filter({ hasText: "Автоматический овернайт" });
+      await auto.locator("summary").click();
+      const publicText = await publicTerms.innerText();
+      assert(
+        publicText.includes("В рейтинг эти условия не входят") &&
+          publicText.includes("резиденты РФ"),
+      );
+      assert.equal(
+        (await auto
+          .locator('.plProof a[href^="https://tochka.com/"]')
+          .count()) >= 2,
+        true,
+      );
+      await auto.scrollIntoViewIfNeeded();
+      await expectFit();
+      await shot("notices");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await auto.scrollIntoViewIfNeeded();
+      await expectFit();
+      await shot("notices-phone");
+      await page.setViewportSize({ width: 1480, height: 940 });
+      console.log(
+        "Публичные ориентиры · есть источник, условия и оговорки на двух ширинах",
+      );
+    }
     const chooseDay = page.getByLabel("Дата размещения", { exact: true });
     await chooseDay.fill("2026-12-29");
     await page
@@ -415,6 +453,7 @@ try {
       .click();
     await night.first().waitFor();
     await expectFit();
+    if (notices) assert.equal(await page.locator(".plNotices").count(), 0);
     await night.filter({ hasText: "Премиум" }).click();
     await page.locator(".plResult").scrollIntoViewIfNeeded();
     await shot("overnight");

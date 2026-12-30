@@ -1,0 +1,146 @@
+"""Facts published by banks which cannot be used as a payable yield.
+
+An exact, contiguous paragraph can support a limit, a headline ceiling or a
+published indication. No notice can produce an Offer, an accrual, or a rank.
+"""
+
+import re
+from decimal import Decimal
+
+from . import observations
+from .source_map import PLACEMENTS
+
+SITE = "На сайте банка"
+AUTO_RULES = "https://tochka.com/links/autoplacement"
+AUTO_DIGEST = "3e82f91592fa4f0186bb8b96cfe0e2b04cef63e0ea8af31d3a7630d9b5445b6d"
+RATE = r"(0|[1-9]\d?(?:[,.]\d{1,3})?|0[,.]\d{1,3})"
+AUTO = re.compile(
+    r"^Условия размещения автоовернайта\nСтавка "
+    + RATE
+    + r"% годовых Независимо от суммы размещения\n"
+    r"Сумма от 3 млн до 1 млрд ₽ Если сумма на счёте меньше, деньги не уйдут на депозит\n"
+    r"Подходящий тариф «Развитие», «Селлер Про», «Корпоративный» и архивный тариф «Всё и сразу»$",
+    re.M,
+)
+ELIGIBLE = re.compile(
+    r"^Подключить автоматическое размещение могут:\nюридические лица и ИП;\n"
+    r"только резиденты РФ;\nклиенты на тарифах «Развитие», «Корпоративный», «Селлер Про», «Всё и сразу»\.$",
+    re.M,
+)
+FLOATING = re.compile(
+    r"^До " + RATE + r"% годовых Для новых клиентов по депозиту с плавающей ставкой$",
+    re.M,
+)
+PRIME = re.compile(
+    r"^Открыть овернайт можно на срок от 1 до 6 дней\. Минимальная сумма:\n"
+    r"500 000 ₽ — для клиентов СберБизнеса с любой платной подпиской СберБизнес Прайм,\n"
+    r"10 млн ₽ — для всех остальных\.$",
+    re.M,
+)
+ACTUAL = re.compile(
+    r"1\.9\. Актуальная продуктовая ставка на дату размещения денег на депозите\s+"
+    r"указана в интернет-банке в разделе «Авторазмещение»\."
+)
+SUPPORTED = {
+    ("tochka", "overnight"): AUTO,
+    ("sber", "deposit"): FLOATING,
+    ("sber", "overnight"): PRIME,
+}
+
+
+def unique(pattern, text):
+    hits = list(pattern.finditer(text))
+    return hits[0] if len(hits) == 1 else None
+
+
+def recent(files, product, url, now, kind):
+    # Match the actual fetched target, not a redirected retail article, a
+    # manual import or the most favourable of overlapping active revisions.
+    matches = [
+        m
+        for m in files
+        if m.kind == kind
+        and m.url == url
+        and product in m.topics
+        and m.item.get("active")
+    ]
+    if len(matches) != 1:
+        return None
+    m = matches[0]
+    a = m.attempt
+    if (
+        a.get("state") != "ok"
+        or a.get("deferredAt")
+        or not a.get("at")
+        or a.get("url") != url
+        or m.item.get("url") != url
+        or not m.last
+        or any((m.item.get("profile") or m.item).get(k) for k in ("region", "segment"))
+        or any(
+            observations.age(x, now) or observations.instant(x) > now
+            for x in (m.last, a["at"])
+        )
+    ):
+        return None
+    return m
+
+
+def notice(bank, product, files, now):
+    pattern = SUPPORTED.get((bank, product))
+    if not pattern:
+        return None
+    page = recent(files, product, PLACEMENTS[bank][product], now, "page")
+    if not page or page.bank != bank:
+        return None
+    text = page.blocks.get(SITE, "")
+    found = unique(pattern, text)
+    if not found:
+        return None
+    proof = [page.evidence(SITE, found[0])]
+    if pattern is PRIME:
+        title = "Минимум зависит от подписки"
+        summary = "От 500 тыс. ₽ с платной подпиской СберБизнес Прайм. Для остальных клиентов от 10 млн ₽. Срок от 1 до 6 дней."
+        action = "Проверьте ставку на нужный срок и стоимость подписки."
+    else:
+        raw = found[1].replace(".", ",")
+        if not 0 < Decimal(raw.replace(",", ".")) < 100:
+            return None
+        if pattern is FLOATING:
+            if (
+                len(
+                    re.findall(
+                        r"^До .+? годовых Для новых клиентов по депозиту", text, re.M
+                    )
+                )
+                != 1
+            ):
+                return None
+            title = "Плавающая ставка для новых клиентов"
+            summary = f"Банк указывает верхнюю границу до {raw}% годовых."
+            action = "Уточните формулу ставки, срок её действия и условия для нового клиента."
+        else:
+            eligible = unique(ELIGIBLE, text)
+            if (
+                not eligible
+                or text.count("Условия размещения автоовернайта") != 1
+                or text.count("годовых Независимо от суммы размещения") != 1
+            ):
+                return None
+            proof.append(page.evidence(SITE, eligible[0]))
+            title = "Автоматический овернайт"
+            summary = f"На сайте указано {raw}% годовых для резидентов РФ. Диапазон от 3 млн до 1 млрд ₽ зависит от свободного остатка. Есть ограничения по тарифу."
+            action = "Проверьте доступность на своём тарифе, точную ставку и лимит в интернет-банке."
+            book = recent(files, product, AUTO_RULES, now, "book")
+            if (
+                book
+                and book.bank == bank
+                and book.item["hash"] == AUTO_DIGEST
+                and not book.item.get("ocr")
+            ):
+                clause = unique(ACTUAL, book.blocks.get("Стр. 1", ""))
+                if clause:
+                    proof.append(book.evidence("Стр. 1", clause[0]))
+                    action = "По п. 1.9 ставку на день размещения нужно проверить в интернет-банке в разделе «Авторазмещение»."
+    return dict(
+        title=title, summary=summary, action=action, proof=proof, observed=page.last
+    )

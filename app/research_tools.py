@@ -418,6 +418,30 @@ def execute(request: Read):
                     else None,
                 )
             )
+        for notice in comparison.get("notices", []):
+            proof = notice["proof"][0]
+            if not public_url(proof.get("url")):
+                continue
+            items.append(
+                cite(
+                    notice["bank"],
+                    notice["title"],
+                    "Ориентир с сайта. "
+                    + notice["summary"]
+                    + " "
+                    + notice["action"]
+                    + " В расчёт и рейтинг не входит.",
+                    proof["url"],
+                    "estimate",
+                    notice["observed"],
+                    proof["loc"],
+                    comparable=False,
+                    rank=None,
+                    income=None,
+                    rate=None,
+                    returned="",
+                )
+            )
         title = (
             PRODUCTS[category]
             + f". Сопоставимых банков · {comparison['compared']} из {len(selected)}."

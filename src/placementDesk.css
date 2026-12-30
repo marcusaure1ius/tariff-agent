@@ -649,3 +649,40 @@
     font-size: 16px;
   }
 }
+
+.plNotices {
+  margin-top: 24px;
+}
+.plNotices > h3 {
+  margin: 0 0 6px;
+}
+.plNotice {
+  border-top: 1px solid #e5e7ec;
+  padding: 16px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.plNoticeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+.plNotice p {
+  margin: 7px 0;
+  max-width: 86ch;
+}
+.plNotice > details {
+  margin-top: 10px;
+}
+.plNotice > details > summary {
+  color: #2455ad;
+  font-weight: 500;
+  font-size: 13px;
+  cursor: pointer;
+}
+.plNotice .plProof > div {
+  display: flex;
+  align-items: center;
+}

@@ -309,3 +309,187 @@ def test_placement_attempt_scope_includes_region_segment_and_bank():
         "parse_error",
     ]
     assert len(coverage.attempts(s, {"alfa"})) == 3
+
+
+def snapshot_for_notices():
+    s = store.defaults({})
+    for bank, text in (
+        (
+            "tochka",
+            "Условия размещения автоовернайта\n"
+            "Ставка 7,25% годовых Независимо от суммы размещения\n"
+            "Сумма от 3 млн до 1 млрд ₽ Если сумма на счёте меньше, деньги не уйдут на депозит\n"
+            "Подходящий тариф «Развитие», «Селлер Про», «Корпоративный» и архивный тариф «Всё и сразу»\n"
+            "Подключить автоматическое размещение могут:\nюридические лица и ИП;\n"
+            "только резиденты РФ;\nклиенты на тарифах «Развитие», «Корпоративный», «Селлер Про», «Всё и сразу».",
+        ),
+        (
+            "sber",
+            "До 12,49% годовых Для новых клиентов по депозиту с плавающей ставкой\n"
+            "Открыть овернайт можно на срок от 1 до 6 дней. Минимальная сумма:\n"
+            "500 000 ₽ — для клиентов СберБизнеса с любой платной подпиской СберБизнес Прайм,\n"
+            "10 млн ₽ — для всех остальных.",
+        ),
+    ):
+        all_links = [source(bank, "overnight")]
+        for spec in sources.inventory(s, bank):
+            if spec["url"] != all_links[0]["url"] and spec.get("directions"):
+                all_links.append(
+                    dict(source(bank, "overnight"), url=spec["url"], kind=spec["kind"])
+                )
+        s["checks"][bank] = dict(attempts=all_links)
+        page(s, text, bank=bank, product="overnight")
+    return s
+
+
+def test_website_indications_do_not_enter_returns_history_or_comparison_group():
+    from app import placements
+    from app.savings import Scenario
+
+    s = snapshot_for_notices()
+
+    def compare(day=NOW, currency="RUB", product="overnight", banks=("tochka", "sber")):
+        scenario = Scenario(
+            product=product, start=day.date(), days=1, amount=5300000, currency=currency
+        )
+        return placements.comparison(
+            s, placements.Comparison(scenario=scenario, banks=banks), NOW
+        )
+
+    actual = compare()
+    assert actual["compared"] == 0 and not actual["groups"] and not actual["rows"]
+    assert len(actual["gaps"]) == 2
+    by = {f["bank"]: f for f in actual["notices"]}
+    assert "7,25%" in by["tochka"]["summary"] and len(by["tochka"]["proof"]) == 2
+    assert "подписк" in by["sber"]["summary"]
+    assert "7,25%" in by["tochka"]["proof"][0]["quote"]
+    assert all(not {"rate", "income", "rank"}.intersection(x) for x in by.values())
+    assert not compare(day=NOW - timedelta(days=1))["notices"]
+    assert not compare(currency="CNY")["notices"]
+    assert len(compare(banks=("tochka",))["notices"]) == 1
+    [dep] = compare(product="deposit")["notices"]
+    assert "до 12,49%" in dep["summary"]
+    assert dep["proof"][0]["loc"] == "На сайте банка"
+    assert not find(s, bank="tochka", product="overnight")["complete"]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "old",
+        "future",
+        "deferred",
+        "failed",
+        "redirect",
+        "conflict",
+        "inactive",
+        "area",
+        "news",
+        "truncated",
+        "missing eligibility",
+        "wrong amount",
+        "duplicate",
+        "duplicate rate",
+        "no attempt",
+    ],
+)
+def test_indication_requires_fresh_scope_and_a_unique_unbroken_fragment(reason):
+    s = snapshot_for_notices()
+    entry = next(x for x in s["official_pages"] if x["bank"] == "tochka")
+    attempt = s["checks"]["tochka"]["attempts"][0]
+    text = official_pages.read_text(entry)
+    if reason == "old":
+        entry["last"] = (NOW - timedelta(days=1)).isoformat()
+    if reason == "future":
+        entry["last"] = (NOW + timedelta(days=1)).isoformat()
+    if reason == "deferred":
+        attempt["deferredAt"] = NOW.isoformat()
+    if reason == "failed":
+        attempt["state"] = "error"
+    if reason == "no attempt":
+        s["checks"].clear()
+    if reason == "redirect":
+        entry["url"] = "https://tochka.com/personal/"
+    if reason == "conflict":
+        s["official_pages"].append(dict(entry, id=store.uid()))
+    if reason == "inactive":
+        entry["active"] = False
+    if reason == "area":
+        entry["profile"] = dict(region="Москва")
+    if reason == "news":
+        entry["channel"] = "news"
+    if reason == "truncated":
+        text = text.replace("Сумма от", "[…]\nСумма от")
+    if reason == "missing eligibility":
+        text = text.replace("резиденты", "нерезиденты")
+    if reason == "wrong amount":
+        text = text.replace("3 млн", "5 млн")
+    if reason == "duplicate":
+        text = text + "\n" + text
+    if reason == "duplicate rate":
+        text += "\nСтавка 9% годовых Независимо от суммы размещения"
+    if text != official_pages.read_text(entry):
+        entry["hash"] = hashlib.sha256(text.encode()).hexdigest()
+        official_pages.store_text(entry["hash"], text)
+    assert not find(s, bank="tochka", product="overnight")["notice"]
+
+
+def test_indicative_value_never_becomes_a_personal_rate_trigger(monkeypatch):
+    from app import placements
+    from app import research_tools as tools
+    from app.savings import Scenario
+
+    state = snapshot_for_notices()
+    monkeypatch.setattr(tools.snapshots, "read", lambda *args: state)
+    compare = placements.comparison
+    monkeypatch.setattr(
+        placements, "comparison", lambda state, request: compare(state, request, NOW)
+    )
+    r = tools.execute(
+        tools.Read(
+            tool="placement",
+            question="Сравни овернайт",
+            banks=["tochka", "sber"],
+            scenario=Scenario(
+                product="overnight", amount=5000000, days=1, start=NOW.date()
+            ),
+        )
+    )
+    assert not r["measurements"]
+    assert len(r["items"]) == 2 and r["compared"] == 0
+    assert all(
+        not x["comparable"] and x["kind"] == "estimate" and x["rate"] is None
+        for x in r["items"]
+    )
+
+
+def test_only_verified_auto_contract_can_add_web_banking_clause():
+    from app import placement_notices as notices
+
+    s = snapshot_for_notices()
+    selected = list(coverage.prepare(s, banks={"tochka"}, product="overnight").files)
+    rule = notices.AUTO_RULES
+    now = NOW.isoformat()
+    url = dict(
+        id=store.uid(), url=rule, hash=notices.AUTO_DIGEST, active=True, date=now
+    )
+    book = coverage.Material(
+        "tochka", ("overnight",), "book", url, dict(url=rule, at=now, state="ok")
+    )
+    book.blocks = {
+        "Стр. 1": "1.9. Актуальная продуктовая ставка на дату размещения денег на депозите\nуказана в интернет-банке в разделе «Авторазмещение»."
+    }
+
+    def picked():
+        return notices.notice("tochka", "overnight", [*selected, book], NOW)
+
+    assert "1.9" in picked()["action"]
+    assert picked()["proof"][-1]["url"] == rule
+    book.attempt["state"] = "error"
+    assert "1.9" not in picked()["action"]
+    book.attempt["state"] = "ok"
+    book.item["hash"] = "1" * 64
+    assert len(picked()["proof"]) == 2
+    book.item["hash"] = notices.AUTO_DIGEST
+    book.blocks["Стр. 1"] = ""
+    assert len(picked()["proof"]) == 2

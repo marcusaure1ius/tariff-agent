@@ -394,6 +394,14 @@ def comparison(s, query: Comparison, now=None):
         scenario=scenario.model_dump(mode="json"),
         rows=rows,
         gaps=gaps,
+        notices=[
+            dict(v["notice"], bank=bank, bankName=banks[bank])
+            for bank, v in pairs.items()
+            if bank not in seen
+            and v.get("notice")
+            and scenario.currency == "RUB"
+            and scenario.start == now.date()
+        ],
         groups=summaries,
         banks=len(banks),
         compared=len({x["offer"]["bank"] for x in rows if x["offer"]["comparable"]}),

@@ -7,7 +7,15 @@ from datetime import datetime
 from functools import cached_property
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from . import catalog, observations, official_pages, roster, sources, store
+from . import (
+    catalog,
+    observations,
+    official_pages,
+    placement_notices,
+    roster,
+    sources,
+    store,
+)
 from .collect import trusted
 from .source_map import TOPIC
 
@@ -450,6 +458,9 @@ def coverage(s, *, at=None, offers=(), evidence=None):
                     candidates=clues,
                     proof=[x["proof"] for x in signals],
                     materials=available,
+                    notice=placement_notices.notice(bank, product, by_bank[bank], now)
+                    if not terms and not signals and status == "review"
+                    else None,
                 )
             )
     cohort = [r for r in results if r["bank"] in sources.BANKS]

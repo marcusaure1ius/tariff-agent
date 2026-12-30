@@ -660,6 +660,32 @@ function Statement({ r, unit }) {
   );
 }
 
+export function PublicTerms({ notice, compact = false }) {
+  return (
+    <article className="plNotice">
+      <div className="plNoticeHead">
+        {!compact && (
+          <span className="savBank">
+            <Logo bank={notice.bank} />
+            {notice.bankName}
+          </span>
+        )}
+        <strong>{notice.title}</strong>
+      </div>
+      <p>{notice.summary}</p>
+      <p className="savMeta">{notice.action}</p>
+      <details>
+        <summary>
+          Что написано у банка · {date(notice.observed, true)} МСК
+        </summary>
+        {notice.proof.map((e, i) => (
+          <Proof key={e.id + i} p={e} />
+        ))}
+      </details>
+    </article>
+  );
+}
+
 function Proof({ p, excerpt = true }) {
   const { show } = useApp();
   const book = p.kind === "book";
@@ -1191,6 +1217,18 @@ function Result({ result, data }) {
                 </p>
               ))}
           </>
+        )}
+        {result.notices?.length > 0 && (
+          <section className="plNotices" aria-label="Ориентиры с сайтов банков">
+            <h3>Ориентиры с сайтов банков</h3>
+            <p className="savMeta">
+              Для расчёта дохода данных пока недостаточно. В рейтинг эти условия
+              не входят.
+            </p>
+            {result.notices.map((n) => (
+              <PublicTerms key={n.bank} notice={n} />
+            ))}
+          </section>
         )}
         {result.gaps.length > 0 && (
           <details className="plGaps">
