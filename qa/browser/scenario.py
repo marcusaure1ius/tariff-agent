@@ -10,6 +10,27 @@ import time
 from pathlib import Path
 
 
+async def start_browser(create):
+    """Retry a timeout only before the first navigation to the local fixture."""
+    for attempt in (1, 2):
+        session = create(attempt)
+        try:
+            await asyncio.wait_for(session.start(), timeout=30)
+        except TimeoutError:
+            await asyncio.wait_for(session.kill(), timeout=10)
+            if attempt == 2:
+                raise
+            print(
+                "Browser Use · Chrome не запустился за 30 с. Второй запуск с чистым профилем.",
+                flush=True,
+            )
+        except BaseException:
+            await asyncio.wait_for(session.kill(), timeout=10)
+            raise
+        else:
+            return session
+
+
 async def main(profile):
     os.environ.update(
         ANONYMIZED_TELEMETRY="false",
@@ -31,18 +52,21 @@ async def main(profile):
         if not chrome:
             raise RuntimeError("Google Chrome отсутствует в образе Ubuntu")
         print("Browser Use · системный Chrome для локальной фикстуры", flush=True)
-    browser = Browser(
-        executable_path=chrome,
-        headless=True,
-        user_data_dir=profile + "/browser",
-        enable_default_extensions=False,
-        allowed_domains=[url],
-        keep_alive=False,
-    )
+
+    def create(attempt):
+        return Browser(
+            executable_path=chrome,
+            headless=True,
+            user_data_dir=str(Path(profile) / f"browser-{attempt}"),
+            enable_default_extensions=False,
+            allowed_domains=[url],
+            keep_alive=False,
+        )
+
+    browser = await start_browser(create)
     steps = []
     page = None
     try:
-        await asyncio.wait_for(browser.start(), timeout=30)
         page = await browser.new_page(url)
 
         async def await_control(selector):
