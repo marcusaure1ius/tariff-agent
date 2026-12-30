@@ -468,6 +468,13 @@ def test_valid_costs_and_income_publish_only_comparable_quotes(client, monkeypat
     assert out.status_code == 200, out.text
     result = out.json()
     items = {row["bank"]: row for row in result["items"]}
+    assert result["as_of"] == sample.NOW.date().isoformat()
+    assert result["observed_at"] == max(
+        r["observed_at"]
+        for row in result["items"]
+        for r in row["evidence"]
+        if r["observed_at"]
+    )
     assert result["compared"] == 1 and "vtb" not in items
     assert (
         float(items["sber"]["income"]) == 700 and items["sber"]["evidence"][0]["sha256"]

@@ -5,7 +5,15 @@ from datetime import date, datetime
 from pydantic import Field, model_validator
 
 from . import exchange as ex
-from . import indices, indices_api, placements, savings, snapshots, sources
+from . import (
+    indices,
+    indices_api,
+    observations,
+    placements,
+    savings,
+    snapshots,
+    sources,
+)
 from .model_gateway import Strict
 
 
@@ -117,12 +125,24 @@ class PlacementQuery(Strict):
         return self
 
 
+class Variant(Strict):
+    packages: list[str]
+    group: str | None = None
+    label: str | None = None
+    topUp: bool | None = None
+    withdrawal: bool | None = None
+    payment: str | None = None
+    deadline: str | None = None
+    automatic: bool | None = None
+
+
 class Placement(Strict):
     bank: str
     code: str
     title: str
     valid_from: date | None
     valid_to: date | None
+    variant: Variant | None
     income: str | None
     transferred: str | None
     comparable: bool
@@ -139,7 +159,10 @@ class Missing(Strict):
 
 
 class Income(Strict):
-    observed_at: datetime
+    as_of: date
+    observed_at: datetime | None = Field(
+        description="Последняя дата получения среди приведённых источников. Давность каждого документа проверяйте в evidence."
+    )
     scenario: savings.Scenario
     banks: int
     compared: int
@@ -193,6 +216,7 @@ def income(query: PlacementQuery) -> Income:
                 title=o["title"],
                 valid_from=o["validFrom"],
                 valid_to=o["validTo"],
+                variant=o.get("variant"),
                 income=ex.exact(row["result"].get("income")) if ready else None,
                 transferred=ex.exact(row["result"].get("transferred"))
                 if ready
@@ -206,7 +230,10 @@ def income(query: PlacementQuery) -> Income:
             )
         )
     return Income(
-        observed_at=result["asOf"],
+        as_of=result["asOf"].date(),
+        observed_at=observations.latest(
+            *(ref.observed_at for line in items for ref in line.evidence)
+        ),
         scenario=query.scenario,
         banks=result["banks"],
         compared=len({i.bank for i in items if i.comparable}),

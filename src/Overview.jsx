@@ -26,17 +26,17 @@ function PackageDiscount({ price }) {
   const terms = price.priorMonth;
   return (
     <div className="package-discount">
-      <b>Когда действует льгота</b>
+      <b>Когда плата снижается до {money(price.preferential)}</b>
       <p>
         За предыдущий календарный месяц достаточно выполнить одно из условий.
       </p>
       <ul>
         <li>
-          Каждый день на начало дня на счёте было не меньше{" "}
+          Остаток на начало каждого дня составлял не меньше{" "}
           {money(terms.minOpeningBalance)}.
         </li>
         <li>
-          Покупки по корпоративной карте составили от{" "}
+          По корпоративной карте оплатили покупки на сумму от{" "}
           {money(terms.cardPurchases)}.
         </li>
         <li>
@@ -301,7 +301,7 @@ export function Rate({ row: r }) {
             : r.amount === null
               ? "Нужно уточнить"
               : r.unit
-                ? r.amount + " " + r.unit
+                ? money(r.amount, r.service, r.unit)
                 : money(r.amount, r.service)}
       </h2>
       <div>
@@ -407,7 +407,24 @@ export function Rate({ row: r }) {
             <b>{r.selectionReason}</b>
           </p>
         )}
-        <Evidence row={r} />
+        <Evidence row={r}>
+          {r.packagePrice && (
+            <div className="price-basis">
+              <strong>
+                {r.packagePrice.kind === "base"
+                  ? "Базовая плата за месяц"
+                  : r.packagePrice.caption}
+              </strong>
+              <small>
+                {r.region} · {r.segment === "Все" ? "ИП и ЮЛ" : r.segment} · с{" "}
+                {dayLabel(r.start)}
+              </small>
+              {r.packagePrice.priorMonth && (
+                <PackageDiscount price={r.packagePrice} />
+              )}
+            </div>
+          )}
+        </Evidence>
         {r.doc && (
           <div className="flex">
             {" "}
@@ -457,22 +474,23 @@ export function Rate({ row: r }) {
             ))}
           </div>
         )}
-        {r.note && <p>{r.note}</p>}
-        {r.packagePrice?.priorMonth && (
-          <PackageDiscount price={r.packagePrice} />
-        )}
+        {r.note && !r.packagePrice && <p>{r.note}</p>}
         {r.doc && (
           <>
-            <small>
-              {r.segment || "Сегмент не указан"} ·{" "}
-              {r.region || "Регион не указан"}
-            </small>
-            <small>
-              {r.start
-                ? "С " + dayLabel(r.start)
-                : "Начало действия не указано"}{" "}
-              {r.end && "до " + r.end}
-            </small>
+            {!r.packagePrice && (
+              <>
+                <small>
+                  {r.segment || "Сегмент не указан"} ·{" "}
+                  {r.region || "Регион не указан"}
+                </small>
+                <small>
+                  {r.start
+                    ? "С " + dayLabel(r.start)
+                    : "Начало действия не указано"}{" "}
+                  {r.end && "до " + r.end}
+                </small>
+              </>
+            )}
             {r.exception &&
               r.exception !== r.footnotes?.map((x) => x.quote).join("\n") && (
                 <p>{r.exception}</p>

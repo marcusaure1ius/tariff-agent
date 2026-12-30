@@ -224,6 +224,39 @@ def validate(page, checks):
                 for e in estimate["offer"]["proof"]
             ),
         )
+    tbank_classic = "40eea26f39b8fe385c98d31f5255940bbe30a471299c296be27cc35b267f1b16"
+    tbank_overnight = "19b22add5daa27f734733c856e39bb71ab59d34348fe2c6e849dba908e95b72a"
+    for n, (basis, package) in enumerate(
+        [(910, "Простой"), (960, "Профессиональный с пакетом «Премиум»")]
+    ):
+        item = quote("deposit", "tbank-classic-end-1-" + str(n), tbank_classic, days=30)
+        add(
+            "deposit",
+            "Срок 30 дней · " + package,
+            package in item["offer"]["variant"]["packages"]
+            and Decimal(item["result"]["income"]) == projected(1000000, basis, 30)
+            and item["offer"]["status"] == "undated"
+            and item["rank"] is None,
+        )
+    for n, (cutoff, basis) in enumerate(
+        [("17:00", 875), ("21:00", 875), ("21:00", 925)], 1
+    ):
+        code = "tbank-overnight-" + str(n)
+        item = quote("overnight", code, tbank_overnight, time="16:59")
+        add(
+            "overnight",
+            "Пакет и размещение до срока · " + code,
+            Decimal(item["result"]["income"]) == projected(1000000, basis, 1)
+            and item["offer"]["variant"]["deadline"] == cutoff
+            and item["rank"] is None,
+        )
+        blocked = quote("overnight", code, tbank_overnight, time=cutoff)
+        add(
+            "overnight",
+            "Граница времени · " + code,
+            not blocked["result"]["availableForPlacement"]
+            and blocked["result"]["income"] is None,
+        )
     return len(seen)
 
 

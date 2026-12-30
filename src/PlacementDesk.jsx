@@ -921,7 +921,9 @@ function Evidence({ row, unit }) {
       )}
       {tab === "calc" && (
         <>
-          {!o.comparable && <p className="plWarn">{o.reason}</p>}
+          {!o.comparable && o.reason !== r.reason && (
+            <p className="plWarn">{o.reason}</p>
+          )}
           <Statement r={r} unit={unit} />
           {rules.base && (
             <>
@@ -931,6 +933,12 @@ function Evidence({ row, unit }) {
                   ? "по частям суммы"
                   : "единая ставка на остаток"}
               </h3>
+              {rules.base.above != null && (
+                <p className="savMeta">
+                  Шкала действует для остатков строго больше{" "}
+                  {value(rules.base.above, unit)}. Верхние границы включены.
+                </p>
+              )}
               <Table
                 headers={["Верхняя граница", "Ставка годовых"]}
                 rows={rules.base.tiers.map((x) => [
@@ -952,7 +960,10 @@ function Evidence({ row, unit }) {
           {rules.terms.length > 0 && (
             <Table
               headers={["Срок", "Ставка годовых"]}
-              rows={rules.terms.map((t) => [t.days + " дн.", rate(t.rate)])}
+              rows={rules.terms.map((t) => [
+                (t.from_days ? t.from_days + "–" : "") + t.days + " дн.",
+                rate(t.rate),
+              ])}
             />
           )}
         </>
@@ -991,7 +1002,36 @@ const reasons = {
 function Result({ result, data }) {
   const { show } = useApp();
   const [chosen, choose] = useState("");
-  const row = result.rows.find((x) => x.offer.id === chosen) || result.rows[0];
+  const [preferences, setPreferences] = useState({});
+  // Only group preliminary variants. Never hide an offer included in the ranking.
+  const groups = new Map();
+  for (const { offer } of result.rows) {
+    const v = offer.variant;
+    if (offer.comparable || !v?.group || !v.label) continue;
+    if (!groups.has(v.group)) groups.set(v.group, new Set());
+    groups.get(v.group).add(v.label);
+  }
+  const selectedVariant = (group) =>
+    preferences[group] || groups.get(group).values().next().value;
+  const rows = result.rows.filter(
+    ({ offer: o }) =>
+      o.comparable ||
+      !o.variant?.group ||
+      !o.variant.label ||
+      selectedVariant(o.variant.group) === o.variant.label,
+  );
+  const row = rows.find((x) => x.offer.id === chosen) || rows[0];
+  function pickVariant(group, label) {
+    setPreferences((prev) => ({ ...prev, [group]: label }));
+    const current = row?.offer.variant?.packages?.[0];
+    const options = result.rows.filter(
+      ({ offer: o }) => o.variant?.group === group && o.variant.label === label,
+    );
+    const match =
+      options.find(({ offer: o }) => o.variant.packages.includes(current)) ||
+      options[0];
+    if (match) choose(match.offer.id);
+  }
   const { currency, product } = result.scenario;
   const tax = product === "tax",
     unit = units[currency];
@@ -1008,6 +1048,24 @@ function Result({ result, data }) {
             ? "Рейтинг по доходу среди банков с одной датой возврата."
             : "Для рейтинга нужны два банка с одинаковой датой возврата."}
         </p>
+        {Array.from(groups, ([group, labels]) => (
+          <label className="plVariant" key={group}>
+            <span>
+              {group} · {labels.size} вариантов
+            </span>
+            <select
+              aria-label={"Условия · " + group}
+              value={selectedVariant(group)}
+              onChange={(e) => pickVariant(group, e.target.value)}
+            >
+              {Array.from(labels, (label) => (
+                <option key={label} value={label}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
         {result.rows.length === 0 ? (
           <p className="plWarn">
             На эту дату нет разобранных предложений. Можно проверить ссылки по
@@ -1028,7 +1086,7 @@ function Result({ result, data }) {
                 <span>Основание</span>
                 <span />
               </div>
-              {result.rows.map((x) => {
+              {rows.map((x) => {
                 const r = x.result,
                   o = x.offer;
                 return (
@@ -1046,9 +1104,26 @@ function Result({ result, data }) {
                           {x.bankName}
                         </b>
                         <small>{o.title}</small>
+                        {o.variant?.deadline && (
+                          <small>
+                            До {o.variant.deadline} МСК · от{" "}
+                            {value(o.rules.minimum, unit)}
+                          </small>
+                        )}
                       </span>
                     </span>
-                    <span data-caption="Годовых">{effectiveRate(r)}</span>
+                    <span data-caption="Годовых">
+                      {!r.availableForPlacement &&
+                      o.variant?.deadline &&
+                      o.rules.windows.length === 1 ? (
+                        <>
+                          {rate(o.rules.windows[0].rate)}
+                          <small>По документу</small>
+                        </>
+                      ) : (
+                        effectiveRate(r)
+                      )}
+                    </span>
                     <span data-caption={tax ? "В резерв" : "Доход"}>
                       {value(tax ? r.transferred : r.income, unit)}
                     </span>

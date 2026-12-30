@@ -6,7 +6,7 @@ export function fileTarget(id, loc) {
   return "/api/file/" + id + (page ? "#page=" + page[1] : "");
 }
 
-export function Evidence({ row }) {
+export function Evidence({ row, children }) {
   const groups = [
     ["Заголовки и область действия", row.context],
     ["Лимиты и связанные строки", row.supplements],
@@ -31,6 +31,7 @@ export function Evidence({ row }) {
             : "применяются местные условия"}
         </p>
       )}
+      {children}
       {row.cell && (
         <p>
           <b>Ячейка {row.cell}</b> · {row.cellText}
@@ -62,14 +63,21 @@ export function Evidence({ row }) {
           <small>Версия документа · {row.proof.digest.slice(0, 12)}</small>
         </details>
       )}
-      <pre>{row.quote}</pre>
+      {row.packagePrice ? (
+        <details className="sourceContext">
+          <summary>Строка таблицы целиком</summary>
+          <pre>{row.quote}</pre>
+        </details>
+      ) : (
+        <pre>{row.quote}</pre>
+      )}
       {groups.map(
         ([name, items]) =>
           items?.length > 0 && (
             <details
               key={name}
               className="sourceContext"
-              open={name !== groups[0][0]}
+              open={!row.packagePrice && name !== groups[0][0]}
             >
               <summary>
                 {name} · {items.length}

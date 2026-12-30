@@ -202,6 +202,24 @@ def run(browser, revision):
                 x["previous"] == "1.8" and x["amount"] == "1.9" and x["unit"] == "%"
                 for x in changes["items"]
             )
+            pricing = dict(FILTER, service="monthly")
+            row_prices = (
+                data.get(urls["tariffs"], params=pricing).raise_for_status().json()
+            )
+            fees = [x for x in row_prices["items"] if x["evidence"]["cell"] == "F7"]
+            [fee] = fees
+            assert (
+                fee["amount"] == "590"
+                and fee["conditions"]["packagePrice"]["preferential"] == "1"
+            )
+            assert any(
+                x["previous"] == "540"
+                and x["amount"] == "590"
+                and x["conditions"]["packagePrice"]["preferential"] == "1"
+                for x in changes["items"]
+                if x["plan"] == FILTER["plan"] and x["service"] == "monthly"
+            )
+            print("Матрица и API · F7 · базовая сумма и льгота различимы", flush=True)
             news = data.get(urls["news"]).raise_for_status().json()
             assert all(item["status"] == "signal" for item in news["items"])
             day = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()

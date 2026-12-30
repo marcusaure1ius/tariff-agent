@@ -95,7 +95,12 @@ def sensitivity(o, s, base):
             change = dict(early=None)
             title = "Если оставить депозит до конца срока"
         else:
-            options = [t.days for t in o.rules.terms if t.days != s.days]
+            options = [
+                n
+                for t in o.rules.terms
+                if not (t.from_days or t.days) <= s.days <= t.days
+                for n in [(t.from_days or t.days) if t.days > s.days else t.days]
+            ]
             if not options:
                 return None
             days = min(options, key=lambda d: (abs(d - s.days), d))
@@ -209,7 +214,7 @@ def explain(o, s, calc, changes, reason, eligible):
                 )
             )
     if not eligible:
-        summary += " " + reason
+        summary = "Предварительная оценка. " + summary + " " + reason
     return dict(summary=summary, action=action, changes=deltas)
 
 

@@ -105,10 +105,13 @@ class Tier(Model):
 class Scale(Model):
     tiers: tuple[Tier, ...] = Field(min_length=1, max_length=25)
     progressive: bool = False
+    above: Amount | None = None
 
     @model_validator(mode="after")
     def ordered(self) -> Self:
-        high = ZERO
+        if self.above is not None and self.progressive:
+            raise ValueError("Для начисления по частям нужна полная шкала")
+        high = self.above or ZERO
         for t in self.tiers[:-1]:
             if t.until is None or t.until <= high:
                 raise ValueError("Границы ступеней должны возрастать")
@@ -120,6 +123,10 @@ class Scale(Model):
     def annual(self, balance):
         if balance < 0:
             raise ValueError("Отрицательный остаток")
+        if self.above is not None and balance <= self.above:
+            raise Unavailable(
+                f"В документе указана ставка только для остатка свыше {self.above}"
+            )
         low = total = ZERO
         for t in self.tiers:
             high = t.until if t.until is not None else balance
@@ -146,6 +153,8 @@ class Window(Model):
 class FixedRate(Model):
     days: DayCount
     rate: Rate
+    # A published band includes both endpoints. Missing lower bound = one exact term.
+    from_days: DayCount | None = None
 
 
 class Rules(Model):
@@ -161,6 +170,8 @@ class Rules(Model):
     interpolate: bool = False
     windows: tuple[Window, ...] = Field(default=(), max_length=12)
     placement_workday: bool = False
+    require_next_business_day: bool = False
+    payout_anniversary: bool = False
     shift: bool = False
     opening: Clock | None = None
     closing: Clock | None = None
@@ -181,6 +192,7 @@ class Rules(Model):
     # Automated saving. A percentage of receipts is unrelated to yield.
     transfer: Literal["each", "next_workday"] | None = None
     exclude: tuple[Reason, ...] = ()
+    unclear_receipts: tuple[Reason, ...] = ()
     share_min: Rate = ZERO
     share_max: Rate = HUNDRED
     transfer_at: Clock | None = None
@@ -236,6 +248,35 @@ class Rules(Model):
         keys = [t.days for t in self.terms]
         if sorted(set(keys)) != keys:
             raise ValueError("Сроки должны быть уникальны и упорядочены")
+        previous = 0
+        for term in self.terms:
+            if term.from_days is not None:
+                if self.interpolate or not previous < term.from_days <= term.days:
+                    raise ValueError(
+                        "Проверьте границы сроков. Диапазоны и интерполяцию нельзя совмещать"
+                    )
+            previous = term.days
+        if self.payout_anniversary and (
+            self.payment != "monthly" or self.product != "deposit"
+        ):
+            raise ValueError(
+                "Выплата в день месяца открытия доступна у ежемесячных выплат по депозиту"
+            )
+        if self.require_next_business_day and (
+            self.product != "overnight" or self.shift
+        ):
+            raise ValueError(
+                "Неопределённый срок возврата применяется только к овернайту без переноса"
+            )
+        if self.unclear_receipts and (
+            self.product != "tax"
+            or set(self.unclear_receipts).intersection(
+                (*self.exclude, "expense", "release")
+            )
+        ):
+            raise ValueError(
+                "Спорные поступления должны учитываться отдельно от исключений"
+            )
         return self
 
 
@@ -248,7 +289,7 @@ class Unavailable(ValueError):
 def term_rate(rules, days):
     prior = None
     for term in rules.terms:
-        if days == term.days:
+        if (term.from_days or term.days) <= days <= term.days:
             return term.rate, False
         if days < term.days:
             if prior and rules.interpolate:
@@ -272,6 +313,10 @@ def fixed(s, r, cal):
     window = None
     interpolated = False
     if r.product == "overnight":
+        if r.require_next_business_day and not cal.working(s.end):
+            raise Unavailable(
+                "Следующий день нерабочий. Нет подтверждения срока возврата овернайта"
+            )
         window = next((w for w in r.windows if w.start <= s.time <= w.end), None)
         if not window:
             slots = ", ".join(f"{w.start}–{w.end}" for w in r.windows)
@@ -324,12 +369,13 @@ def fixed(s, r, cal):
         p["end"] = current
         p["accrued"] += interest
         accrual += interest
-        if (
-            current == close
-            or r.payment == "daily"
-            or r.payment == "monthly"
-            and (current + DAY).month != current.month
-        ):
+        due = (
+            current.day
+            == min(s.start.day, calendar.monthrange(current.year, current.month)[1])
+            if r.payout_anniversary
+            else (current + DAY).month != current.month
+        )
+        if current == close or r.payment == "daily" or r.payment == "monthly" and due:
             credit = money(accrual)
             p["paid"] = credit
             total += credit
@@ -413,6 +459,10 @@ def settle(periods, buffer, r, promo_end):
 
 def variable(s, r, cal):
     tax = r.product == "tax"
+    if tax and any(f.kind in r.unclear_receipts for f in s.flows):
+        raise Unavailable(
+            "В правилах банка не указано, откладывается ли доля с этого вида поступления"
+        )
     if tax and not r.share_min <= s.share <= r.share_max:
         raise Unavailable(
             f"Доля отчислений должна быть от {r.share_min} до {r.share_max}%"

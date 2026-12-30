@@ -582,3 +582,24 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.plVariant {
+  margin: 14px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.plVariant select {
+  border: 1px solid var(--rule);
+  color: var(--text, #202124);
+  background: #f2f4f8;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font: inherit;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}

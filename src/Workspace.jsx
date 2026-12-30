@@ -699,7 +699,16 @@ function RatesMatrix() {
                               )}
                               <b>{amount(r)}</b>
                               {r.packagePrice?.caption && (
-                                <small>{r.packagePrice.caption}</small>
+                                <small>
+                                  {r.packagePrice.preferential ? (
+                                    <>
+                                      Базовая плата · с льготой{" "}
+                                      {money(r.packagePrice.preferential)}
+                                    </>
+                                  ) : (
+                                    r.packagePrice.caption
+                                  )}
+                                </small>
                               )}
                               <small>
                                 {r.plan} · {r.segment || "Сегмент не указан"} ·{" "}

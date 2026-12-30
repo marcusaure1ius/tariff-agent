@@ -1,0 +1,165 @@
+// Real workbook on the test environment only. Never signs into a different origin.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { chromium } from "playwright";
+
+const origin = "https://radar-test.aimolniya.ru";
+const revision = process.argv[2];
+assert.match(revision, /^[a-f0-9]{12}$/);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM || undefined,
+});
+const page = await browser.newPage({
+  locale: "ru-RU",
+  viewport: { width: 1480, height: 940 },
+});
+page.setDefaultTimeout(35000);
+const errors = [];
+page.on("pageerror", (err) => errors.push(err.message));
+const expectFit = async () =>
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  );
+async function build() {
+  const r = await page.request.get(origin + "/api/build", { maxRedirects: 0 });
+  assert.equal(r.status(), 200);
+  const build = await r.json();
+  assert(build.test && build.commit === revision);
+}
+async function shot(id) {
+  await page.screenshot({
+    path: ".local/reports/package-" + id + "-" + revision + ".png",
+    mask: [page.locator('[type="password"]')],
+  });
+}
+try {
+  await build();
+  await page.goto(origin, { waitUntil: "domcontentloaded" });
+  assert.equal(new URL(page.url()).origin, origin);
+  const [name, password] = readFileSync(
+    ".local/test-stage/access.txt",
+    "utf8",
+  ).split("\n");
+  await page.locator("[name=username]").fill(name);
+  await page.locator("[name=password]").fill(password);
+  await page.getByRole("button", { name: "Войти", exact: true }).click();
+  await page.locator('a[href="#matrix"]').click();
+  const input = page.locator("#rates input[type=date]");
+  for (const [day, amount] of [
+    ["2026-12-31", "540"],
+    ["2027-01-01", "590"],
+  ]) {
+    await input.fill(day);
+    const cell = page
+      .locator('table.matrix[aria-busy="false"] tbody button')
+      .filter({ hasText: "Деловой.Мобильный" })
+      .filter({ hasText: "Базовая плата" })
+      .filter({ hasText: amount })
+      .first();
+    await cell.waitFor();
+    assert.match(await cell.innerText(), /1\s*₽/);
+    if (day.startsWith("2027")) await shot("matrix");
+    await cell.click();
+    const dialog = page.locator("dialog[open]");
+    const rules = dialog.locator(".package-discount");
+    await rules.waitFor();
+    const info = (await rules.innerText()).replace(/\s/g, "");
+    for (const piece of [
+      "600000",
+      "100000",
+      "150000",
+      "5счетов",
+      "процентовнаостаток",
+    ])
+      assert(info.includes(piece), piece);
+    assert.match(await dialog.innerText(), /F7/);
+    assert.equal(
+      (await dialog.locator('a[href^="/api/file/"]').count()) > 0,
+      true,
+    );
+    if (day.startsWith("2027")) {
+      await rules.scrollIntoViewIfNeeded();
+      await shot("detail");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await rules.scrollIntoViewIfNeeded();
+      await expectFit();
+      await shot("phone");
+      await page.setViewportSize({ width: 1480, height: 940 });
+    }
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    console.log(day, "F7", amount, "льгота и документ OK");
+  }
+  if (process.argv.includes("--deposits")) {
+    await page.locator('a[href="#savings"]').click();
+    const tab = async (name) =>
+      page
+        .locator(".plTabs")
+        .getByRole("button", { name, exact: true })
+        .click();
+    await tab("Депозит");
+    const condition = page.locator(".plVariant select");
+    await condition.waitFor();
+    assert.equal(await condition.locator("option").count(), 8);
+    const classic = page
+      .locator(".plOffer")
+      .filter({ hasText: "Классический" });
+    assert.equal(await classic.count(), 2);
+    await condition.selectOption({
+      label: "Выплата в конце срока · без пополнения и изъятия",
+    });
+    await classic.filter({ hasText: "с пакетом" }).first().click();
+    const detail = page.locator(".plDetail");
+    await detail
+      .getByText(/Прямой|пакетом/)
+      .first()
+      .waitFor();
+    assert.match(await detail.innerText(), /Выплата в конце срока/i);
+    await page.locator(".plResult").scrollIntoViewIfNeeded();
+    await shot("deposit");
+    await expectFit();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await condition.scrollIntoViewIfNeeded();
+    await expectFit();
+    await shot("deposit-phone");
+    await page.setViewportSize({ width: 1480, height: 940 });
+    await tab("Овернайт");
+    await page.locator(".plResult").waitFor();
+    const night = page.locator(".plOffer").filter({ hasText: "Т-Банк" });
+    assert.equal(await night.count(), 3);
+    assert.match(
+      await night.filter({ hasText: "Продвинутый" }).innerText(),
+      /17:00/,
+    );
+    assert.equal(await night.filter({ hasText: "21:00" }).count(), 2);
+    const chooseDay = page.getByLabel("Дата размещения", { exact: true });
+    await chooseDay.fill("2026-12-29");
+    await page
+      .getByRole("button", { name: "Сравнить условия", exact: true })
+      .click();
+    await night.first().waitFor();
+    await expectFit();
+    await night.filter({ hasText: "Премиум" }).click();
+    await page.locator(".plResult").scrollIntoViewIfNeeded();
+    await shot("overnight");
+    console.log(
+      "Депозит · 8 вариантов и 2 группы пакетов. Овернайт · 3 пакета OK",
+    );
+  }
+  await build();
+  assert.deepEqual(errors, []);
+} catch (e) {
+  await shot("failure").catch(() => {});
+  throw e;
+} finally {
+  try {
+    await page.request.post(origin + "/api/logout", {
+      headers: { "X-Tariff": "local" },
+      maxRedirects: 0,
+    });
+  } finally {
+    await browser.close();
+  }
+}

@@ -60,6 +60,7 @@ class Offer:
     caution: str = ""
     example: bool = False
     conditional: bool = False
+    variant: dict | None = None
 
     @property
     def product(self):
@@ -125,6 +126,7 @@ class Offer:
             status=state,
             reason=reason,
             rules=self.rules.model_dump(mode="json"),
+            variant=self.variant,
             verified=state == "verified",
             comparable=state == "verified",
         )
@@ -487,7 +489,11 @@ def modul(m):
 
 def extract(materials):
     """An unrecognized or partially readable edition leaves this product incomplete."""
+    from . import business_balances, business_deposits
+
     offers = []
+    schedules = []
+    pages = []
     wb_docs = []
     tax_pages = []
     wb_rates = []
@@ -495,7 +501,29 @@ def extract(materials):
     for m in materials:
         key = m.item["hash"]
         try:
-            if m.kind == "book" and m.bank == "wb":
+            if m.bank == "ubrr" and m.item.get("active") and "savings" in m.topics:
+                if m.kind == "book" and m.url in business_balances.UBRR:
+                    schedules.append(m)
+                elif (
+                    m.kind == "page"
+                    and m.url.rstrip("/") == business_balances.UBRR_SOURCE
+                ):
+                    pages.append(m)
+                continue
+            if (
+                m.kind == "page"
+                and m.bank in business_balances.PAGES
+                and m.url.rstrip("/") == business_balances.PAGES[m.bank]
+            ):
+                offers.append(business_balances.reserve(m))
+                continue
+            if (
+                m.kind == "book"
+                and m.bank == "tbank"
+                and m.url in business_deposits.SHAPES
+            ):
+                offers.extend(business_deposits.extract(m))
+            elif m.kind == "book" and m.bank == "wb":
                 if key in {OVERNIGHT, CLASSIC}:
                     wb_docs.append(m)
                 elif data := wb_rate_sheet(m):
@@ -524,6 +552,11 @@ def extract(materials):
                 offers.append(vtb_example(m))
         except (ValueError, KeyError, ArithmeticError):
             issues.append(m)
+    if schedules:
+        try:
+            offers.append(business_balances.ubrr(pages, schedules))
+        except (ValueError, KeyError, ArithmeticError):
+            issues.extend(schedules)
     for doc in wb_docs:
         for rate in wb_rates:
             try:

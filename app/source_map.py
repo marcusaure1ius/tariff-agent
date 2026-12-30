@@ -127,6 +127,16 @@ PLACEMENT_PAGES = {
 
 # Several products may share an edition. Download it just once per scope.
 PLACEMENT_FILES = {
+    "ubrr": {
+        "https://www.ubrr.ru/sites/default/files/ds_k_dbs_ezhednevn.pdf": [
+            "Проценты на ежедневный остаток · соглашение к договору банковского счёта",
+            ["savings"],
+        ],
+        "https://www.ubrr.ru/sites/default/files/ds_k_dkbo_ezhednevn_.pdf": [
+            "Проценты на ежедневный остаток · соглашение к договору комплексного обслуживания",
+            ["savings"],
+        ],
+    },
     "sber": {
         "https://www.sberbank.ru/common/img/uploaded/legal/docs/assets/usloviya-depozita-do-vostrebovaniya-kopilka.pdf": [
             "Вклад до востребования «Копилка»",
