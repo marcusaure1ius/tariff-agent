@@ -251,3 +251,35 @@ def test_rehearsal_is_never_a_score_or_a_way_to_pass_acceptance(tmp_path):
     question.write_text(json.dumps(dict(split="acceptance", observations=[data])))
     with pytest.raises(ValueError):
         replay_originals.inspect(folder)
+
+
+def test_verified_rule_change_requires_contiguous_dates_and_unique_stable_cell():
+    a = quality.Fact(
+        anchor="Лист 1 · E13",
+        number=99,
+        unit="₽/платёж",
+        service="payment",
+        plan="Основной",
+        region="Москва",
+        segment="Все",
+        start=date(2026, 12, 1),
+        end=date(2026, 12, 28),
+        condition="Первое условие",
+        auto=True,
+    )
+    b = a.model_copy(update=dict(start=DAY, end=None, condition="С исключением"))
+    assert len(list(editions.compare([a], [b], clauses=True))) == 1
+    assert not list(editions.compare([a], [b]))
+    for bad in (
+        dict(condition=a.condition),
+        dict(anchor="Лист 2 · E13"),
+        dict(start=date(2026, 12, 27)),
+        dict(start=date(2026, 12, 30)),
+        dict(auto=False),
+        dict(start=None),
+        dict(condition=""),
+        dict(region="Сочи"),
+    ):
+        assert not list(editions.compare([a], [b.model_copy(update=bad)], clauses=True))
+    assert not list(editions.compare([a, a], [b], clauses=True))
+    assert not list(editions.compare([a], [b, b], clauses=True))

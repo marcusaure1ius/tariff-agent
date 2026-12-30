@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from pydantic import TypeAdapter
@@ -34,16 +35,20 @@ def execute(payload, originals=None):
         ):
             raise ValueError("Для приёмки нужны полные оригиналы всех редакций")
         command.extend(["--originals", str(originals.absolute())])
-    proc = subprocess.run(
-        command,
-        cwd=ROOT,
-        env=env,
-        input=json.dumps(payload),
-        text=True,
-        capture_output=True,
-        timeout=1500,
-        check=True,
-    )
+    # Store an index snapshot only in this isolated replay. A previous
+    # run or a local service cannot supply an absent parent or a title.
+    with tempfile.TemporaryDirectory(prefix="radar-replay-") as scratch:
+        env["TARIFF_DATA"] = scratch
+        proc = subprocess.run(
+            command,
+            cwd=ROOT,
+            env=env,
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            timeout=1500,
+            check=True,
+        )
     return json.loads(proc.stdout, object_pairs_hook=unique)
 
 

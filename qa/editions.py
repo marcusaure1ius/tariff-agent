@@ -10,7 +10,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -33,6 +33,7 @@ from app import (
     terms,
     verification,
 )
+from app.capture_contract import identity
 from qa.quality import Change, Fact, Result
 
 
@@ -96,10 +97,11 @@ def blocks_for_rko(ref, blob):
             yield ref.url, pages
 
 
-def areas(bank, ref, directory):
+def references(bank, ref, directory):
     """Recover the caption from the frozen index, not a human-provided area."""
+    empty = ([{}], "", None)
     if not ref.parent:
-        return [{}]
+        return empty
     parent = ref.parent
     raw = original(directory, parent.digest)
     banks = sources.registry({})
@@ -108,16 +110,19 @@ def areas(bank, ref, directory):
         and x["kind"] in ("page", "terms")
         for x in sources.inventory({}, bank)
     ):
-        return [{}]
+        return empty
     domains = [
         urlsplit(u).hostname.removeprefix("www.") for u in banks[bank][1]
     ] + sources.EXTRA.get(bank, [])
-    matched = False
+    captions = set()
     proofs = {}
-    for kind, link, title in crawl.banking_links(raw, parent.url, domains):
+    all_titles = {ref.url: set()}
+    for kind, link, title in crawl.banking_links(
+        raw, parent.url, domains, file_captions=all_titles
+    ):
         if kind != "file" or link != ref.url:
             continue
-        matched = True
+        captions.add(title)
         for area in regions.declaration(title, heading=True):
             proofs.setdefault(
                 area,
@@ -128,11 +133,54 @@ def areas(bank, ref, directory):
                     ),
                 ),
             )
-    return list(proofs.values()) or ([dict(parent=parent.url)] if matched else [{}])
+    if not captions:
+        return empty
+    # Only use a title from the matching hyperlink. Conflicting captions
+    # cannot authenticate either edition of a workbook.
+    if bank in verification.WORKBOOKS and (
+        len(captions | all_titles[ref.url]) > 1 or parent.observed != ref.observed
+    ):
+        return empty
+    page = None
+    if bank in verification.WORKBOOKS:
+        page = official_pages.sample(
+            raw.decode("utf-8", "replace"),
+            dict(kind="page", url=parent.url),
+            parent.url,
+        )
+    return (
+        list(proofs.values()) or [dict(parent=parent.url)],
+        (next(iter(captions)) if len(captions) == 1 else ""),
+        page,
+    )
+
+
+def link_check(state, doc, page):
+    """Replay only the evidence inside the frozen pair. Never consult a live bank."""
+    if not page or doc["capture"].get("parent") != page["url"]:
+        return
+    bank, at, capture = doc["bank"], doc["date"], doc["capture"]
+    parent, url = page["url"], doc["url"]
+    ids = official_pages.merge(state, bank, [page], at, capture["id"])
+    if len(ids) != 1:
+        return
+    state.setdefault("checks", {})[bank] = dict(
+        captureId=capture["id"],
+        date=at,
+        pageIds=ids,
+        fileOrigins={url: parent},
+        attempts=[
+            dict(url=target, state="ok", channel="tariffs", at=at)
+            for target in (url, parent)
+        ],
+        files=[
+            dict(id=capture["id"], url=url, parent=parent, revision=capture["revision"])
+        ],
+    )
 
 
 def rko_rows(bank, ref, raw, directory):
-    locations = areas(bank, ref, directory)
+    locations, caption, listing = references(bank, ref, directory)
     if sources.placement_only({"bank": bank, "url": ref.url}):
         return
     state = dict(
@@ -151,19 +199,27 @@ def rko_rows(bank, ref, raw, directory):
     ):
         blocks = pages.blocks
         observed = stamp(ref)
-        capture = dict(id=ref.digest, observed=observed, revision=ref.digest)
+        capture = dict(
+            id=identity(
+                "blind.v1", bank, ref.digest, ref.parent.digest if ref.parent else ""
+            ),
+            observed=observed,
+        )
         capture.update(place)
         profile = (
             {"region": place["areaEvidence"]["region"]}
             if "areaEvidence" in place
             else {}
         )
+        capture["revision"] = identity(
+            "revision.v1", bank, url, profile.get("region", ""), "", ref.digest
+        )
         doc = dict(
             id=ref.digest + ":" + str(len(state["docs"])),
             url=url,
             bank=bank,
             hash=ref.digest,
-            title="Контрольная редакция",
+            title=caption or "Контрольная редакция",
             key=store.source_key(url),
             date=observed,
             capture=capture,
@@ -186,6 +242,7 @@ def rko_rows(bank, ref, raw, directory):
         doc["rows"] = rows
         store.prepare_rows(state, doc, rows)
         state["docs"].insert(0, doc)
+        link_check(state, doc, listing)
         verification.approve_verified(state, doc, blocks)
         for row in rows:
             if (
@@ -351,7 +408,7 @@ def read_facts(obs, ref, directory):
     ]
 
 
-def compare(old, new):
+def compare(old, new, *, clauses=False):
     def key(f):
         return f.service, f.plan, f.unit, f.region, f.segment, f.condition
 
@@ -376,6 +433,39 @@ def compare(old, new):
                 and b.start >= a.start
             ):
                 yield Change(before=a, after=b, effective=b.start)
+    if not clauses:
+        return
+
+    # A fee can stay unchanged while a cited exception changes. Only a
+    # one-to-one handover at the same cell and contiguous dates qualifies.
+    def by_cell(values):
+        result = {}
+        for f in values:
+            result.setdefault(
+                (f.anchor, f.service, f.plan, f.unit, f.region, f.segment), []
+            ).append(f)
+        return result
+
+    cells = by_cell(old)
+    for cell, rows in by_cell(new).items():
+        before = cells.get(cell, [])
+        if len(before) != 1 or len(rows) != 1:
+            continue
+        a, b = before[0], rows[0]
+        if (
+            a.auto
+            and b.auto
+            and a.start
+            and a.end
+            and b.start
+            and a.number == b.number
+            and a.start <= a.end
+            and b.start - a.end == timedelta(days=1)
+            and a.condition
+            and b.condition
+            and a.condition != b.condition
+        ):
+            yield Change(before=a, after=b, effective=b.start)
 
 
 def replay(obs, directory):
@@ -395,4 +485,6 @@ def replay(obs, directory):
     if obs.kind == "terms":
         return Result(facts=current)
     previous = parse(obs.materials[0])
-    return Result(changes=list(compare(previous, current)))
+    return Result(
+        changes=list(compare(previous, current, clauses=obs.product == "rko"))
+    )

@@ -269,3 +269,54 @@ def test_book_first_publication_last_reconciles_once_and_preserves_review(source
     )
     assert len(resolution.view(actual, DAY, "Москва")[0]) == 5
     assert len(resolution.view(actual, DAY, "Севастополь")[0]) == 6
+
+
+@pytest.mark.parametrize(
+    "case,expected",
+    [
+        ("same", 12),
+        ("no_link", 0),
+        ("unregistered", 0),
+        ("missing_date", 0),
+        ("previous_day", 0),
+        ("conflict", 0),
+    ],
+)
+def test_blind_candidate_needs_both_a_link_and_the_matching_effective_date(
+    source, monkeypatch, tmp_path, case, expected
+):
+    from qa import editions, quality
+
+    _, _, blocks = source
+    title = "Сборник тарифов ВТБ (ПАО) для обслуживания клиентов СМБ"
+    heading = "Действует с " + (
+        "21.12.2026" if case == "missing_date" else "28.12.2026"
+    )
+    link = URL if case != "no_link" else URL.replace("12-28", "12-21")
+    html = f'<main><a href="{link}"><div>{title}</div><div>{heading}</div></a>'
+    if case == "conflict":
+        html += f'<a href="{link}">Архив тарифов овердрафта</a>'
+    blob = (html + "</main>").encode()
+    key = hashlib.sha256(blob).hexdigest()
+    (tmp_path / key).write_bytes(blob)
+    url = bank.INDEX if case != "unregistered" else "https://www.vtb.ru/other/"
+    ref = quality.Source(
+        url=URL,
+        format="document",
+        locator="*",
+        observed=DAY,
+        region="",
+        segment="",
+        digest=KEY,
+        parent=quality.Related(
+            url=url,
+            format="html",
+            observed="2026-12-27" if case == "previous_day" else DAY,
+            digest=key,
+        ),
+    )
+    monkeypatch.setattr(
+        editions, "document", lambda b: editions.Pages("xlsx", blocks, {})
+    )
+    rows = list(editions.rko_rows("vtb", ref, b"test book", tmp_path))
+    assert sum(f.auto for f in rows) == expected

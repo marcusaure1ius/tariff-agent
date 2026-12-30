@@ -77,7 +77,7 @@ def page_tables(doc, u, profile=None):
     return htmltables
 
 
-def banking_links(html, base, domains, press=False, cards=None):
+def banking_links(html, base, domains, press=False, cards=None, *, file_captions=None):
     # HTMLParser otherwise decodes the "&reg" prefix in raw "&regionID=" as ®.
     if isinstance(html, bytes):
         html = html.decode("utf-8", "replace")
@@ -97,6 +97,10 @@ def banking_links(html, base, domains, press=False, cards=None):
         title = clean(
             a.get_text(" ", strip=True) or a.get("title", "") or a.get("aria-label", "")
         )[:260]
+        # A frozen index can point to the same file twice, once in an archive.
+        # Keep both captions for validation without following excluded links.
+        if file_captions is not None and href in file_captions and title:
+            file_captions[href].add(title)
         path = urlsplit(href).path
         if "/cashservice/business/" in path or (
             "tbank.ru" in base
