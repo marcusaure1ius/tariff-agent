@@ -185,7 +185,9 @@ def explain(o, s, calc, changes, reason, eligible):
     if not calc["availableForPlacement"]:
         return dict(
             summary=calc["reason"],
-            action="Сверьте сумму, срок и время регистрации заявки с условиями банка.",
+            action="Откройте источники и проверьте последнюю доступную редакцию."
+            if calc.get("sourceIssue")
+            else "Сверьте сумму, срок и время регистрации заявки с условиями банка.",
         )
     income = calc["income"]
     unit = {"RUB": "₽", "EUR": "€", "CNY": "¥", "USD": "$"}[s.currency]
@@ -210,7 +212,7 @@ def explain(o, s, calc, changes, reason, eligible):
                 calc.get("incomeIssue") or "Для дохода нужна отдельная шкала ставок."
             )
     else:
-        summary = f"За {calc['days']} {day_label(calc['days'])} доход составит {money_label(income)} {unit}."
+        summary = f"За {calc['days']} {day_label(calc['days'])} доход составил бы {money_label(income)} {unit}."
         action = "Проверьте, как меняется результат при другой сумме и сроке."
         if calc.get("shifted"):
             summary += " Дата возврата сдвигается на рабочий день."
@@ -254,20 +256,55 @@ def balance_effect(offer, scenario, result):
     )
 
 
+def outside_observations(o, state, day, now):
+    """Do not project an out-of-date, undated offer into the present or the future."""
+    if (
+        not o.estimate_from
+        or o.example
+        or state not in {"failed", "archive", "waiting", "stale"}
+    ):
+        return False
+    if day >= now.astimezone(store.TZ).date():
+        return True
+    try:
+        for m in o.sources:
+            if o.rate_from and m.kind == "book":
+                continue
+            # The last proven copy, not a failed attempt, bounds the
+            # period for which an old snapshot remains informative.
+            last = observations.instant(m.last)
+            if not last or last > now or day > last.astimezone(store.TZ).date():
+                return True
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return True
+    return False
+
+
 def evaluate(o, versions, conflict, issues, query, now, group_status):
     s = query.scenario
     meta = o.as_dict(now)
-    calculation = calculate(s, o.rules)
     periods = history(versions, s, now)
     permitted = meta["verified"]
     caution = meta["reason"]
-    if conflict or terms.conflicts(o, issues):
+    conflict = conflict or terms.conflicts(o, issues)
+    needs_refresh = outside_observations(o, meta["status"], s.start, now)
+    if conflict:
         caution = (
             "Есть разные условия или ещё не разобранная редакция. Требуется сверка."
         )
         permitted = False
         meta["status"] = "conflict"
-    elif not calculation["availableForPlacement"]:
+        meta["verified"] = False
+    elif needs_refresh:
+        caution += " Для оценки на эту дату нужно повторно получить условия."
+        permitted = False
+    if conflict or needs_refresh:
+        calculation = dict(
+            availableForPlacement=False, income=None, reason=caution, sourceIssue=True
+        )
+    else:
+        calculation = calculate(s, o.rules)
+    if not calculation["availableForPlacement"]:
         permitted = False
         caution = calculation["reason"]
     elif calculation.get("conditional"):
@@ -299,8 +336,12 @@ def evaluate(o, versions, conflict, issues, query, now, group_status):
     meta["reason"] = caution
     if conflict:
         # Avoid selecting a valid-looking value from conflicting versions.
-        calculation = dict(availableForPlacement=False, income=None, reason=caution)
-        meta["proof"] = [p for v in versions if v.applies(s.start) for p in v.proof]
+        meta["proof"] = [
+            p
+            for v in versions
+            if (selected := v.for_day(s.start))
+            for p in selected.proof
+        ]
     return dict(
         offer=meta,
         result=calculation,
@@ -359,6 +400,23 @@ def public_terms(bank, name, notice, scenario):
     return indication
 
 
+def missing_edition(versions, day, currency):
+    eligible = [o for o in versions if o.rules.currency == currency] or versions
+    bounds = [
+        (o.earlier or o).estimate_from
+        for o in eligible
+        if (o.earlier or o).estimate_from
+    ]
+    if bounds and day < min(bounds):
+        if eligible[0].code == "bspb-tax":
+            return "Чтобы рассчитать резерв на эту дату, нужно сверить начало действия правил отчислений с реестром банка."
+        return (
+            "В источниках нет даты начала действия. "
+            f"Для оценки есть данные с {min(bounds):%d.%m.%Y}."
+        )
+    return "На выбранную дату нет применимой редакции."
+
+
 def comparison(s, query: Comparison, now=None):
     now = now or datetime.now(store.TZ)
     scenario = query.scenario
@@ -389,22 +447,19 @@ def comparison(s, query: Comparison, now=None):
     }
     rows = []
     missing = {}
-    matching = {
-        o.bank
-        for o in offers
-        if o.applies(scenario.start) and o.rules.currency == scenario.currency
-    }
+    # If a bank has terms in the requested currency, do not let an older
+    # schedule for a different currency hide the gap in its history.
+    matching = {o.bank for o in offers if o.rules.currency == scenario.currency}
     for versions in terms.group_offers(offers).values():
         offer, conflict = terms.choose(versions, scenario.start)
         if not offer:
-            missing[versions[0].bank] = (
-                "Чтобы рассчитать резерв на эту дату, нужно сверить начало действия правил отчислений с реестром банка."
-                if any(
-                    o.estimate_from and scenario.start < o.estimate_from
-                    for o in versions
+            if (
+                versions[0].bank not in missing
+                or versions[0].rules.currency == scenario.currency
+            ):
+                missing[versions[0].bank] = missing_edition(
+                    versions, scenario.start, scenario.currency
                 )
-                else "На выбранную дату нет применимой редакции."
-            )
             continue
         # Show currency alternatives as unavailable only when the bank has no match.
         if offer.bank in matching and offer.rules.currency != scenario.currency:

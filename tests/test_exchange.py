@@ -436,6 +436,44 @@ def test_verified_bank_identifier_preserves_reports_but_not_revoked_membership(
         federation.resolve(verified)
 
 
+def test_placement_api_keeps_estimate_dates_separate_from_effective_dates(
+    client, monkeypatch
+):
+    import test_placements as sample
+
+    from app import placements, snapshots
+
+    state = sample.dataset("modul")
+    monkeypatch.setattr(snapshots, "read", lambda *keys: state)
+    page = sample.help_page()
+    page.item.update(first="2026-12-28T21:15:00Z", last=sample.NOW.isoformat())
+    monkeypatch.setattr(
+        placements, "identify", lambda _, now: sample.reader.extract([page], now=now)
+    )
+    fn = placements.comparison
+    monkeypatch.setattr(placements, "comparison", lambda st, q: fn(st, q, sample.NOW))
+    headers = bearer(issue())
+
+    def compare(day):
+        payload = sample.request(product="deposit", days=14, start=day).model_dump(
+            mode="json", exclude={"hypothesis"}
+        )
+        payload["banks"] = ["modul"]
+        response = client.post("/v1/placements", headers=headers, json=payload)
+        assert response.status_code == 200
+        return response.json()
+
+    absent = compare("2026-12-28")
+    assert not absent["items"] and "29.12.2026" in absent["gaps"][0]["reason"]
+    for state_name in ("ok", "error"):
+        page.attempt["state"] = state_name
+        (row,) = compare("2026-12-30")["items"]
+        assert row["estimate_from"] == "2026-12-29" and row["valid_from"] is None
+        assert row["income"] is row["rank"] is None and not row["comparable"]
+        assert row["status"] == ("undated" if state_name == "ok" else "failed")
+        assert row["evidence"]
+
+
 def test_valid_costs_and_income_publish_only_comparable_quotes(client, monkeypatch):
     import test_placements as sample
     from test_indices import DAY1, DAY2, add, data, query

@@ -141,6 +141,10 @@ class Placement(Strict):
     code: str
     title: str
     edition_as_of: date | None = None
+    estimate_from: date | None = Field(
+        default=None,
+        description="Первая дата, на которую достаточно данных для предварительной оценки. Дата начала действия условия указывается отдельно в valid_from.",
+    )
     valid_from: date | None
     valid_to: date | None
     variant: Variant | None
@@ -216,6 +220,7 @@ def income(query: PlacementQuery) -> Income:
                 code=o["code"],
                 title=o["title"],
                 edition_as_of=o.get("editionAsOf"),
+                estimate_from=o.get("estimateFrom"),
                 valid_from=o["validFrom"],
                 valid_to=o["validTo"],
                 variant=o.get("variant"),

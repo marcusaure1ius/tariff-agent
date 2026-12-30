@@ -1071,7 +1071,7 @@ function Proof({ p, excerpt = true }) {
           {p.title}
         </button>
         <span className="savMeta">
-          {p.loc} · {date(p.last, true)} МСК · {p.hash.slice(0, 10)}
+          {p.loc} · {date(p.last, true) + "\u00a0МСК"} · {p.hash.slice(0, 10)}
         </span>
       </div>
       {excerpt && <blockquote>{p.quote}</blockquote>}
@@ -1305,7 +1305,11 @@ function Evidence({ row, unit }) {
                 ? "Редакция на " +
                   day(o.editionAsOf) +
                   (o.validTo ? " · по " + day(o.validTo) : "")
-                : "Без даты вступления"}
+                : o.estimateFrom
+                  ? "Данные для оценки с " +
+                    day(o.estimateFrom) +
+                    " · начало действия не указано"
+                  : "Без даты вступления"}
         </span>
       </div>
       <div className="plLocalTabs">
@@ -1319,8 +1323,12 @@ function Evidence({ row, unit }) {
         <>
           <p className="plThesis">{insight.summary}</p>
           <BalanceDifference row={row} unit={unit} />
-          <p>{o.description}</p>
-          <p className="savMeta">{o.caution}</p>
+          {!r.sourceIssue && (
+            <>
+              <p>{o.description}</p>
+              <p className="savMeta">{o.caution}</p>
+            </>
+          )}
           {insight.changes?.map((x) => (
             <p key={x.after}>
               С {day(x.after)} разница в доходе по той же операции ·{" "}
@@ -1345,7 +1353,7 @@ function Evidence({ row, unit }) {
           )}
           <Statement r={r} unit={unit} />
           <BalanceDifference row={row} unit={unit} />
-          {rules.base && (
+          {!r.sourceIssue && rules.base && (
             <>
               <h3>
                 {methods[rules.method]} ·{" "}
@@ -1384,7 +1392,7 @@ function Evidence({ row, unit }) {
               />
             </>
           )}
-          {rules.windows.length > 0 && (
+          {!r.sourceIssue && rules.windows.length > 0 && (
             <Table
               headers={["Регистрация в ДБО, МСК", "Ставка годовых"]}
               rows={rules.windows.map((w) => [
@@ -1393,7 +1401,7 @@ function Evidence({ row, unit }) {
               ])}
             />
           )}
-          {rules.terms.length > 0 && (
+          {!r.sourceIssue && rules.terms.length > 0 && (
             <Table
               headers={["Срок", "Ставка годовых"]}
               rows={rules.terms.map((t) => [
@@ -1414,6 +1422,13 @@ function Evidence({ row, unit }) {
       {tab === "proof" && (
         <>
           <p>{o.reason}</p>
+          {r.sourceIssue && o.status !== "conflict" && (
+            <>
+              <h3>Сохранённое описание</h3>
+              <p>{o.description}</p>
+              <p className="savMeta">{o.caution}</p>
+            </>
+          )}
           {o.proof.map((p, i) => (
             <Proof p={p} key={p.id + i} />
           ))}
@@ -1545,7 +1560,7 @@ function Result({ result, data }) {
                           {x.bankName}
                         </b>
                         <small>{o.title}</small>
-                        {o.variant?.deadline && (
+                        {!r.sourceIssue && o.variant?.deadline && (
                           <small>
                             До {o.variant.deadline} МСК · от{" "}
                             {value(o.rules.minimum, unit)}
@@ -1555,6 +1570,7 @@ function Result({ result, data }) {
                     </span>
                     <span data-caption="Годовых">
                       {!r.availableForPlacement &&
+                      !r.sourceIssue &&
                       o.variant?.deadline &&
                       o.rules.windows.length === 1 ? (
                         <>
@@ -1577,6 +1593,8 @@ function Result({ result, data }) {
                           <Check size={14} />
                           Сопоставимо
                         </>
+                      ) : r.sourceIssue ? (
+                        reasons[o.status]
                       ) : !r.availableForPlacement ? (
                         "Недоступно"
                       ) : o.status === "verified" ? (

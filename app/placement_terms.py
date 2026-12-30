@@ -73,6 +73,40 @@ class Offer:
     # Internal lower bound for an undated estimate. It is never an effective
     # date, a change point or evidence that the contract was in force.
     estimate_from: date | None = None
+    # When a later source extends a previously usable scenario, retain
+    # the version supported before that extra condition was observed.
+    earlier: "Offer | None" = None
+
+    def for_day(self, day):
+        if self.applies(day):
+            return self
+        if self.earlier and self.estimate_from and day < self.estimate_from:
+            return self.earlier if self.earlier.applies(day) else None
+        return None
+
+    def observed_window(self, now):
+        """Bound undated assumptions by the day their supporting set was complete."""
+        if self.start or self.edition_as_of or self.transfer_from:
+            return self
+        days = []
+        for material in self.sources:
+            # The book separately certifies the effective date of the interest
+            # rate. Only the undated transfer service needs an observation.
+            if self.rate_from and material.kind == "book":
+                continue
+            first = observations.instant(material.first)
+            if first is None or (now is not None and first > now):
+                raise ValueError("Нет подтверждённой даты первого наблюдения")
+            days.append(first.astimezone(store.TZ).date())
+        if self.estimate_from:
+            days.append(self.estimate_from)
+        if not days:
+            raise ValueError("Нет даты наблюдения для предварительной оценки")
+        first_day = max(days)
+        earlier = self.earlier.observed_window(now) if self.earlier else None
+        if earlier and earlier.estimate_from == first_day:
+            earlier = None
+        return replace(self, estimate_from=first_day, earlier=earlier)
 
     @property
     def product(self):
@@ -171,6 +205,7 @@ class Offer:
             caution=self.caution,
             balanceDifference=self.balance_difference,
             rateFrom=self.rate_from,
+            estimateFrom=self.estimate_from,
             transferFrom=self.transfer_from,
             rateSeen=self.rate_seen,
             status=state,
@@ -707,7 +742,15 @@ def extract(materials, *, now=None):
                     offers.append(joined)
             except (ValueError, KeyError, ArithmeticError):
                 issues.append(tax_pages[0])
-    return offers, issues
+    bounded = []
+    for o in offers:
+        try:
+            bounded.append(o.observed_window(now))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            for material in o.sources:
+                if not any(material is item for item in issues):
+                    issues.append(material)
+    return bounded, issues
 
 
 def edition_count(offers):
@@ -733,7 +776,7 @@ def group_offers(offers):
 
 def choose(versions, dt):
     # A special rate publication overrides a general table only inside its window.
-    pool = [o for o in versions if o.applies(dt)]
+    pool = [choice for o in versions if (choice := o.for_day(dt))]
     if not pool:
         return None, False
     # A grid first observed later must never leak into a historical

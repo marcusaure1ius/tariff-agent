@@ -8,9 +8,11 @@ This is a regression, not the independently sampled accuracy assessment.
 import argparse
 import hashlib
 import re
+from datetime import date, datetime
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -83,13 +85,73 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
                 seen.add(key)
         return item
 
+    def savings_window(row, amount):
+        """Check both sides of the observation window, separately from the arithmetic."""
+        info = row["offer"]
+        proof = info["proof"]
+        days = [
+            datetime.fromisoformat(part["first"])
+            .astimezone(ZoneInfo("Europe/Moscow"))
+            .date()
+            for part in proof
+        ]
+        day = max(days)
+        label = info["code"] + " · " + str(amount)
+        add(
+            "savings",
+            label + " · время сбора не подменяет дату действия",
+            info["estimateFrom"] == day.isoformat()
+            and not info["validFrom"]
+            and not info["verified"]
+            and not info["comparable"]
+            and not row["history"]
+            and row["rank"] is None
+            and day <= date(2026, 12, 30),
+        )
+        # Preserve the original 29 December controls. If the evidence was
+        # assembled on 30 December, absence on 29 is mandatory.
+        before = (
+            page.post(
+                "/api/placements/compare",
+                json=dict(
+                    banks=[info["bank"]],
+                    scenario=dict(
+                        product="savings", amount=amount, start="2026-12-29", days=1
+                    ),
+                ),
+            )
+            .raise_for_status()
+            .json()
+        )
+        if day <= date(2026, 12, 29):
+            matching = [x for x in before["rows"] if x["offer"]["code"] == info["code"]]
+            valid = (
+                len(matching) == 1
+                and matching[0]["offer"]["proof"] == proof
+                and matching[0]["result"]["income"] == row["result"]["income"]
+                and matching[0]["rank"] is None
+                and not matching[0]["offer"]["comparable"]
+            )
+        else:
+            valid = (
+                not before["rows"]
+                and not before["compared"]
+                and any(
+                    x["bank"] == info["bank"]
+                    and day.strftime("%d.%m.%Y") in x["reason"]
+                    for x in before["gaps"]
+                )
+            )
+        add("savings", label + " · применимость 29 декабря", valid)
+
     savings = quote("savings", "sber-demand", SBER_DOC)
     add(
         "savings",
         "Один входящий остаток",
         Decimal(savings["result"]["income"]) == projected(1000000, 700, 1),
     )
-    example = quote("savings", "vtb-illustration")
+    example = quote("savings", "vtb-illustration", start="2026-12-30")
+    savings_window(example, 1000000)
     add(
         "savings",
         "Пример прогрессивной шкалы",
@@ -589,7 +651,14 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
             (5000000, 320),
             (5000001, 350),
         ]:
-            example = quote("savings", "ubrr-rko-balance", *agreements, amount=amount)
+            example = quote(
+                "savings",
+                "ubrr-rko-balance",
+                *agreements,
+                amount=amount,
+                start="2026-12-30",
+            )
+            savings_window(example, amount)
             out = example["result"]
             add(
                 "savings",
