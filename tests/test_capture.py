@@ -277,3 +277,95 @@ def test_recovery_preserves_job_times_and_stops_if_there_is_newer_data():
     assert job["errors"]["alfa"].endswith("1")
     with pytest.raises(RuntimeError):
         recover_capture.replay(None, "1", "alfa", True)
+
+
+def test_archive_diagnostic_from_names_only_is_bounded_and_not_a_partial_rate(
+    monkeypatch,
+):
+    from zipfile import ZipFile
+
+    bundle = packed(
+        {
+            "private.pdf": "",
+            "архив/B.DOC": "",
+            "A.DOC": "",
+            "архив/NESTED.ZIP": "",
+            "~$private.docx": "",
+            "место/": "",
+            "договор.docx": "",
+            "A.xLsX": "",
+        }
+    )
+
+    def unexpected(*a, **kw):
+        pytest.fail("A blocked archive may be inventoried without reading attachments")
+
+    monkeypatch.setattr(ZipFile, "open", unexpected)
+    assert process_capture.project(check_for(bundle), lambda _: bundle) == 1
+    s = store.load()
+    assert not s["docs"]
+    record = s["checks"]["alfa"]
+    (attempt,) = record["attempts"]
+    assert attempt["state"] == "parse_error"
+    msg = attempt["reason"]
+    for item in ("PDF × 1", "DOCX × 1", "DOC × 2", "ZIP × 1", "прочие × 1", "XLSX × 1"):
+        assert item in msg
+    assert "private" not in str(record) and "архив/" not in str(record)
+    assert not record["freshness"]["tariffs"]["lastSuccess"]
+
+
+def test_bundle_failure_keeps_other_scope_at_same_url_readable():
+    broken, readable = packed({"a.doc": "x"}), workbook(299)
+    bank = check_for(broken)
+    m = [
+        check_for(data)
+        .materials[0]
+        .model_copy(update={"region": city, "observed_at": bank.started_at})
+        for data, city in [(broken, "Казань"), (readable, "Пермь")]
+    ]
+    report = dict(count=2, failed=[], logs=[])
+    check = Check.model_validate(
+        {**bank.model_dump(), "materials": m, "report": report}
+    )
+    blobs = {i.digest: d for i, d in zip(m, [broken, readable], strict=True)}
+    assert process_capture.project(check, blobs.__getitem__) == 1
+    assert process_capture.project(check, blobs.__getitem__) == 1
+    s = store.load()
+    assert len(s["check_history"]) == len(s["docs"]) == 1
+    attempts = {x["region"]: x for x in s["checks"]["alfa"]["attempts"]}
+    assert attempts["Казань"]["state"] == "parse_error"
+    assert "DOC × 1" in attempts["Казань"]["reason"]
+    assert attempts["Пермь"]["state"] == "ok"
+    assert attempts["Пермь"]["reason"] == "Документ получен"
+
+
+def test_receipts_from_the_previous_processor_keep_the_original_diagnosis():
+    from app import observations
+
+    record = dict(
+        files=[dict(url=URL)],
+        date="2026-12-30T06:03:17+03:00",
+        processingErrors=[[URL, "DocumentBundle"]],
+    )
+    (attempt,) = observations.sources(record, False)
+    assert attempt["state"] == "parse_error"
+    assert attempt["reason"].startswith("Получен ZIP с вложениями")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_same_url_two_different_editions_cannot_conceal_read_failure(reverse):
+    from app import observations
+
+    files = [
+        dict(url=URL, revision="A", parseFailure="DocumentBundle"),
+        dict(url=URL, revision="B"),
+    ]
+    if reverse:
+        files.reverse()
+    (attempt,) = observations.sources(
+        dict(
+            date="2026-12-30", files=files, processingErrors=[[URL, "DocumentBundle"]]
+        ),
+        False,
+    )
+    assert attempt["state"] == "parse_error"

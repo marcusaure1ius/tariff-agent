@@ -30,7 +30,7 @@ def projected(rubles, basis_points, days):
     return Decimal(int(cents + Fraction(1, 2))) / 100
 
 
-def validate(page, checks, *, delo=False, extended=False):
+def validate(page, checks, *, delo=False, extended=False, balances=False):
     def add(product, case, test):
         checks.setdefault(product, []).append(
             dict(case=case, outcome="pass" if test else "fail")
@@ -362,6 +362,95 @@ def validate(page, checks, *, delo=False, extended=False):
             and bool(missing["result"]["incomeIssue"])
             and missing["rank"] is None,
         )
+    if balances:
+        for code, url in [
+            ("tbank-reserve", "https://www.tbank.ru/business/cashbox"),
+            ("raif-reserve", "https://www.raiffeisen.ru/business/dist/piggy-bank"),
+        ]:
+
+            def reserve(source):
+                return quote(
+                    "tax",
+                    code,
+                    amount=0,
+                    share=6,
+                    days=3,
+                    flows=[dict(day="2026-12-29", kind=source, amount="100000.01")],
+                )
+
+            sales = reserve("sales")
+            add(
+                "tax",
+                code + " · отчисление с выручки без обещания дохода",
+                Decimal(sales["result"]["transferred"]) == 6000
+                and Decimal(sales["result"]["available"]) == Decimal("94000.01")
+                and sales["result"]["income"] is None
+                and not sales["offer"]["comparable"]
+                and sales["rank"] is None
+                and all(
+                    p["kind"] == "page" and p["url"].rstrip("/") == url
+                    for p in sales["offer"]["proof"]
+                ),
+            )
+            credit = reserve("credit")
+            add(
+                "tax",
+                code + " · правила для кредитов не подтверждены",
+                not credit["result"]["availableForPlacement"]
+                and credit["result"]["income"] is None,
+            )
+            interest = reserve("interest")
+            add(
+                "tax",
+                code + " · проценты с депозита",
+                (
+                    Decimal(interest["result"]["transferred"]) == 6000
+                    if code == "tbank-reserve"
+                    else not interest["result"]["availableForPlacement"]
+                ),
+            )
+        agreements = (
+            "9f37b3f068f7b743205e970e99972ce3ec29eac16fcc240a390966cf04fa892f",
+            "27d5a18763ea9852aeee49a2fdb4b766d42003967c966d2ccbf4d24a712a83ae",
+        )
+        for amount, points in [
+            (500000, None),
+            (500001, 150),
+            (1000000, 150),
+            (1000001, 200),
+            (2000000, 200),
+            (2000001, 300),
+            (3000000, 300),
+            (3000001, 320),
+            (5000000, 320),
+            (5000001, 350),
+        ]:
+            example = quote("savings", "ubrr-rko-balance", *agreements, amount=amount)
+            out = example["result"]
+            add(
+                "savings",
+                f"УБРиР · весь входящий остаток {amount} ₽",
+                (
+                    out["income"] is None
+                    if points is None
+                    else Decimal(out["income"]) == projected(amount, points, 1)
+                    and Decimal(out["rate"]) == Decimal(points) / 100
+                )
+                and example["rank"] is None
+                and not example["offer"]["comparable"]
+                and example["offer"]["variant"]["packages"]
+                == ["Бизнес-Класс", "Премиум-Класс"]
+                and {
+                    p["hash"]
+                    for p in example["offer"]["proof"]
+                    if p["kind"] == "book" and p["loc"] == "Стр. 1"
+                }
+                == set(agreements)
+                and any(
+                    p["kind"] == "page" and "1,50%" in p["quote"]
+                    for p in example["offer"]["proof"]
+                ),
+            )
     return len(seen)
 
 
@@ -370,6 +459,7 @@ def main():
     parser.add_argument("revision")
     parser.add_argument("--delo", action="store_true")
     parser.add_argument("--extended", action="store_true")
+    parser.add_argument("--balances", action="store_true")
     args = parser.parse_args()
     if not __debug__ or not re.fullmatch("[a-f0-9]{40}", args.revision):
         raise ValueError("Укажите полный SHA сборки")
@@ -389,7 +479,13 @@ def main():
         u, p = Path(".local/test-stage/access.txt").read_text().splitlines()[:2]
         client.post("/api/login", json=dict(username=u, password=p)).raise_for_status()
         try:
-            n = validate(client, checks, delo=args.delo, extended=args.extended)
+            n = validate(
+                client,
+                checks,
+                delo=args.delo,
+                extended=args.extended,
+                balances=args.balances,
+            )
             check_build()
         finally:
             client.post("/api/logout").raise_for_status()

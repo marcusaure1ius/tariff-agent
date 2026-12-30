@@ -34,6 +34,13 @@ def channel(kind):
     )
 
 
+def parse_reason(reason):
+    return {
+        "DocumentBundle": "Получен ZIP с вложениями. Нужен отдельный тарифный сборник.",
+        "LegacyWord": "Файл DOC старого формата. Нужна копия DOCX или PDF.",
+    }.get(reason, "Не удалось разобрать документ · " + reason)
+
+
 def sources(result, is_feed):
     """Collapse transports only for the same URL, scope and purpose."""
     records = {}
@@ -84,30 +91,38 @@ def sources(result, is_feed):
                 "deferred",
                 "Ссылка ожидает следующего обхода. Запрос не отправляли.",
             )
+    scoped_failures = set()
     for item in result.get("files", []):
         url = item["url"]
         region, segment = item.get("region", ""), item.get("segment", "")
         previous = records.get((url, "file", region, segment), {})
+        failure = item.get("parseFailure")
+        message = "Документ получен"
+        if failure:
+            scoped_failures.add((url, failure))
+            message = item.get("bundleNote") or parse_reason(failure)
+        elif previous.get("state") == "parse_error":
+            # Multiple editions from one scoped address in the same run.
+            # A readable file must not erase a different failed revision.
+            continue
         add(
             url,
             "file",
-            "ok",
-            "Документ получен",
+            "parse_error" if failure else "ok",
+            message,
             region,
             segment,
             previous.get("method", ""),
             time=item.get("observed"),
         )
+    # Old receipts stored only [url, type]. New ones distinguish two editions
+    # from the same address requested for different regions or segments.
     for url, reason in result.get("processingErrors", []):
+        if (url, reason) in scoped_failures:
+            continue
         for record in records.values():
             if record["url"] == url or record["url"] == urldefrag(url).url:
-                record.update(
-                    state="parse_error",
-                    reason={
-                        "DocumentBundle": "Получен ZIP с вложениями. Нужен отдельный тарифный сборник.",
-                        "LegacyWord": "Файл DOC старого формата. Нужна копия DOCX или PDF.",
-                    }.get(reason, "Не удалось разобрать документ · " + reason),
-                )
+                record.update(state="parse_error", reason=parse_reason(reason))
     return list(records.values())
 
 

@@ -3,6 +3,7 @@
 import re
 import stat
 import unicodedata
+from collections import Counter
 from contextlib import closing
 from io import BytesIO
 from threading import Lock
@@ -38,24 +39,47 @@ def read_file(blob):
         raise ValueError("Не удалось открыть документ в указанном формате") from exc
 
 
+def _bundle_summary(archive):
+    """Show format counts only. Never log client filenames or inspect temporary files."""
+    groups = ("PDF", "DOCX", "XLSX", "XLS", "DOC", "ZIP", "прочие")
+    counts = Counter()
+    for item in archive.infolist():
+        if item.is_dir():
+            continue
+        name = item.filename.replace("\\\\", "/").rsplit("/", 1)[-1]
+        _, dot, ext = name.rpartition(".")
+        fmt = ext.upper()
+        if name.startswith("~$") or not dot or fmt not in groups:
+            fmt = "прочие"
+        counts[fmt] += 1
+    if not counts:
+        return "ZIP без документов. Нужен отдельный тарифный сборник."
+    summary = ", ".join(f"{key} × {counts[key]}" for key in groups if counts[key])
+    return f"Состав ZIP по расширениям · {summary}. Нужен отдельный тарифный сборник."
+
+
 def _pdf_bundle(archive):
     """Index small, flat public PDF packs as reference material, never as one rate table."""
     entries = archive.infolist()
     if not 1 <= len(entries) <= 12 or sum(i.file_size for i in entries) > MAX_BYTES:
         raise word.DocumentBundle("Нужен отдельный документ из архива")
     seen = set()
-    pages = {}
+    validated = []
     for item in entries:
         name = unicodedata.normalize("NFC", item.filename).strip()
         if (
             item.flag_bits & 1
             or stat.S_ISLNK(item.external_attr >> 16)
+            or name.startswith("~$")
             or any(unicodedata.category(ch).startswith("C") for ch in name)
             or not re.fullmatch(r"[^/\\:]{1,236}\.pdf", name, re.I)
             or name.casefold() in seen
         ):
             raise word.DocumentBundle("Нужен отдельный PDF из архива")
         seen.add(name.casefold())
+        validated.append((item, name))
+    pages = {}
+    for item, name in validated:
         payload = archive.read(item)
         if not payload.startswith(b"%PDF"):
             raise word.DocumentBundle("Вложение архива не является PDF")
@@ -99,7 +123,11 @@ def _read_file(blob):
                     raise ValueError("Неоднозначный тип документа")
                 return "docx", word.read(z)
             if "xl/workbook.xml" not in z.namelist():
-                return _pdf_bundle(z)
+                try:
+                    return _pdf_bundle(z)
+                except word.DocumentBundle as exc:
+                    exc.summary = _bundle_summary(z)
+                    raise
         wb = openpyxl.load_workbook(book, read_only=True, data_only=True)
         tables = (
             (

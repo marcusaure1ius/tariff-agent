@@ -17,6 +17,8 @@ MAX_NODES = 85000
 class DocumentBundle(ValueError):
     """A ZIP with multiple documents cannot be treated as a single current book."""
 
+    summary = ""
+
 
 class LegacyWord(ValueError):
     """Word 97–2003 uses OLE, not the spreadsheet format."""

@@ -6,7 +6,7 @@ import time
 
 from psycopg import Error as DatabaseError
 
-from . import catalog_scan, db, market, store
+from . import catalog_scan, db, market, store, word
 from .capture_contract import Check, Request
 from .sources import feeds
 
@@ -97,7 +97,11 @@ def project(check, read):
             result.setdefault("processingErrors", []).append(
                 [item.url, type(exc).__name__]
             )
-            message = "Файл получен, не разобран · " + type(exc).__name__
+            evidence["parseFailure"] = type(exc).__name__
+            if isinstance(exc, word.DocumentBundle) and exc.summary:
+                message = evidence["bundleNote"] = exc.summary
+            else:
+                message = "Файл получен, не разобран · " + type(exc).__name__
         result["files"].append(dict(url=item.url, **scope, **evidence))
         result["logs"].append([item.url, message])
     if check.catalog:
