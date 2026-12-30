@@ -99,7 +99,7 @@ def test_business_day_qualification_does_not_travel_into_an_earlier_overnight(
     tariff = synthetic_overnight()
     accept_test_format(monkeypatch, tariff)
     contract = contract_doc(monkeypatch)
-    tariff.item["date"] = (NOW - timedelta(days=1)).isoformat()
+    tariff.item.update(date=(NOW - timedelta(days=1)).isoformat(), last=NOW.isoformat())
     plans, issues = terms.extract([tariff, contract], now=NOW)
     assert not issues and len(plans) == 3
     for extended in plans:

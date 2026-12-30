@@ -581,6 +581,7 @@ def check_price_history():
 def check_page_history():
     """A partial refresh must not erase a prior page manifest in compact SQL views."""
     from app import placement_data, snapshots
+    from app.capture_contract import identity
     from app.source_map import PLACEMENTS
 
     bank = "alfa"
@@ -599,9 +600,26 @@ def check_page_history():
         latestCheck="complete",
     )
     visit = dict(url=url, channel="tariffs", kind="page", state="ok", at=first)
+    # A bank can replace a document by a landing page at the same link.
+    book = dict(
+        bank=bank,
+        url=url,
+        id="stored",
+        kind="pdf",
+        hash="b" * 64,
+        date="2026-12-23T03:00:00+03:00",
+        active=True,
+    )
+    receipt = dict(
+        url=url,
+        id="complete",
+        observed=first,
+        revision=identity("revision.v1", bank, url, "", "", book["hash"]),
+    )
     original_check = dict(
         key=bank,
         date=first,
+        files=[receipt],
         captureId="complete",
         pageIds=[saved["id"]],
         attempts=[visit],
@@ -642,6 +660,13 @@ def check_page_history():
                     )
                     assert view["check_history"][0]["pageIds"] == [saved["id"]]
                     assert view["check_history"][1]["pageIds"] == []
+                    assert view["check_history"][0]["files"] == [receipt]
+                    docs = dict(view, docs=[book], official_pages=[])
+                    (version,) = placement_data.prepare(
+                        docs, banks=[bank], product="deposit"
+                    ).files
+                    assert version.first == book["date"] and version.last == first
+                    assert version.receipt_missing == (not expected)
 
             verify([saved["id"]])
             # A subsequent visit of the federal address really did fail to retain a page.

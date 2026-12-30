@@ -139,6 +139,11 @@ class Offer:
                 "failed",
                 "При последней проверке источник не удалось прочитать. Сохранён предыдущий документ.",
             )
+        if any(m.receipt_missing for m in self.sources):
+            return (
+                "waiting",
+                "Адрес открылся, но получение этой редакции файла не подтверждено. Сохранена предыдущая версия.",
+            )
         if "waiting" in states:
             return (
                 "waiting",

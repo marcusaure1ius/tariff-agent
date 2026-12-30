@@ -252,7 +252,7 @@ def test_index_with_browser_capture_never_mixes_two_documents(mode, monkeypatch)
 )
 def test_loss_of_the_registry_cannot_extend_the_validity_window(boundary):
     appendix, full, registry, grid = materials()
-    appendix.item["date"] = "2026-12-28T22:30:00+00:00"
+    appendix.item.update(date="2026-12-28T22:30:00+00:00", last=NOW.isoformat())
     effective = b.EFFECTIVE
     registry.attempt["at"] = (
         NOW - timedelta(days=1) + timedelta(seconds=1)

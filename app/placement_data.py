@@ -17,6 +17,7 @@ from . import (
     sources,
     store,
 )
+from .capture_contract import identity
 from .collect import trusted
 from .source_map import TOPIC
 
@@ -96,10 +97,54 @@ def status_sentence(line, product):
     return None
 
 
+def file_scope(item):
+    return item["url"], item.get("region", ""), item.get("segment", "")
+
+
+def file_manifest(check):
+    """Index exact links in one capture. Multiple versions at a scope are ambiguous."""
+    entries = check.get("files")
+    if not isinstance(entries, (list, tuple)):
+        return {}
+    result = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("url"), str):
+            continue
+        key = file_scope(entry)
+        if all(isinstance(part, str) for part in key):
+            result[key] = entry if key not in result else None
+    return result
+
+
+def file_revision(item, when, check, receipt, parsed):
+    """A repeated GET must identify the bytes read in this particular check."""
+    if (
+        not receipt
+        or receipt.get("parseFailure")
+        or not check.get("captureId")
+        or receipt.get("id") != check["captureId"]
+        or item.get("channel", "tariffs") != "tariffs"
+        or item.get("state") != "ok"
+    ):
+        return None
+    revision = receipt.get("revision")
+    if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
+        return None
+    try:
+        if (
+            receipt.get("observed") and parsed(receipt["observed"]) != parsed(when)
+        ) or parsed(when) > parsed(check.get("date")):
+            return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return revision
+
+
 def attempts(s, banks=None):
     """Collapse transports for the same timestamp but keep exact geography and failed parses."""
     index = {}
     latest_slot = {}
+    received = defaultdict(dict)
     scopes = {}
     priority = {"parse_error": 4, "ok": 3, "error": 2}
     instants = {}
@@ -115,11 +160,13 @@ def attempts(s, banks=None):
     for bank, check in [*history, *s.get("checks", {}).items()]:
         if banks is not None and bank not in banks:
             continue
+        indexed = "captureId" in check or "files" in check
+        files = file_manifest(check) if indexed else {}
         for item in check.get("attempts", []):
             if not item.get("url") or item.get("channel") in {"news", "catalog"}:
                 continue
             # An address can occur in many runs and on multiple transports.
-            raw = item["url"], item.get("region", ""), item.get("segment", "")
+            raw = file_scope(item)
             if raw not in scopes:
                 scopes[raw] = roster.key(item)
             key = bank, scopes[raw]
@@ -131,12 +178,23 @@ def attempts(s, banks=None):
                 if key not in latest_slot or parsed(when) > parsed(latest_slot[key]):
                     latest_slot[key] = when
                 continue
+            revision = (
+                file_revision(item, when, check, files.get(raw), parsed)
+                if indexed
+                else None
+            )
+            if revision:
+                prior = received[key].get(revision)
+                if not prior or parsed(when) > parsed(prior):
+                    received[key][revision] = when
             if previous and (
                 parsed(previous["at"]),
                 priority.get(previous["state"], 0),
             ) >= (parsed(when), priority.get(item.get("state"), 0)):
                 continue
             visit = dict(item, at=when)
+            if indexed:
+                visit["_edition"] = revision
             if "pageIds" in check or check.get("captureId"):
                 # Keep the manifest on its own visit, even if a newer
                 # partial check only touched another address.
@@ -146,6 +204,8 @@ def attempts(s, banks=None):
                     check.get("date"),
                 )
             index[key] = visit
+    for key, editions in received.items():
+        index[key]["_received"] = editions
     for key, at in latest_slot.items():
         if key not in index:
             index[key] = dict(
@@ -173,23 +233,56 @@ class Material:
         return self.item.get("first") or self.item["date"]
 
     @property
+    def revision(self):
+        profile = self.item.get("profile") or self.item
+        return identity(
+            "revision.v1",
+            self.bank,
+            self.url,
+            profile.get("region") or "",
+            profile.get("segment") or "",
+            self.item["hash"],
+        )
+
+    @property
+    def receipt_missing(self):
+        if (
+            self.kind != "book"
+            or not self.item.get("active")
+            or self.attempt.get("state") != "ok"
+        ):
+            return False
+        if "_edition" in self.attempt:
+            return self.attempt["_edition"] != self.revision
+        # Old local snapshots may not have a manifest. They can still
+        # describe the original observation, never a new copy.
+        try:
+            return bool(self.item.get("capture")) and stamp(
+                self.attempt.get("at")
+            ) > stamp(self.last)
+        except (TypeError, ValueError, KeyError, OverflowError):
+            return True
+
+    @property
     def last(self):
         observed = self.item.get("last") or self.first
-        if (
-            self.kind == "book"
-            and self.attempt.get("state") == "ok"
-            and self.item.get("active")
-        ):
-            return observations.latest(observed, self.attempt.get("at"))
+        if self.kind == "book" and "_received" in self.attempt:
+            return observations.latest(
+                observed, self.attempt["_received"].get(self.revision)
+            )
         return observed
 
     def reading_status(self, now):
-        """A successful request alone cannot renew an old copy of a page."""
+        """A successful request alone cannot renew an old page or book."""
         if not self.item.get("active"):
             return "archive"
         if self.attempt.get("state") in ISSUE:
             return "failed"
-        if self.attempt.get("state") != "ok" or self.attempt.get("deferredAt"):
+        if (
+            self.receipt_missing
+            or self.attempt.get("state") != "ok"
+            or self.attempt.get("deferredAt")
+        ):
             return "waiting"
         try:
             received = stamp(self.last)
@@ -554,6 +647,11 @@ def coverage(s, *, at=None, offers=(), evidence=None):
                 stale,
                 future=any(stamp(x["at"]) > now for x in links if x.get("at")),
             )
+            if status not in {"failed", "partial", "stale", "unknown"} and any(
+                product in m.topics and m.receipt_missing for m in by_bank[bank]
+            ):
+                status = "waiting"
+                reason = "Адрес открылся, но получение сохранённой редакции файла не подтверждено. Нужна повторная загрузка."
             clues = catalog_findings(s, bank, product, links, entries=candidates[bank])
             if not links and clues:
                 status, reason = (

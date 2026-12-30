@@ -9,7 +9,7 @@ import json
 import os
 import secrets
 import tempfile
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -26,6 +26,7 @@ from app import (
     sources,
     store,
 )
+from app.capture_contract import identity
 from qa import editions, placement_reference, quality, release
 from qa.news_pool import digest
 
@@ -81,34 +82,74 @@ def sample(bank, url, html):
     return row
 
 
+def record(state, bank, capture, stamp, url, *, page=None, receipt=None):
+    """Replay each visit with its own file or page manifest, even on a partial round."""
+    ids = []
+    if page is not None:
+        ids = official_pages.merge(state, bank, [page], stamp, capture)
+        if len(ids) != 1:
+            raise ValueError("Не записана страница " + bank)
+    check = dict(
+        key=bank,
+        date=stamp,
+        captureId=capture,
+        pageIds=ids,
+        files=[dict(receipt, url=url)] if receipt else [],
+        attempts=[
+            dict(
+                url=url,
+                state="ok",
+                at=stamp,
+                channel="tariffs",
+                kind="page" if page is not None else "file",
+            )
+        ],
+    )
+    state["check_history"].append(check)
+    state["checks"][bank] = check
+
+
 def seed(rows):
     store.initialize()
     pages = []
-    visits = defaultdict(list)
+    visits = []
     for meta, raw in rows:
         bank, url, stamp = meta["bank"], meta["url"], meta["at"]
+        capture = store.uid()
         if meta["kind"] == "book":
+            receipt = dict(
+                id=capture,
+                observed=stamp,
+                revision=identity("revision.v1", bank, url, "", "", digest(raw)),
+            )
             store.ingest(
                 bank,
                 url,
                 raw,
                 "Контрольный документ",
-                capture=dict(observed=stamp, revision="replay"),
+                capture=receipt,
+            )
+            visits.append(
+                dict(bank=bank, url=url, stamp=stamp, capture=capture, receipt=receipt)
             )
         else:
-            pages.append((bank, sample(bank, url, raw.decode()), stamp))
-        visits[bank].append(dict(url=url, state="ok", at=stamp))
+            page = sample(bank, url, raw.decode())
+            pages.append((bank, page, stamp))
+            visits.append(
+                dict(bank=bank, url=url, stamp=stamp, capture=capture, page=page)
+            )
     url = sources.PLACEMENTS["vtb"]["savings"]
-    pages.append(("vtb", sample("vtb", url, EXAMPLE), AT.isoformat()))
+    example = sample("vtb", url, EXAMPLE)
+    pages.append(("vtb", example, AT.isoformat()))
+    visits.append(
+        dict(
+            bank="vtb", url=url, stamp=AT.isoformat(), capture=store.uid(), page=example
+        )
+    )
     with store.LOCK:
         s = store.load()
-        for bank, page, stamp in pages:
-            if not official_pages.merge(s, bank, [page], stamp, store.uid()):
-                raise ValueError("Не записана страница " + bank)
-        for bank, items in visits.items():
-            s["checks"][bank] = dict(
-                key=bank, date=max(i["at"] for i in items), attempts=items
-            )
+        for visit in visits:
+            record(s, **visit)
         store.commit(s)
     return {
         page["source"]: (bank, page, datetime.fromisoformat(stamp))
@@ -120,15 +161,7 @@ def refresh(bank, page, at):
     """Repeat exactly the same page. Previous evidence must keep its original date."""
     with store.LOCK:
         state = store.load()
-        stamp = at.isoformat()
-        capture = store.uid()
-        result = official_pages.merge(state, bank, [page], stamp, capture)
-        check = state["checks"][bank]
-        visit = next(a for a in check["attempts"] if a["url"] == page["source"])
-        visit["at"] = stamp
-        check["date"] = stamp
-        if len(result) != 1:
-            raise ValueError("Не удалось повторить чтение страницы")
+        record(state, bank, store.uid(), at.isoformat(), page["source"], page=page)
         store.commit(state)
 
 
@@ -215,6 +248,62 @@ def boundary(client, clock, pages):
                 "БСПБ · срок проверки шкалы и независимый расчёт резерва"
             )
 
+    # A partial sweep may have reached the address without delivering a book.
+    # Use the same retained bytes for recovery, never a mock price.
+    source = next(
+        row for row in manifest() if row["bank"] == "sber" and row["kind"] == "book"
+    )
+    url = source["url"]
+    revision = identity("revision.v1", "sber", url, "", "", source["sha256"])
+    last = source["at"]
+    for variant in ("original", "unchanged", "empty", "other", "restored"):
+        if variant != "original":
+            clock.value += timedelta(seconds=1)
+            capture = store.uid()
+            stamp = clock.value.isoformat()
+            receipt = (
+                None
+                if variant == "empty"
+                else dict(
+                    id=capture,
+                    observed=stamp,
+                    revision="c" * 64 if variant == "other" else revision,
+                )
+            )
+            with store.LOCK:
+                state = store.load()
+                record(state, "sber", capture, stamp, url, receipt=receipt)
+                store.commit(state)
+            if variant in {"unchanged", "restored"}:
+                last = stamp
+        expected = variant not in {"empty", "other"}
+        data = (
+            client.post(
+                "/api/placements/compare",
+                json=dict(
+                    banks=["sber"],
+                    scenario=dict(
+                        product="savings", start="2026-12-30", days=1, amount=365000
+                    ),
+                ),
+            )
+            .raise_for_status()
+            .json()
+        )
+        (row,) = data["rows"]
+        (log,) = row["observations"]
+        if (
+            log["last"] != last
+            or log["first"] != source["at"]
+            or log["hash"] != source["sha256"]
+            or row["offer"]["verified"] != expected
+            or row["result"]["income"] != ("70.00" if expected else None)
+            or not row["history"]
+        ):
+            raise AssertionError(
+                "Сбер · повторное чтение файла и дата последней копии · " + variant
+            )
+
 
 def run(folder):
     class Clock(datetime):
@@ -267,7 +356,7 @@ def run(folder):
         originalPages=len(pages) - 1,
         synthetic=["vtb-illustration"],
         checks={name: len(rows) for name, rows in results.items()},
-        freshness=["sber", "bspb", "bspb-grid"],
+        freshness=["sber", "bspb", "bspb-grid", "sber-pdf"],
     )
 
 

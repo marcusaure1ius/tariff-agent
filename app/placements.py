@@ -287,7 +287,10 @@ def evaluate(o, versions, conflict, issues, query, now, group_status):
     permitted = meta["verified"]
     caution = meta["reason"]
     conflict = conflict or terms.conflicts(o, issues)
-    needs_refresh = outside_observations(o, meta["status"], s.start, now)
+    needs_refresh = outside_observations(o, meta["status"], s.start, now) or (
+        s.start >= now.astimezone(store.TZ).date()
+        and any(m.receipt_missing for m in o.sources)
+    )
     if conflict:
         caution = (
             "Есть разные условия или ещё не разобранная редакция. Требуется сверка."
@@ -318,7 +321,10 @@ def evaluate(o, versions, conflict, issues, query, now, group_status):
     ):
         permitted = False
         caution = "Точная дата ежемесячной капитализации не указана. Расчёт с выплатой в конце месяца дан для оценки."
-    elif permitted and group_status not in {"verified", "review"}:
+    elif permitted and group_status == "review":
+        permitted = False
+        caution = "В источниках есть расхождение. Расчёт по сборнику оставлен для справки до сверки условий."
+    elif permitted and group_status != "verified":
         permitted = False
         caution = "По этому продукту не проверены все нужные источники. Расчёт предварительный."
     elif permitted and calculation.get("income") is None:
