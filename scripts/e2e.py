@@ -4,6 +4,7 @@ import os
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -130,6 +131,30 @@ def seed():
                     rss=True,
                     date="2026-12-17T17:20:00+03:00",
                 ),
+            ],
+        ),
+    )
+    timed_out = [f"https://example.org/qa/file-{n}.pdf" for n in range(3)]
+    later = "https://example.org/qa/delayed.pdf"
+    market.save_check(
+        "hlynov",
+        dict(
+            date="2026-12-18T06:04:00+03:00",
+            logs=[[u, "Тайм-аут"] for u in timed_out],
+            failed=timed_out,
+            count=0,
+            skipped=1,
+            pending=[("file", later, "Следующий сборник")],
+            timeoutDeferred=[later],
+            attempts=[
+                dict(
+                    url=u,
+                    kind="file",
+                    state="error",
+                    reason="Тайм-аут",
+                    method="HTTP + Chromium",
+                )
+                for u in timed_out
             ],
         ),
     )
@@ -418,6 +443,7 @@ def run(personal=False):
                 [["node", "tests/access.mjs"]]
                 if personal
                 else [
+                    [sys.executable, "-m", "qa.collector_smoke"],
                     ["node", "tests/application.mjs"],
                     ["qa/browser/.venv/bin/python", "qa/browser/scenario.py"],
                     ["qa/browser/.venv/bin/python", "qa/browser/restore.py"],

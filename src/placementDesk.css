@@ -713,6 +713,89 @@
   border-radius: 6px;
   font-weight: 700;
 }
+.plBaseRates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 26px;
+  margin: 6px 0 10px;
+}
+.plBaseRates b {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.plBalanceSheets details {
+  margin: 8px 0;
+}
+.plBalanceSheets .plTable {
+  white-space: normal;
+  table-layout: fixed;
+}
+.plBalanceSheets .plTable th {
+  vertical-align: bottom;
+}
+.plBalanceSheets .plTable :is(th, td):first-child {
+  width: 26%;
+}
+.plBalanceSheets {
+  container-type: inline-size;
+}
+@container (max-width: 644px) {
+  .plBalanceSheets .plScroll {
+    max-height: none;
+  }
+  .plBalanceSheets .plTable {
+    display: block;
+    min-width: 0;
+  }
+  .plBalanceSheets .plTable thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .plBalanceSheets .plTable :is(tbody, tr) {
+    display: block;
+  }
+  .plBalanceSheets .plTable td:first-child {
+    display: block;
+    width: auto;
+    background: #f3f5f8;
+    padding: 9px 12px;
+  }
+  .plBalanceSheets .plTable td:not(:first-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 38%);
+    align-items: baseline;
+    justify-items: end;
+    gap: 6px;
+    padding: 6px 12px;
+    border: none;
+  }
+  .plBalanceSheets .plTable td:not(:first-child)::before {
+    content: attr(data-heading);
+    justify-self: start;
+    text-align: left;
+    color: #545d6b;
+  }
+  .plBalanceSheets .plTable td:last-child {
+    padding-bottom: 12px;
+  }
+}
+.plBalanceSource dl {
+  display: grid;
+  grid-template-columns: minmax(108px, 18%) 1fr;
+  margin: 0 0 16px;
+  font-size: 13px;
+}
+.plBalanceSource :is(dd, dt) {
+  margin: 0;
+  padding: 8px 8px 8px 0;
+  border-bottom: 1px solid #e6e9ee;
+}
+.plBalanceSource dt {
+  color: #545d6b;
+}
 .plNotice .plCampaign {
   border-left: 2px solid #c4cbd8;
   padding: 3px 0 3px 13px;

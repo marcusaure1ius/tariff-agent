@@ -291,3 +291,65 @@ def test_resource_reader_excludes_other_directories_and_remote_docker(
     monkeypatch.setenv("DOCKER_CONTEXT", "another")
     with pytest.raises(ValueError):
         stage_resources.capture(BUILD)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_summary_reports_incidents_without_affecting_gate(
+    evidence, tmp_path, monkeypatch, failed
+):
+    monkeypatch.setattr(load.receipts, "clean_revision", lambda: REV)
+    if failed:
+        evidence[-1]["services"]["collector"].update(oomKill=4, oom=4)
+    raw = [
+        "idle-" + BUILD + ".log",
+        "active-" + BUILD + ".log",
+        "runtime-" + BUILD + ".json",
+        *[
+            "resource-" + BUILD + "-" + tag + ".json"
+            for tag in ("baseline", "mixed", "end")
+        ],
+    ]
+    for path, sample in zip(raw, evidence, strict=True):
+        (tmp_path / path).write_text(json.dumps(dict(sample, private="private")))
+    if failed:
+        with pytest.raises(ValueError, match="collector"):
+            load.collect(tmp_path)
+    else:
+        load.collect(tmp_path)
+    data = []
+    from planning import board
+
+    monkeypatch.setattr(board, "technical_state", data.append)
+    folder = tmp_path / REV / "checks"
+    load.receipts.publish(folder, REV)
+    receipt = data[-1]
+    assert receipt["statuses"]["runtime_load"] == ("fail" if failed else "pass")
+    assert JOB not in str(receipt) and "private" not in str(receipt)
+    details = receipt["sweep"]
+    assert details["errors"] == 1 and details["read"] + 1 == details["total"]
+    assert details["incidents"] == (
+        [dict(service="collector", event="oomKill", count=4)] if failed else []
+    )
+    assert details["seconds"] == 2400
+    assert load.local_panel(folder, "c" * 40) is None
+    (tmp_path / raw[-1]).write_text(json.dumps(evidence[-1]))
+    load.receipts.publish(folder, REV)
+    assert "sweep" not in data[-1]
+
+
+@pytest.mark.parametrize(
+    "bad", ["rev", "wrong_job", "reordered", "negative", "missing"]
+)
+def test_reject_mismatched_panel_samples(evidence, bad):
+    if bad == "rev":
+        evidence[5]["build"] = "b" * 12
+    elif bad == "wrong_job":
+        evidence[2]["job"] = "f" * 32
+    elif bad == "reordered":
+        evidence[4]["services"]["collector"]["oomKill"] = 1
+    elif bad == "negative":
+        evidence[5]["services"]["processor"]["restarts"] = -1
+    elif bad == "missing":
+        del evidence[5]["services"]["speech"]
+    with pytest.raises(ValueError):
+        load.panel(REV, *evidence)

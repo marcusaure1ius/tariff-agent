@@ -292,6 +292,8 @@ def declarations(materials, product):
         if (
             not m.item["active"]
             or product not in m.topics
+            # A restriction in a single package must never close the bank.
+            or (m.kind == "book" and sources.shared_rko(m.bank, m.url))
             or RETAIL.search(m.item.get("title", ""))
         ):
             continue
@@ -309,9 +311,7 @@ def source_list(s, bank, product, index, *, specs=None):
             continue
         topics = spec.get("directions", ())
         if product == "rko":
-            if topics and sources.canonical(spec["url"]) != sources.canonical(
-                sources.BOOK_INDEX.get(bank, "")
-            ):
+            if topics and not sources.shared_rko(bank, spec["url"]):
                 continue
         elif product not in topics:
             continue
@@ -514,7 +514,9 @@ def coverage(s, *, at=None, offers=(), evidence=None):
                     materials=available,
                     # The public summary has its own freshness and scope checks.
                     # A missing annex suppresses the annex, never certifies the pair.
-                    notice=placement_notices.notice(bank, product, by_bank[bank], now)
+                    notice=placement_notices.notice(
+                        bank, product, by_bank[bank], now, check=check
+                    )
                     if not terms
                     and not signals
                     and status in {"review", "waiting", "partial"}

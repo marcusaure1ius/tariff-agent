@@ -460,7 +460,7 @@ function ScenarioForm({ form, change, submit, data, reset, loading }) {
   );
 }
 
-function Table({ headers, rows }) {
+function Table({ headers, rows, stacked = false }) {
   if (!rows.length) return null;
   return (
     <div className="plScroll" tabIndex={0}>
@@ -478,7 +478,9 @@ function Table({ headers, rows }) {
           {rows.map((r, i) => (
             <tr key={i}>
               {r.map((x, j) => (
-                <td key={j}>{x}</td>
+                <td key={j} data-heading={stacked ? headers[j] : undefined}>
+                  {x}
+                </td>
               ))}
             </tr>
           ))}
@@ -713,6 +715,158 @@ function DepositGrid({ grid, selection }) {
   );
 }
 
+function publishedRate(v) {
+  return v == null ? "Без процентов" : rate(v);
+}
+
+function BalanceSheets({ sheets, selection }) {
+  const active = sheets[0];
+  const chosen = active.rows[selection?.row];
+  const announced = sheets[1]?.rows[selection?.row];
+  return (
+    <div className="plGrid plBalanceSheets">
+      {selection?.note && <p>{selection.note}</p>}
+      {chosen && (
+        <p>
+          Остаток {chosen.band}. По действующей шкале при открытии сегодня
+          <span className="plBaseRates">
+            <span>
+              Первые 60 дней <b>{publishedRate(selection.opening)}</b>
+            </span>
+            <span>
+              С 61-го дня <b>{publishedRate(selection.later)}</b>
+            </span>
+          </span>
+        </p>
+      )}
+      {sheets.length > 1 && (
+        <p>
+          С {day(sheets[1].effective)} банк меняет шкалу.
+          {announced && (
+            <>
+              {" "}
+              Ставки в первые 60 дней по новой редакции
+              <span className="plBaseRates">
+                <span>
+                  Открытие сегодня{" "}
+                  <b>{publishedRate(announced.first.at(-2))}</b>
+                </span>
+                <span>
+                  Открытие {day(sheets[1].effective)}{" "}
+                  <b>{publishedRate(announced.first.at(-1))}</b>
+                </span>
+              </span>
+            </>
+          )}
+        </p>
+      )}
+      {sheets.map(({ effective, cohorts, rows }, i) => (
+        <details key={effective}>
+          <summary>
+            {i === 0 ? "Действует" : "Вступит в силу"} с {day(effective)} ·
+            ставки по датам открытия
+          </summary>
+          <p className="savMeta">
+            Годовые ставки по дате открытия. С 61-го дня действует единая шкала
+            для всех дат.
+          </p>
+          <Table
+            stacked
+            headers={[
+              "Остаток",
+              ...cohorts.map(
+                (c) => "Дни 1–60 · " + c.replace(/^открытого /, ""),
+              ),
+              "С 61-го дня",
+            ]}
+            rows={rows.map((row, j) => [
+              j === selection?.row ? <b>{row.band}</b> : row.band,
+              ...row.first.map((v, k) =>
+                i === 0 && j === selection?.row && k === cohorts.length - 1 ? (
+                  <mark>{publishedRate(v)}</mark>
+                ) : (
+                  publishedRate(v)
+                ),
+              ),
+              i === 0 && j === selection?.row ? (
+                <mark>{publishedRate(row.later)}</mark>
+              ) : (
+                publishedRate(row.later)
+              ),
+            ])}
+          />
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function PackageFees({ packages, total }) {
+  return (
+    <div className="plGrid plBalanceSheets plPackageFees">
+      <details>
+        <summary>
+          Комиссии и редакции · сверено {packages.length} из {total} пакетов
+        </summary>
+        <Table
+          stacked
+          headers={[
+            "Пакет РКО",
+            "Открытие",
+            "В месяц онлайн",
+            "Закрытие",
+            "Сборник от",
+          ]}
+          rows={packages.map((p) => [
+            p.name,
+            p.closedSince ? (
+              <b>Закрыто с {day(p.closedSince)}</b>
+            ) : (
+              p.opening + " ₽"
+            ),
+            p.monthlyOnline + " ₽",
+            p.closing + " ₽",
+            <a
+              className="link"
+              href={
+                "/api/file/" + encodeURIComponent(p.doc) + "#page=" + p.page
+              }
+              target="_blank"
+              rel="noreferrer"
+              aria-label={
+                p.name + " · " + day(p.revision) + " · страница " + p.page
+              }
+            >
+              {day(p.revision)} · с. {p.page}
+            </a>,
+          ])}
+        />
+      </details>
+    </div>
+  );
+}
+
+function BalanceSources({ proof }) {
+  const documents = new Map();
+  for (const item of proof) {
+    if (!documents.has(item.id)) documents.set(item.id, []);
+    documents.get(item.id).push(item);
+  }
+  return Array.from(documents.values()).map((items) => (
+    <section key={items[0].id} className="plBalanceSource">
+      <Proof p={items[0]} excerpt={false} />
+      <dl>
+        {items.map((p, i) => (
+          <React.Fragment key={p.loc + "-" + i}>
+            <dt>{p.loc}</dt>
+            <dd>{p.quote}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </section>
+  ));
+}
+
 export function PublicTerms({ notice, compact = false }) {
   return (
     <article className="plNotice">
@@ -729,15 +883,26 @@ export function PublicTerms({ notice, compact = false }) {
       {notice.grid && (
         <DepositGrid grid={notice.grid} selection={notice.selection} />
       )}
+      {notice.packages && (
+        <PackageFees packages={notice.packages} total={notice.packageCount} />
+      )}
+      {notice.balanceSheets && (
+        <BalanceSheets
+          sheets={notice.balanceSheets}
+          selection={notice.balanceSelection}
+        />
+      )}
       <p className="savMeta">{notice.action}</p>
       {notice.campaign && <p className="plCampaign">{notice.campaign}</p>}
       <details>
         <summary>
           Что написано у банка · {date(notice.observed, true)} МСК
         </summary>
-        {notice.proof.map((e, i) => (
-          <Proof key={e.id + i} p={e} />
-        ))}
+        {notice.balanceSheets || notice.packages ? (
+          <BalanceSources proof={notice.proof} />
+        ) : (
+          notice.proof.map((e, i) => <Proof key={e.id + i} p={e} />)
+        )}
       </details>
     </article>
   );

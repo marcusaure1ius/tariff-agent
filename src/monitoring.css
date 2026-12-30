@@ -95,6 +95,41 @@ button.channelLine small {
   font-size: 13px;
   text-align: left;
 }
+.referencePreview,
+.referenceLine {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  line-height: 1.32;
+}
+.referencePreview {
+  width: 100%;
+  font-size: 12px;
+  text-align: left;
+  border-left: 2px dashed #b9c3d0;
+  padding-left: 8px;
+}
+.referenceLine {
+  padding-top: 6px;
+  padding-bottom: 3px;
+}
+.ratesGrid .matrix td button > .tag + b {
+  display: block;
+  margin-top: 4px;
+}
+.ratesGrid .referenceLine b {
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: #38465a;
+}
+.referenceLabel {
+  font-weight: 600;
+}
+.referenceLink {
+  margin-top: 6px;
+  color: var(--action);
+}
 .ratesGrid .matrix td button.gapButton:hover {
   color: var(--action);
 }

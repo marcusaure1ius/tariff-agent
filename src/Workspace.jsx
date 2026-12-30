@@ -7,7 +7,7 @@ import {
 } from "./MatrixCosts";
 import { GroupPicker, useGroup, groupLink } from "./ComparisonGroups";
 import { Alerts, MonthlyCosts, usePortraits } from "./Insights";
-import { Gap, Monitor } from "./Monitoring";
+import { Gap, gapPrices, Monitor } from "./Monitoring";
 import { Scenario } from "./Scenario";
 import React, { useEffect, useLayoutEffect, useState } from "react";
 import { ArrowRight, Plus } from "lucide-react";
@@ -327,6 +327,7 @@ function RatesMatrix() {
 
   const [missing, setMissing] = useState({});
   const [references, setReferences] = useState({});
+  const [showPrices, setShowPrices] = useState(false);
   const [loading, setLoading] = useState(true);
   const [attempt, retry] = useState(0);
   const [filters, set] = useState({
@@ -445,6 +446,38 @@ function RatesMatrix() {
             "subscription",
           ].includes(k)),
   );
+  function matrixCell(bank, service) {
+    const plan = selection[bank];
+    const matches = (row) =>
+      row.bank === bank &&
+      row.service === service &&
+      (!plan || row.plan === plan);
+    const values = rows.filter(matches);
+    if (values.length) return { values };
+    const gap = {
+      bank,
+      service,
+      filters,
+      plan,
+      references: (references[bank]?.[service] || []).filter(
+        (item) => !plan || item.plan === plan,
+      ),
+      counts: missing[bank]?.[service],
+      issue: issues.find(matches),
+      other:
+        !!plan &&
+        confirmed.some((r) => r.bank === bank && r.service === service),
+    };
+    const info = gapPrices(gap);
+    return { values, gap, info };
+  }
+  const table = services.map((service) => ({
+    service,
+    cells: ids.map((bank) => ({ bank, ...matrixCell(bank, service) })),
+  }));
+  const withPrices = table.some((row) =>
+    row.cells.some((cell) => cell.info?.length),
+  );
   async function pick(bank, v) {
     if (bank === "alfa") {
       try {
@@ -524,6 +557,15 @@ function RatesMatrix() {
         )}
       </p>
       <div className="flex matrixChoices">
+        <label className="pendingChoice">
+          <input
+            type="checkbox"
+            checked={showPrices}
+            disabled={!showPrices && !withPrices}
+            onChange={(e) => setShowPrices(e.target.checked)}
+          />
+          Показать справочные цены
+        </label>
         {proposed.length > 0 && (
           <label className="pendingChoice">
             <input
@@ -538,6 +580,13 @@ function RatesMatrix() {
           Разбор условий · вопросов {db.review.total} <ArrowRight size={14} />
         </button>
       </div>
+      {showPrices && !loading && !error && (
+        <p role="status" className="hint">
+          {withPrices
+            ? "Нужно уточнить, применимы ли справочные цены к выбранным условиям. Они не влияют на разницу и рейтинг."
+            : "Для выбранных условий нет справочных цен."}
+        </p>
+      )}
       {preview && (
         <p className="hint">
           Спорные условия выделены цветом и не участвуют в расчёте разницы.
@@ -644,41 +693,14 @@ function RatesMatrix() {
           <tbody>
             {!loading &&
               !error &&
-              services.map((k) => (
+              table.map(({ service: k, cells }) => (
                 <tr key={k}>
                   <th>{db.services[k][0]}</th>
-                  {ids.map((b) => {
-                    const values = rows.filter(
-                      (r) =>
-                        r.service === k &&
-                        r.bank === b &&
-                        (!selection[b] || selection[b] === r.plan),
-                    );
+                  {cells.map(({ bank: b, values, gap, info }) => {
                     return (
                       <td key={b}>
                         {!values.length ? (
-                          <Gap
-                            references={(references[b]?.[k] || []).filter(
-                              (x) => !selection[b] || x.plan === selection[b],
-                            )}
-                            bank={b}
-                            service={k}
-                            filters={filters}
-                            plan={selection[b]}
-                            counts={missing[b]?.[k]}
-                            issue={issues.find(
-                              (i) =>
-                                i.bank === b &&
-                                i.service === k &&
-                                (!selection[b] || selection[b] === i.plan),
-                            )}
-                            other={
-                              !!selection[b] &&
-                              confirmed.some(
-                                (r) => r.bank === b && r.service === k,
-                              )
-                            }
-                          />
+                          <Gap {...gap} prices={showPrices ? info : []} />
                         ) : (
                           values.map((r) => (
                             <button

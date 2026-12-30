@@ -342,3 +342,69 @@ def test_current_branch_books_and_nearest_previous_leave_room_for_other_material
         "Тарифы РКО 12.01.2027",
     ):
         assert crawl.rko_edition(caption) is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/ufs/mobile/store/SberBusiness.apk",
+        "/store/client%2EApK?from=tariff.pdf",
+        "/mobile/tariffs.ipa#rates",
+        "/downloads/agent.msi;version=1",
+        "/docs/helper.DMG",
+        "/business/installer.exe/",
+    ],
+)
+def test_skip_bank_software_before_dns(path):
+    with pytest.raises(ValueError, match="Установочные"):
+        browser.public("https://example.org" + path)
+
+
+def test_bank_application_is_not_a_tariff_appendix(monkeypatch):
+    base = "https://example.org"
+    html = """<a href="/app.apk">Приложение для бизнеса</a>
+    <a download href="/tariff.exe">Приложение к тарифам</a>
+    <a href="/doc.pdf?from=app.apk">Приложение к тарифам РКО</a>
+    <a href="/press/new_app">Как установить приложение для бизнеса</a>"""
+    targets = {
+        (typ, url) for typ, url, _ in crawl.banking_links(html, base, ["example.org"])
+    }
+    assert targets == {
+        ("file", base + "/doc.pdf?from=app.apk"),
+        ("news", base + "/press/new_app"),
+    }
+    assert [(t, u) for t, u, _ in collect.discover(html, base, ["example.org"])] == [
+        ("file", base + "/doc.pdf?from=app.apk")
+    ]
+    monkeypatch.setattr(crawl, "Browser", Sample)
+    monkeypatch.setattr(Sample, "html", html)
+
+    def get(url, domains):
+        assert not browser.installer(url)
+        return (
+            b"%PDF-doc" if urlsplit(url).path.endswith(".pdf") else html.encode(),
+            url,
+        )
+
+    monkeypatch.setattr(crawl, "fetch", get)
+    state = dict(
+        sources=[dict(kind="page", bank="demo", name="Demo", url=base + "/home")],
+        checks={
+            "demo": {
+                "pending": [
+                    ["terms", base + "/app.apk", "Приложение"],
+                    ["file", base + "/older.apk", "Тарифы"],
+                ]
+            }
+        },
+    )
+    result = crawl.collect("demo", state, lambda *a: "ok")
+    assert (
+        result["filteredNavigation"] == 3
+        and not result["pending"]
+        and not result["failed"]
+    )
+    assert {x["url"] for x in result["attempts"]} == {
+        base + "/home",
+        base + "/doc.pdf?from=app.apk",
+    }

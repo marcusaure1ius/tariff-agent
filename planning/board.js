@@ -103,6 +103,58 @@ function radar(ts) {
  ${ts.map((t, i) => `<path d="M160 57a103 103 0 0 1 ${103 * Math.sin(((2 * Math.PI) / n) * 0.91)} ${103 * (1 - Math.cos(((2 * Math.PI) / n) * 0.91))}" stroke="${t.status === "done" ? "#84e1c6" : t.status === "doing" ? "white" : "#6694a4"}" stroke-width="8" fill="none" transform="rotate(${90 + (i * 360) / n} 160 160)"/>`).join("")}
  <text x="160" y="167" font-size="21" text-anchor="middle">${done(ts)}/${n}</text></svg>`;
 }
+function sweepDetails(state) {
+  const s = state.sweep;
+  if (
+    !s ||
+    !["pass", "fail"].includes(state.statuses.runtime_load) ||
+    ![s.read, s.errors, s.total, s.seconds].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    ) ||
+    s.total !== s.read + s.errors ||
+    s.total === 0 ||
+    ![s.idle, s.active].every((n) => Number.isFinite(n) && n > 0) ||
+    !Array.isArray(s.incidents)
+  )
+    return "";
+  const labels = {
+    collector: "Сборщик",
+    processor: "Обработчик",
+    speech: "Распознавание речи",
+    agent: "Агент",
+    browser: "Браузер",
+    db: "База",
+    web: "Веб-приложение",
+  };
+  const count = {
+    oomKill: "Процессов завершено из-за нехватки памяти",
+    restarts: "Перезапусков контейнера",
+  };
+  const seconds = (n) =>
+    n.toLocaleString("ru-RU", { maximumFractionDigits: 3 }) + " с";
+  const details = s.incidents
+    .filter(
+      (r) =>
+        r &&
+        Object.hasOwn(labels, r.service) &&
+        Object.hasOwn(count, r.event) &&
+        Number.isSafeInteger(r.count) &&
+        r.count > 0,
+    )
+    .map(
+      (r) =>
+        `<p class="runError"><b>${esc(labels[r.service])}</b> · ${esc(count[r.event])} · ${r.count}</p>`,
+    )
+    .join("");
+  return `<section class="manualSweep" aria-label="Контрольный обход на тесте">
+    <div class="split"><b>Обход под нагрузкой</b><span>${Math.floor(s.seconds / 60)} мин ${s.seconds % 60} с</span></div>
+    <p>Прочитано ${s.read} из ${s.total} адресов · Ошибок ${s.errors}</p>
+    <p>Семь параллельных запросов · без сбора ${seconds(s.idle)}, во время сбора ${seconds(s.active)}</p>
+    ${details}
+    ${state.statuses.runtime_load === "fail" ? '<b class="runError">Проверка не пройдена</b>' : "<b>Проверка нагрузки пройдена</b>"}
+  </section>`;
+}
+
 function technicalPanel() {
   const state = data.github?.technical;
   if (!state?.statuses || !/^[a-f0-9]{40}$/.test(state.revision)) return "";
@@ -190,6 +242,7 @@ function technicalPanel() {
             .join("")}</details>`,
       )
       .join("")}
+    ${sweepDetails(state)}
     <p class="source">Прочерк означает, что для этой сборки нет отчёта. Для выпуска нужны независимая оценка по пяти направлениям и решение владельца.</p>
   </section>`;
 }

@@ -14,6 +14,23 @@ const fixture = async (width, height) => {
   const [, json] = doc.match(marker);
   const data = JSON.parse(json);
   data.github = {
+    technical: {
+      revision: "a".repeat(40),
+      at: "2026-12-30T11:00:00Z",
+      statuses: { runtime_load: "fail" },
+      sweep: {
+        read: 111,
+        errors: 56,
+        total: 167,
+        seconds: 2821,
+        idle: 9.2,
+        active: 10.147,
+        incidents: [
+          { service: "collector", event: "oomKill", count: 4 },
+          { service: "<unsafe>", event: "restarts", count: 2 },
+        ],
+      },
+    },
     monitoring: {
       day: "2026-12-30",
       at: "2026-12-30T09:30:00+03:00",
@@ -66,6 +83,13 @@ const fixture = async (width, height) => {
         ),
       ),
     );
+    const loads = test.locator(".manualSweep");
+    const details = await loads.innerText();
+    assert.match(details, /Прочитано 111 из 167.+Ошибок 56/);
+    assert.match(details, /Сборщик.+нехватки памяти · 4/);
+    assert.match(details, /Проверка не пройдена/);
+    assert(!details.includes("unsafe"));
+    assert(await loads.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
     const trial = test.locator(".monitoring");
     assert.equal(await trial.locator(".stageRun").count(), 2);
     assert.equal(await trial.locator(".unseen").innerText(), "Пока нет отчёта");

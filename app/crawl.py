@@ -14,9 +14,9 @@ import httpx
 from bs4 import BeautifulSoup
 
 from . import official_pages, publications, regions, supplement
-from .browser import Browser, valid_url
+from .browser import Browser, installer, valid_url
 from .catalog import category, navigation
-from .collect import error_text, fetch, trusted
+from .collect import BrowserTimeout, error_text, fetch, trusted
 from .documents import clean
 from .sources import EXTRA, PRESS, inventory, registry
 
@@ -95,7 +95,9 @@ def page_tables(doc, u, profile=None):
     return htmltables
 
 
-def banking_links(html, base, domains, press=False, cards=None, *, file_captions=None):
+def banking_links(
+    html, base, domains, press=False, cards=None, *, file_captions=None, filtered=None
+):
     # HTMLParser otherwise decodes the "&reg" prefix in raw "&regionID=" as ®.
     if isinstance(html, bytes):
         html = html.decode("utf-8", "replace")
@@ -111,6 +113,10 @@ def banking_links(html, base, domains, press=False, cards=None, *, file_captions
             continue
         href = urldefrag(urljoin(base, raw)).url
         if not valid_url(href) or not trusted(href, domains) or href == base:
+            continue
+        if installer(href):
+            if filtered is not None:
+                filtered.add(href)
             continue
         title = clean(
             a.get_text(" ", strip=True) or a.get("title", "") or a.get("aria-label", "")
@@ -238,6 +244,51 @@ def file_queue(files, saved, priority, pending, scoped, origins, budget):
     )
 
 
+class DiscoveryTimeouts:
+    """A pause applies only to this bank run, host and transport workload.
+
+    Never suppress a registered address. Even on a persistently slow origin
+    the first carried URL of each queue must advance on the next pass.
+    """
+
+    def __init__(self, configured, pending):
+        self.fixed = {s["url"] for s in configured}
+        self.waiting = {}
+        self.paused = []
+        self.streak = {}
+        for kind, url, _ in pending:
+            if url not in self.fixed and valid_url(url):
+                self.waiting.setdefault(self.key(kind, url), set()).add(url)
+
+    @staticmethod
+    def key(kind, url):
+        return (kind == "file", urlsplit(url).hostname)
+
+    def postpone(self, kind, url):
+        if url in self.fixed:
+            return False
+        key = self.key(kind, url)
+        waiting = self.waiting.get(key)
+        if waiting and url in waiting:
+            self.waiting.pop(key)
+            return False
+        if self.streak.get(key, 0) < 3:
+            return False
+        self.paused.append(url)
+        return True
+
+    def finish(self, kind, url, double_timeout=False):
+        key = self.key(kind, url)
+        if not double_timeout:
+            self.streak.pop(key, None)
+        elif url not in self.fixed:
+            self.streak[key] = self.streak.get(key, 0) + 1
+
+
+def timed_out(error):
+    return isinstance(error, (httpx.TimeoutException, BrowserTimeout, TimeoutError))
+
+
 def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: None):
     label, roots = registry(state)[bank]
     configured = inventory(state, bank)
@@ -269,9 +320,13 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
         return False
 
     pending = state.get("checks", {}).get(bank, {}).get("pending", [])
+    timeouts = DiscoveryTimeouts(configured, pending)
     carried_titles = {u: title for kind, u, title in pending if kind != "file"}
     for kind, u, title in pending:
         if not valid_url(u) or not trusted(u, domains) or u in regular or u in files:
+            continue
+        if installer(u):
+            filtered.add(u)
             continue
         if outside(kind, u, title):
             continue
@@ -379,7 +434,9 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
         if kind in ("terms", "page") and "<table" in html.lower():
             htmltables.extend(page_tables(doc, u, profile))
         cards = {}
-        for typ, link, title in banking_links(html, u, domains, kind == "press", cards):
+        for typ, link, title in banking_links(
+            html, u, domains, kind == "press", cards, filtered=filtered
+        ):
             if typ == "news":
                 entry = news.setdefault(
                     link, dict(url=link, title=title, source=label, bank=bank)
@@ -435,6 +492,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
         stories = set()
         profile = profile or {}
         success = False
+        http_timeout = double_timeout = False
         message = ""
         method = "HTTP"
         scoped = bool(profile.get("region") or profile.get("segment"))
@@ -446,6 +504,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                     if kind == "press":
                         raise ValueError("Вместо пресс-центра получен файл")
                     accept(u, body, "Документ")
+                    timeouts.finish(kind, u)
                     return
                 articles = scan(body, final, kind, profile)
                 del body
@@ -455,6 +514,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                     message = "HTTP · заголовки и даты получены из разметки"
                 success = True
             except Exception as e:
+                http_timeout = timed_out(e)
                 message = error_text(e)
         if render or not success or scoped:
             cause = message
@@ -475,6 +535,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                 ) + "страница получена в браузере"
                 success = True
             except Exception as e:
+                double_timeout = http_timeout and timed_out(e)
                 method = (
                     "HTTP" if success else "Chromium" if scoped else "HTTP + Chromium"
                 )
@@ -486,6 +547,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             message += " " + " ".join(
                 filter(None, [profile.get("region"), profile.get("segment")])
             )
+        timeouts.finish(kind, u, double_timeout)
         # Count distinct article URLs in this source across HTTP and Chromium.
         # Previously seen articles still demonstrate that the listing is readable.
         story_count = len(stories) if kind == "press" and success else None
@@ -524,7 +586,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             return (2, kind not in ("terms", "press"))
 
         for i, (u, kind) in enumerate(sorted(pages.items(), key=priority)):
-            if i >= maxpages:
+            if i >= maxpages or timeouts.postpone(kind, u):
                 deferred.append([kind, u, carried_titles.get(u, "")])
                 continue
             profiles = [s for s in configured if s["url"] == u]
@@ -550,14 +612,18 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                 deferred.extend([k, v, n] for k, v, n in new)
                 break
             budget -= 1
+            if timeouts.postpone(typ, u):
+                deferred.append([typ, u, t])
+                continue
             process(u, typ, False)
         for i, u in enumerate(
             file_queue(files, saved, priority_books, pending, linked, origins, maxfiles)
         ):
-            if i >= maxfiles:
+            if i >= maxfiles or timeouts.postpone("file", u):
                 deferred.append(["file", u, files[u]])
                 continue
             on_step("file", "HTTP")
+            double_timeout = False
             try:
                 body, _ = fetch_retry(u, domains)
                 for profile in scopes(u):
@@ -577,7 +643,8 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                                 "Chromium",
                                 profile,
                             )
-                except Exception:
+                except Exception as browser_error:
+                    double_timeout = timed_out(e) and timed_out(browser_error)
                     for profile in scopes(u):
                         record(
                             u,
@@ -586,8 +653,10 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                             method="HTTP + Chromium",
                             profile=profile,
                         )
+            timeouts.finish("file", u, double_timeout)
     filtered.difference_update(files, initial, pages, found)
     return dict(
+        timeoutDeferred=timeouts.paused,
         filteredNavigation=len(filtered),
         count=len(resolved),
         attempts=attempts,

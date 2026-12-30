@@ -3,7 +3,14 @@
 import re
 from collections import defaultdict
 
-from . import observations, published_packages, reference_fees, scenarios, store
+from . import (
+    observations,
+    published_packages,
+    reference_fees,
+    scenarios,
+    store,
+    tochka_fees,
+)
 
 
 def quote(bank, plan, service, row, pages, segment):
@@ -27,9 +34,6 @@ def quote(bank, plan, service, row, pages, segment):
             if service == "payment"
             else r"Обслуживание Месяц [\s\S]{1,560}?(?=\nГод )"
         )
-    elif bank == "tochka" and service == "payment" and free:
-        part = r"(?:шт\. бесплатно,\s+свыше -|штук – входит в Тарифный пакет, свыше -)"
-        pattern = rf"(?<!\d){free}\s+{part}\s+{money}\s+рублей\s+за\s+каждый\s+платеж"
     elif bank == "wb" and service == "payment" and free:
         pattern = rf"Свыше\s+{free}\s+переводов\s+-\s+{money}\s+руб.\s+за\s+каждый"
     elif bank == "wb" and service == "monthly":
@@ -54,6 +58,7 @@ def offers(state, day, q):
     result = calculator(state, day, q)
     published_packages.add_offers(result, state, day, q)
     reference_fees.add_offers(result, state, day, q)
+    tochka_fees.add_offers(result, state, day, q)
     return result
 
 
@@ -77,7 +82,7 @@ def calculator(state, day, q):
     sources = defaultdict(dict)
     originals = {}
     for row in bases + others:
-        if not row["evidence"]:
+        if row["bank"] == "tochka" or not row["evidence"]:
             continue
         doc = docs[row["evidence"][0]["doc"]]
         if not doc.get("url", "").startswith("https://") or not doc.get("capture"):

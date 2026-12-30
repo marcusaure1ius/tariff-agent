@@ -187,13 +187,21 @@ def received(doc, check, link, *, image_digest=None):
         or any(row.get("status") == "rejected" for row in doc.get("rows", ()))
     ):
         return False
+    return current_receipt(doc, check, link) and (
+        (doc.get("capture") or {}).get("revision")
+        == identity("revision.v1", doc["bank"], link, "", "", doc["hash"])
+    )
+
+
+def current_receipt(doc, check, link, *, parent=""):
+    """One successful unscoped file in this check, identified by URL and content."""
     visits = [
         r
         for r in check.get("attempts", ())
         if r["url"] == link and r.get("channel") == "tariffs"
     ]
     receipts = [r for r in check.get("files", ()) if r["url"] == link]
-    if len(visits) != 1 or len(receipts) != 1:
+    if len(visits) != 1 or len(receipts) != 1 or not check.get("captureId"):
         return False
     visit, file = visits[0], receipts[0]
     revision = identity("revision.v1", doc["bank"], link, "", "", doc["hash"])
@@ -202,10 +210,9 @@ def received(doc, check, link, *, image_digest=None):
         and not visit.get("region")
         and not visit.get("segment")
         and not file.get("parseFailure")
-        and not file.get("parent")
+        and (file.get("parent") or "") == parent
         and file.get("id") == check["captureId"]
         and file.get("revision") == revision
-        and (doc.get("capture") or {}).get("revision") == revision
     )
 
 

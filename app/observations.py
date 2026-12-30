@@ -96,13 +96,23 @@ def sources(result, is_feed):
                 "error",
                 logs.get(url, "Ошибка получения"),
             )
+    timeout_wait = set(result.get("timeoutDeferred", []))
+    # A failed or older collector can carry over the queue without ever
+    # reaching a link budget. Only a completed new report distinguishes it.
+    waiting_reason = (
+        "Достигнут лимит ссылок на этот обход. Запрос не отправляли."
+        if "timeoutDeferred" in result
+        else "Ссылка ожидает следующего обхода. Запрос не отправляли."
+    )
     for kind, url, _title in result.get("pending", []):
         if url not in known:
             add(
                 url,
                 kind,
                 "deferred",
-                "Ссылка ожидает следующего обхода. Запрос не отправляли.",
+                "После трёх тайм-аутов подряд на этом сайте запрос отложили до следующего обхода."
+                if url in timeout_wait
+                else waiting_reason,
             )
     scoped_failures = set()
     for item in result.get("files", []):

@@ -11,7 +11,7 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from . import bank_tls
-from .browser import public
+from .browser import installer, public
 from .documents import MAX_BYTES, clean
 
 
@@ -88,7 +88,11 @@ def discover(body, url, domains):
         href = urldefrag(urljoin(url, a["href"])).url
         label = clean(a.get_text(" ", strip=True)) or urlsplit(href).path.split("/")[-1]
         s = (label + " " + urlsplit(href).path.split("/")[-1]).lower()
-        if "individual-entrepreneurs" in href or "/links/tariffs/ao" in href:
+        if (
+            installer(href)
+            or "individual-entrepreneurs" in href
+            or "/links/tariffs/ao" in href
+        ):
             continue
         if not trusted(href, domains) or re.search(
             r"архив|краткая|кредитных организац|promo|акци|лицензи|short\.pdf", s

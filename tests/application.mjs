@@ -471,7 +471,29 @@ try {
     const reference = page
       .locator("table.matrix .gapButton")
       .filter({ hasText: "В калькуляторе" });
-    await reference.first().click();
+    const showPrices = page.getByRole("checkbox", {
+      name: "Показать справочные цены",
+    });
+    const info = page.locator(
+      "table.matrix button.gapButton .referencePreview",
+    );
+    const verifiedPrices = page.locator(
+      "table.matrix td button:not(.gapButton)",
+    );
+    await reference.first().waitFor();
+    assert.equal(await showPrices.isChecked(), false);
+    const pricesBefore = await verifiedPrices.allTextContents();
+    assert.equal(await info.count(), 0);
+    await showPrices.check();
+    const example = info.filter({ hasText: "Простой" });
+    await example.waitFor();
+    assert.match(await example.textContent(), /Калькулятор · Москва · (ИП|ЮЛ)/);
+    assert.match(await example.textContent(), /Без сравнения/);
+    assert.match(await example.textContent(), /49 ₽\/платёж/);
+    assert.equal(await example.locator(".referenceLine").count(), 3);
+    assert.deepEqual(await verifiedPrices.allTextContents(), pricesBefore);
+    await page.screenshot({ path: ".local/reports/matrix-prices.png" });
+    await example.click();
     await detail.locator("summary").filter({ hasText: "Простой · 49" }).click();
     await detail
       .locator("details[open] pre")
@@ -486,6 +508,9 @@ try {
     const setArea = (city) => choose(page, "Все регионы", city);
     await asOf.fill("2027-01-14");
     await regional.filter({ hasText: "30 ₽" }).waitFor();
+    assert.equal(await info.count(), 0);
+    await page.getByText("Для выбранных условий нет справочных цен.").waitFor();
+    await showPrices.uncheck();
     await setArea("Казань");
     await regional.filter({ hasText: "30 ₽" }).waitFor();
     await asOf.fill("2027-01-15");
@@ -858,6 +883,15 @@ try {
       assert.match(await item.locator(".channelGrid").innerText(), /14 дек/);
       assert.match(await item.locator(".channelGrid").innerText(), /18 дек/);
       assert.equal(await item.locator(".sourceHistory article").count(), 2);
+      const delayed = page.locator("#source-hlynov");
+      if (!(await delayed.evaluate((e) => e.open)))
+        await delayed.locator(":scope > summary").click();
+      await delayed.getByText(/отложили дополнительные ссылки/).waitFor();
+      await delayed.getByRole("button", { name: "Отложено · 1" }).click();
+      const reason = await delayed.locator(".sourceAttempts").innerText();
+      assert.match(reason, /delayed.pdf/);
+      assert.match(reason, /трёх тайм-аутов/);
+      assert.doesNotMatch(reason, /file-0.pdf/);
     }
   }
   await page.setViewportSize({ width: 390, height: 840 });

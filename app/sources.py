@@ -229,6 +229,9 @@ def _placement_map(bank):
         result.setdefault(canonical(url), []).extend(products)
     for url, (_, products) in PLACEMENT_FILES.get(bank, {}).items():
         result.setdefault(canonical(url), []).extend(products)
+    if bank == "alfa":
+        for url in COLLECTIONS[bank]:
+            result.setdefault(canonical(url), []).extend(("tax", "savings"))
     return {key: tuple(dict.fromkeys(value)) for key, value in result.items()}
 
 
@@ -238,6 +241,14 @@ def placement_topics(bank, url):
     return _placement_map(bank).get(canonical(url), ())
 
 
+def shared_rko(bank, url):
+    """General tariff indexes and multi-product books still feed RKO."""
+    key = canonical(url)
+    return key == canonical(BOOK_INDEX.get(bank, "")) or (
+        bank == "alfa" and any(key == canonical(u) for u in COLLECTIONS[bank])
+    )
+
+
 def placement_only(doc):
     """Route a known edition or its HTML tables away from the RKO parser.
 
@@ -245,10 +256,7 @@ def placement_only(doc):
     tariff index may serve both RKO and deposits.
     """
     bank, url = doc.get("bank"), doc.get("url")
-    return bool(
-        placement_topics(bank, url)
-        and canonical(url) != canonical(BOOK_INDEX.get(bank, ""))
-    )
+    return bool(placement_topics(bank, url) and not shared_rko(bank, url))
 
 
 def inventory(state, bank):

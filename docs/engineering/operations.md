@@ -95,9 +95,9 @@ node tests/check-prices.mjs "$short" --deposits
 ```sh
 umask 077
 mkdir -p .local/reports
-.venv/bin/python -m qa.load_session "$short" --idle > ".local/reports/idle-$short.json"
-.venv/bin/python -m qa.load_session "$short" > ".local/reports/active-$short.json"
-.venv/bin/python -m qa.compare_load ".local/reports/idle-$short.json" ".local/reports/active-$short.json"
+.venv/bin/python -m qa.load_session "$short" --idle > ".local/reports/idle-$short.log"
+.venv/bin/python -m qa.load_session "$short" > ".local/reports/active-$short.log"
+.venv/bin/python -m qa.compare_load ".local/reports/idle-$short.log" ".local/reports/active-$short.log"
 ```
 
 ### Если веб-сервис перестал получать данные
@@ -198,3 +198,5 @@ python3 qa/collector_rollback.py "$TEST_BUILD" "$PREVIOUS_COLLECTOR" "$TEST_VERS
 6. На рабочей машине выполните `python -m qa.runtime_load`, затем `python -m qa.receipts summary`. В отчёт попадают агрегаты и контрольные суммы шести файлов. При повторном запуске до проверки всех входов прежний успех снимается.
 
 Проверка требует обращения к каждому адресу исходного реестра сборки. Частичный результат показывает количество ошибок. Доступность сайтов и точность извлечения оцениваются отдельно. Стенд с изменённым набором источников требует восстановления штатного реестра для сопоставимого прогона.
+
+После `python -m qa.runtime_load` запустите `python -m qa.receipts summary`, в том числе после отказа проверки. В разделе технической приёмки на локальной доске появятся длительность полного прохода, число полученных адресов и ошибок, замеры без нагрузки и под нагрузкой, при наличии инцидентов — количество завершённых процессов и перезапусков. Это диагностика. Проверка остаётся заблокированной при нехватке памяти или перезапуске. В сводку попадают только числовые результаты, принадлежность сервису и тип сбоя. Если отсутствуют файлы, нарушена хронология, изменилась сборка или контрольные суммы шести файлов, сводка обхода скрывается.

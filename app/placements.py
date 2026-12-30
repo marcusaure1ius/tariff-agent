@@ -343,6 +343,10 @@ def public_terms(bank, name, notice, scenario):
         indication["selection"] = deposit_grid.selection(
             grid, scenario.amount, scenario.days
         )
+    if editions := notice.get("balanceSheets"):
+        from . import psb_balance
+
+        indication["balanceSelection"] = psb_balance.select(editions[0], scenario)
     return indication
 
 

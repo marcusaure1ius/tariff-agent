@@ -139,7 +139,16 @@ PLACEMENT_PAGES = {
 DELO_REFERENCE = "https://delo.ru/documents/" + quote(
     "Тарифный_справочник_ПАО_Банк_Синара.pdf"
 )
+PSB_FOLDER = (
+    "https://www.psbank.ru/qpstorage/psb/images/business/deposits/dengi_v_dele/"
+)
+PSB_DECEMBER = PSB_FOLDER + "tarify_s_28122026.docx"
+PSB_JANUARY = PSB_FOLDER + "tarify_s_11012027.docx"
 PLACEMENT_FILES = {
+    "psb": {
+        PSB_DECEMBER: ["«Деньги в деле» с 28 декабря 2026 года", ["savings"]],
+        PSB_JANUARY: ["«Деньги в деле» с 11 января 2027 года", ["savings"]],
+    },
     "tochka": {
         TOCHKA_AUTO_RULES: ["Правила автоматического размещения средств", ["overnight"]]
     },

@@ -332,7 +332,13 @@ def publish(folder, revision):
             statuses[key] = "missing"
         else:
             statuses[key] = event["outcome"]
-    board.technical_state(dict(revision=revision, at=board.now(), statuses=statuses))
+    snapshot = dict(revision=revision, at=board.now(), statuses=statuses)
+    if statuses["runtime_load"] in ("pass", "fail"):
+        from qa.runtime_load import local_panel
+
+        if details := local_panel(folder, revision):
+            snapshot["sweep"] = details
+    board.technical_state(snapshot)
 
 
 def main():

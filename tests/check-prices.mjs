@@ -1,3 +1,4 @@
+import { checkAlfaFees, checkPsb } from "./balance-grid.mjs";
 import { choose } from "./select-helper.mjs";
 // Real workbook on the test environment only. Never signs into a different origin.
 import assert from "node:assert/strict";
@@ -514,6 +515,8 @@ try {
     const gap = ready
       .locator('button.gapButton[aria-label^="Совкомбанк"]')
       .filter({ hasText: "План закрыт" });
+    // Changing region after the Fora dialog refreshes the matrix asynchronously.
+    await gap.waitFor();
     assert.equal(await gap.count(), 1);
     await gap.click();
     const popup = page.locator("dialog[open] .publicPackages");
@@ -549,6 +552,106 @@ try {
       "Совкомбанк · закрытое подключение и годовая плата по двум фрагментам",
     );
   }
+  if (process.argv.includes("--paired-prices")) {
+    const today = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Moscow",
+    }).format(new Date());
+    await choose(page, "Банки в матрице", "Все банки");
+    await choose(page, "Все регионы", "Москва");
+    await input.fill(today);
+    const grid = page.locator(
+      'table.matrix[aria-busy="false"][data-as-of="' + today + '"]',
+    );
+    const cell = (bank, service) =>
+      grid.locator(
+        'button.gapButton[aria-label^="' + bank + " · " + service + '"]',
+      );
+    const toggle = page.getByRole("checkbox", {
+      name: "Показать справочные цены",
+    });
+    await grid.waitFor();
+    assert(!(await toggle.isChecked()));
+    const compared = grid.locator("button:not(.gapButton)");
+    const before = await compared.allTextContents();
+    await toggle.check();
+    const sber = cell("Сбер", "Ведение счёта").locator(".referencePreview");
+    await sber.waitFor();
+    const sberText = (await sber.textContent()).replace(/\s+/g, "");
+    assert(
+      sberText.includes("0или490₽/мес.") &&
+        sberText.includes("поступленияхот50000₽"),
+    );
+    assert.equal(
+      await grid
+        .locator('button[aria-label^="Совкомбанк"] .referencePreview')
+        .count(),
+      0,
+    );
+    assert.deepEqual(await compared.allTextContents(), before);
+    for (const [service, price, linked] of [
+      ["Ведение счёта", "950₽/мес.", "75₽/платёж"],
+      ["Платёж в другой банк", "75₽/платёж", "950₽/мес."],
+    ]) {
+      const item = cell("Точка", service).locator(".referencePreview");
+      await item.waitFor();
+      assert.equal(await item.locator(".referenceLine").count(), 3);
+      const summary = (await item.innerText()).replace(/\s+/g, "");
+      assert(
+        summary.includes("Безсравнения") && summary.includes("Начало" + price),
+      );
+      assert(
+        summary.includes(
+          service === "Ведение счёта" ? "ЛицензияАО«Точка»" : "Сверх30платежей",
+        ),
+      );
+      await item.scrollIntoViewIfNeeded();
+      await shot(
+        "paired-" + (service === "Ведение счёта" ? "monthly" : "payment"),
+      );
+      await item.click();
+      const popup = page.locator("dialog[open] .publicPackages");
+      const plan = popup
+        .locator("details.sourceContext")
+        .filter({ hasText: "Начало" })
+        .filter({
+          has: page.locator("summary").filter({ hasText: /^Начало ·/ }),
+        });
+      await plan.locator(":scope > summary").click();
+      const companion = plan.locator(".bookPassages").filter({
+        has: page
+          .locator("summary")
+          .filter({ hasText: /Лицензия АО|Платёж в другой банк/ }),
+      });
+      await companion.locator("summary").click();
+      assert(
+        (await companion.innerText()).replace(/\s+/g, "").includes(linked),
+      );
+      const urls = await plan
+        .locator('a[href^="/api/file/"][href$="#page=2"]')
+        .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+      assert.equal(new Set(urls).size, 2);
+      for (const path of new Set(urls)) {
+        const file = await page.request.get(origin + path, { maxRedirects: 0 });
+        assert.equal(file.status(), 200);
+        assert.equal((await file.body()).subarray(0, 5).toString(), "%PDF-");
+      }
+      await expectFit();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expectFit();
+      await shot(
+        "paired-details-" +
+          (service === "Ведение счёта" ? "monthly" : "payment"),
+      );
+      await page.setViewportSize({ width: 1480, height: 940 });
+      await page.keyboard.press("Escape");
+      await popup.waitFor({ state: "hidden" });
+    }
+    await toggle.uncheck();
+    assert.equal(await grid.locator(".referencePreview").count(), 0);
+    console.log(
+      "Справочные цены · у Точки два оригинала, у Сбера льгота, у Совкомбанка закрыто подключение. Сравнение не изменилось",
+    );
+  }
   if (process.argv.includes("--deposits")) {
     await page.locator('a[href="#savings"]').click();
     const tab = async (name) =>
@@ -556,6 +659,22 @@ try {
         .locator(".plTabs")
         .getByRole("button", { name, exact: true })
         .click();
+    if (process.argv.includes("--alfa-fees")) {
+      await tab("Налоговая копилка");
+      await checkAlfaFees(page, true);
+      await tab("Накопительный счёт");
+      await checkAlfaFees(page, false);
+      console.log(
+        "Альфа · 16 разделов, 8 пакетов, исключения для «Специального выбора»",
+      );
+    }
+    if (process.argv.includes("--psb-grid")) {
+      await tab("Накопительный счёт");
+      await checkPsb(page);
+      console.log(
+        "ПСБ · базовые ставки, даты открытия, две редакции и оба оригинала",
+      );
+    }
     await tab("Депозит");
     const condition = page.locator(".plVariant select");
     await condition.waitFor();

@@ -85,7 +85,23 @@ def recent(files, product, url, now, kind):
     return m
 
 
-def notice(bank, product, files, now):
+def notice(bank, product, files, now, *, check=None):
+    if bank == "alfa" and product in {"savings", "tax"}:
+        from . import alfa_savings
+
+        books = {
+            url: recent(files, product, url, now, "book")
+            for url in alfa_savings.book_urls()
+        }
+        return alfa_savings.notice(books, product, check or {}, now.date())
+    if (bank, product) == ("psb", "savings"):
+        from . import psb_balance
+
+        books = {
+            url: recent(files, product, url, now, "book")
+            for url in psb_balance.EDITIONS
+        }
+        return psb_balance.notice(books, check or {}, now.date())
     if (bank, product) == ("ubrr", "deposit"):
         catalog = recent(files, product, PLACEMENTS[bank][product], now, "page")
         if not catalog or catalog.bank != bank:

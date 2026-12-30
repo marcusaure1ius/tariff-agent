@@ -1101,3 +1101,20 @@ details[open][data-rel="past-checks"] > summary::before,
     overflow-wrap: anywhere;
   }
 }
+
+.manualSweep {
+  padding: 12px 0 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.manualSweep p {
+  margin: 5px 0;
+}
+.manualSweep .split {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.manualSweep .runError {
+  color: #ab392d;
+}

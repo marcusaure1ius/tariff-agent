@@ -352,6 +352,75 @@ export function gapKey(counts, check, other) {
   if (check?.status === "failed") return "failed";
   return check?.attemptedAt ? "missing" : "unknown";
 }
+// Show only references that are safe to read out of context. Comparisons use
+// the server's confirmed rows and never receive these amounts.
+export function gapPrices({ references, counts, issue, other }) {
+  if (issue || other || counts?.conflict || counts?.area) return [];
+  return references.filter(
+    (x) =>
+      x.kind !== "closed" &&
+      !x.warning &&
+      !x.comparable &&
+      x.doc &&
+      x.loc &&
+      x.quote &&
+      x.source &&
+      x.plan &&
+      Number.isFinite(x.amount) &&
+      x.amount >= 0 &&
+      x.unit &&
+      (isBook(x) ||
+        (!x.kind && x.region === "Москва" && ["ИП", "ЮЛ"].includes(x.segment))),
+  );
+}
+
+function rateLabel(x) {
+  const rub = (n) => n.toLocaleString("ru-RU");
+  const alternative = x.waiver ? rub(x.waiver.amount) + " или " : "";
+  return alternative + rub(x.amount) + " " + x.unit;
+}
+
+function ReferenceSummary({ items, id }) {
+  const shown = items.slice(0, 3);
+  const first = shown[0];
+  return (
+    <span className="referencePreview" id={id}>
+      <span className="referenceLabel">Без сравнения</span>
+      <span>
+        {first.kind === "paired" && first.service === "monthly"
+          ? "Лицензия АО «Точка» · месяц с операциями"
+          : isBook(first)
+            ? "Сборник · регион не подтверждён"
+            : ["Калькулятор", first.region, first.segment].join(" · ")}
+      </span>
+      {shown.map((x) => (
+        <span className="referenceLine" key={[x.doc, x.plan].join("/")}>
+          <span>{x.plan}</span>
+          <b>{rateLabel(x)}</b>
+          {x.limit > 0 && (
+            <span>
+              Сверх {x.limit} платежей{" "}
+              {x.kind === "scan" ? "за период" : "в месяц"}
+            </span>
+          )}
+          {x.waiver?.metric === "monthlyIncoming" && (
+            <span>
+              Бесплатно при поступлениях от{" "}
+              {x.waiver.atLeast.toLocaleString("ru-RU")} ₽ в месяц
+            </span>
+          )}
+        </span>
+      ))}
+      <span className="referenceLink">
+        {items.length > shown.length
+          ? "Ещё " + (items.length - shown.length) + " · "
+          : ""}
+        Условия и источник
+      </span>
+    </span>
+  );
+}
+
 export function Gap({
   bank,
   service,
@@ -360,11 +429,13 @@ export function Gap({
   issue,
   other,
   plan,
+  prices = [],
   references = [],
 }) {
   const { db, show, bankName } = useApp();
   const check = db.checks[bank]?.freshness?.tariffs;
   const list = references.some(isBook);
+  const previewId = React.useId();
   const kind =
     list && !issue && !other
       ? references.every((x) => x.kind === "closed")
@@ -374,6 +445,7 @@ export function Gap({
   return (
     <button
       className="gapButton"
+      aria-describedby={prices.length ? previewId : undefined}
       aria-label={
         bankName(bank) +
         " · " +
@@ -396,20 +468,50 @@ export function Gap({
         })
       }
     >
-      <span>
-        {reasons[kind][0]}
-        {references.length > 0 && (
-          <small>
-            {list ? "В сборнике" : "В калькуляторе"} · {references.length}
-          </small>
-        )}
-      </span>
+      {prices.length ? (
+        <ReferenceSummary id={previewId} items={prices} />
+      ) : (
+        <span>
+          {reasons[kind][0]}
+          {references.length > 0 && (
+            <small>
+              {list ? "В сборнике" : "В калькуляторе"} · {references.length}
+            </small>
+          )}
+        </span>
+      )}
       <ChevronRight size={14} />
     </button>
   );
 }
 function isBook(item) {
-  return ["published", "printed", "closed", "scan"].includes(item.kind);
+  return ["published", "printed", "closed", "scan", "paired"].includes(
+    item.kind,
+  );
+}
+function Companion({ item }) {
+  const fee = item.service === "monthly";
+  return (
+    <details className="bookPassages">
+      <summary>
+        {fee ? "Лицензия АО «Точка»" : "Платёж в другой банк"} ·{" "}
+        {rateLabel(item)}
+      </summary>
+      <p>
+        {fee
+          ? "За месяц с операциями"
+          : "Сверх " + item.limit + " платежей в месяц"}{" "}
+        · с {item.publishedStart.split("-").reverse().join(".")}
+      </p>
+      <pre>{item.quote}</pre>
+      <div className="flex">
+        <External href={fileTarget(item.doc, item.loc)}>{item.loc}</External>
+        <External href={item.source}>
+          {fee ? "Тарифы АО «Точка»" : "Сборник банка"}
+        </External>
+      </div>
+    </details>
+  );
 }
 function PackageList({ items }) {
   if (!items.length) return null;
@@ -418,7 +520,13 @@ function PackageList({ items }) {
   return (
     <section className="publicPackages" aria-label="Цены из сборника">
       <h3>Цены из сборника</h3>
-      {title.kind === "scan" ? (
+      {title.kind === "paired" ? (
+        <p>
+          АО «Точка» указывает плату за лицензию, Банк Точка — цену перевода. У
+          каждого документа своя дата начала действия. Регион не подтверждён.
+          Эти цены не влияют на сравнение и рейтинг.
+        </p>
+      ) : title.kind === "scan" ? (
         <p>
           Цены сверены с таблицей на первой странице от{" "}
           {title.printedOn.split("-").reverse().join(".")}. Регион и начало
@@ -455,8 +563,7 @@ function PackageList({ items }) {
       {items.map((x) => (
         <details key={x.plan} className="sourceContext">
           <summary>
-            {x.plan} · {x.waiver ? x.waiver.amount + " или " : ""}
-            {Number(x.amount).toLocaleString("ru-RU")} {x.unit}
+            {x.plan} · {rateLabel(x)}
           </summary>
           {x.publishedStart && (
             <small>
@@ -501,12 +608,19 @@ function PackageList({ items }) {
               </div>
             ))}
           </details>
+          {x.companion && <Companion item={x.companion} />}
           <div className="flex">
             <External href={fileTarget(x.doc, x.loc)}>Цена · {x.loc}</External>
-            <External href={fileTarget(x.doc, x.rule)}>
-              Условия · {x.rule}
+            {x.rule !== x.loc && (
+              <External href={fileTarget(x.doc, x.rule)}>
+                Условия · {x.rule}
+              </External>
+            )}
+            <External href={x.source}>
+              {x.kind === "paired" && x.service === "monthly"
+                ? "Тарифы АО «Точка»"
+                : "Сборник банка"}
             </External>
-            <External href={x.source}>Сборник банка</External>
           </div>
         </details>
       ))}
@@ -577,7 +691,7 @@ export function GapPanel({
           {calculator.map((x) => (
             <details key={x.plan} className="sourceContext">
               <summary>
-                {x.plan} · {Number(x.amount).toLocaleString("ru-RU")} {x.unit}
+                {x.plan} · {rateLabel(x)}
               </summary>
               {x.limit != null && x.limit > 0 && (
                 <p>Сверх {x.limit} включённых платежей в месяц</p>

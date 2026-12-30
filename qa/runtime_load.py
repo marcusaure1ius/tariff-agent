@@ -102,7 +102,7 @@ def check_sample(build, item, previous):
     return used, maximum
 
 
-def validate(revision, idle, active, run, baseline, mixed, end):
+def check_window(revision, idle, active, run, baseline, mixed, end):
     build = revision[:12]
     load = compare_load.compare(idle, active)
     if (
@@ -121,9 +121,14 @@ def validate(revision, idle, active, run, baseline, mixed, end):
         and run["seconds"] == int((finish - start).total_seconds()) > 0
     ):
         raise ValueError("Замеры не охватывают один непрерывный полный обход")
+    return count
+
+
+def validate(revision, idle, active, run, baseline, mixed, end):
+    count = check_window(revision, idle, active, run, baseline, mixed, end)
     samples = [baseline, mixed, end]
     counts = [
-        check_sample(build, cur, prev)
+        check_sample(revision[:12], cur, prev)
         for cur, prev in zip(samples, [None, baseline, mixed], strict=True)
     ]
     if len({cap for _, cap in counts}) != 1:
@@ -150,14 +155,48 @@ def validate(revision, idle, active, run, baseline, mixed, end):
     return result
 
 
-def collect(folder):
-    rev = receipts.clean_revision()
-    build = rev[:12]
-    base = folder / rev / "checks"
-    receipts.write_reports(
-        base, rev, {SUITE: [receipts.result("Ожидается проверка", "fail")]}, SUITE
+def panel(revision, idle, active, run, baseline, mixed, end):
+    """Only public counts, never job IDs, individual logs or sampled private text.
+
+    The panel may describe a finished sweep that failed an operational gate.
+    Only validate() can generate passing evidence.
+    """
+    total = check_window(revision, idle, active, run, baseline, mixed, end)
+    build = revision[:12]
+    if type(run["seconds"]) is not int:
+        raise ValueError("Неверная длительность")
+    samples = (baseline, mixed, end)
+    if any(
+        item["build"] != build or set(item["services"]) != set(ROLES)
+        for item in samples
+    ):
+        raise ValueError("Сборка или состав контейнеров изменились")
+    incidents = []
+    for name in ROLES:
+        entries = [s["services"][name] for s in samples]
+        if len({e["id"] for e in entries}) != 1:
+            raise ValueError("Контейнер заменён")
+        for key in ("oomKill", "restarts"):
+            values = [e[key] for e in entries]
+            if any(type(n) is not int or n < 0 for n in values) or values != sorted(
+                values
+            ):
+                raise ValueError("Счётчик сброшен")
+            if delta := values[-1] - values[0]:
+                incidents.append(dict(service=name, event=key, count=delta))
+    return dict(
+        total=total,
+        read=run["registered"]["read"],
+        errors=run["registered"]["errors"],
+        idle=idle["elapsed"],
+        active=active["elapsed"],
+        seconds=run["seconds"],
+        incidents=incidents,
     )
-    raw = [
+
+
+def reports(folder, build):
+    return [
         load_file(folder / name)
         for name in (
             f"idle-{build}.log",
@@ -166,11 +205,50 @@ def collect(folder):
             *(f"resource-{build}-{tag}.json" for tag in ("baseline", "mixed", "end")),
         )
     ]
-    cases = validate(rev, *(json.loads(x, object_pairs_hook=unique) for x in raw))
+
+
+def local_panel(folder, revision):
+    """Read ancillary measurements only when the current check binds these bytes."""
+    if folder.parent.name != revision:
+        return None
+    try:
+        record = json.loads(
+            load_file(folder / (SUITE + ".json")), object_pairs_hook=unique
+        )
+        raw = reports(folder.parent.parent, revision[:12])
+        if record["revision"] != revision or record["origin"] != origin(raw):
+            return None
+        return panel(revision, *(json.loads(x, object_pairs_hook=unique) for x in raw))
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, OverflowError):
+        return None
+
+
+def origin(raw):
+    return dict(mode=SUITE, sources=[hashlib.sha256(x).hexdigest() for x in raw])
+
+
+def collect(folder):
+    rev = receipts.clean_revision()
+    build = rev[:12]
+    base = folder / rev / "checks"
+    receipts.write_reports(
+        base, rev, {SUITE: [receipts.result("Ожидается проверка", "fail")]}, SUITE
+    )
+    raw = reports(folder, build)
+    try:
+        cases = validate(rev, *(json.loads(x, object_pairs_hook=unique) for x in raw))
+    except ValueError:
+        if rev == receipts.clean_revision():
+            receipts.write_reports(
+                base,
+                rev,
+                {SUITE: [receipts.result("Проверка нагрузки не пройдена", "fail")]},
+                origin(raw),
+            )
+        raise
     if rev != receipts.clean_revision():
         raise ValueError("За время проверки версия изменилась")
-    origin = dict(mode=SUITE, sources=[hashlib.sha256(x).hexdigest() for x in raw])
-    receipts.write_reports(base, rev, {SUITE: cases}, origin)
+    receipts.write_reports(base, rev, {SUITE: cases}, origin(raw))
     print(SUITE, len(cases), build)
 
 

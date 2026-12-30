@@ -156,6 +156,13 @@ function Progress({ check }) {
               · {followUp.waiting}.
             </small>
           )}
+          {check.timeoutDeferred?.length > 0 && (
+            <small>
+              После трёх тайм-аутов подряд отложили дополнительные ссылки ·{" "}
+              {check.timeoutDeferred.length}. Проверим их в следующих обходах.
+              Основные адреса из реестра остаются в работе.
+            </small>
+          )}
           {check.filteredNavigation > 0 && (
             <small>
               Вне обхода · {check.filteredNavigation}. Это ссылки на разделы для
@@ -266,8 +273,8 @@ export function SourceStatus({ bank, check, feed, causes }) {
           </div>
           {!!check.skipped && (
             <small>
-              Отложенные ссылки остались в очереди. Лимит на этот обход
-              исчерпан.
+              Отложенные ссылки остались в очереди. Чтобы узнать причину,
+              выберите «Отложено».
             </small>
           )}
           <div className="sourceAttempts">
