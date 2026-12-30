@@ -26,9 +26,11 @@ export function Evidence({ row, children }) {
       {row.requestedRegion && (
         <p className="hint">
           {row.requestedRegion} ·{" "}
-          {row.geographicRule === "national"
-            ? "действует общая ставка по России"
-            : "применяются местные условия"}
+          {row.geographicRule === "registration"
+            ? "условия для клиентов с регистрацией в выбранном регионе"
+            : row.geographicRule === "national"
+              ? "действует общая ставка по России"
+              : "применяются местные условия"}
         </p>
       )}
       {children}
@@ -60,6 +62,17 @@ export function Evidence({ row, children }) {
           <div>
             {row.proof.effective.loc} · {row.proof.effective.quote}
           </div>
+          {row.proof.effective.source?.startsWith("https://") &&
+            row.proof.effective.pageDigest && (
+              <div>
+                <External href={row.proof.effective.source}>
+                  Дата действия на сайте банка
+                </External>
+                <small>
+                  Страница · {row.proof.effective.pageDigest.slice(0, 12)}
+                </small>
+              </div>
+            )}
           <small>Версия документа · {row.proof.digest.slice(0, 12)}</small>
         </details>
       )}

@@ -210,7 +210,7 @@ def select(row, q):
 
 
 def conditions(row):
-    return {
+    result = {
         k: row[k]
         for k in (
             *terms.RULES,
@@ -222,6 +222,14 @@ def conditions(row):
         )
         if row.get(k) is not None
     }
+    effective = (row.get("proof") or {}).get("effective") or {}
+    if public(effective.get("source") or "") and effective.get("pageDigest"):
+        result["effectiveSource"] = {
+            k: effective[k]
+            for k in ("source", "pageDigest", "quote", "loc", "row", "page")
+            if k in effective
+        }
+    return result
 
 
 def tariff(row):

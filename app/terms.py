@@ -135,9 +135,11 @@ def projection(state, day):
 
 
 def matches(row, segment="", region="", category="", service="", **kw):
+    from .regions import matches_region
+
     return (
         (not segment or row.get("segment") in (segment, "Все"))
-        and (not region or row.get("region") in (region, "Россия"))
+        and matches_region(row, region)
         and (not category or row.get("category") == category)
         and (not service or row["service"] == service)
     )

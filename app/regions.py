@@ -125,8 +125,32 @@ def slot(r, region, segment):
     )
 
 
+def matches_region(r, region):
+    if not region or canonical(r.get("region")) in (region, NATIONAL):
+        return True
+    # An account's operating city is not automatically the registration
+    # district. Apply this rule only as a labelled registration scenario.
+    if (
+        r.get("regionSource") != "registration"
+        or r.get("bank") != "vtb"
+        or not r.get("approved")
+    ):
+        return False
+    from . import vtb_packages
+
+    if r.get("readerRule") != vtb_packages.METHOD or "registration" not in (
+        r.get("proof") or {}
+    ).get("checked", []):
+        return False
+    if region.casefold() in {x.casefold() for x in vtb_packages.AREA}:
+        return r["region"] == vtb_packages.SOUTH
+    if region in COMMON:
+        return r["region"] == vtb_packages.MAIN
+    return False
+
+
 def same_area(r, region, segment):
-    return (not region or canonical(r.get("region")) in (region, NATIONAL)) and (
+    return matches_region(r, region) and (
         not segment or r.get("segment") in (segment, "Все")
     )
 
@@ -261,7 +285,11 @@ def select(state, rows, conflicts, day, region="", segment=""):
                 row = dict(
                     row,
                     requestedRegion=region,
-                    geographicRule="national" if row["region"] == NATIONAL else "local",
+                    geographicRule="registration"
+                    if row.get("regionSource") == "registration"
+                    else "national"
+                    if row["region"] == NATIONAL
+                    else "local",
                 )
                 if attempt and not row.get("warning"):
                     row["warning"] = dict(

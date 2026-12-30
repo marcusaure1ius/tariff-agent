@@ -250,6 +250,13 @@ def compact(payload):
     def document(d):
         rows = d["rows"]
         areas.update(r["region"] for r in rows if r.get("region"))
+        for r in rows:
+            if r.get("approved") and r.get("regionSource") == "registration":
+                areas.update(
+                    (r.get("packagePrice") or {})
+                    .get("registration", {})
+                    .get("areas", ())
+                )
         return dict(
             id=d["id"],
             date=d["date"],

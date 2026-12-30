@@ -1,0 +1,271 @@
+"""Only synthetic grids. The actual workbooks are checked outside the repository."""
+
+import hashlib
+from copy import deepcopy
+
+import pytest
+
+from app import official_pages, reading, resolution, store, verification
+from app import vtb_packages as bank
+from app.capture_contract import identity
+
+DAY = "2026-12-28"
+AT = DAY + "T04:30:00+03:00"
+URL = (
+    "https://www.vtb.ru/media-files/vtb.ru/sitepages/tarify/korporativnym-klientam/"
+    + DAY
+    + "-sbornik-tarifov_smb.xlsx"
+)
+KEY = hashlib.sha256(b"test book").hexdigest()
+CAPTURE = "2" * 64
+
+
+@pytest.fixture
+def source(monkeypatch):
+    at = bank.location
+    pages = {
+        "Titl · строка 17": " | за услуги, оказываемые Банком ВТБ (ПАО)",
+        "Titl · строка 18": " | клиентам среднего и малого бизнеса",
+        bank.COVER: f" | {DAY} 00:00:00",
+        at(3): "Учебный сборник для бизнеса",
+        at(1512): " | 17.5. |  | Архивные пакеты услуг и опции",
+        at(691): "Основная зона регистрации",
+        at(1082): "Дополнительная зона регистрации",
+    }
+    for n in (1084, 1085, 1086, 1475, 1476, 1480, 1481, 1482):
+        pages[at(n)] = f"Строка примечания {n}"
+    for i, (n, (key, plan)) in enumerate(bank.CELLS.items()):
+        pages[at(n - 1)] = f" | {key} |  | Пакет услуг «{plan}»"
+        pages[at(n)] = (
+            f" |  | {key}1. | Стоимость пакета услуг | {1 + i} 007 руб. в месяц"
+        )
+        for j in (1, 2, 3, 4, 8, 20, 24, 25, 26):
+            pages[at(n + j)] = f"Строка {n + j}"
+        pages[at(n + 27)] = " |  |  | 7 шт. (включительно) в месяц | Без комиссии"
+        pages[at(n + 28)] = (
+            " |  |  | свыше 7 шт. в месяц | 33 руб. за каждый расчетный документ"
+        )
+    pattern = bank.layout(pages)
+    assert pattern
+    monkeypatch.setattr(bank, "TEMPLATE", pattern)
+    state = store.defaults({})
+    listing = "Сборник тарифов ВТБ (ПАО) для обслуживания клиентов СМБ\nДействует с 28.12.2026"
+    digest = hashlib.sha256(listing.encode()).hexdigest()
+    official_pages.store_text(digest, listing)
+    page = dict(
+        id="4" * 32,
+        url=bank.INDEX,
+        source=bank.INDEX,
+        bank="vtb",
+        active=True,
+        hash=digest,
+        last=AT,
+        latestCheck=CAPTURE,
+    )
+    state["official_pages"] = [page]
+    rev = identity("revision.v1", "vtb", URL, "", "", KEY)
+    state["checks"]["vtb"] = dict(
+        captureId=CAPTURE,
+        fileOrigins={URL: bank.INDEX},
+        date=AT,
+        files=[dict(url=URL, id=CAPTURE, parent=bank.INDEX, revision=rev)],
+        attempts=[
+            dict(url=target, channel="tariffs", state="ok", at=AT)
+            for target in (bank.INDEX, URL)
+        ],
+        pageIds=[page["id"]],
+    )
+    doc = dict(
+        id="3" * 32,
+        bank="vtb",
+        url=URL,
+        kind="xlsx",
+        date=AT,
+        active=True,
+        start="",
+        hash=KEY,
+        plan="",
+        capture=dict(id="1" * 64, revision=rev, observed=AT),
+    )
+    state["docs"] = [doc]
+    doc["rows"] = reading.enrich("vtb", pages, [])
+    store.prepare_rows(state, doc, doc["rows"])
+    monkeypatch.setattr(store, "pages", lambda d: pages)
+    return state, doc, pages
+
+
+def test_new_index_can_link_a_previous_capture_only_by_exact_revision(source):
+    state, doc, pages = source
+    assert not verification.registered(state, doc)
+    original = deepcopy(doc["capture"])
+    assert bank.reconcile(state) == 12
+    assert bank.reconcile(state) == 0
+    assert doc["capture"] == original and not doc["start"]
+    assert len(state["audit"]) == 12
+    for r in doc["rows"]:
+        assert r["approved"] and r["auto"]
+        proof = r["proof"]["effective"]
+        assert proof["source"] == bank.INDEX and proof["receipt"] == CAPTURE
+        assert proof["pageDigest"] == state["official_pages"][0]["hash"]
+        assert r["cellText"] == pages[r["loc"]].split(" | ")[4]
+        assert r["start"] == DAY
+    assert not resolution.view(state, "2026-12-27")[0]
+    assert len(resolution.view(state, DAY)[0]) == 12
+    assert len(resolution.view(state, DAY, bank.SOUTH)[0]) == 6
+    for region, south in [("Москва", False), ("Казань", False), ("Севастополь", True)]:
+        rows, _ = resolution.view(state, DAY, region, "ЮЛ")
+        assert len(rows) == 6
+        for r in rows:
+            assert r["geographicRule"] == "registration"
+            assert r["plan"].endswith(". Юг") == south
+            assert r["packagePrice"]["registration"]["listed"] == south
+    assert not resolution.view(state, DAY, "Россия")[0]
+    assert not resolution.view(state, DAY, "Неизвестный район")[0]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "cover",
+        "title",
+        "book",
+        "page",
+        "receipt",
+        "news",
+        "missing",
+        "invalid",
+        "settings",
+        "failure",
+        "redirect",
+        "fake_date",
+        "unrelated",
+        "scope",
+        "archive",
+        "other",
+        "conflicting",
+        "appendix",
+        "manual",
+    ],
+)
+def test_never_create_a_start_date_from_unlinked_or_wrong_scope_evidence(source, case):
+    state, d, p = source
+    index = state["checks"]["vtb"]
+    page = state["official_pages"][0]
+    if case == "cover":
+        p[bank.COVER] = " | 2026-12-21 00:00:00"
+    if case == "title":
+        p["Titl · строка 18"] = " | клиентам крупного бизнеса"
+    if case == "book":
+        d["hash"] = "7" * 64
+    if case == "page":
+        page["hash"] = "8" * 64
+    if case == "receipt":
+        index["files"][0]["revision"] = "9" * 64
+    if case == "news":
+        d["channel"] = "news"
+    if case == "missing":
+        index["files"] = []
+    if case == "invalid":
+        index["attempts"][1]["state"] = "parse_error"
+    if case == "settings":
+        d["profile"] = {"region": "Казань"}
+    if case == "failure":
+        index["attempts"][0]["state"] = "error"
+    if case == "redirect":
+        page["url"] = "https://example.org"
+    if case in ("fake_date", "unrelated", "conflicting"):
+        s = official_pages.read_text(page)
+        if case == "fake_date":
+            s = s.replace("28.12", "29.12")
+        if case == "unrelated":
+            s = s.replace("клиентов СМБ", "другой группы")
+        if case == "conflicting":
+            s = s + "\n" + s
+        page["hash"] = hashlib.sha256(s.encode()).hexdigest()
+        official_pages.store_text(page["hash"], s)
+    if case == "archive":
+        p[bank.location(1512)] = "Новые исключения"
+    if case == "scope":
+        index["fileOrigins"][URL] = "https://example.org"
+    if case == "other":
+        page["latestCheck"] = "5" * 64
+    if case == "appendix":
+        p[bank.location(1481)] += " новая сноска"
+    if case == "manual":
+        d.pop("capture")
+    assert not verification.approve_verified(state, d, p)
+    assert not any(r["approved"] for r in d["rows"])
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("amount", 998),
+        ("plan", "Смена"),
+        ("cell", "D140"),
+        ("unit", "%"),
+        ("status", "rejected"),
+        ("region", "Россия"),
+        ("method", "ocr"),
+        ("tiers", [{}]),
+        ("footnotes", []),
+    ],
+)
+def test_approval_rechecks_the_cell_and_preserves_moderation(source, field, value):
+    state, d, p = source
+    row = d["rows"][0]
+    row[field] = value
+    assert not verification.approve_verified(state, d, p, [row])
+    assert not row["approved"]
+
+
+def test_monthly_price_can_change_but_not_units_or_footnotes(source):
+    s, d, p = source
+    loc = bank.location(140)
+    assert d["rows"][0]["amount"] == 1007
+    p[loc] = p[loc].replace("1 007", "2 045")
+    assert list(bank.packages(p))[0]["amount"] == 2045
+    assert not verification.approve_verified(s, d, p, d["rows"][:1])
+    p[loc] = p[loc].replace("в месяц", "в квартал")
+    assert not list(bank.packages(p))
+
+
+def test_book_first_publication_last_reconciles_once_and_preserves_review(source):
+    from app import market
+
+    state, doc, _ = source
+    doc["rows"][0].update(status="rejected")
+    page = state["official_pages"].pop()
+    result = state["checks"].pop("vtb")
+    result.update(
+        count=1,
+        logs=[],
+        officialPages=[
+            dict(
+                source=bank.INDEX,
+                url=bank.INDEX,
+                region="",
+                segment="",
+                title="Корпоративные тарифы",
+                hash=page["hash"],
+                text=official_pages.read_text(page),
+            )
+        ],
+    )
+    for attempt, kind in zip(result["attempts"], ("page", "file")):
+        attempt["kind"] = kind
+    store.initialize()
+    with store.LOCK:
+        store.commit(state)
+    for _ in range(2):
+        market.save_check("vtb", deepcopy(result))
+    actual = store.load()
+    assert len(actual["check_history"]) == len(actual["official_pages"]) == 1
+    assert len(actual["audit"]) == 11
+    assert actual["docs"][0]["rows"][0]["status"] == "rejected"
+    assert (
+        actual["docs"][0]["rows"][1]["proof"]["effective"]["page"]
+        == actual["official_pages"][0]["id"]
+    )
+    assert len(resolution.view(actual, DAY, "Москва")[0]) == 5
+    assert len(resolution.view(actual, DAY, "Севастополь")[0]) == 6

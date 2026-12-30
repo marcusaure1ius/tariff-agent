@@ -7,7 +7,15 @@ from urllib.parse import urlsplit
 
 from openpyxl.utils import column_index_from_string
 
-from . import city_packages, package_fees, reading, regions, resolution, terms
+from . import (
+    city_packages,
+    package_fees,
+    reading,
+    regions,
+    resolution,
+    terms,
+    vtb_packages,
+)
 from . import fingerprints as fp
 from .collect import trusted
 from .sources import EXTRA, canonical, inventory, registry
@@ -275,7 +283,17 @@ def approve_verified(state, d, pages, rows=None):
     """Only the processor can attach capture provenance. Do not trust user or LLM flags."""
     from .store import remember
 
-    if not registered(state, d):
+    linked = None
+    if d["bank"] == "vtb" and vtb_packages.BOOK.fullmatch(d.get("url") or ""):
+        linked = vtb_packages.publication(state, d, pages)
+        if not linked:
+            return 0
+        # The original capture can predate link tracking. Validate the new
+        # receipt's official parent without mutating the old chain of custody.
+        bound = dict(d, capture=dict(d["capture"], parent=linked["source"]))
+        if not registered(state, bound):
+            return 0
+    elif not registered(state, d):
         return 0
     header = "\n".join(list(pages.values())[:2])
     matches = [
@@ -284,6 +302,15 @@ def approve_verified(state, d, pages, rows=None):
         if terms.effective(v)
     ]
     day = terms.effective(header)
+    if linked:
+        day = terms.effective(linked["quote"])
+        matches = [(linked["loc"], day)]
+        expected = {
+            terms.signature(r): r
+            for r in vtb_packages.packages(pages, d.get("profile"))
+        }
+        if not expected:
+            return 0
     if not day or not matches:
         return 0
     city_contract = city_packages.contract(d, pages) if d["bank"] == "raif" else None
@@ -315,20 +342,30 @@ def approve_verified(state, d, pages, rows=None):
                 )
             continue
         for r in candidates:
-            if issue := reason(r, d, pages, city_contract=city_contract):
-                r["checkReason"] = issue
-                continue
-            loc = matches[0][0]
-            date_evidence = next(
-                (
-                    line
-                    for line in pages[loc].splitlines()
-                    if terms.effective(line) == day
-                ),
-                "",
-            )
-            if not date_evidence:
-                continue
+            if linked:
+                if not vtb_packages.confirmed(r, expected):
+                    if r.get("readerRule") == vtb_packages.METHOD:
+                        r["checkReason"] = (
+                            "Сверьте ячейку, пакет, дату и адрес регистрации"
+                        )
+                    continue
+                effective = linked
+            else:
+                if issue := reason(r, d, pages, city_contract=city_contract):
+                    r["checkReason"] = issue
+                    continue
+                loc = matches[0][0]
+                date_evidence = next(
+                    (
+                        line
+                        for line in pages[loc].splitlines()
+                        if terms.effective(line) == day
+                    ),
+                    "",
+                )
+                if not date_evidence:
+                    continue
+                effective = dict(loc=loc, quote=date_evidence[:500])
             r.pop("checkReason", None)
             r["proof"] = dict(
                 version=VERSION,
@@ -341,12 +378,16 @@ def approve_verified(state, d, pages, rows=None):
                     "unit",
                     "rules",
                 ],
-                effective=dict(loc=loc, quote=date_evidence[:500]),
+                effective=effective,
                 digest=d["hash"],
             )
             if r.get("packagePrice"):
                 r["proof"]["checked"].extend(
                     ["package_column", "linked_notes", "price_basis"]
+                )
+            if linked:
+                r["proof"]["checked"].extend(
+                    ["index_receipt", "registration", "workbook_cell"]
                 )
             if r.get("readerRule") == city_packages.METHOD:
                 r["proof"]["checked"].extend(["regional_section", "contract_period"])

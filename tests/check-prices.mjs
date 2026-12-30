@@ -207,6 +207,70 @@ try {
       "Москва и Казань · два набора цен и лимитов, ссылки на оригинал и группировка проверены",
     );
   }
+  if (process.argv.includes("--vtb")) {
+    await choose(page, "Банки в матрице", "Все банки");
+    await input.fill("2026-12-28");
+    for (const [place, fee, cellId, listed] of [
+      ["Москва", "1680", "E140", false],
+      ["Севастополь", "1160", "E794", true],
+    ]) {
+      await choose(page, "Все регионы", place);
+      const packages = page
+        .locator('table.matrix[aria-busy="false"] tbody button')
+        .filter({ hasText: "Самое важное" })
+        .filter({ hasText: "Базовая плата за полный месяц" });
+      const match = packages.filter({
+        hasText: listed
+          ? "Зона «Юг» по регистрации"
+          : "Вне зоны «Юг» по регистрации",
+      });
+      await match.waitFor();
+      assert.equal(await packages.count(), 1);
+      assert((await match.innerText()).replace(/\s/g, "").includes(fee + "₽"));
+      await match.click();
+      const dialog = page.locator("dialog[open]");
+      await dialog.locator(".registration-scope summary").click();
+      const scope = await dialog.locator(".registration-scope").innerText();
+      assert(
+        scope.includes(listed ? "Только при регистрации" : "За исключением"),
+      );
+      assert(scope.includes("Севастополь"));
+      const detail = await dialog.innerText();
+      assert(
+        detail.includes("5%") &&
+          detail.includes("50%") &&
+          detail.includes(cellId),
+      );
+      const proof = dialog
+        .locator("details.sourceContext")
+        .filter({ hasText: "Как агент подтвердил условие" });
+      await proof.locator("summary").click();
+      assert((await proof.innerText()).includes("Действует с 28.12.2026"));
+      assert.equal(
+        await proof
+          .locator(
+            'a[href="https://www.vtb.ru/malyj-biznes/tarify-i-komissii/"]',
+          )
+          .count(),
+        1,
+      );
+      await dialog.locator(".registration-scope").scrollIntoViewIfNeeded();
+      await expectFit();
+      if (listed) {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await dialog.locator(".registration-scope").scrollIntoViewIfNeeded();
+        await expectFit();
+        await shot("vtb-phone");
+        await page.setViewportSize({ width: 1480, height: 940 });
+      } else await shot("vtb");
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+    }
+    await choose(page, "Все регионы", "Все регионы");
+    console.log(
+      "ВТБ · отбор по регистрации, базовая цена, скидка и второе подтверждение даты проверены",
+    );
+  }
   if (process.argv.includes("--deposits")) {
     await page.locator('a[href="#savings"]').click();
     const tab = async (name) =>

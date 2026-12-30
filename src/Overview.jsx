@@ -423,6 +423,17 @@ export function Rate({ row: r }) {
               {r.packagePrice.details?.map((detail) => (
                 <small key={detail}>{detail}</small>
               ))}
+              {r.packagePrice.registration && (
+                <details className="registration-scope">
+                  <summary>Где действует пакет</summary>
+                  <small>
+                    {r.packagePrice.registration.listed
+                      ? "Только при регистрации в одном из регионов списка"
+                      : "За исключением клиентов, зарегистрированных в одном из регионов списка"}
+                  </small>
+                  <small>{r.packagePrice.registration.areas.join(", ")}</small>
+                </details>
+              )}
               {r.packagePrice.priorMonth && (
                 <PackageDiscount price={r.packagePrice} />
               )}

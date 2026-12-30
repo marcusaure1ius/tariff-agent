@@ -149,7 +149,74 @@ def check_cities(data, route):
     )
 
 
-def run(browser, revision, cities=False):
+def check_registration(data, route):
+    index = "https://www.vtb.ru/malyj-biznes/tarify-i-komissii/"
+
+    def rates(day, place=""):
+        params = dict(as_of=day, bank="vtb", region=place, segment="ИП")
+        rows = data.get(route, params=params).raise_for_status().json()["items"]
+        return [
+            r
+            for r in rows
+            if r["conditions"].get("packagePrice", {}).get("registration")
+        ]
+
+    assert not rates("2026-12-20")
+    for day, start, digest in [
+        (
+            "2026-12-27",
+            "2026-12-21",
+            "0412476198bacd434ce0edb08394938441a574713398fa2ce55a3ec88859a8ae",
+        ),
+        (
+            "2026-12-28",
+            "2026-12-28",
+            "e0264b9ddc05880b9e8d56c5cd5ae3bc7fd6a3ee31dc0ff95fe4839fc8ca67a9",
+        ),
+    ]:
+        rows = rates(day)
+        assert len(rows) == 12, (day, len(rows))
+        for r in rows:
+            assert r["valid_from"] == start and r["evidence"]["sha256"] == digest
+            evidence = r["conditions"]["effectiveSource"]
+            assert evidence["source"] == index and len(evidence["pageDigest"]) == 64
+            assert evidence["quote"] == "Действует с " + ".".join(
+                reversed(start.split("-"))
+            )
+        for place, south in [("Москва", False), ("Севастополь", True)]:
+            results = rates(day, place)
+            assert len(results) == 6
+            by = {(r["service"], r["plan"]): r for r in results}
+            for name, normal, alternate, count, price, loc, alt in [
+                ("Самое важное", 1680, 1160, 30, 60, 140, 794),
+                ("Всё включено", 3000, 1880, 60, 55, 208, 890),
+                ("Большие обороты", 5500, 4000, 120, 50, 276, 986),
+            ]:
+                plan = name + (". Юг" if south else "")
+                n = alt if south else loc
+                monthly, payment = by["monthly", plan], by["payment", plan]
+                assert monthly["amount"] == str(alternate if south else normal)
+                assert monthly["evidence"]["cell"] == f"E{n}"
+                assert (
+                    payment["amount"] == str(price)
+                    and payment["conditions"]["limit"] == count
+                )
+                assert payment["evidence"]["cell"] == f"E{n + 28}"
+                for q in [monthly, payment]:
+                    scope = q["conditions"]["packagePrice"]["registration"]
+                    assert scope["listed"] is south and len(scope["areas"]) == 6
+                    assert (place in scope["areas"]) is south
+                    assert (
+                        q["conditions"]["footnotes"] and q["conditions"]["supplements"]
+                    )
+    assert not rates("2026-12-28", "Россия")
+    print(
+        "Сборник ВТБ · 2 редакции, 6 пакетов, 24 ячейки, даты, регистрация и лимиты совпали",
+        flush=True,
+    )
+
+
+def run(browser, revision, cities=False, vtb=False):
     def build():
         b = browser.get("/api/build").raise_for_status().json()
         assert b["test"] and len(revision) >= 12 and b["commit"] == revision[:12]
@@ -193,6 +260,8 @@ def run(browser, revision, cities=False):
             assert browser.get("/v1/directory").status_code == 401
             if cities:
                 check_cities(data, urls["tariffs"])
+            if vtb:
+                check_registration(data, urls["tariffs"])
             values = data.get(urls["tariffs"], params=FILTER).raise_for_status().json()
             expected = Matrix.model_validate(values)
             assert expected.total == 1 and expected.items[0].amount == "1.9"
@@ -360,8 +429,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("revision")
     parser.add_argument("--cities", action="store_true")
+    parser.add_argument("--vtb", action="store_true")
     args = parser.parse_args()
     with httpx.Client(
         base_url=STAGE, headers={"x-tariff": "local"}, trust_env=False, timeout=50
     ) as client:
-        run(client, args.revision, args.cities)
+        run(client, args.revision, args.cities, args.vtb)

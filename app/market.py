@@ -14,6 +14,7 @@ from . import (
     store,
     supplement,
     terms,
+    vtb_packages,
 )
 from .catalog import CATEGORIES, listing
 from .collect import SIGNAL_TOPICS
@@ -76,8 +77,22 @@ def save_check(key, result):
             if result.get("captureId")
             else None,
         )
+    verify_index = (
+        key == "vtb"
+        and result.get("captureId")
+        and any(
+            vtb_packages.BOOK.fullmatch(f["url"])
+            for f in result.get("files", [])
+            if isinstance(f, dict) and f.get("url")
+        )
+    )
     with store.LOCK:
         s = store.load(
+            *(
+                ("docs", "aliases", "audit", "notifications", "history", "rulings")
+                if verify_index
+                else ()
+            ),
             "sources",
             "products",
             "events",
@@ -104,6 +119,8 @@ def save_check(key, result):
         )
         result["roster"] = roster.coverage(s, key, result)
         s["checks"][key] = result
+        if verify_index:
+            vtb_packages.reconcile(s)
         s["check_history"].append(dict(result, key=key))
         feed.merge(s, press)
         merge_products(s, key, result, items, announce=bool(previous.get("discovered")))

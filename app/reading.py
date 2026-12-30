@@ -181,6 +181,13 @@ def enrich(bank, pages, rows, plan="", ocr=None, profile=None):
         for i, (loc, text) in enumerate(lines)
     }
     section_rows = []
+    if bank == "vtb":
+        from .vtb_packages import packages as business_packages
+
+        section_rows = list(business_packages(pages, profile))
+        if section_rows:
+            covered = {x["loc"] for x in section_rows}
+            rows[:] = [r for r in rows if r["loc"] not in covered]
     if bank == "raif":
         from .city_packages import packages as city_rates
 
@@ -196,7 +203,7 @@ def enrich(bank, pages, rows, plan="", ocr=None, profile=None):
                     and r.get("plan", "").endswith(" · Москва")
                 )
             ]
-    packed = set()
+    packed = {r["loc"] for r in section_rows if r.get("cell")}
     if bank == "bspb":
         from .workbook import packages
 

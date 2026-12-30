@@ -91,3 +91,18 @@
   background: #f6f8fc;
   border-radius: 0 8px 8px 0;
 }
+
+.registration-scope {
+  margin-top: 10px;
+}
+.registration-scope summary {
+  cursor: pointer;
+  color: var(--action);
+  font-size: 14px;
+  font-weight: 500;
+}
+.registration-scope small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.45;
+}
