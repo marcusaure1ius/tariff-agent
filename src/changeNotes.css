@@ -62,3 +62,20 @@
 .changeEditions a:hover {
   text-decoration: underline;
 }
+
+.package-discount {
+  padding: 14px 16px;
+  border-left: 3px solid var(--action);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.package-discount p,
+.package-discount ul {
+  margin: 6px 0 0;
+}
+.package-discount ul {
+  padding-inline-start: 20px;
+}
+.package-discount li + li {
+  margin-top: 4px;
+}

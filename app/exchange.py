@@ -135,6 +135,7 @@ class Change(Strict):
     unit: str
     evidence: Evidence
     previous_document: str | None
+    conditions: dict = Field(default_factory=dict)
 
 
 class Changes(Window):
@@ -208,6 +209,14 @@ def select(row, q):
     )
 
 
+def conditions(row):
+    return {
+        k: row[k]
+        for k in (*terms.RULES, "limitUnit", "footnotes", "note", "packagePrice")
+        if row.get(k) is not None
+    }
+
+
 def tariff(row):
     warning = row.get("warning") or {}
     return Tariff(
@@ -231,11 +240,7 @@ def tariff(row):
         else "unknown",
         last_attempt=warning.get("attemptedAt"),
         selection_reason=row.get("selectionReason"),
-        conditions={
-            k: row[k]
-            for k in (*terms.RULES, "limitUnit", "footnotes", "note")
-            if row.get(k) is not None
-        },
+        conditions=conditions(row),
         evidence=proof(row),
     )
 
@@ -315,6 +320,7 @@ def changes(q: EventQuery) -> Changes:
             amount=exact(row.get("amount")),
             unit=row.get("unit") or "",
             previous_document=row.get("previous"),
+            conditions=conditions(checked),
             evidence=proof(
                 dict(row, source=doc["url"], digest=doc["hash"], observed=doc["date"])
             ),
@@ -384,7 +390,9 @@ def publish(query: Published, tool: str):
                 if r.amount is not None
                 else "Зависит от условий"
             )
-            text = f"{amount}. {r.evidence.quote}"
+            text = " ".join(
+                filter(None, (f"{amount}.", r.conditions.get("note"), r.evidence.quote))
+            )
             references.append(
                 cite(
                     r.bank,
@@ -403,7 +411,15 @@ def publish(query: Published, tool: str):
                 cite(
                     r.bank,
                     f"{r.plan} · {r.service}",
-                    f"{r.previous or '…'} → {r.amount or '…'} {r.unit}",
+                    " ".join(
+                        filter(
+                            None,
+                            (
+                                f"{r.previous or '…'} → {r.amount or '…'} {r.unit}",
+                                r.conditions.get("note"),
+                            ),
+                        )
+                    ),
                     r.evidence.source,
                     "change",
                     r.valid_from or r.detected_at,

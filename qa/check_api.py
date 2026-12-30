@@ -60,7 +60,25 @@ def bearer(token):
     return {"authorization": "Bearer " + token}
 
 
-async def from_mcp(token, expected, changes):
+def discrepancies(a, b, path=""):
+    if type(a) is not type(b):
+        yield path or "$"
+    elif isinstance(a, dict):
+        for k in a.keys() | b.keys():
+            if k not in a or k not in b:
+                yield path + "." + k
+            else:
+                yield from discrepancies(a[k], b[k], path + "." + k)
+    elif isinstance(a, list):
+        if len(a) != len(b):
+            yield path + ".length"
+        for index, (x, y) in enumerate(zip(a, b, strict=False)):
+            yield from discrepancies(x, y, path + f"[{index}]")
+    elif a != b:
+        yield path or "$"
+
+
+async def from_mcp(token, expected, changes, more):
     async with httpx2.AsyncClient(
         headers=bearer(token), timeout=45, trust_env=False, follow_redirects=False
     ) as transport:
@@ -76,9 +94,17 @@ async def from_mcp(token, expected, changes):
                 "changes", {"query": {"bank": "bspb"}}
             )
             assert changes_result.structured_content == changes
-            print(
-                "MCP · условия и история совпадают ·", len(tools.tools), "инструментов"
-            )
+            assert {t.name for t in tools.tools} == {"tariffs", "changes", *more.keys()}
+            for name, (query, data) in more.items():
+                actual = await consumer.call_tool(name, {"query": query})
+                assert not actual.is_error, name
+                differences = list(discrepancies(data, actual.structured_content))
+                assert not differences, (
+                    name,
+                    differences[:6],
+                    data.get("preview") if isinstance(data, dict) else "",
+                )
+            print("MCP · совпали все результаты ·", len(tools.tools), "инструментов")
 
 
 def run(browser, revision):
@@ -119,6 +145,8 @@ def run(browser, revision):
             assert FILTER.keys() <= {
                 p["name"] for p in spec["paths"][urls["tariffs"]]["get"]["parameters"]
             }
+            directory = data.get(urls["directory"]).raise_for_status().json()
+            assert len(directory["banks"]) == 20 and "bspb" in directory["banks"]
             assert data.get("responses/resp_" + "a" * 32).status_code == 403
             assert browser.get("/v1/directory").status_code == 401
             values = data.get(urls["tariffs"], params=FILTER).raise_for_status().json()
@@ -177,19 +205,12 @@ def run(browser, revision):
             news = data.get(urls["news"]).raise_for_status().json()
             assert all(item["status"] == "signal" for item in news["items"])
             day = datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
-            chart = (
-                data.post(
-                    "indices",
-                    json=dict(
-                        start=day,
-                        end=day,
-                        terms={"region": "Москва", "customer": "existing"},
-                    ),
-                )
-                .raise_for_status()
-                .json()
+            index_query = dict(
+                start=day, end=day, terms={"region": "Москва", "customer": "existing"}
             )
+            chart = data.post("indices", json=index_query).raise_for_status().json()
             assert len(chart["members"]) == 20
+            more = {"news": ({}, news), "cost_indices": (index_query, chart)}
             for product, days in (
                 ("savings", 30),
                 ("deposit", 30),
@@ -207,6 +228,8 @@ def run(browser, revision):
                 assert results["banks"] == 20 and all(
                     r["comparable"] or r["income"] is None for r in results["items"]
                 )
+                if product == "deposit":
+                    more["placements"] = (dict(scenario=scenario), results)
                 print(product, results["compared"], "из", results["banks"])
             print(
                 "Data API ·",
@@ -244,11 +267,12 @@ def run(browser, revision):
             ):
                 time.sleep(1)
                 entry = sdk.responses.retrieve(entry.id)
+            entry = sdk.responses.retrieve(entry.id)
             assert entry.status == "completed", entry.status
             found = json.loads(entry.output_text)
             assert found["local"] and found["tariffs"] == values
             print("OpenAI · синхронный и фоновый ответы совпадают", flush=True)
-        asyncio.run(from_mcp(created["mcp"]["token"], values, changes))
+        asyncio.run(from_mcp(created["mcp"]["token"], values, changes, more))
         build()
     finally:
         try:

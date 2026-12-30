@@ -159,7 +159,11 @@ def comparable(a, b):
     if not a.get("start") or not b.get("start"):
         return False
     if any(
-        x.get("individual") or x.get("tiers") or x.get("amount") is None for x in (a, b)
+        x.get("individual")
+        or x.get("tiers")
+        or x.get("packagePrice")
+        or x.get("amount") is None
+        for x in (a, b)
     ):
         return False
     return all(

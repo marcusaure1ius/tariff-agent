@@ -8,9 +8,12 @@ radar-test.aimolniya.ru {
 		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self'"
 		X-Robots-Tag "noindex, nofollow, noarchive"
 	}
+	@outsideAPI not path /v1/*
+	@otherAuth not header Authorization "Bearer tr1_*"
+	request_header @outsideAPI -Authorization
+	request_header @otherAuth -Authorization
 	reverse_proxy radar-test-web:8731 {
 		header_up Host radar-test.aimolniya.ru
 		header_up X-Forwarded-For {remote_host}
-		header_up -Authorization
 	}
 }

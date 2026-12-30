@@ -302,3 +302,35 @@ def test_non_regional_catalogue_and_regional_profile_do_not_conflict():
     assert history.reference(doc)["areas"] == ["Москва"]
     assert history.reference(dict(doc, region="Казань"))["areas"] == []
     assert history.reference(dict(doc, region="", profile="company"))["areas"] == []
+
+
+def test_previews_are_reproducible_until_the_daily_observation_is_published(
+    monkeypatch,
+):
+    from copy import deepcopy
+
+    from app import exchange_calculations, indices_api
+
+    s = data()
+    add(s, DAY1, "alfa", 1000)
+
+    def preview(local, stamp):
+        add(local, DAY2, "alfa", 1050)
+        local[history.CALENDAR][DAY2]["observed"] = stamp
+
+    monkeypatch.setattr(indices_api.snapshots, "read", lambda *args: deepcopy(s))
+    monkeypatch.setattr(history, "record", preview)
+    clock = iter(
+        DAY2 + t for t in ("T06:00:00+03:00", "T06:05:00+03:00", "T09:55:00+03:00")
+    )
+    monkeypatch.setattr(indices_api.store, "now", lambda: next(clock))
+    chart = exchange_calculations.chart(query())
+    assert chart.preview == DAY2 and chart.series[-1].observed is None
+    assert chart.series[0].observed == DAY1 + "T09:30:00+03:00"
+    assert chart == exchange_calculations.chart(query())
+    assert DAY2 not in s[history.CALENDAR]
+    add(s, DAY2, "alfa", 1170)
+    published = exchange_calculations.chart(query())
+    assert published.preview is None
+    assert published.series[-1].observed == DAY2 + "T09:30:00+03:00"
+    assert published.series[-1].values["alfa"].total == "1170.00"

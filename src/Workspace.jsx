@@ -698,6 +698,9 @@ function RatesMatrix() {
                                 </span>
                               )}
                               <b>{amount(r)}</b>
+                              {r.packagePrice?.caption && (
+                                <small>{r.packagePrice.caption}</small>
+                              )}
                               <small>
                                 {r.plan} · {r.segment || "Сегмент не указан"} ·{" "}
                                 {r.region || "Регион не указан"}

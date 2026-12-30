@@ -62,6 +62,15 @@ def implication(event):
         suffix = unit
     how = "выше" if delta > 0 else "ниже"
     text = f"{label} на {display(abs(delta))} {suffix} {how}."
+    price = event.get("packagePrice") or {}
+    if price.get("kind") == "base":
+        impact = f"Базовая плата на {display(abs(delta))} {suffix} {how}."
+        if price.get("preferential"):
+            return (
+                impact + " По льготным условиям плата за месяц может составить 1 ₽.",
+                "Сопоставьте остатки, покупки по корпоративной карте и зарплатные переводы за прошлый месяц с порогами пакета.",
+            )
+        return impact, defaults
     if not isinstance(event.get("beforeRules"), dict):
         return text, defaults
     old = dict(event, amount=event["before"], **event["beforeRules"])

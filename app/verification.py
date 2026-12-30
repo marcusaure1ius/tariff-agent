@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from openpyxl.utils import column_index_from_string
 
 from . import fingerprints as fp
-from . import reading, regions, resolution, terms
+from . import package_fees, reading, regions, resolution, terms
 from .collect import trusted
 from .sources import EXTRA, canonical, inventory, registry
 
@@ -228,7 +228,11 @@ def applicability(row, d, pages):
             )
             if row["segment"] == expected:
                 supported.add("segment")
-    if row.get("cell") and d["bank"] == "bspb" and row["service"] == "person":
+    if (
+        row.get("cell")
+        and d["bank"] == "bspb"
+        and (row["service"] == "person" or package_fees.verified(row, d, pages))
+    ):
         supported.update({"segment", "plan"})
     if profile.get("region") and region != regions.canonical(profile["region"]):
         return False
@@ -244,13 +248,18 @@ def reason(row, d, pages):
         return "Сверьте распознанное число со сканом"
     if row.get("needsContext"):
         return row["needsContext"]
-    if row.get("exception") or row.get("footnotes") or row.get("supplements"):
-        return "Уточните, на кого распространяются условия и сноски"
+
     if row.get("tiers") or any(
         row.get(k) is not None
         for k in ("limit", "fixed", "percent", "maximum", "minimum")
     ):
         return "Уточните лимиты и порядок применения диапазонов"
+    if row.get("packagePrice"):
+        if not package_fees.verified(row, d, pages):
+            return "Проверьте колонку пакета и связанные сноски"
+        return "" if applicability(row, d, pages) else MISSING
+    if row.get("exception") or row.get("footnotes") or row.get("supplements"):
+        return "Уточните, на кого распространяются условия и сноски"
     if row.get("note") or row.get("individual") or not applicability(row, d, pages):
         return MISSING
     if not independent(row, pages):
@@ -330,6 +339,10 @@ def approve_verified(state, d, pages, rows=None):
                 effective=dict(loc=loc, quote=date_evidence[:500]),
                 digest=d["hash"],
             )
+            if r.get("packagePrice"):
+                r["proof"]["checked"].extend(
+                    ["package_column", "linked_notes", "price_basis"]
+                )
             remember(state, d, r, True)
             total += 1
             break

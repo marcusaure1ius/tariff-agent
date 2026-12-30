@@ -22,6 +22,39 @@ import { Evidence, fileTarget } from "./Evidence";
 import { MarketBrief } from "./MarketBrief";
 import { NewsFilters, useNewsFilters, adjacentEvents } from "./NewsFilters";
 
+function PackageDiscount({ price }) {
+  const terms = price.priorMonth;
+  return (
+    <div className="package-discount">
+      <b>Когда действует льгота</b>
+      <p>
+        За предыдущий календарный месяц достаточно выполнить одно из условий.
+      </p>
+      <ul>
+        <li>
+          Каждый день на начало дня на счёте было не меньше{" "}
+          {money(terms.minOpeningBalance)}.
+        </li>
+        <li>
+          Покупки по корпоративной карте составили от{" "}
+          {money(terms.cardPurchases)}.
+        </li>
+        <li>
+          По зарплатному договору, заключённому после{" "}
+          {dayLabel(terms.payrollAgreementAfter)}, перечислили от{" "}
+          {money(terms.payroll)} как минимум на {terms.accounts} счетов
+          сотрудников.
+        </li>
+      </ul>
+      <p>
+        Льгота не действует для счетов участников закупок и клиентов с
+        соглашением о начислении процентов на остаток.
+      </p>
+      {price.promotion && <p>{price.promotion}</p>}
+    </div>
+  );
+}
+
 export function Changes({ compact = false }) {
   const { data, go, show, db, bankName } = useApp();
   const [key, set] = useState("all");
@@ -73,7 +106,7 @@ export function Changes({ compact = false }) {
               </span>
               <span className="sub">
                 {db.services[r.service][0]}
-                {!compact && " · " + r.plan}
+                {(!compact || r.packagePrice) && " · " + r.plan}
                 {r.areas?.length > 1 &&
                   " · " + r.areas.map((x) => x.region).join(", ")}
               </span>
@@ -89,6 +122,9 @@ export function Changes({ compact = false }) {
                     r.amount !== r.before && <Icon size={15} />}
                 </strong>
               </span>
+              {r.packagePrice?.caption && (
+                <small>{r.packagePrice.caption}</small>
+              )}
               {r.kind && (
                 <small>
                   {r.kind} ·{" "}
@@ -422,6 +458,9 @@ export function Rate({ row: r }) {
           </div>
         )}
         {r.note && <p>{r.note}</p>}
+        {r.packagePrice?.priorMonth && (
+          <PackageDiscount price={r.packagePrice} />
+        )}
         {r.doc && (
           <>
             <small>

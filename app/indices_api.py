@@ -37,6 +37,10 @@ def evaluate(query: indices.Query):
         )
         if current not in state.get(history.CALENDAR, {}):
             history.record(state, stamp)
+            # This is a preview computed for this request, not a saved observation.
+            # Keep the dates of the source documents. A second client must not
+            # get a different observation time simply because it ran later.
+            state[history.CALENDAR][current]["observed"] = None
         else:
             live = False
     return dict(indices.analysis(state, query), preview=current if live else "")
