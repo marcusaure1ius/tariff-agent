@@ -160,3 +160,34 @@ button.channelLine .channelCause,
   overflow-wrap: anywhere;
   line-height: 1.45;
 }
+
+.publicPackages > small {
+  display: block;
+  margin-bottom: 16px;
+}
+.publicPackages .prepaidPrices {
+  font-variant-numeric: tabular-nums;
+}
+.publicPackages .prepaidPrices div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 5px 0;
+}
+.publicPackages .prepaidPrices dd {
+  margin: 0;
+}
+.publicPackages .bookPassages {
+  margin: 12px 0;
+}
+.publicPackages .bookPassages > summary {
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+.publicPackages .bookPassages pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.45;
+}

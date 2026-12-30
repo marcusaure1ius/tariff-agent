@@ -322,7 +322,9 @@ export function Gap({
 }) {
   const { db, show, bankName } = useApp();
   const check = db.checks[bank]?.freshness?.tariffs;
-  const kind = gapKey(counts, check, other);
+  const list = references.some((x) => x.kind === "published");
+  const kind =
+    list && !issue && !other ? "scope" : gapKey(counts, check, other);
   return (
     <button
       className="gapButton"
@@ -331,7 +333,8 @@ export function Gap({
         " · " +
         db.services[service][0] +
         " · " +
-        reasons[kind][0]
+        reasons[kind][0] +
+        (list ? " · цены из сборника" : "")
       }
       onClick={() =>
         show({
@@ -350,13 +353,77 @@ export function Gap({
       <span>
         {reasons[kind][0]}
         {references.length > 0 && (
-          <small>В калькуляторе · {references.length}</small>
+          <small>
+            {list ? "В сборнике" : "В калькуляторе"} · {references.length}
+          </small>
         )}
       </span>
       <ChevronRight size={14} />
     </button>
   );
 }
+function PackageList({ items }) {
+  if (!items.length) return null;
+  const title = items[0];
+  const rub = (n) => Number(n).toLocaleString("ru-RU") + " ₽";
+  return (
+    <section className="publicPackages" aria-label="Цены из сборника">
+      <h3>Цены из сборника</h3>
+      <p>
+        Банк указал цены для ИП и юридических лиц с расчётным счётом в рублях.
+        Регион действия не подтверждён. Сравнение и рейтинг эти цены не
+        учитывают.
+      </p>
+      <small>
+        <External href={title.index}>{title.indexQuote}</External> · Проверено{" "}
+        {date(title.observed, true)}
+      </small>
+      {items.map((x) => (
+        <details key={x.plan} className="sourceContext">
+          <summary>
+            {x.plan} · {Number(x.amount).toLocaleString("ru-RU")} {x.unit}
+          </summary>
+          {x.limit != null && (
+            <p>Сверх {x.limit} включённых платежей в месяц</p>
+          )}
+          <p>{x.note}</p>
+          {x.prepaid && (
+            <dl className="prepaidPrices">
+              {x.prepaid.map((v) => (
+                <div key={v.months}>
+                  <dt>
+                    За {v.months} {v.months === 3 ? "месяца" : "месяцев"}
+                  </dt>
+                  <dd>
+                    {rub(v.amount)}{" "}
+                    <External href={fileTarget(x.doc, v.loc)}>{v.loc}</External>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          <details className="bookPassages">
+            <summary>Фрагменты документа</summary>
+            {[x, x.allowance, x.exclusions].filter(Boolean).map((y, i) => (
+              <div key={i}>
+                <External href={fileTarget(x.doc, y.loc)}>{y.loc}</External>
+                <pre>{y.quote}</pre>
+              </div>
+            ))}
+          </details>
+          <div className="flex">
+            <External href={fileTarget(x.doc, x.loc)}>Цена · {x.loc}</External>
+            <External href={fileTarget(x.doc, x.rule)}>
+              Условия · {x.rule}
+            </External>
+            <External href={x.source}>Сборник банка</External>
+          </div>
+        </details>
+      ))}
+    </section>
+  );
+}
+
 export function GapPanel({
   references = [],
   bank,
@@ -369,6 +436,8 @@ export function GapPanel({
 }) {
   const { db, go, close, bankName, show } = useApp();
   const check = db.checks[bank]?.freshness?.tariffs;
+  const list = references.filter((x) => x.kind === "published");
+  const calculator = references.filter((x) => x.kind !== "published");
   return (
     <Panel title="Почему нет ставки">
       <div className="flex">
@@ -405,16 +474,17 @@ export function GapPanel({
               <b>{n}</b>
             </div>
           ))}
-      {references.length > 0 && (
+      <PackageList items={list} />
+      {calculator.length > 0 && (
         <>
           <h3>Условия в калькуляторе</h3>
           <p className="hint">
-            Сценарий для Москвы, {references[0].segment}, активный месяц без
+            Сценарий для Москвы, {calculator[0].segment}, активный месяц без
             аванса и дополнительных опций. Эти цифры взяты из сверенной редакции
             для расчёта. Применимость к выбранному профилю на дату не
             подтверждена. В сравнении они не участвуют.
           </p>
-          {references.map((x) => (
+          {calculator.map((x) => (
             <details key={x.plan} className="sourceContext">
               <summary>
                 {x.plan} · {Number(x.amount).toLocaleString("ru-RU")} {x.unit}

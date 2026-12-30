@@ -312,6 +312,63 @@ try {
       "Уралсиб · та же цена и изменившееся исключение подтверждены в обеих редакциях",
     );
   }
+  if (process.argv.includes("--ubrr")) {
+    const today = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Moscow",
+    }).format(new Date());
+    await choose(page, "Банки в матрице", "Все банки");
+    await choose(page, "Все регионы", "Казань");
+    await input.fill(today);
+    const grid = page.locator('table.matrix[aria-busy="false"]');
+    for (const [count, example, amount] of [
+      [4, "Бизнес-Класс", "3600₽/мес."],
+      [3, "Взлетай!", "84₽/платёж"],
+    ]) {
+      const gap = grid
+        .locator('button.gapButton[aria-label^="УБРиР"]')
+        .filter({ hasText: "В сборнике · " + count });
+      await gap.click();
+      const d = page.locator("dialog[open]");
+      const panel = d.locator(".publicPackages");
+      const details = panel.locator("details.sourceContext");
+      await details.first().waitFor();
+      assert.equal(await details.count(), count);
+      const item = details.filter({ hasText: example }).first();
+      await item.locator(":scope > summary").click();
+      await item.locator(".bookPassages > summary").click();
+      const summary = (await panel.innerText()).replace(/\s/g, "");
+      assert(
+        summary.includes(amount) &&
+          summary.includes("Региондействиянеподтверждён") &&
+          summary.includes("25.12.2026"),
+      );
+      assert(summary.includes(count === 4 ? "30000₽" : "Сверх10включённых"));
+      assert((await item.locator('a[href^="/api/file/"]').count()) >= 4);
+      await expectFit();
+      if (count === 4) {
+        await shot("ubrr");
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expectFit();
+        await shot("ubrr-phone");
+        await page.setViewportSize({ width: 1480, height: 940 });
+      }
+      await page.keyboard.press("Escape");
+      await d.waitFor({ state: "hidden" });
+    }
+    await input.fill("2026-12-24");
+    await grid.waitFor();
+    assert.equal(
+      await grid
+        .locator('button.gapButton[aria-label^="УБРиР"]')
+        .filter({ hasText: "В сборнике" })
+        .count(),
+      0,
+    );
+    await choose(page, "Все регионы", "Все регионы");
+    console.log(
+      "УБРиР · 4 пакета и 3 платежа показаны отдельно от региональных ставок",
+    );
+  }
   if (process.argv.includes("--deposits")) {
     await page.locator('a[href="#savings"]').click();
     const tab = async (name) =>

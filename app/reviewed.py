@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 
-from . import observations, scenarios, store
+from . import observations, published_packages, scenarios, store
 
 
 def quote(bank, plan, service, row, pages, segment):
@@ -51,6 +51,12 @@ def quote(bank, plan, service, row, pages, segment):
 
 
 def offers(state, day, q):
+    result = calculator(state, day, q)
+    published_packages.add_offers(result, state, day, q)
+    return result
+
+
+def calculator(state, day, q):
     """Moscow case study only. No fallback to an unverified source, other geography or date."""
     if (
         q.region != "Москва"

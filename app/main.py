@@ -677,7 +677,7 @@ def compare(q: Compare, x_radar_layout: str = Header(default="")):
             s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan
             store.commit(s)
     day = q.as_of.isoformat() if q.as_of else store.now()[:10]
-    s = snapshots.read(*snapshots.TARIFFS)
+    s = snapshots.read(*snapshots.TARIFFS, *(("official_pages",) if q.detail else ()))
     candidates, issues = resolution.view(s, day, q.region, q.segment)
     rates = [
         r
