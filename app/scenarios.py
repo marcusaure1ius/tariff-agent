@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import observations, store
+from . import observations, sber_limits, store
 
 # A changed book, even at the same URL, requires rechecking columns and footnotes.
 EDITIONS = {
@@ -23,7 +23,7 @@ EDITIONS = {
     "vtb": "bd0d30c6b5a1dd1c005ca336aca8f52741a0ad6b60c26ed233be1e093570ba90",
     "tochka": "c2f2303ca713e9a2a59ab5e5845bea80410fc3f0df5451840f7cf835985b4e48",
     "license": "818b1cbfccc7d43f2f28a8872d6338beecda247a52a28eef60b49d27413ad21c",
-    "sber": "ca62c7b7ed05b3aeea2557e7b083f9df1739a7ef9b43122a44910bf93374a906",
+    "sber": sber_limits.PRIME,
     "raif": "797c81374632751129cb700cedc4db3b83e0439144de0682167bf9051596c823",
     "ozon": "89b5ca95a02276b3a5d2c34be4e33a2edf603b00151bd62c7ec7de09bdd1a549",
     "tbank": "570d582505a5cf47634cff11b7417639c6c1aba8c413faacd73b297de9299fd9",
@@ -190,8 +190,8 @@ def calculate(s, q, *, all_bases=False, as_of=None, schedule=None, bases_only=Fa
         "sber",
         "Бизнес Прайм",
         490 if income < 50000 else 0,
-        5,
-        129,
+        sber_limits.FIRST,
+        sber_limits.EXCESS,
         refs("sber", 1, 4, 5),
         "Минимальные лимиты, один счёт, с третьего периода. От 50 тыс. ₽ поступлений в прошлом месяце подписка бесплатна.",
     )
@@ -317,6 +317,7 @@ def calculate(s, q, *, all_bases=False, as_of=None, schedule=None, bases_only=Fa
     if error:
         offers = []
         base = None
+    sber_limits.annotate(s, offers, n, today)
     for offer in offers:
         offer["delta"] = (
             None if base.get("missingFee") else offer["total"] - base["total"]

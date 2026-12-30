@@ -1,5 +1,6 @@
 import { settingsStore } from "./ui";
 import { pricingVersion } from "./portraitModel";
+import { PaymentOption } from "./PaymentOption";
 import { PriceSources } from "./PriceSources";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ArrowDown } from "lucide-react";
@@ -26,8 +27,7 @@ function initial() {
   }
 }
 
-function Offer({ row: r, base = false, payments }) {
-  const [open, toggle] = useState(false);
+function Offer({ row: r, base = false, payments, open, toggle }) {
   const { bankName } = useApp();
   const delta = Number(r.delta);
   const free =
@@ -42,11 +42,7 @@ function Offer({ row: r, base = false, payments }) {
       data-bank={r.bank}
       data-plan={r.plan}
     >
-      <button
-        className="offerGrid"
-        aria-expanded={open}
-        onClick={() => toggle(!open)}
-      >
+      <button className="offerGrid" aria-expanded={open} onClick={toggle}>
         <span className="flex">
           <Logo bank={r.bank} />
           <span>
@@ -89,14 +85,19 @@ function Offer({ row: r, base = false, payments }) {
             )}{" "}
             {r.note}
           </div>
+          <PaymentOption option={r.paymentOption} />
           <div className="flex">
             {r.evidence.map((e) => (
               <External key={e.url} href={e.url}>
-                {r.bank === "tochka"
+                {r.bank === "sber" && r.paymentOption
                   ? e.doc === r.evidence[0].doc
-                    ? "Лицензия · "
-                    : "Банк · "
-                  : ""}
+                    ? "Подписка · "
+                    : "Лимиты · "
+                  : r.bank === "tochka"
+                    ? e.doc === r.evidence[0].doc
+                      ? "Лицензия · "
+                      : "Банк · "
+                    : ""}
                 {e.loc}
               </External>
             ))}
@@ -121,6 +122,22 @@ export function Scenario() {
     [response, update] = useState(null),
     [bank, pick] = useState(initialBank),
     [error, fail] = useState("");
+  // A fresh request unmounts the offers to keep old amounts off screen.
+  // Remember which explanations the analyst is comparing, never their prices.
+  const [expanded, setExpanded] = useState({});
+  function disclosure(row) {
+    const key = JSON.stringify([row.bank, row.plan]);
+    return {
+      open: !!expanded[key],
+      toggle: () => setExpanded((old) => ({ ...old, [key]: !old[key] })),
+    };
+  }
+  function reset() {
+    set(defaults());
+    update(null);
+    setExpanded({});
+    pick("");
+  }
   const version = pricingVersion(db);
   const data = response?.revision === version ? response : null;
   useEffect(() => {
@@ -280,13 +297,7 @@ export function Scenario() {
               Повторить расчёт
             </button>
           )}{" "}
-          <button
-            className="link"
-            onClick={() => {
-              set(defaults());
-              pick("");
-            }}
-          >
+          <button className="link" onClick={reset}>
             Сбросить
           </button>
         </p>
@@ -311,6 +322,7 @@ export function Scenario() {
           <Offer
             key={base.plan}
             row={base}
+            {...disclosure(base)}
             payments={data.profile.payments}
             base
           />
@@ -319,6 +331,7 @@ export function Scenario() {
               <Offer
                 key={o.bank + o.plan}
                 row={o}
+                {...disclosure(o)}
                 payments={data.profile.payments}
               />
             ))}
@@ -336,13 +349,7 @@ export function Scenario() {
               Пакетов конкурентов · {shown.length}.{" "}
               {!base.missingFee && "Минус означает, что у конкурента дешевле."}
             </small>
-            <button
-              className="link"
-              onClick={() => {
-                set(defaults());
-                pick("");
-              }}
-            >
+            <button className="link" onClick={reset}>
               Сбросить
             </button>
           </div>

@@ -7,7 +7,16 @@ from contextlib import closing, nullcontext
 from psycopg.types.json import set_json_loads
 from pydantic_core import from_json
 
-from . import db, desk_sql, journal, queue_metrics, read_cache, scenarios, store
+from . import (
+    db,
+    desk_sql,
+    journal,
+    queue_metrics,
+    read_cache,
+    sber_limits,
+    scenarios,
+    store,
+)
 from .loop_lock import LoopLock
 from .sources import SUPPORT
 
@@ -138,11 +147,15 @@ def read(
                 END)
                 ORDER BY pos), '[]'::jsonb)
               FROM jsonb_array_elements(payload) WITH ORDINALITY AS books(d, pos)
-              WHERE d->'active'='true'::jsonb AND (d->>'bank'='vtb' OR d->>'hash' = ANY(%s))
+              WHERE d->'active'='true'::jsonb AND (
+                d->>'bank'='vtb' OR d->>'hash' = ANY(%s)
+                OR (d->>'bank'='sber' AND d->>'url' = ANY(%s))
+              )
             ) ELSE payload END
         """
         editions = [*scenarios.EDITIONS.values(), *(x[2] for x in SUPPORT.values())]
-        params.insert(0, editions)
+        # Also retain competing active editions of the same two Prime files.
+        params[:0] = [editions, [sber_limits.BOOK, SUPPORT["sber"][0]]]
         if "docs" in collections and "check_history" not in collections:
             tail += " UNION ALL " + desk_sql.PRICE_HISTORY
             params.append(editions)

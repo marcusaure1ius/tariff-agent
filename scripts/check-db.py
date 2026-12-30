@@ -426,7 +426,7 @@ def check_journal(url):
 
 
 def check_portfolio_projection():
-    from app import scenarios, snapshots
+    from app import sber_limits, scenarios, snapshots, sources
 
     # A newer, unrecognised workbook must still block the prior price.
     # The read projection also needs the publication record and approvals.
@@ -443,6 +443,25 @@ def check_portfolio_projection():
         ),
         dict(id="cal-new", bank="vtb", active=True, hash="2" * 64, rows=[]),
         dict(id="cal-inactive", bank="vtb", active=False, hash="3" * 64, rows=[]),
+        # An unknown active revision at a Prime URL disables the optional table.
+        # Unrelated Sber PDFs stay out of the calculation snapshot.
+        *[
+            dict(
+                id="prime-" + str(i),
+                bank="sber",
+                url=url,
+                active=True,
+                hash="a" * 64,
+                rows=[rejected, unseen],
+            )
+            for i, url in enumerate(
+                [
+                    sber_limits.BOOK,
+                    sources.SUPPORT["sber"][0],
+                    "https://example.org/other",
+                ]
+            )
+        ],
         dict(
             id="cal-alfa",
             bank="alfa",
@@ -472,6 +491,8 @@ def check_portfolio_projection():
             assert [(d["id"], d["rows"]) for d in result["docs"]] == [
                 ("cal-vtb", [proved, rejected]),
                 ("cal-new", []),
+                ("prime-0", [rejected]),
+                ("prime-1", [rejected]),
                 ("cal-alfa", [rejected]),
             ]
             assert result["checks"]["vtb"]["captureId"] == "cal"

@@ -1,0 +1,29 @@
+.paymentOption {
+  max-width: 540px;
+  margin: 14px 0;
+  line-height: 1.42;
+  font-size: 14px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.paymentOption dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  margin: 7px 0;
+}
+.paymentOption dd {
+  text-align: right;
+  margin: 0;
+}
+.paymentOption dl > :nth-last-child(-n + 2) {
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+  font-weight: 600;
+}
+.paymentOption > span {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}

@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import observations, scenarios, store, vtb_portfolio
+from . import observations, sber_limits, scenarios, store, vtb_portfolio
 from . import portrait_tariffs as ext
 
 DECK = "https://docs.google.com/presentation/d/1TF1A1eKdsnAmqQCNMk-Z259ZG1x-QPhhvDqYTrKjj5A/edit#slide=id."
@@ -574,8 +574,11 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
 def compare(s, p, *, hypothesis=None, as_of=None, schedule=None, sources=None):
     """Only quotes whose supporting documents passed the latest relevant check."""
     sources = sources or observations.PriceSources(s)
-    rows = observed(s, p, hypothesis=hypothesis, as_of=as_of, schedule=schedule)
-    return [row for row in rows if sources.current(row)]
+    day = as_of or store.now()[:10]
+    rows = observed(s, p, hypothesis=hypothesis, as_of=day, schedule=schedule)
+    current = [row for row in rows if sources.current(row)]
+    sber_limits.annotate(s, current, p.payments, day)
+    return current
 
 
 def observed(s, p, *, hypothesis=None, as_of=None, schedule=None):

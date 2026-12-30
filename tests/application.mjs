@@ -271,6 +271,8 @@ try {
     await stalePlan.getByRole("button", { name: "Проверки банка" }).click();
     await probe.waitForURL("**/#sources?bank=wb");
     await probe.locator("#source-wb").waitFor();
+    const { checkPaymentOption } = await import("./payment-option.mjs");
+    await checkPaymentOption(probe);
     await probe.close();
     // Show an operation that has not completed yet, independently of the last finished job.
     const running = await context.newPage();

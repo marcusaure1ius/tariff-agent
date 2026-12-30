@@ -17,6 +17,7 @@ import {
   External,
 } from "./ui";
 import "./insights.css";
+import { PaymentOption } from "./PaymentOption";
 import { Advice, useAdvice } from "./PortraitAdvice";
 
 import {
@@ -388,6 +389,7 @@ export function Details({
                 </p>
               </details>
             )}
+          <PaymentOption option={b?.paymentOption} />
           {[a, b].filter(Boolean).map((r) => (
             <p key={r.bank} className="productHint">
               <b>{bankName(r.bank)}</b> · без доплаты {r.active - r.paid.length}{" "}
