@@ -8,6 +8,87 @@ from uuid import uuid4
 from app import db, store
 
 
+def check_news(articles, evidence):
+    from app import news_archive, news_storage, snapshots
+
+    def physical():
+        with db.connect() as c:
+            return c.execute(
+                "SELECT position, ctid::text, payload FROM radar_news ORDER BY position"
+            ).fetchall()
+
+    before = evidence()
+    assert store.load("news")["news"] == articles
+    assert snapshots.read("news")["news"] == articles
+    old = physical()
+    assert len(old) == len(articles)
+    first = dict(articles[0], id="prepend", title='Заголовок:\n"Новая ставка" \\ ₽')
+    middle = dict(articles[1], id="insert")
+    try:
+        with store.LOCK:
+            batch = store.load("news")
+            batch["news"].clear()
+            store.commit(batch)
+            assert not store.load("news")["news"]
+            raise RuntimeError("rollback")
+    except RuntimeError as err:
+        if str(err) != "rollback":
+            raise
+    assert evidence() == before and physical() == old
+    with store.LOCK:
+        batch = store.load("news")
+        batch["news"].insert(0, first)
+        batch["news"].insert(40, middle)
+        store.commit(batch)
+        store.commit(batch)
+    db.initialize()
+    assert evidence() != before
+    changed = physical()
+    assert changed[1:40] + changed[41:] == old
+    assert snapshots.read("news")["news"] == batch["news"]
+    with db.connect() as c:
+        assert (
+            c.execute("SELECT payload FROM radar WHERE collection='news'").fetchone()[0]
+            == articles
+        )
+        recent = news_storage.recent(c, "market", 7)
+        assert len(recent) == 7 and recent[0]["url"] == first["url"]
+    with db.web_connections():
+        preview = snapshots.dashboard(queue_counts=True, news_preview=True)
+        assert len(preview["_newsPreview"]) == news_archive.PREVIEW
+        assert preview["_newsTotal"] == len(batch["news"]) - 2
+        page = news_archive.page(size=40, topic="all")
+        assert page["items"][-1]["id"] == articles[38]["id"]
+        assert page["more"] and not page["reset"]
+        assert (
+            news_archive.page(size=40, topic="all", after=page["more"])["items"][0][
+                "id"
+            ]
+            == "insert"
+        )
+        for _ in range(5):
+            # Early return must finish the server cursor and release the pool.
+            assert (
+                news_archive.page(size=1, story=first["id"])["items"][0]["title"]
+                == first["title"]
+            )
+        assert snapshots.read("news")["news"] == batch["news"]
+    with store.LOCK:
+        batch = store.load("news")
+        batch["news"] = list(reversed(articles))
+        store.commit(batch)
+        assert store.load("news")["news"] == batch["news"]
+        store.commit({"news": articles})
+    assert evidence() == before
+    # Replacement without a preceding read and a subsequent empty -> full load.
+    with store.LOCK:
+        store.commit({"news": []})
+    assert not store.load("news")["news"] and not snapshots.read("news")["news"]
+    with store.LOCK:
+        store.commit({"news": articles})
+    assert evidence() == before
+
+
 def check_journal(url):
     import json
 
@@ -42,6 +123,25 @@ def check_journal(url):
         {"day": "2026-12-23", "revision": 1, "extra": "previous"},
         {"day": "2026-12-22", "revision": 1, "cutoff": "09:00", "extra": "earlier"},
     ]
+    articles = [
+        dict(
+            id=str(i),
+            source="market",
+            rss=True,
+            title=f"Заметка {i}",
+            topic="ignore",
+            date=stamp,
+            url=f"https://example.org/{i}",
+            directions=[],
+            extra=[None, i, True],
+        )
+        for i in range(160)
+    ]
+    # Old records may lack ids and repeat exactly. Never lose them on import.
+    articles.extend(
+        [dict(title="Сводка", url="https://example.org", undated=True, duplicate=True)]
+        * 2
+    )
     with psycopg.connect(url, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(ident))
         try:
@@ -56,6 +156,10 @@ def check_journal(url):
                     "INSERT INTO radar VALUES ('check_history',%s::jsonb),('digests',%s::jsonb),('docs','[]')",
                     (json.dumps(checks), json.dumps(digests)),
                 )
+                c.execute(
+                    "INSERT INTO radar VALUES ('news',%s::jsonb)",
+                    (json.dumps(articles),),
+                )
             db.initialize()
             db.initialize()
             query = snapshot_test.HISTORY.replace("public.", schema + ".")
@@ -64,6 +168,7 @@ def check_journal(url):
                 with db.connect() as c:
                     return c.execute(query).fetchone()[0]
 
+            check_news(articles, evidence)
             before = evidence()
             assert len(before) == 64
             assert db.LOCK.captured("b") == checks[1]

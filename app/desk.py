@@ -113,7 +113,9 @@ def summary(s, rows, at=None):
                 if at - timedelta(days=1) < observations.instant(r["date"]) <= at
             ]
         ),
-        newArticles=sum(
+        newArticles=s["_newsLastDay"]
+        if "_newsLastDay" in s
+        else sum(
             not n.get("duplicate")
             and bool(n.get("date"))
             and at - timedelta(days=1) < observations.instant(n["date"]) <= at

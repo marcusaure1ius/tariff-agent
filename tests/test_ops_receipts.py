@@ -185,6 +185,7 @@ def logs():
 restored_members 21 restored_bytes 37000
 verified_role_rules 6
 journal_checks 50 digests 4 verified_permissions 6
+news_rows 1 verified_permissions 6
 verified_progress_permissions 3
 history_sha256 {HASH} OK
 documents 12 originals 10 events 2 news 1 index_days 1
@@ -219,6 +220,8 @@ def test_success_needs_two_complete_matching_rehearsals(monkeypatch, tmp_path):
     assert calls == [OLD, LIVE] and targets == [LIVE, OLD, LIVE]
     before, log, roll = logs()
     assert actual == roll and set(op.validate(REV, before, log, actual)) == op.SUITES
+    with pytest.raises(ValueError, match="публикаций"):
+        op.validate(REV, before, log.replace("news_rows 1", "news_rows 2"), roll)
     for line in log.splitlines():
         with pytest.raises(ValueError):
             op.validate(REV, before, log.replace(line, ""), roll)

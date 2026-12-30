@@ -11,7 +11,7 @@ import psycopg
 from psycopg.rows import tuple_row
 from psycopg_pool import ConnectionPool
 
-from . import journal
+from . import journal, news_storage
 from .read_cache import SharedReads
 
 SQL = """
@@ -198,13 +198,17 @@ class Transaction:
         if not getattr(local, "depth", 0):
             with connect() as c:
                 return journal.read(c, collections)
-        data = journal.read(local.conn, collections)
+        if not collections or "news" in collections:
+            data = journal.read(local.conn, collections, track_news=local.before)
+        else:
+            data = journal.read(local.conn, collections)
         local.before.update(
             {
                 k: journal.versions(k, v)
                 if k in journal.NAMES
                 else _snapshot_id(json.dumps(v, ensure_ascii=False))
                 for k, v in data.items()
+                if k != "news"
             }
         )
         return data
@@ -270,7 +274,12 @@ class Transaction:
             raise RuntimeError("Write outside transaction")
         if url():
             for k, v in data.items():
-                if k in journal.NAMES:
+                if k == "news":
+                    local.before[k] = news_storage.write(
+                        local.conn, v, local.before.get(k)
+                    )
+                    continue
+                if k in journal.LOGS:
                     if k in local.appended:
                         raise RuntimeError("Cannot replace journal after an append")
                     local.before[k] = journal.write(

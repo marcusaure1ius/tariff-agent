@@ -22,6 +22,7 @@ from . import (
     process_capture,
     publications,
     roster,
+    rss_schedule,
     rss_updates,
     store,
     telemetry,
@@ -32,7 +33,7 @@ from .sources import feeds, registry
 logger = logging.getLogger(__name__)
 
 
-def enqueue(target, scheduled=None, *, planned=None, created=None):
+def enqueue(target, scheduled=None, *, planned=None, created=None, rss_at=None):
     with store.LOCK:
         s = store.load(
             "jobs",
@@ -40,7 +41,16 @@ def enqueue(target, scheduled=None, *, planned=None, created=None):
             "sources",
             *(["queue"] if target in ("extract", "drain") else []),
         )
-        if scheduled:
+        if rss_at is not None:
+            if (
+                target != "news"
+                or scheduled
+                or os.getenv("RADAR_SCHEDULER", "on") != "on"
+            ):
+                return None
+            if not rss_schedule.ready(s["schedule"], s["jobs"], rss_at):
+                return None
+        elif scheduled:
             previous = next(
                 (x for x in s["jobs"] if x.get("scheduled") == scheduled), None
             )
@@ -51,7 +61,9 @@ def enqueue(target, scheduled=None, *, planned=None, created=None):
                 (
                     x
                     for x in s["jobs"]
-                    if x["status"] in ("queued", "running") and x["target"] == target
+                    if x["status"] in ("queued", "running")
+                    and x["target"] == target
+                    and not x.get("rssMinutes")
                 ),
                 None,
             )
@@ -84,6 +96,9 @@ def enqueue(target, scheduled=None, *, planned=None, created=None):
             for t in s["queue"]:
                 if t.get("attempts", 0) >= 3:
                     t["attempts"] = 0
+        if rss_at is not None:
+            job["rssMinutes"] = rss_schedule.interval(s["schedule"])
+            job["stage"] = "В очереди · новостные ленты"
         s["jobs"].insert(0, job)
         if scheduled:
             job["scheduleAtCreation"] = {
@@ -105,18 +120,21 @@ def update(jid, **fields):
         return job
 
 
-def run_one(key):
-    s = store.load("sources", "news", "checks")
+def run_one(key, *, rules_only=False):
+    s = store.load("sources", "checks")
     try:
         if key in feeds(s):
             url = feeds(s)[key]
+            s["news"] = process_capture.recent(key, s)
             result = rss_updates.report(
                 key,
                 url,
                 {n["url"] for n in s["news"]},
                 rss_updates.index(key, s["news"]),
-                classify=True,
+                classify=not rules_only,
             )
+        elif rules_only:
+            raise ValueError("Новостной ленты больше нет в реестре")
         else:
 
             def save(bank, url, body, title, **scope):
@@ -157,10 +175,28 @@ def execute(jid):
 
 def _execute(jid):
     previous = next(j for j in store.LOCK.read("jobs")["jobs"] if j["id"] == jid)
+    if previous.get("rssMinutes"):
+        schedule = store.load("schedule")["schedule"]
+        if (
+            os.getenv("RADAR_SCHEDULER", "on") != "on"
+            or rss_schedule.interval(schedule) != previous["rssMinutes"]
+            or datetime.fromisoformat(store.now()).astimezone(store.TZ).weekday()
+            not in schedule["days"]
+        ):
+            update(
+                jid,
+                status="cancelled",
+                stage="Проверка лент отменена",
+                current=None,
+                finished=store.now(),
+            )
+            return
     job = update(
         jid,
         status="running",
-        stage="Сбор документов и новостей",
+        stage="Проверка новостных лент"
+        if previous.get("rssMinutes")
+        else "Сбор документов и новостей",
         started=previous.get("started") or store.now(),
     )
 
@@ -175,8 +211,14 @@ def _execute(jid):
         with telemetry.span("source") as span:
             span.set_attribute("bank", key)
             try:
+                polling = bool(job.get("rssMinutes"))
                 if os.getenv("RADAR_COLLECTOR") == "external":
-                    n = process_capture.run(jid, key)
+                    if polling:
+                        n = process_capture.run(jid, key, rss_only=True)
+                    else:
+                        n = process_capture.run(jid, key)
+                elif polling:
+                    n = run_one(key, rules_only=True)
                 else:
                     n = run_one(key)
                 span.set_attribute("failed_sources", n)
@@ -203,6 +245,7 @@ def _execute(jid):
                 pending=check.get("skipped", 0),
                 roster=check.get("roster") or roster.coverage(state, key, check),
                 error=err,
+                **({"rssWindow": check["rssWindow"]} if check.get("rssWindow") else {}),
             )
             if key not in j["done"]:
                 j["done"].append(key)
@@ -219,6 +262,27 @@ def _execute(jid):
                 polza.tracked(task), [k for k in job["keys"] if k not in job["done"]]
             )
         )
+    if job.get("rssMinutes"):
+        # An RSS-only read publishes through the live news/inbox projections.
+        # Never rewrite the morning digest or start billable downstream work.
+        current = next(j for j in store.LOCK.read("jobs")["jobs"] if j["id"] == jid)
+        summary = rss_schedule.summary(current)
+        partial = bool(
+            current["errors"]
+            or summary["gaps"]
+            or summary["checked"] != summary["total"]
+        )
+        update(
+            jid,
+            current=None,
+            stage="Ленты проверены с пробелами"
+            if partial
+            else "Новостные ленты проверены",
+            status="partial" if partial else "done",
+            partial=partial,
+            finished=store.now(),
+        )
+        return
     if not job.get("datesChecked") and job["target"] not in (
         "drain",
         "extract",
@@ -365,6 +429,10 @@ def tick(dt):
                 cutoff=schedule["publish"],
                 outstanding=pending,
             )
+    # Full runs and the morning cutoff always have precedence. Recheck under
+    # the enqueue lock because a concurrent tick may just have started work.
+    if rss_schedule.ready(schedule, s["jobs"], dt):
+        enqueue("news", created=dt.isoformat(timespec="seconds"), rss_at=dt)
 
 
 def loop(stop):

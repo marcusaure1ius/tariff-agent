@@ -26,6 +26,41 @@ VERSION = (
 )
 
 
+class RuleLabels:
+    """Bounded public news projections. A shared label may cover many articles.
+
+    No text, URLs, personal queries or model results are retained. Keep the
+    leading window when full so a linear scan cannot evict its own next hit.
+    """
+
+    def __init__(self, budget=8 * 1024 * 1024):
+        self.lock = Lock()
+        self.labels = {}
+        self.keys = {}
+        self.size = 0
+        self.budget = budget
+        self.context = None
+
+    def get(self, context, key):
+        with self.lock:
+            if self.context != context:
+                self.keys.clear()
+                self.labels.clear()
+                self.size = 0
+                self.context = context
+            return self.keys.get(key)
+
+    def save(self, context, key, patch):
+        with self.lock:
+            if self.context != context or key in self.keys:
+                return
+            # Account for the digest, dictionary slots and interned bytes.
+            cost = 160 + (0 if patch in self.labels else len(patch) + 128)
+            if self.size + cost <= self.budget and len(patch) <= 4096:
+                self.keys[key] = self.labels.setdefault(patch, patch)
+                self.size += cost
+
+
 class SharedReads:
     def __init__(self, budget=LIMIT):
         self.entries = OrderedDict()
@@ -33,6 +68,7 @@ class SharedReads:
         self.size = 0
         self.lock = Lock()
         self._metrics = None
+        self.rule_labels = RuleLabels()
 
     def remember_metrics(self, revision, metrics):
         """Only a bounded set of anonymous counters. Never put the queue in PUBLIC."""

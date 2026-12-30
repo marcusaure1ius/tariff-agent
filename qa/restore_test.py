@@ -24,10 +24,14 @@ SELECT encode(sha256(convert_to(string_agg(collection || ':' || pos || ':' || si
 FROM (
   SELECT collection, 0::bigint as pos,
          encode(sha256(convert_to(payload::text,'UTF8')), 'hex') as signature
-  FROM public.radar WHERE collection IN ('docs','history','news','rko_days','rko_offers')
+  FROM public.radar WHERE collection IN ('docs','history','rko_days','rko_offers')
   UNION ALL
   SELECT collection, position, encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
   FROM public.radar_journal WHERE collection IN ('check_history','digests')
+  UNION ALL
+  SELECT 'news'::text, row_number() OVER (ORDER BY position),
+         encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
+  FROM public.radar_news
 ) protected
 """
 
@@ -80,11 +84,14 @@ with db.connect() as c:
         ("radar_capture","SELECT",False),
         ("radar_capture","INSERT",False),
     ]:
-        assert c.execute("select has_table_privilege(%s,'public.radar_journal',%s)",(role,access)).fetchone()[0] is expected
+        for table in ("public.radar_journal","public.radar_news"):
+            assert c.execute("select has_table_privilege(%s,%s,%s)",(role,table,access)).fetchone()[0] is expected
     checks,briefs=c.execute("SELECT count(*) FILTER(WHERE collection='check_history'), "
       "count(*) FILTER(WHERE collection='digests') FROM public.radar_journal").fetchone()
     assert checks>0 and briefs>0
     print("journal_checks",checks,"digests",briefs,"verified_permissions",6)
+    articles=c.execute("SELECT count(*) FROM public.radar_news").fetchone()[0]
+    print("news_rows",articles,"verified_permissions",6)
     for role,column,access,expected in [
         ("radar_capture","progress","UPDATE",True),
         ("radar_capture","request_id","UPDATE",False),
@@ -109,6 +116,7 @@ for d in s["docs"]:
     assert re.fullmatch(r"[a-f0-9]{64}(\.[a-f0-9]{64})?",d.get("textKey",sha))
     assert isinstance(store.pages(d),dict)
 assert s["docs"] and s["history"]
+assert len(s["news"])==articles
 print("documents",len(s["docs"]),"originals",len(originals),"events",len(s["history"]),"news",len(s["news"]),"index_days",len(s.get("rko_days",{})))
 if os.environ.get("REQUIRE_INDEX")=="yes":
     assert s.get("rko_days"),"No immutable index snapshots after recovery"

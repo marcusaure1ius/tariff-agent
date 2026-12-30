@@ -3,7 +3,7 @@
 import os
 from datetime import datetime, timedelta
 
-from . import roster, store
+from . import roster, rss_schedule, store
 from .observations import instant
 
 DEFAULT = ("06:00", "12:00", "18:00")
@@ -130,6 +130,7 @@ def timeline(s, now=None):
         enabled=enabled,
         paused=os.getenv("RADAR_SCHEDULER", "on") != "on",
         next=upcoming,
+        rss=rss_schedule.view(schedule, s["jobs"], now, enabled),
         slots=result,
         today=today,
         runs=[describe(j, schedule, now) for j in full[:12]],

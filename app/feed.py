@@ -152,12 +152,15 @@ def classify(item, banks):
     return market_watch.explain(item, banks, contextual(item, out))
 
 
-def annotate(n, banks):
+def annotation(n, banks):
     local = n.get("topic") or rules(n["title"] + " " + n.get("summary", ""))
-    out = market_watch.explain(
+    return market_watch.explain(
         n, banks, contextual(n, dict(topic=local, bank=n.get("bank", "")))
     )
-    n.update(out)
+
+
+def annotate(n, banks):
+    n.update(annotation(n, banks))
 
 
 def stale_rule(item):

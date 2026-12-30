@@ -8,9 +8,9 @@ from fastapi import APIRouter
 from pydantic import Field
 
 from . import (
-    feed,
     identity,
     market_watch,
+    news_archive,
     publications,
     regions,
     rss_updates,
@@ -100,7 +100,7 @@ def public_changes(s):
                 url=public_url(note.get("url")),
                 doc=note.get("event"),
             )
-    for n in feed.current_context(s["news"], sources.registry(s)):
+    for n in news_archive.reviewed(s["news"], sources.registry(s)):
         if (
             n.get("duplicate")
             or n.get("topic") not in SIGNAL_TOPICS
@@ -160,6 +160,7 @@ def common():
                 "news",
                 "digests",
                 digest_view="inbox",
+                news_bytes=True,
             )
         )
     )

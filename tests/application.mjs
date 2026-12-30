@@ -797,6 +797,7 @@ try {
       ]) {
         await choose(page, "Тематика", filter);
         const only = page.locator(".newsPage .story");
+        await only.filter({ hasText: title }).first().waitFor();
         assert.equal(await only.count(), 1);
         await only.getByText("Почему в ленте").click();
         if (filter === "Рынок и регулирование") {
@@ -817,13 +818,41 @@ try {
       await choose(page, "Тематика", "Сигналы рынка");
       await choose(page, "Направление новости", "Накопительные счета");
       const selectedStories = page.locator(".newsPage .story");
+      await page.getByText("Найдено 1", { exact: true }).waitFor();
       assert.equal(await selectedStories.count(), 1);
       assert.match(await selectedStories.innerText(), /подбор ставки/);
       await choose(page, "Направление новости", "Все направления");
+      await selectedStories.nth(1).waitFor();
       assert.ok((await selectedStories.count()) > 1);
       await page
         .locator(".newsFilters")
         .screenshot({ path: ".local/reports/watch-products.png" });
+      await choose(page, "Тематика", "Вне темы");
+      await page.getByText("Найдено 135", { exact: true }).waitFor();
+      assert.equal(await selectedStories.count(), 40);
+      await page
+        .getByRole("button", { name: "Показать ещё", exact: true })
+        .click();
+      await selectedStories.nth(79).waitFor();
+      const links = await selectedStories
+        .locator("a")
+        .evaluateAll((rows) => rows.map((x) => x.href));
+      assert.equal(new Set(links).size, 80);
+      await choose(page, "Направление новости", "Срочные депозиты");
+      await selectedStories
+        .filter({ hasText: "Архивное сообщение № 134" })
+        .waitFor();
+      assert.equal(await selectedStories.count(), 1);
+      await page.evaluate(() => {
+        location.hash = "news?story=QA-archive-125";
+      });
+      await page
+        .getByText("Архивное сообщение № 125", { exact: true })
+        .waitFor();
+      await page
+        .getByRole("button", { name: "Ко всей ленте Market Watch" })
+        .click();
+      await page.locator(".newsFilters").waitFor();
     }
     if (section === "sources" && fixture) {
       const rss = page.locator('[id="source-Тестовое СМИ"]');
@@ -892,8 +921,11 @@ try {
         .filter({ hasText: /разное время/ })
         .waitFor();
       await editor.locator(".runTimes input").nth(3).fill("22:00");
+      await choose(page, "Интервал проверки лент", "Каждый час");
+      await editor.getByText(/Проверка подождёт/i).waitFor();
       await editor.getByText("Сохранить").click();
       await timeline.getByText("22:00").waitFor();
+      await timeline.getByText("Новостные ленты · каждый час").waitFor();
       const item = page.locator("#source-tochka");
       await item.locator(":scope > summary").click();
       await item

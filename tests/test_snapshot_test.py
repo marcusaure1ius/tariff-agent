@@ -15,6 +15,8 @@ COMMIT = "abc123" * 2
 def test_history_proof_is_required_for_the_index():
     assert snapshot.HISTORY == recovery.HISTORY
     assert snapshot.HISTORY in collector_rollback.IDLE
+    assert "'history','news'" not in snapshot.HISTORY
+    assert "public.radar_news" in recovery.VERIFY
     compile(recovery.VERIFY, "probe", "exec")
     assert all(
         k in snapshot.HISTORY
@@ -25,6 +27,8 @@ def test_history_proof_is_required_for_the_index():
             "rko_days",
             "rko_offers",
             "radar_journal",
+            "radar_news",
+            "row_number() OVER (ORDER BY position)",
             "position",
             "check_history",
             "digests",

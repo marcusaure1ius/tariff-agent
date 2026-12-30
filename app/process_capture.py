@@ -6,12 +6,35 @@ import time
 
 from psycopg import Error as DatabaseError
 
-from . import catalog_scan, db, market, rss_updates, store, word
+from . import catalog_scan, collect, db, market, news_storage, rss_updates, store, word
 from .capture_contract import Check, Request
 from .sources import feeds
 
 
+def recent(key, state):
+    # Keep two complete windows, including undated articles and recent
+    # revisions. No unrelated publisher's URL enters a capture request.
+    if key not in feeds(state):
+        return []
+    limit = 2 * collect.RSS_LIMIT
+    if "news" not in state and db.url():
+        with db.connect() as conn:
+            return news_storage.recent(conn, key, limit)
+    rows = state["news"] if "news" in state else store.load("news")["news"]
+    return sorted(
+        [n for n in rows if n.get("rss") and n.get("source") == key and n.get("url")],
+        key=lambda n: (
+            (n.get("rssEdit") or {}).get("at")
+            or n.get("observed")
+            or n.get("date")
+            or ""
+        ),
+        reverse=True,
+    )[:limit]
+
+
 def request_for(job, key, state):
+    items = recent(key, state)
     return Request(
         schema_version=1,
         job=job,
@@ -24,8 +47,8 @@ def request_for(job, key, state):
         ],
         pending=state["checks"].get(key, {}).get("pending", []),
         regional_links=state["checks"].get(key, {}).get("regionalLinks", {}),
-        known_urls=[i["url"] for i in state["news"]] if key in feeds(state) else [],
-        known_rss=rss_updates.index(key, state["news"]) if key in feeds(state) else {},
+        known_urls=[i["url"] for i in items],
+        known_rss=rss_updates.index(key, items),
     )
 
 
@@ -160,8 +183,12 @@ def process_ready(conn, req):
     return failures
 
 
-def run(job, key):
-    req = request_for(job, key, store.load("sources", "checks", "news"))
+def run(job, key, *, rss_only=False):
+    state = store.load("sources", "checks")
+    if rss_only and key not in feeds(state):
+        raise ValueError("Новостной ленты больше нет в реестре")
+    req = request_for(job, key, state)
+    del state
     until = time.monotonic() + float(os.getenv("CAPTURE_TIMEOUT_SECONDS", "3600"))
     with db.dedicated() as conn:
         conn.autocommit = True

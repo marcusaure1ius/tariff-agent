@@ -9,7 +9,10 @@ the same transaction lock as the rest of the collection store.
 import hashlib
 import json
 
-NAMES = ("check_history", "digests")
+from . import news_storage
+
+LOGS = ("check_history", "digests")
+NAMES = (*LOGS, "news")
 CREATE = """
 CREATE TABLE radar_journal (
     collection text NOT NULL CHECK (collection IN ('check_history','digests')),
@@ -56,6 +59,7 @@ def initialize(conn):
     if not exists:
         conn.execute("SELECT pg_advisory_xact_lock(80361855)")
         conn.execute(CREATE)
+    news_storage.initialize(conn)
 
 
 def ordered(name, rows):
@@ -76,7 +80,7 @@ def versions(name, rows):
 
 def write(conn, name, rows, previous):
     """Only changed positions cross the wire, including prepended digests."""
-    if name not in NAMES or not isinstance(rows, list):
+    if name not in LOGS or not isinstance(rows, list):
         raise ValueError("Ожидается упорядоченный журнал")
     if previous is None:
         conn.execute(
@@ -137,7 +141,7 @@ def published(conn, day, cutoff):
 
 def append(conn, name, entry):
     """Atomic with the rest of the write, under the collection transaction lock."""
-    if name not in NAMES:
+    if name not in LOGS:
         raise ValueError("Неизвестный журнал")
     conn.execute(
         """INSERT INTO radar_journal (collection,position,payload)
@@ -156,22 +160,28 @@ class Rows:
     def add(self, name, position, payload):
         self.entries.setdefault(name, []).append((int(position), payload))
 
-    def finish(self, data):
+    def finish(self, data, track_news=None):
         for name, values in self.entries.items():
             values.sort(key=lambda pair: pair[0], reverse=name == "digests")
             data[name] = [v for _, v in values]
+            if name == "news" and track_news is not None:
+                track_news["news"] = tuple(
+                    (pos, news_storage.signature(v)) for pos, v in values
+                )
         return data
 
 
-def read(conn, collections):
+def read(conn, collections, *, track_news=None):
     query = """SELECT collection, 0::bigint,
-      CASE WHEN collection IN ('check_history','digests') THEN '[]'::jsonb ELSE payload END
+      CASE WHEN collection IN ('check_history','digests','news') THEN '[]'::jsonb ELSE payload END
       FROM radar"""
     params = []
     if collections:
         query += " WHERE collection = ANY(%s)"
         params.append(list(collections))
-    names = set(NAMES).intersection(collections) if collections else set(NAMES)
+    names = set(LOGS).intersection(collections) if collections else set(LOGS)
+    if not collections or "news" in collections:
+        query += " UNION ALL SELECT 'news', position, payload FROM radar_news"
     if names:
         query += " UNION ALL SELECT collection, position, payload FROM radar_journal WHERE collection = ANY(%s)"
         params.append(sorted(names))
@@ -182,4 +192,6 @@ def read(conn, collections):
                 rows.add(name, position, value)
             else:
                 data[name] = value
-    return rows.finish(data)
+    if track_news is not None and "news" in data:
+        track_news["news"] = ()
+    return rows.finish(data, track_news)

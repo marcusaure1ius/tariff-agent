@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 
-from . import feed, regions, resolution, snapshots, sources, store, terms
+from . import news_archive, regions, resolution, snapshots, sources, store, terms
 from .model_gateway import Strict
 
 Key = Annotated[str, Field(max_length=70, pattern=r"^[\w.-]*$")]
@@ -354,9 +354,11 @@ def changes(q: EventQuery) -> Changes:
 
 
 def stories(q: FeedQuery) -> Market:
-    state = snapshots.read("news", "sources")
+    state = snapshots.read("news", "sources", news_bytes=True)
     rows = []
-    for r in feed.current_context(state.get("news", []), sources.registry(state)):
+    for r in news_archive.reviewed(
+        state.get("news", []), sources.registry(state), skip_duplicates=False
+    ):
         if q.topic == "main" and r.get("topic") not in ("market", "product", "tariff"):
             continue
         if q.topic not in ("main", "all") and q.topic != r.get("topic"):

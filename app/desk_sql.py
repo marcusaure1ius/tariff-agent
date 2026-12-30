@@ -32,6 +32,8 @@ def journal_queries(collections, *, queue_counts, facts, digest_view):
     """One snapshot with the main collections, even when a writer is active."""
     digests = {None: "payload", "inbox": INBOX, "archive": ARCHIVE}[digest_view]
     tail = ""
+    if "news" in collections:
+        tail += " UNION ALL SELECT 'news',position::text,payload FROM radar_news"
     if "check_history" in collections:
         checks = HISTORY if queue_counts or facts else "payload"
         tail += f" UNION ALL SELECT collection, position::text, {checks} FROM radar_journal WHERE collection='check_history'"

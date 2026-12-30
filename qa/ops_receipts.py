@@ -40,10 +40,13 @@ def validate(rev, before, log, roll):
     one(log, r"verified_progress_permissions 3")
     one(log, r"restored_members [1-9]\d* restored_bytes [1-9]\d*")
     one(log, r"research \d+ tasks \d+")
-    docs, originals, events, days = one(
+    articles = one(log, r"news_rows (\d+) verified_permissions 6")
+    docs, originals, events, news, days = one(
         log,
-        r"documents ([1-9]\d*) originals ([1-9]\d*) events ([1-9]\d*) news \d+ index_days ([1-9]\d*)",
+        r"documents ([1-9]\d*) originals ([1-9]\d*) events ([1-9]\d*) news (\d+) index_days ([1-9]\d*)",
     )
+    if news != articles:
+        raise ValueError("Число публикаций в базе и в приложении различается")
     for day, rate, price in (
         ("2026-12-31", "1.8", "540"),
         ("2027-01-01", "1.9", "590"),
@@ -74,7 +77,7 @@ def validate(rev, before, log, roll):
     return {
         "db_restore": [
             case(
-                f"Восстановлено {docs} документов, {originals} оригиналов, {events} изменений. Дней индекса · {days}"
+                f"Восстановлено {docs} документов, {originals} оригиналов, {events} изменений, {news} публикаций. Дней индекса · {days}"
             ),
             case(
                 "Сверены история, шесть правил доступа к таблицам и три права на поля хода сбора"

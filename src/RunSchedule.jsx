@@ -1,7 +1,14 @@
 import React, { useState } from "react";
 import { Plus, X } from "lucide-react";
-import { Btn, Panel, date, useApp } from "./ui";
+import { Btn, Panel, Select, date, useApp } from "./ui";
 import "./run-schedule.css";
+
+const rssChoices = {
+  0: "Только во время полного обхода",
+  30: "Каждые 30 минут",
+  60: "Каждый час",
+  120: "Каждые 2 часа",
+};
 
 const labels = {
   off: "Отключено",
@@ -12,6 +19,7 @@ const labels = {
   done: "Завершено",
   partial: "Есть пробелы",
   failed: "Ошибка",
+  cancelled: "Отменено",
 };
 function elapsed(n) {
   if (n == null) return "—";
@@ -26,6 +34,7 @@ export function Schedule() {
   const [days, setDays] = useState(schedule.days);
   const [times, setTimes] = useState(schedule.times || [schedule.time]);
   const [publish, setPublish] = useState(schedule.publish);
+  const [rssMinutes, setRssMinutes] = useState(schedule.rssMinutes || 0);
   const problem =
     new Set(times).size !== times.length
       ? "Укажите разное время запусков."
@@ -46,6 +55,7 @@ export function Schedule() {
             : "Запуски отключены"}
         </p>
         <p>Утренний обзор · {publish}</p>
+        <p>Новостные ленты · {rssChoices[rssMinutes]}</p>
       </Panel>
     );
   return (
@@ -53,12 +63,15 @@ export function Schedule() {
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!problem && (await submit("schedule", { days, times, publish })))
+          if (
+            !problem &&
+            (await submit("schedule", { days, times, publish, rssMinutes }))
+          )
             close();
         }}
       >
         <p>
-          Каждая проверка охватывает все банки и новостные ленты. Время
+          Полные проверки охватывают все банки и новостные ленты. Время
           московское.
         </p>
         <div className="week">
@@ -110,6 +123,20 @@ export function Schedule() {
             Добавить запуск
           </Btn>
         )}
+        <div className="rssInterval">
+          <span>Новостные ленты</span>
+          <Select
+            label="Интервал проверки лент"
+            value={rssMinutes}
+            onChange={(value) => setRssMinutes(Number(value))}
+            options={rssChoices}
+          />
+          <small>
+            {rssMinutes
+              ? "В выбранные дни Радар читает RSS круглосуточно между обходами. Если он занят, проверка подождёт. Условия тарифов и платные модели в эти проверки не входят."
+              : "Если лента быстро обновляется, добавьте проверки между полными обходами."}
+          </small>
+        </div>
         <label htmlFor="publishAt">Публикация обзора</label>
         <input
           id="publishAt"
@@ -152,6 +179,30 @@ export function RunSchedule() {
             ? "Автозапуск на сервере выключен. Доступна ручная проверка."
             : "Проверки по расписанию отключены."}
         </small>
+      )}
+      {day.rss && (
+        <div className="rssPlan">
+          <b>Новостные ленты · {rssChoices[day.rss.minutes].toLowerCase()}</b>
+          {day.rss.busy && (
+            <small>
+              {day.rss.last?.status === "running"
+                ? "Проверяем ленты"
+                : "Следующая проверка дождётся свободного окна."}
+            </small>
+          )}
+          {day.rss.next && (
+            <small>Ближайшая проверка · {date(day.rss.next, true)} МСК</small>
+          )}
+          {day.rss.last && (
+            <small>
+              {labels[day.rss.last.status]} · {date(day.rss.last.at, true)} МСК
+              · Лент {day.rss.last.checked} из {day.rss.last.total} · Новых
+              записей {day.rss.last.new} · Исправлено {day.rss.last.changed}
+              {day.rss.last.gaps > 0 &&
+                " · Возможные пропуски в лентах · " + day.rss.last.gaps}
+            </small>
+          )}
+        </div>
       )}
       <div className="daySlots">
         {day.slots.map((s) => (

@@ -22,6 +22,7 @@ import {
 import { Evidence, fileTarget } from "./Evidence";
 import { MarketBrief } from "./MarketBrief";
 import { useNewsFilters, adjacentEvents } from "./useNewsFilters";
+import { useNewsArchive } from "./useNewsArchive";
 import { deferred } from "./deferred";
 
 const NewsFilters = deferred(() => import("./NewsFilters"), "NewsFilters");
@@ -176,7 +177,19 @@ export function News({ compact = false }) {
   } = useNewsFilters(data.news, db.today);
   const story =
     !compact && new URLSearchParams(location.hash.split("?")[1]).get("story");
-  const items = story ? data.news.filter((x) => x.id === story) : selection;
+  const total = data.newsCount ?? data.news.length;
+  const archive = useNewsArchive(
+    !compact && total > data.news.length,
+    controls,
+    story,
+    [total, data.news[0]?.id, db.job?.finished].join("/"),
+  );
+  const items =
+    archive?.items ??
+    (story ? data.news.filter((x) => x.id === story) : selection);
+  const found = archive?.total ?? items.length;
+  const empty =
+    !items.length && !archive?.loading && !archive?.error && !archive?.refresh;
   const ids = new Set(items.map((n) => n.id));
   const picks = (db.intelligence?.highlights || []).filter(
     (n) => n.kind !== "found" && ids.has(n.id),
@@ -184,7 +197,8 @@ export function News({ compact = false }) {
   const filtered = !!(
     controls.banks.length ||
     controls.dates.dateFrom ||
-    controls.topic !== "main"
+    controls.topic !== "main" ||
+    controls.product !== "any"
   );
   return (
     <>
@@ -208,22 +222,28 @@ export function News({ compact = false }) {
             </button>
           ) : (
             <span className="newsCount" role="status">
-              Найдено {items.length}
+              {archive?.loading && !items.length
+                ? "Загружаем…"
+                : "Найдено " + found}
             </span>
           )}
         </div>
-        {story && !items.length && (
-          <Empty>Публикация больше недоступна в ленте.</Empty>
+        {archive?.refresh && (
+          <div className="archiveControl">
+            <span>Лента изменилась</span>
+            <button className="link" onClick={archive.reload}>
+              Обновить
+            </button>
+          </div>
         )}
-        {!story && !items.length && (
+        {story && empty && <Empty>Публикация больше недоступна в ленте.</Empty>}
+        {!story && empty && (
           <Empty>
             {!compact && data.news.length
               ? "По выбранным фильтрам новостей нет."
               : "Пока нет новостей."}
             {!compact && data.news.length > 0 && (
-              <button onClick={showAll}>
-                Посмотреть всю ленту · {data.news.length}
-              </button>
+              <button onClick={showAll}>Посмотреть всю ленту · {total}</button>
             )}
             {compact && (
               <button onClick={() => go("news")}>Открыть ленту →</button>
@@ -306,6 +326,24 @@ export function News({ compact = false }) {
             )}
           </article>
         ))}
+        {archive?.error && (
+          <div className="archiveControl" role="alert">
+            <span>{archive.error}</span>
+            <button className="link" onClick={archive.more || archive.reload}>
+              Повторить
+            </button>
+          </div>
+        )}
+        {archive?.more && !archive.error && (
+          <div className="archiveControl">
+            <small>
+              Показано {items.length} из {found}
+            </small>
+            <Btn disabled={archive.loading} onClick={archive.more}>
+              {archive.loading ? "Загружаем…" : "Показать ещё"}
+            </Btn>
+          </div>
+        )}
       </section>
     </>
   );

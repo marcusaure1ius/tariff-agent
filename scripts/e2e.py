@@ -146,6 +146,19 @@ def seed():
             )
         )
         original = next(n for n in s["news"] if n["url"].endswith("/news/rules"))
+        s["news"].extend(
+            dict(
+                id=f"QA-archive-{i:03}",
+                source="Тестовый архив",
+                title=f"Архивное сообщение № {i:03}",
+                date="2026-01-02T09:00:00+03:00",
+                observed="2026-01-02T11:00:00+03:00",
+                url=f"https://example.org/qa/news/{i}",
+                topic="ignore",
+                directions=["deposit"] if i == 134 else [],
+            )
+            for i in range(135)
+        )
         store.commit(s)
     market.save_check(
         "Тестовое СМИ",

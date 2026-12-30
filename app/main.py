@@ -9,9 +9,9 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import psycopg
-from fastapi import FastAPI, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic_core import to_json
@@ -52,6 +52,7 @@ from . import (
     model_api,
     model_gateway,
     model_settings,
+    news_archive,
     observations,
     official_pages,
     placements,
@@ -355,7 +356,9 @@ def read_state(
             officialPages=[x for x in s.get("official_pages", []) if x["active"]],
         )
     elif view == "products":
-        s = snapshots.read(*snapshots.PRODUCTS, facts=True)
+        s = news_archive.preview(
+            snapshots.read(*snapshots.PRODUCTS, facts=True, news_bytes=True)
+        )
         result = dict(
             products=list(catalog.products(s)),
             catalogScans=s.get("catalog_scans", {}),
@@ -372,6 +375,15 @@ def read_state(
         result = find(doc)
     else:
         result = state(compact=view == "desk")
+        if view == "all":
+            return StreamingResponse(
+                news_archive.fragments(result.pop("news"), fields=result),
+                media_type="application/json",
+                headers={
+                    "Vary": "X-Radar-Layout",
+                    "Cache-Control": "private, no-store",
+                },
+            )
         if view == "desk" and x_radar_layout == "clauses-v1":
             result = desk.pack_evidence(result)
         elif view == "desk" and x_radar_layout == "desk-v2":
@@ -384,10 +396,11 @@ def read_state(
 
 
 def state(*, compact=False):
-    s = snapshots.dashboard(queue_counts=True)
+    s = snapshots.dashboard(
+        queue_counts=True, news_preview=True, retain_news=not compact
+    )
     s = access_api.private(s)
     SERVICES.update(s["custom_services"])
-    s["news"] = list(feed.current_context(s["news"], registry(s)))
     today = store.now()[:10]
     listed = catalog.listings(s)
     intelligence = briefing.build(s, listed=listed)
@@ -397,7 +410,10 @@ def state(*, compact=False):
         docs=[d for d in s["docs"] if not d.get("duplicateOf")],
         **overview(s, intelligence, rates=rows, listed=listed),
         references=[x for x in s.get("references", []) if x["active"]],
-        news=[x for x in s["news"] if not x.get("duplicate")],
+        news=s["_newsPreview"]
+        if compact
+        else news_archive.reviewed(s["_archive"], registry(s)),
+        **({"newsCount": s["_newsTotal"]} if compact else {}),
         products=[]
         if compact
         else list(catalog.products(s, intelligence["rows"], listed=listed)),
@@ -554,7 +570,9 @@ def save_watch(q: Watch):
 
 @app.get("/api/overview")
 def get_overview():
-    return overview(access_api.private(snapshots.dashboard(queue_counts=True)))
+    return overview(
+        access_api.private(snapshots.dashboard(queue_counts=True, news_preview=True))
+    )
 
 
 @app.get("/api/placements", tags=["Накопления"])
@@ -642,13 +660,42 @@ def changes(start: date | None = None, end: date | None = None, bank: str = ""):
 
 
 @app.get("/api/news")
-def news(topic: str = "", bank: str = ""):
-    s = store.load("news", "sources")
-    return [
+def news(
+    topic: str = "",
+    bank: str = "",
+    size: Annotated[int | None, Query(ge=1, le=100)] = None,
+    after: Annotated[str, Query(pattern="^(?:[a-f0-9]{64})?$")] = "",
+    product: str = "any",
+    start: date | None = None,
+    end: date | None = None,
+    story: Annotated[str, Query(max_length=128)] = "",
+):
+    if size is not None:
+        if start and end and end < start:
+            raise HTTPException(422, "Дата окончания раньше даты начала")
+        return news_archive.page(
+            size=size,
+            after=after,
+            topic=topic,
+            bank=bank,
+            product=product,
+            start=start,
+            end=end,
+            story=story,
+        )
+    if after or story or product != "any" or start or end:
+        raise HTTPException(422, "Укажите размер страницы")
+    s = snapshots.read("news", "sources", news_bytes=True)
+    rows = (
         n
-        for n in feed.current_context(s["news"], registry(s))
+        for n in news_archive.reviewed(s["news"], registry(s), skip_duplicates=False)
         if (not topic or topic == n["topic"]) and (not bank or n.get("bank") == bank)
-    ]
+    )
+    return StreamingResponse(
+        news_archive.fragments(rows),
+        media_type="application/json",
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @app.get("/api/tariffs")
@@ -772,6 +819,7 @@ ClockTime = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 
 
 class Schedule(BaseModel):
+    rssMinutes: Literal[0, 30, 60, 120] = 0
     time: ClockTime | None = None
     times: list[ClockTime] | None = Field(None, min_length=1, max_length=8)
     publish: ClockTime = "09:00"
@@ -799,6 +847,8 @@ def schedule(config: Schedule):
         raise HTTPException(422, "Публикация должна быть после первого запуска")
     with store.LOCK:
         state = store.load("schedule")
+        if "rssMinutes" not in config.model_fields_set:
+            config.rssMinutes = state["schedule"].get("rssMinutes", 0)
         state["schedule"].update(config.model_dump(), custom=True)
         store.commit(state)
     return config

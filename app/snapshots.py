@@ -98,7 +98,12 @@ def decode(value):
 
 
 def read(
-    *collections, calculator=False, queue_counts=False, digest_view=None, facts=False
+    *collections,
+    calculator=False,
+    queue_counts=False,
+    digest_view=None,
+    facts=False,
+    news_bytes=False,
 ):
     if sum((calculator, queue_counts, digest_view is not None, facts)) > 1:
         raise ValueError("Choose one snapshot projection")
@@ -134,9 +139,11 @@ def read(
         entries = journal.Rows()
         result = {}
         if cache is None or not read_cache.PUBLIC.intersection(collections):
-            set_json_loads(decode, cursor)
+            set_json_loads(bytes if news_bytes else decode, cursor)
             query = "SELECT collection, NULL::text, " + projection + rest + tail
             for name, pos, value in cursor.stream(query, params):
+                if news_bytes and name != "news":
+                    value = decode(value)
                 if name in journal.NAMES:
                     entries.add(name, pos, value)
                 else:
@@ -158,7 +165,11 @@ def read(
         set_json_loads(bytes, cursor)
         for name, revision, data in cursor.stream(statement + tail, params):
             if name in journal.NAMES:
-                entries.add(name, revision, decode(data))
+                entries.add(
+                    name,
+                    revision,
+                    data if news_bytes and name == "news" else decode(data),
+                )
                 del data
                 continue
             if queue_counts and name == "queue":
@@ -185,9 +196,13 @@ def profiles():
     return read(*PROFILES, calculator=True)
 
 
-def dashboard(*, queue_counts=False):
+def dashboard(*, queue_counts=False, news_preview=False, retain_news=False):
     """Only the morning views need a count. Agent and worker keep the entire queue."""
-    state = read(*DASHBOARD, queue_counts=queue_counts)
+    state = read(*DASHBOARD, queue_counts=queue_counts, news_bytes=news_preview)
+    if news_preview:
+        from . import news_archive
+
+        news_archive.preview(state, retain=retain_news)
     if queue_counts:
         state["queue"] = queue_metrics.summarize(state["queue"])
     return state

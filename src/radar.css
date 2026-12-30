@@ -387,6 +387,15 @@ a:active {
 .loadingCosts {
   min-height: 350px;
 }
+.archiveControl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 0;
+  font-size: 14px;
+}
 .story p {
   font-size: 14px;
   margin: 6px 0;

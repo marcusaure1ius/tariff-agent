@@ -31,10 +31,14 @@ SELECT encode(sha256(convert_to(string_agg(collection || ':' || pos || ':' || si
 FROM (
   SELECT collection, 0::bigint as pos,
          encode(sha256(convert_to(payload::text,'UTF8')), 'hex') as signature
-  FROM public.radar WHERE collection IN ('docs','history','news','rko_days','rko_offers')
+  FROM public.radar WHERE collection IN ('docs','history','rko_days','rko_offers')
   UNION ALL
   SELECT collection, position, encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
   FROM public.radar_journal WHERE collection IN ('check_history','digests')
+  UNION ALL
+  SELECT 'news'::text, row_number() OVER (ORDER BY position),
+         encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
+  FROM public.radar_news
 ) protected
    )
 """
