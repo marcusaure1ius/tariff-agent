@@ -23,6 +23,7 @@ from app import (
     rss_updates,
     scenarios,
     store,
+    supplement,
 )
 
 
@@ -408,6 +409,33 @@ def seed():
             )
         ]
         store.commit(s)
+    ref_url = next(iter(supplement.HELP))
+    ref = supplement.extract(
+        "modul",
+        ref_url,
+        "<h1>Комиссия за обслуживание</h1><p>Дата обновления публикации: 16 января 2024. Пример справки об оплате.</p>",
+    )
+    now = datetime.fromisoformat(store.now())
+    for elapsed, result in [(2, "ok"), (1, "error")]:
+        stamp = (now - timedelta(hours=elapsed)).isoformat()
+        market.save_check(
+            "modul",
+            dict(
+                date=stamp,
+                count=0,
+                logs=[],
+                references=[ref] if result == "ok" else [],
+                attempts=[
+                    dict(
+                        url=ref_url,
+                        kind="page",
+                        state=result,
+                        at=stamp,
+                        reason="HTTP 403" if result == "error" else "",
+                    )
+                ],
+            ),
+        )
     market.publish()
     seed_bundle()
 

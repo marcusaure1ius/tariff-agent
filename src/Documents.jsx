@@ -35,6 +35,46 @@ function BankSelect({ value, onChange, all }) {
     />
   );
 }
+function Reference({ item, name }) {
+  const r = item.reading || {};
+  const stamp = (value) => date(value, true) + "\u00a0МСК";
+  const written = r.updatedOn || r.publishedOn;
+  const noteDate = written
+    ? new Date(written + "T00:00:00+03:00")
+        .toLocaleDateString("ru-RU", {
+          timeZone: "Europe/Moscow",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })
+        .replace(" г.", "")
+    : null;
+  const origin = noteDate
+    ? (r.updatedOn ? "Обновлено банком " : "Опубликовано ") + noteDate
+    : "Дата статьи не указана";
+  return (
+    <details className="bankReference">
+      <summary>
+        <span>
+          {name} · {item.title}
+        </span>
+        <span className="referenceDate">{origin}</span>
+      </summary>
+      <div className="referenceLog">
+        {item.observed && r.status !== "unknown" && (
+          <span>Текст получен {stamp(item.observed)}</span>
+        )}
+        {r.attemptedAt && <span>Последняя попытка {stamp(r.attemptedAt)}</span>}
+        {r.note && <strong>{r.note}</strong>}
+        {r.attemptedAt && <span>Показан сохранённый текст.</span>}
+        {r.deferredAt && <span>Запрос отложен {stamp(r.deferredAt)}</span>}
+      </div>
+      <p>{item.content}</p>
+      <External href={item.url}>Открыть источник</External>
+    </details>
+  );
+}
+
 export function Documents() {
   const { db, show, bankName, initialBank } = useApp();
   const [bank, set] = useState(initialBank || "all");
@@ -71,14 +111,7 @@ export function Documents() {
             Краткие условия с сайтов банков. Эти данные в расчёт не входят.
           </small>
           {refs.map((r) => (
-            <details key={r.url}>
-              <summary>
-                {bankName(r.bank)} · {r.title}
-              </summary>
-              <small>Получено {date(r.observed, true)}</small>
-              <p>{r.content}</p>
-              <External href={r.url}>Открыть источник</External>
-            </details>
+            <Reference key={r.url} item={r} name={bankName(r.bank)} />
           ))}
         </details>
       )}

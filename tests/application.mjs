@@ -730,6 +730,21 @@ try {
     await page.locator(`a[href="#${section}"]`).click();
     await page.waitForURL(url + "/#" + section);
     if (section === "docs" && fixture) {
+      const container = page.locator(".supplements");
+      await container.locator(":scope > summary").click();
+      const article = container
+        .locator(".bankReference")
+        .filter({ hasText: "Комиссия за обслуживание" });
+      await article.locator("summary").click();
+      await article.getByText("Обновлено банком 16 января 2024").waitFor();
+      await article.getByText(/^Текст получен .*МСК$/).waitFor();
+      await article.getByText(/^Последняя попытка .*МСК$/).waitFor();
+      await article.getByText("Показан сохранённый текст.").waitFor();
+      await article
+        .getByText("Сайт ограничил доступ", { exact: true })
+        .waitFor();
+      await container.locator(":scope > summary").click();
+
       const detailLoaded = page.waitForResponse((r) =>
         r.url().includes("/api/state?view=document&doc="),
       );

@@ -18,6 +18,7 @@ from . import (
     semantic,
     source_request,
     store,
+    supplement,
     terms,
 )
 from .documents import SERVICES
@@ -280,17 +281,32 @@ def tools_for(s, references):
         """Дословный поиск в документах. Используй 1–3 ключевых слова. Фрагменты не прошли проверку и не доказывают применимость цены."""
         found = find_text(s, query, bank)
         if query.strip():
-            for item in s.get("references", []):
-                if item["active"] and (not bank or bank == item["bank"]):
+            for item in supplement.active(s):
+                if not bank or bank == item["bank"]:
                     i = item["content"].casefold().find(query.casefold())
                     if i >= 0:
+                        reading = item["reading"]
+                        scope = (
+                            "дата обновления"
+                            if reading["updatedOn"]
+                            else "дата публикации"
+                            if reading["publishedOn"]
+                            else "дата статьи не указана"
+                        )
                         found.append(
                             dict(
                                 bank=item["bank"],
                                 title=item["title"],
                                 url=item["url"],
                                 observed=item["observed"],
-                                loc="Справочная страница, не сборник",
+                                date=reading["updatedOn"]
+                                or reading["publishedOn"]
+                                or "",
+                                reading=reading,
+                                verified=False,
+                                loc="Справка · "
+                                + scope
+                                + " · цену нужно сверить со сборником",
                                 text=item["content"][max(0, i - 100) : i + 300],
                             )
                         )

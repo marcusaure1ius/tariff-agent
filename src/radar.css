@@ -879,6 +879,33 @@ a:active {
   padding: 0;
   border-radius: 0;
 }
+.card .bankReference > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.bankReference .referenceDate,
+.bankReference .referenceLog {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #535966;
+}
+.bankReference .referenceLog {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 6px 0;
+}
+.bankReference .referenceLog strong {
+  flex-basis: 100%;
+  color: #895116;
+}
+.bankReference p {
+  overflow-wrap: anywhere;
+}
 .card .supplements details {
   padding: 2px 0 2px 14px;
 }

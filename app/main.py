@@ -70,6 +70,7 @@ from . import (
     scenarios,
     snapshots,
     store,
+    supplement,
     task_runner,
     terms,
     triage,
@@ -412,7 +413,7 @@ def state(*, compact=False):
         **{k: s[k] for k in ("schedule", "checks", "preferences", "sources", "events")},
         docs=[d for d in s["docs"] if not d.get("duplicateOf")],
         **overview(s, intelligence, rates=rows, listed=listed),
-        references=[x for x in s.get("references", []) if x["active"]],
+        references=supplement.active(s),
         news=s["_newsPreview"]
         if compact
         else news_archive.reviewed(s["_archive"], registry(s)),
