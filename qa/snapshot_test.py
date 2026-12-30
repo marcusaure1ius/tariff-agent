@@ -37,7 +37,7 @@ SELECT encode(sha256(convert_to(string_agg(collection || ':' || pos || ':' || si
 FROM (
   SELECT collection, 0::bigint as pos,
          encode(sha256(convert_to(payload::text,'UTF8')), 'hex') as signature
-  FROM public.radar WHERE collection IN ('docs','history','rko_days','rko_offers')
+  FROM public.radar WHERE collection IN ('docs','history','rko_days','rko_offers','official_pages','notifications')
   UNION ALL
   SELECT collection, position, encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
   FROM public.radar_journal WHERE collection IN ('check_history','digests')
@@ -135,6 +135,7 @@ def checksum(path):
 def inspect_files(path):
     count = total = 0
     found = False
+    names = set()
     with tarfile.open(path, "r|") as archive:
         for entry in archive:
             name = Path(entry.name)
@@ -142,8 +143,29 @@ def inspect_files(path):
                 not (entry.isdir() or entry.isfile())
                 or name.is_absolute()
                 or ".." in name.parts
+                or name in names
             ):
                 raise ValueError("Invalid file in test snapshot")
+            names.add(name)
+            if (
+                entry.isfile()
+                and name.parts[:1] == ("page-text",)
+                and name.suffix == ".txt"
+            ):
+                if (
+                    len(name.parts) != 2
+                    or not re.fullmatch("[0-9a-f]{64}", name.stem)
+                    or not 0 < entry.size <= 160000
+                ):
+                    raise ValueError("Invalid page file in test snapshot")
+                with archive.extractfile(entry) as stream:
+                    data = stream.read(entry.size + 1)
+                if (
+                    len(data) != entry.size
+                    or hashlib.sha256(data).hexdigest() != name.stem
+                    or len(data.decode("utf-8")) > 40000
+                ):
+                    raise ValueError("Damaged page text in test snapshot")
             count += 1
             total += entry.size
             if count > 250000 or total > 8 * 1024**3:
@@ -237,6 +259,7 @@ def take(revision):
     return {
         "backup": label,
         "revision": revision,
+        "history_version": 2,
         "history_sha256": digest,
         "bytes": sum(f.stat().st_size for f in destination.iterdir()),
     }

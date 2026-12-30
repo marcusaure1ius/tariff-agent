@@ -31,7 +31,7 @@ SELECT encode(sha256(convert_to(string_agg(collection || ':' || pos || ':' || si
 FROM (
   SELECT collection, 0::bigint as pos,
          encode(sha256(convert_to(payload::text,'UTF8')), 'hex') as signature
-  FROM public.radar WHERE collection IN ('docs','history','rko_days','rko_offers')
+  FROM public.radar WHERE collection IN ('docs','history','rko_days','rko_offers','official_pages','notifications')
   UNION ALL
   SELECT collection, position, encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
   FROM public.radar_journal WHERE collection IN ('check_history','digests')
@@ -215,6 +215,7 @@ def run(current, previous, version):
         revision=current,
         previous=previous,
         images=images,
+        history_version=2,
         history_sha256=final[1],
         unchanged_services=len(ROLES) - 1,
         restored=True,

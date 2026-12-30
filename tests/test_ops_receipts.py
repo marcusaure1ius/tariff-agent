@@ -179,6 +179,7 @@ def logs():
         revision=LIVE,
         backup="stage-recovery-20261230T162700Z",
         bytes=40960,
+        history_version=2,
         history_sha256=HASH,
     )
     log = f"""test_recovery {IMAGES[0]} {before["backup"]} {LIVE}
@@ -188,6 +189,7 @@ journal_checks 50 digests 4 verified_permissions 6
 news_rows 1 verified_permissions 6
 verified_progress_permissions 3
 history_sha256 {HASH} OK
+web_history_v2 editions 5 texts 3 series 2 alerts 2
 documents 12 originals 10 events 2 news 1 index_days 1
 research 4 tasks 2
 F31 2026-12-31 1.8 OK
@@ -201,6 +203,7 @@ strict_recovery_ok
     rollback = dict(
         revision=LIVE,
         previous=OLD,
+        history_version=2,
         history_sha256=HASH,
         images=IMAGES.copy(),
         unchanged_services=6,
@@ -208,6 +211,29 @@ strict_recovery_ok
         seconds=5,
     )
     return before, log, rollback
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [
+        "5 6 2 0",
+        "0 1 0 0",
+        "2 2 3 1",
+        "3 1 1 3",
+        "3 0 1 2",
+        "1 1 0 0",
+        "0 0 0 1",
+    ],
+)
+def test_no_delivery_with_invalid_web_archive_counts(counts):
+    before, log, roll = logs()
+    editions, texts, series, alerts = counts.split()
+    bad = log.replace(
+        "editions 5 texts 3 series 2 alerts 2",
+        f"editions {editions} texts {texts} series {series} alerts {alerts}",
+    )
+    with pytest.raises(ValueError, match="не согласованы"):
+        op.validate(REV, before, bad, roll)
 
 
 def test_success_needs_two_complete_matching_rehearsals(monkeypatch, tmp_path):
@@ -226,6 +252,7 @@ def test_success_needs_two_complete_matching_rehearsals(monkeypatch, tmp_path):
         with pytest.raises(ValueError):
             op.validate(REV, before, log.replace(line, ""), roll)
     for change in (
+        dict(history_version=1),
         dict(images=IMAGES[::-1]),
         dict(previous=LIVE),
         dict(images=IMAGES[:1] * 2),
@@ -238,6 +265,7 @@ def test_success_needs_two_complete_matching_rehearsals(monkeypatch, tmp_path):
             op.validate(REV, before, log, dict(roll, **change))
     for change in (
         dict(revision=OLD),
+        dict(history_version=1),
         dict(backup="../staging"),
         dict(bytes=0),
         dict(history_sha256="f" * 64),

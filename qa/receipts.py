@@ -35,6 +35,8 @@ REQUIRED = {
         "test_bspb_rules.test_rate_and_transfer_dates_do_not_overwrite_each_other",
         "test_monitoring_panel.test_only_publish_aggregates_and_keep_unreported_slots_empty",
         "test_placement_data.test_postponing_a_document_does_not_replace_last_attempt_or_resolve_error",
+        "test_page_context.test_deposit_receipt_follows_the_new_extent_only",
+        "test_page_archive.test_restored_site_keeps_one_file_per_text_and_each_return_to_an_older_rate",
     ),
     "rko.calculations": (
         "test_scenarios.test_thresholds",

@@ -26,6 +26,8 @@ def test_history_proof_is_required_for_the_index():
             "news",
             "rko_days",
             "rko_offers",
+            "official_pages",
+            "notifications",
             "radar_journal",
             "radar_news",
             "row_number() OVER (ORDER BY position)",
@@ -144,6 +146,7 @@ def test_only_publish_if_revisions_and_digest_match(tmp_path, monkeypatch):
             snapshot.take(COMMIT)
         assert not list((root / "backups").iterdir())
     response = snapshot.take(COMMIT)
+    assert response["history_version"] == 2
     assert response["history_sha256"] == a[2] and response["bytes"] > 4
     frozen = recovery.directory(response["backup"], COMMIT)
     assert Path(frozen).is_dir() and frozen.stat().st_mode & 0o077 == 0

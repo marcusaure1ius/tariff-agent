@@ -31,10 +31,23 @@ def validate(rev, before, log, roll):
         or rev[:12] != revision
         or before["revision"] != revision
         or before["backup"] != backup
+        or before.get("history_version") != 2
+        or roll.get("history_version") != 2
         or before["history_sha256"] != history
         or before["bytes"] <= 0
     ):
         raise ValueError("Копия, история и сборка не совпадают")
+    web = one(
+        log,
+        r"web_history_v2 editions (\d{1,9}) texts (\d{1,9}) series (\d{1,9}) alerts (\d{1,9})",
+    )
+    editions, texts, series, alerts = map(int, web)
+    if not (
+        bool(editions) == bool(texts) == bool(series)
+        and max(texts, series) <= editions
+        and alerts <= editions - series
+    ):
+        raise ValueError("Счётчики истории страниц не согласованы")
     one(log, r"verified_role_rules 6")
     one(log, r"journal_checks [1-9]\d* digests [1-9]\d* verified_permissions 6")
     one(log, r"verified_progress_permissions 3")
@@ -78,6 +91,11 @@ def validate(rev, before, log, roll):
         "db_restore": [
             case(
                 f"Восстановлено {docs} документов, {originals} оригиналов, {events} изменений, {news} публикаций. Дней индекса · {days}"
+            ),
+            case(
+                f"Страницы банков · редакций {editions}, текстов {texts}, цепочек {series}, сообщений {alerts}"
+                if editions
+                else "В копии отсутствуют редакции страниц банков"
             ),
             case(
                 "Сверены история, шесть правил доступа к таблицам и три права на поля хода сбора"

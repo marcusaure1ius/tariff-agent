@@ -689,8 +689,16 @@ def check_page_history():
 
 def check_site_edits():
     """A version and its alert commit together and survive the SQL projection."""
-    from app import inbox, market, official_pages, research_tools, snapshots
+    from app import (
+        inbox,
+        market,
+        official_pages,
+        page_archive,
+        research_tools,
+        snapshots,
+    )
     from app.source_map import PLACEMENTS
+    from qa.snapshot_test import HISTORY
 
     keys = (
         "checks",
@@ -785,6 +793,23 @@ def check_site_edits():
             assert diff["previousClipped"] and diff["sameText"]
             assert state["notifications"] == [note, kept]
             assert len(state["check_history"]) == 6
+            assert page_archive.verify(state) == dict(
+                editions=4, texts=2, series=1, alerts=1
+            )
+        with db.connect() as c:
+            stamp = c.execute(HISTORY).fetchone()[0]
+            assert len(stamp) == 64
+            for collection in ("official_pages", "notifications"):
+                c.execute("SAVEPOINT web_backup")
+                c.execute(
+                    "UPDATE public.radar SET payload='[]'::jsonb WHERE collection=%s",
+                    (collection,),
+                )
+                assert c.execute(HISTORY).fetchone()[0] != stamp
+                c.execute("ROLLBACK TO web_backup")
+                c.execute("RELEASE SAVEPOINT web_backup")
+                assert c.execute(HISTORY).fetchone()[0] == stamp
+        print("Restored page chains, alert provenance and history digest OK")
     finally:
         with store.LOCK:
             store.commit(initial)

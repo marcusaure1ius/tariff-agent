@@ -24,7 +24,7 @@ SELECT encode(sha256(convert_to(string_agg(collection || ':' || pos || ':' || si
 FROM (
   SELECT collection, 0::bigint as pos,
          encode(sha256(convert_to(payload::text,'UTF8')), 'hex') as signature
-  FROM public.radar WHERE collection IN ('docs','history','rko_days','rko_offers')
+  FROM public.radar WHERE collection IN ('docs','history','rko_days','rko_offers','official_pages','notifications')
   UNION ALL
   SELECT collection, position, encode(sha256(convert_to(payload::text,'UTF8')), 'hex')
   FROM public.radar_journal WHERE collection IN ('check_history','digests')
@@ -44,7 +44,11 @@ if any(root.iterdir()) or os.getuid()!=11001:
 with tarfile.open(fileobj=sys.stdin.buffer,mode="r|") as archive:
     total=0
     n=0
+    names=set()
     for member in archive:
+        path=Path(member.name)
+        if path in names:raise ValueError("Duplicate archive member")
+        names.add(path)
         if not (member.isfile() or member.isdir()) or member.name.startswith("/") or ".." in Path(member.name).parts:
             raise ValueError("Unsupported archive member")
         total+=member.size
@@ -57,7 +61,7 @@ print("restored_members",n,"restored_bytes",total)
 VERIFY = r"""
 import os,hashlib,json,re
 from pathlib import Path
-from app import store,db,identity_db,snapshots,exchange
+from app import store,db,identity_db,snapshots,exchange,page_archive
 from psycopg.conninfo import conninfo_to_dict
 cfg=conninfo_to_dict(db.url())
 assert cfg["dbname"]=="radar_recovery" and cfg["host"]=="127.0.0.1"
@@ -103,6 +107,8 @@ with db.connect() as c:
         actual=c.execute(os.environ["HISTORY_SQL"]).fetchone()[0]
         assert expected==actual, "Restored history does not match the pre-backup digest"
         print("history_sha256",actual,"OK")
+summary=page_archive.verify(snapshots.read("official_pages","notifications"))
+print("web_history_v2 editions",summary["editions"],"texts",summary["texts"],"series",summary["series"],"alerts",summary["alerts"])
 s=snapshots.read("docs","history","news","rko_days")
 originals=set()
 for d in s["docs"]:
