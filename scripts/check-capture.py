@@ -202,6 +202,35 @@ def test_cycle():
     check_dashboard_reads()
 
 
+def check_legacy_receipt():
+    """An exact URL, scope and hash are not enough on the first collector visit."""
+    from app import market
+
+    store.initialize()
+    text = "Тарифный пакет «Старт»\nДействует с 01.01.2027\nРегион: Россия\nСегмент: ИП\nПереводы физическим лицам 2 %"
+    path = "https://www.tbank.ru/business/tariffs/"
+    for i in range(3):
+        report = dict(
+            date=f"2027-01-0{i + 1}T09:00:00+03:00",
+            tables=[[path, 0, text]],
+            count=0,
+            logs=[],
+        )
+        if i:
+            report["captureId"] = f"integration-{i}"
+        market.save_check("tbank", report)
+        docs = [
+            d for d in store.load("docs")["docs"] if d.get("url") == path + "#table-0"
+        ]
+        assert len(docs) == (2 if i else 1)
+        assert not docs[-1].get("capture") and not docs[-1]["rows"][0]["approved"]
+        if i:
+            assert docs[0]["capture"]["id"] == "integration-1"
+            assert docs[0]["rows"][0]["auto"] and docs[0]["previous"] == docs[1]["id"]
+            assert docs[0]["active"] and not docs[1]["active"]
+    print("First collector receipt with matching legacy bytes and repeated visit OK")
+
+
 def check_reference_pack():
     """Index a large reference edition once and preserve the failed portion on retry."""
 
@@ -540,7 +569,7 @@ def check_dashboard_reads():
     print("Bounded restart, tariff evidence, cutoff, full logs, archive and inbox OK")
 
 
-def check():
+def check(case=test_cycle):
     url = os.environ["TEST_DATABASE_URL"]
     params = conninfo_to_dict(url)
     if params.get("dbname") != "radar_ci" or params.get("host") not in (
@@ -559,10 +588,11 @@ def check():
             )
             with tempfile.TemporaryDirectory() as root:
                 store.ROOT = Path(root)
-                test_cycle()
+                case()
         finally:
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(ident))
 
 
 if __name__ == "__main__":
     check()
+    check(check_legacy_receipt)

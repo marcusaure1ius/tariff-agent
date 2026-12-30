@@ -80,6 +80,23 @@ def test_retry_and_two_revisions():
     assert state["docs"][0]["rows"][0]["amount"] == 120
 
 
+def test_legacy_workbook_followed_by_collector_does_not_report_price_change():
+    blob = workbook(470)
+    store.ingest("alfa", URL, blob, "Сборник")
+    legacy = store.load()["docs"][0]
+    for n in ("first", "second"):
+        message = check_for(blob, n)
+        assert process_capture.project(message, lambda digest: blob) == 0
+        state = store.load()
+        latest, old = state["docs"]
+        assert old == dict(legacy, active=False)
+        assert latest["active"] and latest["previous"] == legacy["id"]
+        assert latest["hash"] == legacy["hash"]
+        assert latest["capture"]["id"] == state["check_history"][0]["captureId"]
+        assert state["checks"]["alfa"]["files"][0]["id"] == message.request_id
+        assert not state.get("document_events") and not state.get("notifications")
+
+
 def test_same_document_through_legacy_and_split_paths(monkeypatch, tmp_path):
     data = workbook(970)
 

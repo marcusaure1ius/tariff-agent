@@ -247,6 +247,9 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                 d
                 for d in ([prev] if prev else s["docs"])
                 if d["active"]
+                # Identical bytes do not turn a local import into evidence of a
+                # bank publication. Read the first captured copy independently.
+                and (not capture or d.get("capture"))
                 and d["bank"] == bank
                 and d["hash"] == sha
                 and fp.context(d.get("plan"), d.get("profile")) == scope
@@ -281,11 +284,14 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
 
     with LOCK:
         if db.url() and not check_pack:
-            for digest, stored, variant, fields in db.edition_headers(bank, series):
+            for digest, stored, variant, fields, observed in db.edition_headers(
+                bank, series
+            ):
                 if fp.audience(variant, fields) != audience:
                     continue
                 if (
                     digest == sha
+                    and (not capture or observed)
                     and fp.context(variant, fields) == scope
                     and stored == (url if url.startswith("https://") else "")
                 ):
@@ -394,6 +400,13 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             d["referenceOnly"] = True
         fp.describe(d, index)
         d["changeType"] = "initial"
+        first_receipt = bool(
+            capture
+            and prev
+            and not prev.get("capture")
+            and prev["hash"] == sha
+            and scope == fp.context(prev.get("plan"), prev.get("profile"))
+        )
         if prev:
             prev["active"] = False
             d["previous"] = prev["id"]
@@ -433,7 +446,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         if prev and not placements and kind != "zip":
             fp.carry(prev, d, diff, content, uid)
         s["docs"].insert(0, d)
-        if capture and prev and d["changeType"] != "layout":
+        if capture and prev and not first_receipt and d["changeType"] != "layout":
             # Revision activity is distinct from a verified price change.
             event = dict(
                 id=d["id"],
@@ -485,6 +498,8 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                     remember(s, d, r, True)
         db.index(d["id"], content)
         commit(s)
+    if first_receipt:
+        return "Первая автоматическая проверка"
     return "Новая версия" if prev else "Загружен сборник"
 
 
