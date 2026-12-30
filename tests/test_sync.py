@@ -174,3 +174,11 @@ def test_public_mirror_only_accepts_the_original_owner_and_repository(monkeypatc
         raw[""] = dict(repo, **change)
         with pytest.raises(sync.SyncError):
             client.fetch("main")
+
+
+def test_sync_keeps_local_receipts_out_of_github():
+    gh = Fake()
+    snapshot = {"revision": "2" * 40, "statuses": {"unit": "pass"}}
+    cache = sync.synchronize(gh, setup_plan(), {"technical": snapshot}, "branch", True)
+    assert cache["technical"] == snapshot
+    assert snapshot["revision"] not in str(gh.issues)

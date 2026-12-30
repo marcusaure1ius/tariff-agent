@@ -1,0 +1,241 @@
+"""Drill safety and evidence, with Docker replaced by an in-memory recorder."""
+
+import json
+
+import pytest
+
+from qa import collector_rollback as c
+from qa import ops_receipts as op
+
+REV = "a" * 40
+LIVE = REV[:12]
+OLD = "b" * 12
+HASH = "e" * 64
+IMAGES = ["sha256:" + "c" * 64, "sha256:" + "d" * 64]
+VERSION = "1.0.0-dev"
+
+
+def point(marker):
+    return {
+        r: (("z" if r != "collector" else marker) * 64, "clock", "image")
+        for r in c.ROLES
+    }, HASH
+
+
+def host(monkeypatch, tmp_path, fail=False):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(c, "ROOT", tmp_path)
+    for key in ("DOCKER_HOST", "DOCKER_CONTEXT"):
+        monkeypatch.delenv(key, raising=False)
+    calls = []
+    monkeypatch.setattr(c, "docker", lambda *args: IMAGES[int(args[-1].endswith(OLD))])
+    targets = []
+
+    def switch(first, next, version, check=False):
+        assert first == LIVE and next in {OLD, LIVE} and version == VERSION
+        if not check:
+            calls.append(next)
+
+    def read(first, current, digest):
+        assert first == LIVE and digest == IMAGES[int(current == OLD)]
+        targets.append(current)
+        if fail and current == OLD:
+            raise RuntimeError("unhealthy")
+        return point(str(len(targets)))
+
+    monkeypatch.setattr(c, "compose", switch)
+    monkeypatch.setattr(c, "snapshot", read)
+    return calls, targets
+
+
+def test_back_to_initial_collector_even_if_previous_is_unhealthy(monkeypatch, tmp_path):
+    calls, targets = host(monkeypatch, tmp_path, True)
+    with pytest.raises(RuntimeError, match="unhealthy"):
+        c.run(LIVE, OLD, VERSION)
+    assert calls == [OLD, LIVE] and targets == [LIVE, OLD, LIVE]
+
+
+def test_drill_requires_distinct_local_artifacts_and_safe_project(
+    monkeypatch, tmp_path
+):
+    calls, targets = host(monkeypatch, tmp_path)
+    for old in (LIVE, "../outside", "latest"):
+        with pytest.raises(ValueError):
+            c.run(LIVE, old, VERSION)
+    with pytest.raises(ValueError):
+        c.run(LIVE, OLD, "1.0; unstable")
+    monkeypatch.setenv("DOCKER_HOST", "tcp://elsewhere")
+    with pytest.raises(ValueError):
+        c.run(LIVE, OLD, VERSION)
+    monkeypatch.delenv("DOCKER_HOST")
+    monkeypatch.setattr(c, "docker", lambda *args: IMAGES[0])
+    with pytest.raises(ValueError):
+        c.run(LIVE, OLD, VERSION)
+    assert not calls and not targets
+
+
+def test_only_named_collector_no_dependencies_build_or_pull(monkeypatch, tmp_path):
+    monkeypatch.setattr(c, "ROOT", tmp_path)
+    loc = tmp_path / "versions" / LIVE
+    loc.mkdir(parents=True)
+    (loc / "compose.test.yaml").write_text("test")
+    config = tmp_path / ".env.test"
+    config.write_text("test")
+    config.chmod(0o600)
+    commands = []
+    monkeypatch.setattr(
+        c, "docker", lambda *args, env, timeout: commands.append((args, env))
+    )
+    c.compose(LIVE, OLD, VERSION)
+    ((args, env),) = commands
+    assert args[0:3] == ("compose", "-p", "tariff-radar-test")
+    assert args[args.index("up") :] == (
+        "up",
+        "-d",
+        "--no-deps",
+        "--pull",
+        "never",
+        "--no-build",
+        "--wait",
+        "--wait-timeout",
+        "120",
+        "radar-test-collector",
+    )
+    assert env["TEST_BUILD"] == LIVE and env["COLLECTOR_BUILD"] == OLD
+    config.chmod(0o644)
+    with pytest.raises(RuntimeError):
+        c.compose(LIVE, OLD, VERSION)
+    assert len(commands) == 1
+
+
+@pytest.mark.parametrize("changed", ["web", "agent", "db", "history", "same"])
+def test_no_history_changes_or_unrelated_restart(changed):
+    before = point("a")
+    after = point("b")
+    c.unchanged(before, after)
+    if changed == "history":
+        after = (after[0], "f" * 64)
+    elif changed == "same":
+        after = before
+    else:
+        after[0][changed] = ("changed", "now", "image")
+    with pytest.raises(RuntimeError):
+        c.unchanged(before, after)
+
+
+@pytest.mark.parametrize(
+    "fault", ["running", "network", "ports", "wrong", "busy", "changed", "none"]
+)
+def test_preflight_checks_scheduler_mounts_network_ports_and_pending_captures(
+    fault, monkeypatch
+):
+    def docker(*args, **kw):
+        if args[0] == "inspect":
+            r = args[-1]
+            service = r.removeprefix(c.PROJECT + "-").removesuffix("-1")
+            record = dict(
+                project=c.PROJECT,
+                service=service,
+                status="healthy",
+                started="t",
+                id="b" * 64,
+                ports={},
+                mounts=[],
+                image=c.PROJECT + ":" + LIVE,
+                digest=IMAGES[0],
+                networks={c.PROJECT + "_private": {}, c.PROJECT + "_outbound": {}},
+            )
+            if service == c.SERVICE:
+                if fault == "network":
+                    record["networks"]["edge"] = {}
+                if fault == "ports":
+                    record["ports"] = {"1234": "1234"}
+                if fault == "wrong":
+                    record["mounts"] = [{"Type": "bind"}]
+                if fault == "changed":
+                    record["digest"] = IMAGES[1]
+            return json.dumps(record)
+        if "psql" in args:
+            assert "PGOPTIONS=-c default_transaction_read_only=on" in args
+            return (
+                ("0|0|1" if fault == "busy" else "0|0|0")
+                + "|0|0|radar_test|radar_test|on|"
+                + HASH
+            )
+        if "RADAR_SCHEDULER" in args[-1] and fault == "running":
+            raise RuntimeError("scheduled")
+        return ""
+
+    monkeypatch.setattr(c, "docker", docker)
+    if fault == "none":
+        assert c.snapshot(LIVE, LIVE, IMAGES[0])[1] == HASH
+    else:
+        with pytest.raises(RuntimeError):
+            c.snapshot(LIVE, LIVE, IMAGES[0])
+
+
+def logs():
+    before = dict(
+        revision=LIVE,
+        backup="stage-recovery-20261230T162700Z",
+        bytes=40960,
+        history_sha256=HASH,
+    )
+    log = f"""test_recovery {IMAGES[0]} {before["backup"]} {LIVE}
+restored_members 21 restored_bytes 37000
+verified_role_rules 6
+history_sha256 {HASH} OK
+documents 12 originals 10 events 2 news 1 index_days 1
+research 4 tasks 2
+F31 2026-12-31 1.8 OK
+F7 2026-12-31 540 OK
+F31 2027-01-01 1.9 OK
+F7 2027-01-01 590 OK
+verified_seconds 14.76
+temporary_recovery_stopped 5483e3cf707e94489d8281c4
+strict_recovery_ok
+"""
+    rollback = dict(
+        revision=LIVE,
+        previous=OLD,
+        history_sha256=HASH,
+        images=IMAGES.copy(),
+        unchanged_services=6,
+        restored=True,
+        seconds=5,
+    )
+    return before, log, rollback
+
+
+def test_success_needs_two_complete_matching_rehearsals(monkeypatch, tmp_path):
+    calls, targets = host(monkeypatch, tmp_path)
+    times = iter([10, 15])
+    monkeypatch.setattr(
+        c, "time", type("Clock", (), {"monotonic": lambda: next(times)})
+    )
+    actual = c.run(LIVE, OLD, VERSION)
+    assert calls == [OLD, LIVE] and targets == [LIVE, OLD, LIVE]
+    before, log, roll = logs()
+    assert actual == roll and set(op.validate(REV, before, log, actual)) == op.SUITES
+    for line in log.splitlines():
+        with pytest.raises(ValueError):
+            op.validate(REV, before, log.replace(line, ""), roll)
+    for change in (
+        dict(images=IMAGES[::-1]),
+        dict(previous=LIVE),
+        dict(images=IMAGES[:1] * 2),
+        dict(restored=False),
+        dict(revision=OLD),
+        dict(history_sha256="f" * 64),
+        dict(unchanged_services=5),
+    ):
+        with pytest.raises(ValueError):
+            op.validate(REV, before, log, dict(roll, **change))
+    for change in (
+        dict(revision=OLD),
+        dict(backup="../staging"),
+        dict(bytes=0),
+        dict(history_sha256="f" * 64),
+    ):
+        with pytest.raises(ValueError):
+            op.validate(REV, dict(before, **change), log, roll)

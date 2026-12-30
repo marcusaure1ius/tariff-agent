@@ -210,6 +210,11 @@ def write_reports(base, revision, reports, origin):
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.write("\n")
         Path(f.name).replace(base / (name + ".json"))
+    if (
+        ROOT == release.ROOT
+        and base == ROOT / ".local" / "reports" / revision / "checks"
+    ):
+        publish(base, revision)
 
 
 def launch(args):
@@ -301,6 +306,23 @@ def summary(folder, revision):
     )
 
 
+def publish(folder, revision):
+    """Project just the known suite names, the commit and statuses to the local board."""
+    from planning import board
+
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("Нужен идентификатор сборки")
+    verified = release.checks(folder)
+    statuses = {}
+    for key in sorted(quality.SUITES | quality.CRITICAL):
+        event = verified.get(key)
+        if not event or event["revision"] != revision:
+            statuses[key] = "missing"
+        else:
+            statuses[key] = event["outcome"]
+    board.technical_state(dict(revision=revision, at=board.now(), statuses=statuses))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["python", "browser", "actions", "summary"])
@@ -308,7 +330,9 @@ def main():
     args = parser.parse_args()
     if args.mode == "summary":
         revision = clean_revision()
-        data = summary(ROOT / ".local" / "reports" / revision / "checks", revision)
+        folder = ROOT / ".local" / "reports" / revision / "checks"
+        data = summary(folder, revision)
+        publish(folder, revision)
         print(json.dumps(data, ensure_ascii=False, indent=2))
         print(
             "Сводка технических проверок. Отдельно требуются независимая оценка и решение владельца."

@@ -537,8 +537,12 @@ def main():
         or receipts.clean_revision() != args.revision
     ):
         raise ValueError("Для приёмки нужны чистая проверяемая версия и все сценарии")
-    base = Path(
-        ".local/reports", args.revision, "checks" if args.release_checks else "probes"
+    base = (
+        receipts.ROOT
+        / ".local"
+        / "reports"
+        / args.revision
+        / ("checks" if args.release_checks else "probes")
     )
     suites = {"savings", "deposit", "overnight", "tax"}
     receipts.write_reports(

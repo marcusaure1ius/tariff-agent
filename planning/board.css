@@ -873,3 +873,110 @@ dialog .row {
     margin-left: auto;
   }
 }
+
+.technical .score {
+  white-space: nowrap;
+  font: 600 16px var(--mono);
+}
+.technical .source {
+  color: var(--dim);
+  margin: 5px 0 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.technical .source:last-child {
+  margin: 13px 0 0;
+}
+.technical .progress {
+  margin: 10px 0;
+}
+.technical table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 12px;
+}
+.technical th,
+.technical td {
+  text-align: center;
+  padding: 6px 2px;
+}
+.technical th:first-child {
+  text-align: left;
+}
+.technical thead {
+  color: var(--dim);
+  font-size: 11px;
+}
+.technical tbody tr,
+.technical details {
+  border-top: 1px solid var(--line);
+}
+details[data-rel="past-checks"] > summary,
+.technical details > summary {
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.technical summary b {
+  float: right;
+  color: var(--dim);
+  font: 500 12px/1.6 var(--mono);
+}
+.technical details .line {
+  justify-content: space-between;
+  padding: 2px 0 7px 14px;
+  font-size: 13px;
+}
+.technical .grade {
+  display: inline-block;
+  color: var(--dim);
+  font-size: 12px;
+}
+.technical .grade.ok {
+  font-weight: 600;
+  color: var(--good);
+  padding: 1px 9px;
+  background: #e5f6f0;
+  border-radius: 6px;
+}
+.technical .grade.fail {
+  color: var(--red);
+  font-weight: 600;
+}
+@media (max-width: 450px) {
+  .technical .score {
+    font-size: 14px;
+  }
+  .technical .split h2 {
+    font-size: 16px;
+  }
+  .technical thead {
+    font-size: 10px;
+  }
+  .technical table {
+    font-size: 11px;
+  }
+  .technical td,
+  .technical th {
+    padding: 6px 1px;
+  }
+}
+
+details[data-rel="past-checks"] > summary {
+  color: var(--blue);
+  border-top: 1px solid var(--line);
+}
+.technical summary::before,
+details[data-rel="past-checks"] > summary::before {
+  display: inline-block;
+  content: "›";
+  width: 15px;
+  text-align: center;
+  margin-right: 4px;
+}
+details[open][data-rel="past-checks"] > summary::before,
+.technical details[open] summary::before {
+  transform: rotate(90deg);
+}

@@ -103,6 +103,96 @@ function radar(ts) {
  ${ts.map((t, i) => `<path d="M160 57a103 103 0 0 1 ${103 * Math.sin(((2 * Math.PI) / n) * 0.91)} ${103 * (1 - Math.cos(((2 * Math.PI) / n) * 0.91))}" stroke="${t.status === "done" ? "#84e1c6" : t.status === "doing" ? "white" : "#6694a4"}" stroke-width="8" fill="none" transform="rotate(${90 + (i * 360) / n} 160 160)"/>`).join("")}
  <text x="160" y="167" font-size="21" text-anchor="middle">${done(ts)}/${n}</text></svg>`;
 }
+function technicalPanel() {
+  const state = data.github?.technical;
+  if (!state?.statuses || !/^[a-f0-9]{40}$/.test(state.revision)) return "";
+  const products = {
+    rko: "РКО",
+    savings: "Счета",
+    deposit: "Депозиты",
+    overnight: "Овернайт",
+    tax: "Копилки",
+  };
+  const groups = {
+    Приложение: {
+      unit: "Полный прогон pytest",
+      integration: "Интеграции",
+      regression: "Регрессия",
+      agent: "Агент",
+      github_actions: "GitHub Actions",
+    },
+    "Критические сценарии": {
+      early_effect: "Дата вступления в силу",
+      news_as_rate: "Новость и официальный тариф",
+      wrong_unit: "Единица измерения",
+      wrong_product: "Продукт",
+      wrong_region: "Регион",
+      revoked_access: "Отзыв прав",
+    },
+    "Восстановление и откат": {
+      db_restore: "База, документы и индексы",
+      collector_rollback: "Сборщик",
+    },
+  };
+  const columns = {
+    calculations: "Расчёт",
+    playwright: "Playwright",
+    browser_use: "Browser Use",
+  };
+  const names = [
+    ...Object.keys(products).flatMap((p) =>
+      Object.keys(columns).map((k) => p + "." + k),
+    ),
+    ...Object.values(groups).flatMap((group) => Object.keys(group)),
+  ];
+  const passed = (keys) =>
+    keys.filter((k) => state.statuses[k] === "pass").length;
+  const tokens = {
+    pass: ["ok", "Да", "Пройдено"],
+    fail: ["fail", "Стоп", "Ошибка или проверка не завершена"],
+    skip: ["fail", "Пропуск", "Пропущено"],
+  };
+  const mark = (k) => {
+    const [kind, text, description] = Object.hasOwn(tokens, state.statuses[k])
+      ? tokens[state.statuses[k]]
+      : ["pending", "—", "Нет отчёта этой сборки"];
+    return `<span class="grade ${kind}" title="${description}" aria-label="${description}">${text}</span>`;
+  };
+  const version = state.revision.slice(0, 7);
+  const complete = passed(names);
+  return `<section class="panel technical" aria-label="Техническая приёмка">
+    <div class="split"><h2>Технические проверки</h2><b class="score">${complete} / ${names.length}</b></div>
+    <p class="source">Сборка ${link("/commit/" + state.revision, version)} · ${esc(date(state.at))}</p>
+    <div class="progress" aria-hidden="true"><span style="width:${(100 * complete) / names.length}%"></span></div>
+    <table><thead><tr><th scope="col">Продукт</th>${Object.values(columns)
+      .map((label) => `<th scope="col">${label}</th>`)
+      .join("")}</tr></thead>
+      <tbody>${Object.entries(products)
+        .map(
+          ([k, name]) =>
+            `<tr><th scope="row">${name}</th>${Object.keys(columns)
+              .map((c) => `<td>${mark(k + "." + c)}</td>`)
+              .join("")}</tr>`,
+        )
+        .join("")}</tbody>
+    </table>
+    ${Object.entries(groups)
+      .map(
+        ([title, entries], i) =>
+          `<details data-rel="technical-${i}"><summary>${title}<b>${passed(Object.keys(entries))} / ${Object.keys(entries).length}</b></summary>${Object.entries(
+            entries,
+          )
+            .map(
+              ([key, value]) =>
+                `<div class="line"><span>${value}</span>${mark(key)}</div>`,
+            )
+            .join("")}</details>`,
+      )
+      .join("")}
+    <p class="source">Прочерк означает, что для этой сборки нет отчёта. Для выпуска нужны независимая оценка по пяти направлениям и решение владельца.</p>
+  </section>`;
+}
+
 function overview() {
   const r =
     data.releases.find((x) => x.state === "active") || data.releases.at(-1);
@@ -132,6 +222,8 @@ function overview() {
     return true;
   });
   const checks = [...recent.slice(0, 2), ...data.checks];
+  const checkRow = (c) =>
+    `<div class="row check"><div class="grow"><b>${c.run ? link("/actions/runs/" + c.run, c.name) : esc(c.name)}</b><em>${esc(c.summary)} · ${esc(c.rev?.slice(0, 7))}</em></div>${pill(c.result)}</div>`;
   const focusNote = data.events.find((e) => e.id === focus?.id)?.note;
   const events = data.events.slice(0, 6);
   return `<section class="panel focus">${radar(ts)}<article><small>${esc(r.version)} · ${esc(r.title.toUpperCase())}</small><h2>${esc(focus?.title || "Приёмка версии")}</h2><p>${esc(focus?.blocker || focusNote || focus?.criteria[0] || r.scope)}</p><div class="line">${focus ? `<button class="link" data-id="${focus.id}">${focus.id} · Открыть задачу ${icon("arrow")}</button>` : ""}${data.releases.some((x) => x.test) ? stageLink : ""}</div></article></section>
@@ -148,8 +240,10 @@ function overview() {
    .join("")}</section>
  </div><div>
  ${blocked.length ? `<section class="panel"><h2>Требуется решение</h2>${blocked.map(item).join("")}</section>` : ""}
- <section class="panel"><div class="split"><h2>Проверки</h2>${icon("git")}</div>
- ${checks.map((c) => `<div class="row check"><div class="grow"><b>${c.run ? link("/actions/runs/" + c.run, c.name) : esc(c.name)}</b><em>${esc(c.summary)} · ${esc(c.rev?.slice(0, 7))}</em></div>${pill(c.result)}</div>`).join("")}</section>
+ ${technicalPanel()}
+ <section class="panel"><div class="split"><h2>Последние проверки</h2>${icon("git")}</div>
+ ${checks.slice(0, 5).map(checkRow).join("")}
+ ${checks.length > 5 ? `<details data-rel="past-checks"><summary>История проверок · ${checks.length - 5}</summary>${checks.slice(5).map(checkRow).join("")}</details>` : ""}</section>
  <section class="panel"><div class="split"><h2>Журнал работы</h2>${icon("clock")}</div>
  ${events.map((e) => `<button class="row" data-id="${e.id}"><span class="grow"><em>${esc(date(e.at))} · ${e.id}</em><b>${esc(e.note || labels[e.status])}</b></span></button>`).join("")}</section>
  </div></div>`;
@@ -357,7 +451,7 @@ if (location.protocol !== "file:")
         );
         data = next;
         render();
-        if (view === "map")
+        if (view === "map" || view === "overview")
           document
             .querySelectorAll("details")
             .forEach((e) => (e.open = expanded.includes(e.dataset.rel)));

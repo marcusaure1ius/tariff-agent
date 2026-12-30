@@ -105,6 +105,20 @@ def current():
     return d
 
 
+def technical_state(snapshot):
+    # Stored alongside the local GitHub snapshot. No test logs or credentials
+    # are included. The read-only HTTP server needs no repository access.
+    import fcntl
+
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    with CACHE.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cached = read(CACHE) if CACHE.exists() else {}
+        cached["technical"] = snapshot
+        write(CACHE, cached)
+        render()
+
+
 def html(d):
     template = (HERE / "template.html").read_text()
     template = template.replace("/*STYLE*/", (HERE / "board.css").read_text())

@@ -163,3 +163,36 @@ def test_changed_build_invalidates_measurements(tmp_path, monkeypatch):
         r.collect("actions", 117)
     folder = tmp_path / ".local" / "reports" / REV / "checks"
     assert release.checks(folder)["github_actions"]["outcome"] == "fail"
+
+
+def test_board_projects_only_known_statuses_for_current_commit(tmp_path, monkeypatch):
+    from planning import board
+
+    cache = tmp_path / "board.json"
+    board.write(cache, {"tasks": {"QA-005": {"issue": 37}}})
+    rendered = []
+    monkeypatch.setattr(board, "CACHE", cache)
+    monkeypatch.setattr(board, "render", lambda: rendered.append(board.read(cache)))
+    folder = tmp_path / "checks"
+    r.write_reports(
+        folder, REV, r.pytest_reports(xml(absent=True, skip=True)), "sensitive-source"
+    )
+    r.publish(folder, REV)
+    first = rendered[-1]
+    assert first["tasks"] == {"QA-005": {"issue": 37}}
+    snapshot = first["technical"]
+    assert set(snapshot) == {"revision", "at", "statuses"}
+    assert snapshot["revision"] == REV
+    statuses = snapshot["statuses"]
+    assert set(statuses) == quality.SUITES | quality.CRITICAL
+    assert len(statuses) == 28
+    assert set(statuses.values()) == {"skip", "pass", "fail", "missing"}
+    assert statuses["wrong_unit"] == "fail"
+    assert statuses["early_effect"] == "skip"
+    assert statuses["db_restore"] == "missing"
+    assert "sensitive-source" not in cache.read_text()
+    r.publish(folder, "1" * 40)
+    assert set(rendered[-1]["technical"]["statuses"].values()) == {"missing"}
+    with pytest.raises(ValueError):
+        r.publish(folder, REV[:12])
+    assert len(rendered) == 2

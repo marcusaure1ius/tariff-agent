@@ -18,6 +18,29 @@ try {
       process.env.BOARD_URL || pathToFileURL("planning/index.html").href,
     );
     await page.locator(".focus").waitFor();
+    const history = page.locator('details[data-rel="past-checks"]');
+    if (await history.count()) {
+      assert.equal(await page.locator(".row.check:visible").count(), 5);
+      const toggle = history.locator("summary");
+      await toggle.click();
+      assert.ok((await history.locator(".row.check:visible").count()) > 0);
+      await toggle.click();
+    }
+    const tech = page.locator(".technical");
+    if (await tech.count()) {
+      assert.equal(await tech.locator(".grade").count(), 28);
+      assert.equal(
+        await tech.locator(".score").innerText(),
+        (await tech.locator(".grade.ok").count()) + " / 28",
+      );
+      assert.equal(await tech.locator("tbody tr").count(), 5);
+      await tech.locator("summary").first().click();
+      assert.equal(
+        await tech.locator("details[open] .line:visible").count(),
+        5,
+      );
+      await tech.locator("summary").first().click();
+    }
     if (process.env.PREVIEW)
       await page.screenshot({ path: ".local/reports/board-" + width + ".png" });
     for (const view of ["map", "board", "releases", "overview"]) {
@@ -42,6 +65,29 @@ try {
       }
       if (view === "board") {
         assert.equal(await page.locator(".card").count(), 49);
+        const history = page.locator('details[data-rel="past-checks"]');
+        if (await history.count()) {
+          assert.equal(await page.locator(".row.check:visible").count(), 5);
+          const toggle = history.locator("summary");
+          await toggle.click();
+          assert.ok((await history.locator(".row.check:visible").count()) > 0);
+          await toggle.click();
+        }
+        const tech = page.locator(".technical");
+        if (await tech.count()) {
+          assert.equal(await tech.locator(".grade").count(), 28);
+          assert.equal(
+            await tech.locator(".score").innerText(),
+            (await tech.locator(".grade.ok").count()) + " / 28",
+          );
+          assert.equal(await tech.locator("tbody tr").count(), 5);
+          await tech.locator("summary").first().click();
+          assert.equal(
+            await tech.locator("details[open] .line:visible").count(),
+            5,
+          );
+          await tech.locator("summary").first().click();
+        }
         if (process.env.PREVIEW)
           await page.screenshot({
             path: ".local/reports/kanban-" + width + ".png",

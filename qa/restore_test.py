@@ -157,7 +157,10 @@ def run(label, revision, *, history_sha="", require_index=False, check_fees=Fals
     if available < 850000:
         raise RuntimeError("Insufficient memory")
     image = "tariff-radar-test:" + revision
-    docker("image", "inspect", "--format", "{{.Id}}", image)
+    artifact = docker("image", "inspect", "--format", "{{.Id}}", image)
+    if not re.fullmatch("sha256:[a-f0-9]{64}", artifact):
+        raise ValueError("Unverified image")
+    print("test_recovery", artifact, label, revision, flush=True)
     password = secrets.token_urlsafe(42)
     nonce = secrets.token_hex(12)
     flag = LABEL + "=" + nonce
@@ -276,7 +279,7 @@ def run(label, revision, *, history_sha="", require_index=False, check_fees=Fals
                     "--memory=112m",
                     "--mount",
                     mount,
-                    image,
+                    artifact,
                     "python",
                     "-c",
                     UNPACK,
@@ -312,7 +315,7 @@ def run(label, revision, *, history_sha="", require_index=False, check_fees=Fals
                 "REQUIRE_INDEX=" + ("yes" if require_index else "no"),
                 "-e",
                 "CHECK_FEES=" + ("yes" if check_fees else "no"),
-                image,
+                artifact,
                 "python",
                 "-c",
                 VERIFY,
@@ -340,6 +343,10 @@ def run(label, revision, *, history_sha="", require_index=False, check_fees=Fals
         ):
             docker("stop", "--time", "15", db)
             print("temporary_recovery_stopped", nonce, flush=True)
+        else:
+            raise RuntimeError("Temporary recovery identity changed")
+    if history_sha and require_index and check_fees:
+        print("strict_recovery_ok", flush=True)
 
 
 if __name__ == "__main__":
