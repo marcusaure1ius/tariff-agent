@@ -40,9 +40,30 @@ RETAIL = re.compile(
 )
 LINK_KINDS = {"terms", "page", "file"}
 # Necessary, not sufficient. Each hit still has to pass the full-line patterns.
-STATUS_WORD = re.compile(
-    r"предлага|предоставля|открыва|индивидуально|публикуют|доступны", re.I
+STATUS_WORDS = (
+    "предлага",
+    "предоставля",
+    "открыва",
+    "индивидуально",
+    "публикуют",
+    "доступны",
 )
+
+
+def candidate_lines(blocks):
+    """Scan each edition once. Substrings never establish a status by themselves."""
+    for loc, text in blocks.items():
+        lowered = text.lower()
+        if not any(word in lowered for word in STATUS_WORDS):
+            continue
+        for line in text.splitlines():
+            if not line:
+                continue
+            normalized = " ".join(line.split()).lower().strip(" .")
+            if len(normalized) <= 240 and any(
+                word in normalized for word in STATUS_WORDS
+            ):
+                yield loc, line.strip()
 
 
 def stamp(value):
@@ -79,6 +100,14 @@ def attempts(s, banks=None):
     index = {}
     latest_slot = {}
     scopes = {}
+    priority = {"parse_error": 4, "ok": 3, "error": 2}
+    instants = {}
+
+    def parsed(value):
+        if value not in instants:
+            instants[value] = stamp(value)
+        return instants[value]
+
     history = [
         (row["key"], row) for row in s.get("check_history", []) if row.get("key")
     ]
@@ -98,13 +127,13 @@ def attempts(s, banks=None):
             if not when:
                 continue
             if item.get("state") == "deferred":
-                latest_slot[key] = observations.latest(latest_slot.get(key), when)
+                if key not in latest_slot or parsed(when) > parsed(latest_slot[key]):
+                    latest_slot[key] = when
                 continue
-            priority = {"parse_error": 4, "ok": 3, "error": 2}
             if previous and (
-                stamp(previous["at"]),
+                parsed(previous["at"]),
                 priority.get(previous["state"], 0),
-            ) >= (stamp(when), priority.get(item.get("state"), 0)):
+            ) >= (parsed(when), priority.get(item.get("state"), 0)):
                 continue
             index[key] = dict(item, at=when)
     for key, at in latest_slot.items():
@@ -112,7 +141,7 @@ def attempts(s, banks=None):
             index[key] = dict(
                 state="deferred", at=at, reason="Ссылка ожидает следующего обхода"
             )
-        elif stamp(index[key]["at"]) < stamp(at):
+        elif parsed(index[key]["at"]) < parsed(at):
             index[key]["deferredAt"] = at
     return index
 
@@ -169,6 +198,11 @@ class Material:
             return store.pages(self.item)
         except (OSError, ValueError, KeyError):
             return {}
+
+    @cached_property
+    def candidates(self):
+        # Material is created per read. Never cache a quote across requests.
+        return tuple(candidate_lines(self.blocks))
 
     def evidence(self, location, phrase):
         raw = self.blocks.get(location, "")
@@ -261,14 +295,9 @@ def declarations(materials, product):
             or RETAIL.search(m.item.get("title", ""))
         ):
             continue
-        for loc, text in m.blocks.items():
-            if not STATUS_WORD.search(text):
-                continue
-            for line in text.splitlines():
-                if STATUS_WORD.search(line) and (
-                    code := status_sentence(line, product)
-                ):
-                    signals.append(dict(code=code, proof=m.evidence(loc, line.strip())))
+        for loc, line in m.candidates:
+            if code := status_sentence(line, product):
+                signals.append(dict(code=code, proof=m.evidence(loc, line)))
     books = [x for x in signals if x["proof"]["kind"] == "book"]
     return books or signals
 

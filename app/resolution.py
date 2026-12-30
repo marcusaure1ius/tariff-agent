@@ -51,8 +51,9 @@ def groups(state, only=None, *, warnings=False):
     for order, doc in enumerate(reversed(state["docs"])):
         if doc.get("duplicateOf") or (only and doc["bank"] != only[0]):
             continue
-        if not (kind := source_type(doc)):
-            continue
+        # A folder may have thousands of candidates but few comparable rows.
+        # Classify the source only once there is an approved fact in scope.
+        kind = None
         warning = None
         checked = False
         for r in doc["rows"]:
@@ -61,6 +62,10 @@ def groups(state, only=None, *, warnings=False):
             key = scope(doc["bank"], r)
             if only and key != only:
                 continue
+            if kind is None:
+                kind = source_type(doc)
+                if not kind:
+                    break
             if warnings and not checked:
                 warning = observations.document_warning(state, doc)
                 checked = True

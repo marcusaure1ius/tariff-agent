@@ -470,11 +470,17 @@ def entries(s, today, *, listed=None):
     banks = registry(s)
     known = set()
     captured = set()
-    index = {
-        (bank, url.rstrip("/"), family(title)): title
+    # Keep repeated labels and original order. The lookup can still select
+    # the last full caption without rebuilding each URL and family twice.
+    pages = {
+        bank: [(url, title, family(title)) for url, title in indexed_pages(bank)]
         for bank in INDEX
         if today.isoformat() >= INDEX_DATE
-        for url, title in indexed_pages(bank)
+    }
+    index = {
+        (bank, url.rstrip("/"), key): title
+        for bank, rows in pages.items()
+        for url, title, key in rows
     }
     for p in listings(s, listed):
         bank, url, title = p["bank"], p["url"], p["title"]
@@ -515,12 +521,11 @@ def entries(s, today, *, listed=None):
                 ),
             )
 
-    for bank in INDEX:
-        if bank not in s.get("checks", {}) or today.isoformat() < INDEX_DATE:
+    for bank, rows in pages.items():
+        if bank not in s.get("checks", {}):
             continue
-        for url, title in indexed_pages(bank):
+        for url, title, key in rows:
             link = (bank, url.rstrip("/"))
-            key = family(title)
             if link in known or not key:
                 continue
             if (*link, key) not in captured:

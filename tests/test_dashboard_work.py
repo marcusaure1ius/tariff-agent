@@ -215,3 +215,72 @@ def test_dashboard_summary_is_opt_in_and_never_writes_the_queue():
     assert snapshots.dashboard()["queue"] == raw
     assert isinstance(snapshots.dashboard(queue_counts=True)["queue"], QueueMetrics)
     assert store.load()["queue"] == raw
+
+
+def test_read_each_index_once_and_keep_each_product_in_its_original_order(monkeypatch):
+    from app import product_catalog
+
+    state = store.defaults({"checks": {bank: {} for bank in product_catalog.INDEX}})
+    today = date(2026, 12, 30)
+    expected = list(product_catalog.entries(state, today))
+    seen = []
+    original = product_catalog.indexed_pages
+
+    def scan(bank):
+        seen.append(bank)
+        yield from original(bank)
+
+    monkeypatch.setattr(product_catalog, "indexed_pages", scan)
+    assert list(product_catalog.entries(state, today)) == expected
+    assert seen == list(product_catalog.INDEX)
+    assert len(expected) > 10
+    seen.clear()
+    assert not list(product_catalog.entries(state, date(2026, 12, 1)))
+    assert not seen
+
+
+def test_source_selection_occurs_once_per_document_with_a_matching_approved_row(
+    monkeypatch,
+):
+    visits = []
+    source_type = resolution.source_type
+
+    def read(doc):
+        visits.append(doc["id"])
+        return source_type(doc)
+
+    monkeypatch.setattr(resolution, "source_type", read)
+
+    def document(number, flags, **extra):
+        return dict(
+            id=str(number),
+            bank="sber",
+            date="2026-12-01",
+            url="https://sberbank.ru/test.pdf",
+            kind="pdf",
+            rows=[
+                dict(
+                    approved=flag,
+                    id=f"{number}-{i}",
+                    service="payment",
+                    plan="Basic",
+                    status=status,
+                )
+                for i, (flag, status) in enumerate(flags)
+            ],
+            **extra,
+        )
+
+    active = True, "approved"
+    pending = False, "review"
+    s = {
+        "docs": [
+            document(1, [pending]),
+            document(2, [active, active], channel="press"),
+            document(3, [pending, active, active]),
+            document(4, [(True, "rejected"), (True, "superseded")]),
+        ]
+    }
+    (group,) = resolution.groups(s).values()
+    assert [fact["id"] for fact in group] == ["3-1", "3-2"]
+    assert visits == ["3", "2"]

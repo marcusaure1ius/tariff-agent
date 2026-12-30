@@ -493,3 +493,121 @@ def test_only_verified_auto_contract_can_add_web_banking_clause():
     book.item["hash"] = notices.AUTO_DIGEST
     book.blocks["Стр. 1"] = ""
     assert len(picked()["proof"]) == 2
+
+
+def test_read_eligible_lines_once_and_keep_literal_evidence_per_topic(monkeypatch):
+    rows = [
+        "БАНК НЕ ПРЕДЛАГАЕТ ДЕПОЗИТЫ ДЛЯ БИЗНЕСА.",
+        "   Условия  по ОВЕРНАЙТУ не публикуются. ",
+        "Ставка по накопительному счёту согласовывается индивидуально.",
+        "Условия по налоговой копилке доступны только после авторизации.",
+        "Банк не предлагает депозиты для бизнеса. " + "текст " * 100,
+        "Открывайте вклад для физических лиц",
+        "Банк предоставляет депозитарные услуги",
+    ]
+    book = coverage.Material(
+        "test",
+        ("deposit", "overnight", "savings", "tax"),
+        "book",
+        dict(
+            id="first",
+            hash="h",
+            url="https://bank.test/file.pdf",
+            active=True,
+            date=NOW.isoformat(),
+        ),
+        {},
+    )
+    book.blocks = {"Стр. 1": "\r\n".join(rows), "Стр. 2": "Шкала ставок\n" * 1000}
+    calls = []
+    base = coverage.candidate_lines
+
+    def track(blocks):
+        calls.append(1)
+        yield from base(blocks)
+
+    monkeypatch.setattr(coverage, "candidate_lines", track)
+    for i, (k, code) in enumerate(
+        [
+            ("deposit", "absent"),
+            ("overnight", "private"),
+            ("savings", "individual"),
+            ("tax", "private"),
+        ]
+    ):
+        (one,) = coverage.declarations([book], k)
+        assert one["code"] == code
+        assert one["proof"]["quote"] == rows[i].strip()
+        assert one["proof"]["loc"] == "Стр. 1"
+    assert len(calls) == 1
+    fresh = coverage.Material(
+        book.bank,
+        book.topics,
+        book.kind,
+        dict(book.item, id="second", hash="other"),
+        {},
+    )
+    fresh.blocks = {"Стр. 1": "Прежние условия больше не публикуются."}
+    assert not coverage.declarations([fresh], "deposit")
+    assert len(calls) == 2
+
+
+def test_declaration_lines_cannot_move_a_book_below_a_web_page():
+    materials = []
+    for kind, line in [
+        ("page", "Ставка по депозиту определяется индивидуально."),
+        ("book", "Банк не открывает депозиты для бизнеса."),
+    ]:
+        m = coverage.Material(
+            "alfa",
+            ("deposit",),
+            kind,
+            dict(
+                id=kind,
+                hash=kind,
+                url="https://bank.test",
+                date=NOW.isoformat(),
+                active=True,
+            ),
+            {},
+        )
+        m.blocks = {"Условия": line}
+        materials.append(m)
+    for ordered in (materials, list(reversed(materials))):
+        (one,) = coverage.declarations(ordered, "deposit")
+        assert one["code"] == "absent" and one["proof"]["kind"] == "book"
+
+
+def test_repeated_timestamps_are_decoded_once_and_timezone_order_is_preserved(
+    monkeypatch,
+):
+    first = "2026-12-30T03:00:00+00:00"
+    failed = "2026-12-30T06:00:00+03:00"
+    waiting = "2026-12-30T04:00:00+00:00"
+    link = source()
+    rows = [
+        dict(link, at=t, state=st)
+        for t, st in [
+            (first, "ok"),
+            (failed, "parse_error"),
+            (first, "error"),
+            (waiting, "deferred"),
+            (first, "deferred"),
+        ]
+    ]
+    calls = []
+    read = coverage.stamp
+
+    def parse(value):
+        calls.append(value)
+        return read(value)
+
+    monkeypatch.setattr(coverage, "stamp", parse)
+    states = {"checks": {"alfa": {"attempts": rows * 40}}}
+    (attempt,) = coverage.attempts(states).values()
+    assert (attempt["state"], attempt["at"], attempt["deferredAt"]) == (
+        "parse_error",
+        failed,
+        waiting,
+    )
+    assert sorted(calls) == sorted([first, failed, waiting])
