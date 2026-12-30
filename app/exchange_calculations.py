@@ -188,7 +188,7 @@ def income(query: PlacementQuery) -> Income:
     ]
     for row in result["rows"]:
         o = row["offer"]
-        if o["status"] == "example":
+        if o.get("example") or o["status"] == "example":
             gaps.append(
                 Missing(
                     bank=o["bank"],

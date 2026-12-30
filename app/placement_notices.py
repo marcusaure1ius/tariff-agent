@@ -9,7 +9,7 @@ import json
 import re
 from decimal import Decimal
 
-from . import deposit_grid, observations
+from . import deposit_grid
 from .source_map import PLACEMENTS, SOVCOM_SAVINGS_RULES
 from .source_map import TOCHKA_AUTO_RULES as AUTO_RULES
 
@@ -69,22 +69,7 @@ def recent(files, product, url, now, kind):
     if len(matches) != 1:
         return None
     m = matches[0]
-    a = m.attempt
-    if (
-        a.get("state") != "ok"
-        or a.get("deferredAt")
-        or not a.get("at")
-        or a.get("url") != url
-        or m.item.get("url") != url
-        or not m.last
-        or any((m.item.get("profile") or m.item).get(k) for k in ("region", "segment"))
-        or any(
-            observations.age(x, now) or observations.instant(x) > now
-            for x in (m.last, a["at"])
-        )
-    ):
-        return None
-    return m
+    return m if m.current_at(url, now) else None
 
 
 # The posted form has no effective date. The two payment schedules are

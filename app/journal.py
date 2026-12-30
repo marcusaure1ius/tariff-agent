@@ -47,6 +47,7 @@ HISTORY = """
        payload, '$.attempts[*] ? (!(exists (@.channel)) || (@.channel != "news" && @.channel != "catalog"))'
      ))
   || CASE WHEN payload ? 'captureId' THEN jsonb_build_object('captureId', payload->'captureId') ELSE '{}'::jsonb END
+  || CASE WHEN payload ? 'pageIds' THEN jsonb_build_object('pageIds', payload->'pageIds') ELSE '{}'::jsonb END
   || CASE WHEN payload ? 'files' THEN jsonb_build_object('files', payload->'files') ELSE '{}'::jsonb END
 """
 

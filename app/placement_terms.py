@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
-from . import bspb_rules, observations, placement_data, store
+from . import bspb_rules, observations, store
 from .operating_days import DAY
 from .savings import Rules, Scale, Tier, flat
 
@@ -94,6 +94,24 @@ class Offer:
         )
 
     def quality(self, now):
+        states = {m.reading_status(now) for m in self.sources}
+        if "archive" in states:
+            return (
+                "archive",
+                "Сохранённая редакция. Для текущего сравнения нужна действующая версия.",
+            )
+        if "failed" in states:
+            return (
+                "failed",
+                "При последней проверке источник не удалось прочитать. Сохранён предыдущий документ.",
+            )
+        if "waiting" in states:
+            return (
+                "waiting",
+                "Проверка источника не завершена или время получения не подтверждено.",
+            )
+        if "stale" in states:
+            return "stale", "Источник не перечитывали сутки или дольше."
         if self.example:
             return (
                 "example",
@@ -113,25 +131,6 @@ class Offer:
                 "undated",
                 "В документе нет даты начала действия. Нужна сверка редакции.",
             )
-        if any(not m.item["active"] for m in self.sources):
-            return (
-                "archive",
-                "Сохранённая редакция. Для текущего сравнения нужна действующая версия.",
-            )
-        for m in self.sources:
-            visit = m.attempt
-            if visit.get("state") in placement_data.ISSUE:
-                return (
-                    "failed",
-                    "При последней проверке источник не удалось прочитать. Сохранён предыдущий документ.",
-                )
-            if visit.get("state") != "ok" or visit.get("deferredAt"):
-                return (
-                    "waiting",
-                    "Проверка источника не завершена. Доступен расчёт по сохранённым условиям.",
-                )
-            if not visit.get("at") or observations.age(visit["at"], now):
-                return "stale", "Документ проверяли больше суток назад."
         if self.transfer_from or self.rate_seen:
             procedure = (
                 f"Порядок отчислений действует с {self.transfer_from:%d.%m.%Y}."
@@ -178,6 +177,7 @@ class Offer:
             reason=reason,
             rules=self.rules.model_dump(mode="json"),
             variant=self.variant,
+            example=self.example,
             verified=state == "verified",
             comparable=state == "verified",
         )
@@ -388,13 +388,12 @@ def bspb_grid(page):
     return row, scale
 
 
-def with_bspb_grid(offer, page):
-    """The terms refer to the public grid. Neither an old page nor an FAQ can supply a missing bracket."""
-    if page.attempt.get("state") != "ok" or page.attempt.get("deferredAt"):
-        return offer
+def with_bspb_grid(offer, page, now):
+    """Join a separately observed rate only to the exact, recently read appendix."""
     if (
-        page.item["url"] != bspb_rules.SERVICE
-        or page.attempt.get("url") != bspb_rules.SERVICE
+        page.bank != "bspb"
+        or not page.current_at(bspb_rules.SERVICE, now)
+        or not offer.sources[0].current_at(bspb_rules.APPENDIX, now)
     ):
         return offer
     row, scale = bspb_grid(page)
@@ -657,12 +656,7 @@ def extract(materials, *, now=None):
             if offer.bank != "tbank" or offer.product != "overnight":
                 continue
             if not all(
-                src.item["active"]
-                and src.attempt.get("state") == "ok"
-                and not src.attempt.get("deferredAt")
-                and src.attempt.get("at")
-                and (now is None or not observations.age(src.attempt["at"], now))
-                for src in (*offer.sources, agreement)
+                src.reading_status(now) == "read" for src in (*offer.sources, agreement)
             ):
                 continue
             try:
@@ -708,7 +702,7 @@ def extract(materials, *, now=None):
         offers[i] = procedure
         if len(tax_pages) == 1:
             try:
-                joined = with_bspb_grid(procedure, tax_pages[0])
+                joined = with_bspb_grid(procedure, tax_pages[0], now)
                 if joined.rate_seen:
                     offers.append(joined)
             except (ValueError, KeyError, ArithmeticError):

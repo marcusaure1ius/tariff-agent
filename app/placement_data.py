@@ -183,6 +183,44 @@ class Material:
             return observations.latest(observed, self.attempt.get("at"))
         return observed
 
+    def reading_status(self, now):
+        """A successful request alone cannot renew an old copy of a page."""
+        if not self.item.get("active"):
+            return "archive"
+        if self.attempt.get("state") in ISSUE:
+            return "failed"
+        if self.attempt.get("state") != "ok" or self.attempt.get("deferredAt"):
+            return "waiting"
+        try:
+            received = stamp(self.last)
+            checked = stamp(self.attempt.get("at"))
+            first = stamp(self.first)
+            if not received or not checked or not first or first > received:
+                return "waiting"
+            if now is not None:
+                if max(checked, received) > now:
+                    return "waiting"
+                if any(
+                    observations.age(x, now) for x in (self.last, self.attempt["at"])
+                ):
+                    return "stale"
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return "waiting"
+        return "read"
+
+    def current_at(self, url, now):
+        """An unscoped publication at the original registered address."""
+        return (
+            self.reading_status(now) == "read"
+            and self.item.get("url") == self.url == self.attempt.get("url") == url
+            and self.attempt.get("channel", "tariffs") == "tariffs"
+            and not any(
+                obj.get(field)
+                for obj in (self.item, self.item.get("profile") or {}, self.attempt)
+                for field in ("region", "segment")
+            )
+        )
+
     def link(self):
         i = self.item
         return dict(
@@ -313,12 +351,13 @@ def prepare(s, *, banks=None, product=None):
     )
 
 
-def declarations(materials, product):
+def declarations(materials, product, *, now=None):
     signals = []
     for m in materials:
         if (
             not m.item["active"]
             or product not in m.topics
+            or (now is not None and not m.current_at(m.url, now))
             # A restriction in a single package must never close the bank.
             or (m.kind == "book" and sources.shared_rko(m.bank, m.url))
             or RETAIL.search(m.item.get("title", ""))
@@ -427,7 +466,7 @@ def catalog_check(s, bank):
     return None
 
 
-def decision(links, signals, terms, available, stale):
+def decision(links, signals, terms, available, stale, *, future=False):
     failed = [x for x in links if x["state"] in ISSUE]
     if not links:
         return (
@@ -443,8 +482,13 @@ def decision(links, signals, terms, available, stale):
         )
     if not all(x["state"] == "ok" and not x.get("deferredAt") for x in links):
         return "waiting", "Остались адреса без результата последней проверки."
+    if future:
+        return (
+            "waiting",
+            "Время запроса указано в будущем. Дождитесь новой проверки источников.",
+        )
     if stale:
-        return "stale", "Последний успешный запрос был больше суток назад."
+        return "stale", "Хотя бы один источник не проверяли сутки или дольше."
     codes = {x["code"] for x in signals}
     if terms and "absent" in codes or len(codes) > 1:
         return (
@@ -490,7 +534,11 @@ def coverage(s, *, at=None, offers=(), evidence=None):
         specs = sources.inventory(s, bank)
         for product in evidence.products:
             links = source_list(s, bank, product, evidence.visits, specs=specs)
-            signals = declarations(by_bank[bank], product) if product != "rko" else []
+            signals = (
+                declarations(by_bank[bank], product, now=now)
+                if product != "rko"
+                else []
+            )
             terms = rates[bank, product]
             available = [
                 item.link()
@@ -498,7 +546,14 @@ def coverage(s, *, at=None, offers=(), evidence=None):
                 if item.item["active"] and product in item.topics
             ]
             stale = any(observations.age(x["at"], now) for x in links)
-            status, reason = decision(links, signals, terms, available, stale)
+            status, reason = decision(
+                links,
+                signals,
+                terms,
+                available,
+                stale,
+                future=any(stamp(x["at"]) > now for x in links if x.get("at")),
+            )
             clues = catalog_findings(s, bank, product, links, entries=candidates[bank])
             if not links and clues:
                 status, reason = (

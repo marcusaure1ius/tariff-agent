@@ -151,6 +151,37 @@ def test_catalog_is_a_clue_not_automatic_rate_or_confirmed_absence():
     assert r["catalog"]["at"] and r["status"] == "failed" and r["checkedAt"] is None
 
 
+@pytest.mark.parametrize(
+    "fault",
+    ["page", "visit", "last", "segment", "profile", "redirect", "scope", "first"],
+)
+def test_status_cannot_be_certified_by_a_stale_or_out_of_scope_text(fault):
+    receipt = source()
+    s = store.defaults({"checks": {"alfa": {"attempts": [receipt]}}})
+    body = page(s, "Банк не предлагает депозиты для бизнеса.")
+    assert find(s)["status"] == "absent"
+    if fault == "page":
+        body["first"] = body["last"] = (NOW - timedelta(days=1)).isoformat()
+    elif fault == "visit":
+        receipt["at"] = (NOW + timedelta(seconds=1)).isoformat()
+    elif fault == "last":
+        body["last"] = (NOW + timedelta(seconds=1)).isoformat()
+    elif fault == "profile":
+        body["profile"] = {"segment": "ИП"}
+    elif fault == "scope":
+        body["region"] = "Москва"
+    elif fault == "segment":
+        receipt["segment"] = "ИП"
+    elif fault == "redirect":
+        body["url"] += "?person=retail"
+    else:
+        body["first"] = (NOW + timedelta(seconds=1)).isoformat()
+    item = find(s)
+    assert not item["complete"] and not item["proof"] and not item["comparable"]
+    if fault == "visit":
+        assert item["status"] == "waiting" and "будущем" in item["reason"]
+
+
 def test_terms_and_comparability_are_separate_from_freshness():
     s = store.defaults({"checks": {"alfa": {"attempts": [source()]}}})
     fact = dict(verified=True, bank="alfa", product="deposit", comparable=False)

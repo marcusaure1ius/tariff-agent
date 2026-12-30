@@ -480,3 +480,7 @@ def test_valid_costs_and_income_publish_only_comparable_quotes(client, monkeypat
         float(items["sber"]["income"]) == 700 and items["sber"]["evidence"][0]["sha256"]
     )
     assert items["alfa"]["income"] is None and items["alfa"]["rank"] is None
+    offers[-1].sources[0].attempt["state"] = "error"
+    failed = client.post("/v1/placements", headers=headers, json=payload).json()
+    assert not any(x["bank"] == "vtb" for x in failed["items"])
+    assert any(x["bank"] == "vtb" and "пример" in x["reason"] for x in failed["gaps"])

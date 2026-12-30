@@ -578,6 +578,90 @@ def check_price_history():
             store.commit(restored)
 
 
+def check_page_history():
+    """A partial refresh must not erase a prior page manifest in compact SQL views."""
+    from app import placement_data, snapshots
+    from app.source_map import PLACEMENTS
+
+    bank = "alfa"
+    url = PLACEMENTS[bank]["deposit"]
+    first = "2026-12-29T10:00:00+03:00"
+    later = "2026-12-29T10:05:00+03:00"
+    saved = dict(
+        id="example-page",
+        bank=bank,
+        source=url,
+        url=url,
+        hash="a" * 64,
+        active=True,
+        first=first,
+        last=first,
+        latestCheck="complete",
+    )
+    visit = dict(url=url, channel="tariffs", kind="page", state="ok", at=first)
+    original_check = dict(
+        key=bank,
+        date=first,
+        captureId="complete",
+        pageIds=[saved["id"]],
+        attempts=[visit],
+        logs=["skip"],
+    )
+    partial = dict(
+        key=bank,
+        date=later,
+        captureId="partial",
+        pageIds=[],
+        attempts=[dict(visit, at=later, region="Москва")],
+    )
+    keys = ("checks", "check_history", "official_pages")
+    with store.LOCK:
+        original = store.load(*keys)
+        previous = {
+            key: original.get(key, {} if key == "checks" else []) for key in keys
+        }
+        store.commit(
+            dict(
+                checks={bank: partial},
+                check_history=[original_check, partial],
+                official_pages=[saved],
+            )
+        )
+    try:
+        with db.web_connections():
+
+            def verify(expected):
+                for view in (
+                    snapshots.read(*keys),
+                    snapshots.read(*keys, facts=True),
+                    snapshots.dashboard(queue_counts=True),
+                ):
+                    seen = placement_data.prepare(view, banks=[bank], product="deposit")
+                    assert [m.item["id"] for m in seen.files] == expected, (
+                        "lost manifest for the last federal visit"
+                    )
+                    assert view["check_history"][0]["pageIds"] == [saved["id"]]
+                    assert view["check_history"][1]["pageIds"] == []
+
+            verify([saved["id"]])
+            # A subsequent visit of the federal address really did fail to retain a page.
+            with store.LOCK:
+                store.LOCK.append_check(
+                    dict(
+                        partial,
+                        captureId="empty",
+                        date="2026-12-29T10:10:00+03:00",
+                        attempts=[dict(visit, at="2026-12-29T10:10:00+03:00")],
+                    )
+                )
+            verify([])
+    finally:
+        with store.LOCK:
+            restored = store.load(*keys)
+            restored.update(previous)
+            store.commit(restored)
+
+
 def check():
     url = os.environ["TEST_DATABASE_URL"]
     if not url.split("?")[0].endswith("/radar_ci"):
@@ -588,6 +672,7 @@ def check():
         db.initialize()
         check_portfolio_projection()
         check_price_history()
+        check_page_history()
         doc = str(uuid4())
         with store.LOCK:
             s = store.load()

@@ -186,6 +186,35 @@ def boundary(client, clock, pages):
         refresh(bank, page, clock.value)
         probe(bank, True)
 
+    # The registry and the service grid were checked at different times.
+    # Expiration of the grid alone eliminates interest, not the transfer.
+    bank, page, first = pages[bspb_rules.SERVICE]
+    expires = first + timedelta(days=1)
+    for seconds in (-1, 0, 1):
+        clock.value = expires + timedelta(seconds=seconds)
+        if seconds == 1:
+            refresh(bank, page, clock.value)
+        checked = quote(bank, "2026-12-29")
+        (row,) = checked["rows"]
+        data, calculated = row["offer"], row["result"]
+        seen = seconds != 0
+        if (
+            data["transferFrom"] != "2026-11-05"
+            or data["rateSeen"] != ("2026-12-29" if seen else None)
+            or (
+                calculated["income"] != "203.84"
+                if seen
+                else calculated["income"] is not None
+            )
+            or calculated["transferred"] != "120000.00"
+            or any(p["url"] == bspb_rules.SERVICE for p in data["proof"]) != seen
+            or row["rank"] is not None
+            or checked["compared"]
+        ):
+            raise AssertionError(
+                "БСПБ · срок проверки шкалы и независимый расчёт резерва"
+            )
+
 
 def run(folder):
     class Clock(datetime):
@@ -238,7 +267,7 @@ def run(folder):
         originalPages=len(pages) - 1,
         synthetic=["vtb-illustration"],
         checks={name: len(rows) for name, rows in results.items()},
-        freshness=["sber", "bspb"],
+        freshness=["sber", "bspb", "bspb-grid"],
     )
 
 
