@@ -107,6 +107,10 @@ PLACEMENTS = {
     },
 }
 
+URAL_CLASSIC = "https://uralsib.ru/business/depozity/klassicheskiy"
+URAL_CONDITIONS = (
+    "https://uralsib.ru/api/directory-engine/files/rates/uslovia-depozity_sayyu8ny.pdf"
+)
 UBRR_DETAIL = "https://www.ubrr.ru/dlya-biznesa/depozity/bez-popolneniya-i-chastichnogo-izyatiya/idepozit"
 UBRR_PROMOTION = (
     "https://www.ubrr.ru/sites/default/files/ue/akciya-svoi-v-pribyli-po-15.01.2027.pdf"
@@ -116,6 +120,7 @@ SOVCOM_SAVINGS_RULES = "https://sovcombank.ru/document/18111"
 
 # Product help and individual product pages complement (never replace) the catalogue.
 PLACEMENT_PAGES = {
+    "uralsib": {URAL_CLASSIC: ["deposit"]},
     "ubrr": {UBRR_DETAIL: ["deposit"]},
     "tbank": {
         "https://www.tbank.ru/business/deposit/rates/": ["deposit"],
@@ -221,7 +226,7 @@ PLACEMENT_FILES = {
         ],
     },
     "uralsib": {
-        "https://uralsib.ru/api/directory-engine/files/rates/uslovia-depozity_sayyu8ny.pdf": [
+        URAL_CONDITIONS: [
             "Условия размещения депозитов",
             ["deposit"],
         ]

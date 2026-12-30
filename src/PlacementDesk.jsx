@@ -926,6 +926,11 @@ function SupplementRules({ sheets }) {
   );
 }
 
+// In some bank PDFs the Symbol font encodes a list dash as U+F02D.
+function readableQuote(text) {
+  return text?.replaceAll("\uf02d", "–");
+}
+
 function BalanceSources({ proof }) {
   const documents = new Map();
   for (const item of proof) {
@@ -939,7 +944,9 @@ function BalanceSources({ proof }) {
         {items.map((p, i) => (
           <React.Fragment key={p.loc + "-" + i}>
             <dt>{p.loc}</dt>
-            <dd>{p.quote}</dd>
+            <dd className={p.kind === "page" ? "plWebQuote" : undefined}>
+              {readableQuote(p.quote)}
+            </dd>
           </React.Fragment>
         ))}
       </dl>
@@ -960,6 +967,7 @@ export function PublicTerms({ notice, compact = false }) {
         <strong>{notice.title}</strong>
       </div>
       <p>{notice.summary}</p>
+      {notice.eligibility && <p className="plCampaign">{notice.eligibility}</p>}
       {notice.grid && (
         <DepositGrid grid={notice.grid} selection={notice.selection} />
       )}
@@ -1074,7 +1082,7 @@ function Proof({ p, excerpt = true }) {
           {p.loc} · {date(p.last, true) + "\u00a0МСК"} · {p.hash.slice(0, 10)}
         </span>
       </div>
-      {excerpt && <blockquote>{p.quote}</blockquote>}
+      {excerpt && <blockquote>{readableQuote(p.quote)}</blockquote>}
       <div>
         <External href={p.url}>Сайт банка</External>
         {book && (

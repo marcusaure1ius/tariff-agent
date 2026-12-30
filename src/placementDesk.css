@@ -866,6 +866,9 @@
   padding: 8px 8px 8px 0;
   border-bottom: 1px solid #e6e9ee;
 }
+.plBalanceSource .plWebQuote {
+  white-space: pre-line;
+}
 .plBalanceSource dt {
   color: #545d6b;
 }

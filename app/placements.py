@@ -395,6 +395,10 @@ def public_terms(bank, name, notice, scenario):
         indication["action"] = (
             f"Доля {share}% из сценария здесь не применяется. " + notice["action"]
         )
+    if notice.get("program") == "uralsib-classic" and scenario.product == "deposit":
+        from . import placement_notices
+
+        indication["eligibility"] = placement_notices.classic_eligibility(scenario)
     if grid := notice.get("grid"):
         indication["selection"] = deposit_grid.selection(
             grid, scenario.amount, scenario.days

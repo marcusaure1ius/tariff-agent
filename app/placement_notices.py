@@ -10,7 +10,7 @@ import re
 from decimal import Decimal
 
 from . import deposit_grid
-from .source_map import PLACEMENTS, SOVCOM_SAVINGS_RULES
+from .source_map import PLACEMENTS, SOVCOM_SAVINGS_RULES, URAL_CLASSIC, URAL_CONDITIONS
 from .source_map import TOCHKA_AUTO_RULES as AUTO_RULES
 
 SITE = "На сайте банка"
@@ -156,7 +156,95 @@ def task_reserve(page):
     )
 
 
+# Only the ceiling is allowed to vary in the contiguous product block.
+# A rate from section 6.2 (Online) or the demand clause is not the rate in 6.1.
+URAL_TEMPLATE = "cbf31e4e38b97caab062690fd318186a8f0bd2645b5e3bc299b3c9e716fd8c30"
+URAL_DIGEST = "eae72340d469000a44158b1fba080df43c6b19d95f08ac536197f206a051f9a3"
+URAL_TEXT = "b9a0f781531060325e3743ea3c5d5df3ef99cb1b0f7065b942686e67e050c65f"
+
+
+def classic_deposit(page, book):
+    if (
+        not page
+        or not book
+        or page.bank != "uralsib"
+        or book.bank != page.bank
+        or book.item.get("kind") != "pdf"
+        or book.item.get("hash") != URAL_DIGEST
+        or book.item.get("ocr")
+        or book.item.get("clipped")
+        or text_digest(book.blocks) != URAL_TEXT
+    ):
+        return None
+    text = page.blocks.get(SITE, "")
+    if hashlib.sha256(text.encode()).hexdigest() != page.item.get("hash"):
+        return None
+    lines = text.splitlines()
+    start, stop = "Депозит «Классический»", "Посмотреть все условия"
+    if lines.count(start) != 1 or lines.count(stop) != 1:
+        return None
+    section = lines[lines.index(start) : lines.index(stop) + 1]
+    if len(section) != 30 or "[…]" in section:
+        return None
+    match = re.fullmatch(r"до " + RATE + r"%", section[1])
+    template = "\n".join([start, "RATE", *section[2:]])
+    if (
+        not match
+        or not 0 < Decimal(match[1].replace(",", ".")) < 100
+        or hashlib.sha256(template.encode()).hexdigest() != URAL_TEMPLATE
+    ):
+        return None
+    seven = book.blocks.get("Стр. 7", "").splitlines()
+    eight = book.blocks.get("Стр. 8", "").splitlines()
+    if (
+        len(seven) < 59
+        or len(eight) < 8
+        or not seven[40].startswith("6.1. ")
+        or not eight[7].startswith("6.2. ")
+    ):
+        return None
+    proof = [
+        page.evidence(SITE, "\n".join(section[:7])),
+        book.evidence("Стр. 7", seven[28].split(". В случае")[0] + "."),
+        book.evidence("Стр. 7", "\n".join(seven[44:48])),
+        book.evidence("Стр. 7", "\n".join(seven[51:55])),
+        page.evidence(SITE, "\n".join(section[23:27])),
+        book.evidence("Стр. 7", "\n".join(seven[57:59])),
+        book.evidence("Стр. 8", "\n".join(eight[2:7])),
+    ]
+    return dict(
+        title="Депозит «Классический» в рублях",
+        summary=f"От 500 000 ₽ на срок от одного дня до 36 месяцев. На сайте указано до {match[1].replace('.', ',')}% годовых. Точную ставку фиксируют в заявке.",
+        action="Проценты можно получать ежемесячно или в конце срока. Есть вариант с ежемесячной капитализацией.",
+        program="uralsib-classic",
+        proof=proof,
+        observed=page.last,
+    )
+
+
+def classic_eligibility(scenario):
+    """The accepted scenario range of 1–730 days is within the bank's 36 months."""
+    reasons = []
+    if scenario.amount < 500000:
+        shortage = (
+            f"{500000 - scenario.amount:,.2f}".replace(",", " ")
+            .replace(".", ",")
+            .removesuffix(",00")
+        )
+        reasons.append(f"До минимальной суммы не хватает {shortage} ₽.")
+    if scenario.early:
+        reasons.append("По условиям на сайте досрочное расторжение не предусмотрено.")
+    if scenario.promo:
+        reasons.append("Для выбранной акции нет подтверждённых условий.")
+    return " ".join(reasons) if reasons else "Сумма и срок подходят."
+
+
 def notice(bank, product, files, now, *, check=None):
+    if (bank, product) == ("uralsib", "deposit"):
+        return classic_deposit(
+            recent(files, product, URAL_CLASSIC, now, "page"),
+            recent(files, product, URAL_CONDITIONS, now, "book"),
+        )
     if (bank, product) == ("tochka", "tax"):
         return task_reserve(
             recent(files, product, PLACEMENTS[bank][product], now, "page")

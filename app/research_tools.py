@@ -443,11 +443,17 @@ def execute(request: Read):
                 cite(
                     notice["bank"],
                     notice["title"],
-                    "Ориентир с сайта. "
-                    + notice["summary"]
-                    + " "
-                    + notice["action"]
-                    + " В расчёт и рейтинг не входит.",
+                    " ".join(
+                        part
+                        for part in (
+                            "Ориентир с сайта.",
+                            notice.get("eligibility"),
+                            notice["summary"],
+                            notice["action"],
+                            "В расчёт и рейтинг не входит.",
+                        )
+                        if part
+                    ),
                     proof["url"],
                     "estimate",
                     notice["observed"],
