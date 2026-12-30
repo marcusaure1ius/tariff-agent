@@ -216,7 +216,81 @@ def check_registration(data, route):
     )
 
 
-def run(browser, revision, cities=False, vtb=False):
+def check_branch(data, route, outside):
+    cases = [
+        (
+            "Москва",
+            "ce3843c79aa0c8dd3019f5b44b67d0091c3eb4a3ab44591fcdf35983b9e50c87",
+            "c19c6d1a4bb3eea624a9ded60ccf6a71bc10b5d0549ab97e4f8f6ac85eeb215d",
+        ),
+    ]
+    if outside:
+        cases.append(
+            (
+                "Казань",
+                "1ea47fb1b58d3fd793daca5bb85b834ef8a67173bc4bd57ea42ee68dbb3e9d9c",
+                "dc264c9bc638b85fbe21ff47e45fb7116714cb09fcb6e84b09ad28d63ff5d5b1",
+            )
+        )
+    for place, older, newer in cases:
+        for day, edition in [
+            ("2026-11-01", ""),
+            ("2026-11-29", older),
+            ("2026-11-30", newer),
+        ]:
+            params = dict(
+                bank="uralsib", region=place, segment="ИП", as_of=day, limit=100
+            )
+            values = data.get(route, params=params).raise_for_status().json()["items"]
+            items = [
+                r
+                for r in values
+                if r["conditions"].get("packagePrice", {}).get("kind") == "branch"
+            ]
+            assert len(items) == (12 if edition else 0), (place, day, len(items))
+            if not edition:
+                continue
+            by = {r["evidence"]["cell"]: r for r in items}
+            assert set(r["evidence"]["sha256"] for r in items) == {edition}
+            assert {r["valid_from"] for r in items} == {
+                "2026-11-02" if edition == older else "2026-11-30"
+            }
+            assert {r["valid_to"] for r in items} == {
+                "2026-11-29" if edition == older else None
+            }
+            for col, fee, count, amt in [
+                ("C", 490, 5, 199),
+                ("E", 690, 10, 99),
+                ("G", 1990, 50, 59),
+                ("I", 3690, 70, 39),
+            ]:
+                assert by[col + ("5" if col == "C" else "4")]["amount"] == str(fee)
+                assert by[col + "25"]["amount"] == "0"
+                payment = by[col + "13"]
+                condition = payment["conditions"]
+                assert condition["limit"] == count and payment["amount"] == str(amt)
+                effective = condition["effectiveSource"]
+                assert effective["loc"] == "Титул.лист · G6" and (
+                    "until" in effective
+                ) == (edition == older)
+                assert "receipt" not in effective and "branch" not in effective
+                foot = [
+                    q["quote"]
+                    for q in condition["footnotes"]
+                    if q["loc"].endswith("строка 84")
+                ]
+                assert len(foot) == 1 and ("Цифровая зарплата" in foot[0]) == (
+                    edition == newer
+                )
+        print(
+            "Уралсиб ·",
+            place,
+            "· две редакции, 12 ячеек на дату и исключение в сноске 6 подтверждены",
+            flush=True,
+        )
+
+
+def run(browser, revision, cities=False, vtb=False, ural=False, outside=False):
     def build():
         b = browser.get("/api/build").raise_for_status().json()
         assert b["test"] and len(revision) >= 12 and b["commit"] == revision[:12]
@@ -262,6 +336,8 @@ def run(browser, revision, cities=False, vtb=False):
                 check_cities(data, urls["tariffs"])
             if vtb:
                 check_registration(data, urls["tariffs"])
+            if ural or outside:
+                check_branch(data, urls["tariffs"], outside)
             values = data.get(urls["tariffs"], params=FILTER).raise_for_status().json()
             expected = Matrix.model_validate(values)
             assert expected.total == 1 and expected.items[0].amount == "1.9"
@@ -430,8 +506,10 @@ if __name__ == "__main__":
     parser.add_argument("revision")
     parser.add_argument("--cities", action="store_true")
     parser.add_argument("--vtb", action="store_true")
+    parser.add_argument("--ural", action="store_true")
+    parser.add_argument("--outside", action="store_true")
     args = parser.parse_args()
     with httpx.Client(
         base_url=STAGE, headers={"x-tariff": "local"}, trust_env=False, timeout=50
     ) as client:
-        run(client, args.revision, args.cities, args.vtb)
+        run(client, args.revision, args.cities, args.vtb, args.ural, args.outside)

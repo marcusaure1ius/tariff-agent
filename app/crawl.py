@@ -144,18 +144,43 @@ def banking_links(html, base, domains, press=False, cards=None):
                     yield "product", href, title
 
 
+def rko_edition(title):
+    """A discovery hint only. Approval still checks the actual book and its provenance."""
+    text = " ".join(title.casefold().split())
+    if "тариф" not in text or not re.search(r"\bрко\b|расч[её]тно-кассов", text):
+        return None
+    dates = re.findall(r"\b(с|до) (\d{2}\.\d{2}\.20\d\d)\b", text)
+    if len(dates) != 1 or "архив" in text:
+        return None
+    try:
+        return (
+            dates[0][0] == "до",
+            -datetime.strptime(dates[0][1], "%d.%m.%Y").toordinal(),
+        )
+    except ValueError:
+        return None
+
+
 def file_queue(files, saved, priority, pending, scoped, origins, budget):
     """Revisit primary books and regional editions while guaranteeing progress through deferred links."""
     candidates = [u for u in files if u not in saved]
     order = {v: i for i, (kind, v, _) in enumerate(pending) if kind == "file"}
 
+    editions = {
+        u: e for u in candidates if u in origins and (e := rko_edition(files[u]))
+    }
+    newest_end = min((e for e in editions.values() if e[0]), default=None)
+
     def strength(u):
         title = files[u].casefold()
         is_tariff = "тариф" in title or "tarif" in urlsplit(u).path.casefold()
+        edition = editions.get(u)
+        latest = edition is not None and (not edition[0] or edition == newest_end)
         return (
             u not in priority,
-            not (scoped.get(u) and is_tariff),
+            not ((scoped.get(u) and is_tariff) or latest),
             not (is_tariff and u in origins),
+            edition if latest else (False, 0),
             "полн" not in title,
             not is_tariff,
         )
@@ -182,6 +207,7 @@ def collect(bank, state, save, progress=lambda *a: None):
     )
 
     files = {s["url"]: s["title"] for s in configured if s["kind"] == "file"}
+    priority_books = set(files)
     pages = {s["url"]: s["kind"] for s in configured if s["kind"] != "file"}
     regular = set(pages)
     filtered = set()
@@ -330,6 +356,14 @@ def collect(bank, state, save, progress=lambda *a: None):
             elif typ == "file":
                 files.setdefault(link, title)
                 if kind in ("terms", "page"):
+                    # A rediscovered book may have moved to the archive since
+                    # the last check. Keep the title from its actual referrer.
+                    if (
+                        link not in priority_books
+                        and link not in origins
+                        and title.strip()
+                    ):
+                        files[link] = title
                     origins.setdefault(link, u)
                 areas = regions.declaration(title, heading=True)
                 selected = (profile or {}).get("region", "")
@@ -462,7 +496,6 @@ def collect(bank, state, save, progress=lambda *a: None):
                 break
             budget -= 1
             process(u, typ, False)
-        priority_books = {s["url"] for s in configured if s["kind"] == "file"}
         for i, u in enumerate(
             file_queue(files, saved, priority_books, pending, linked, origins, maxfiles)
         ):

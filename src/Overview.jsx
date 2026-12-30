@@ -313,6 +313,12 @@ export function Rate({ row: r }) {
           <div className="changeEvidence">
             <p>{r.analysis.scope}</p>
             <p>{r.analysis.impact}</p>
+            {r.analysis.after?.amendment && (
+              <p>
+                <b>{r.analysis.after.amendment.loc}</b> ·{" "}
+                {r.analysis.after.amendment.quote}
+              </p>
+            )}
             <p className={r.analysis.warning ? "checkWarning" : "checkNext"}>
               {r.analysis.action}
             </p>

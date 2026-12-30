@@ -14,12 +14,14 @@ from . import (
     regions,
     resolution,
     terms,
+    ural_packages,
     vtb_packages,
 )
 from . import fingerprints as fp
 from .collect import trusted
 from .sources import EXTRA, canonical, inventory, registry
 
+WORKBOOKS = {"vtb": vtb_packages, "uralsib": ural_packages}
 VERSION = "proof-1"
 REVIEW = "Нужна проверка условий"
 MISSING = "Уточнить область действия"
@@ -284,13 +286,15 @@ def approve_verified(state, d, pages, rows=None):
     from .store import remember
 
     linked = None
-    if d["bank"] == "vtb" and vtb_packages.BOOK.fullmatch(d.get("url") or ""):
-        linked = vtb_packages.publication(state, d, pages)
+    workbook = WORKBOOKS.get(d["bank"])
+    if workbook and workbook.BOOK.fullmatch(d.get("url") or ""):
+        linked = workbook.publication(state, d, pages)
         if not linked:
             return 0
-        # The original capture can predate link tracking. Validate the new
-        # receipt's official parent without mutating the old chain of custody.
-        bound = dict(d, capture=dict(d["capture"], parent=linked["source"]))
+        # Older receipts can lack a parent. Only bind an identical revision
+        # found in a later collection, leaving the original receipt intact.
+        parent = linked.get("source") or linked.get("parent")
+        bound = dict(d, capture=dict(d["capture"], parent=parent)) if parent else d
         if not registered(state, bound):
             return 0
     elif not registered(state, d):
@@ -303,11 +307,10 @@ def approve_verified(state, d, pages, rows=None):
     ]
     day = terms.effective(header)
     if linked:
-        day = terms.effective(linked["quote"])
+        day = linked.get("day") or terms.effective(linked["quote"])
         matches = [(linked["loc"], day)]
         expected = {
-            terms.signature(r): r
-            for r in vtb_packages.packages(pages, d.get("profile"))
+            terms.signature(r): r for r in workbook.packages(pages, d.get("profile"))
         }
         if not expected:
             return 0
@@ -343,11 +346,9 @@ def approve_verified(state, d, pages, rows=None):
             continue
         for r in candidates:
             if linked:
-                if not vtb_packages.confirmed(r, expected):
-                    if r.get("readerRule") == vtb_packages.METHOD:
-                        r["checkReason"] = (
-                            "Сверьте ячейку, пакет, дату и адрес регистрации"
-                        )
+                if not workbook.confirmed(r, expected):
+                    if r.get("readerRule") == workbook.METHOD:
+                        r["checkReason"] = workbook.PROMPT
                     continue
                 effective = linked
             else:
@@ -386,12 +387,37 @@ def approve_verified(state, d, pages, rows=None):
                     ["package_column", "linked_notes", "price_basis"]
                 )
             if linked:
-                r["proof"]["checked"].extend(
-                    ["index_receipt", "registration", "workbook_cell"]
-                )
+                r["proof"]["checked"].extend(workbook.CHECKED)
             if r.get("readerRule") == city_packages.METHOD:
                 r["proof"]["checked"].extend(["regional_section", "contract_period"])
             remember(state, d, r, True)
             total += 1
             break
     return total
+
+
+def reconcile(state, bank):
+    """The capture processor saves books before it commits the matching index."""
+    from . import store
+
+    reader = WORKBOOKS[bank]
+
+    count = 0
+    for doc in reversed(state["docs"]):
+        if doc.get("bank") != bank or not doc.get("active") or doc.get("referenceOnly"):
+            continue
+        todo = [
+            r
+            for r in doc["rows"]
+            if r.get("readerRule") == reader.METHOD
+            and r.get("status") == "review"
+            and not r.get("approved")
+        ]
+        if not todo:
+            continue
+        try:
+            pages = store.pages(doc)
+        except (OSError, KeyError, ValueError):
+            continue
+        count += approve_verified(state, doc, pages, todo)
+    return count

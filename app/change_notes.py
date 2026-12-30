@@ -3,7 +3,7 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from . import observations, resolution, terms
+from . import observations, resolution, terms, ural_packages
 
 
 def display(number):
@@ -111,6 +111,49 @@ def implication(event):
     return text, action
 
 
+def payment_amendment(old, new, event):
+    """Compare the actual two footnotes. Never infer a new price or a waiver."""
+    if (
+        event.get("bank") != "uralsib"
+        or event.get("service") != "payment"
+        or event.get("before") != event.get("amount")
+        or event.get("kind") != "Условия"
+    ):
+        return None
+
+    def footnote(source, row_id):
+        row = next(
+            (r for r in source["rows"] if r.get("id") == row_id and r.get("approved")),
+            None,
+        )
+        if (
+            not row
+            or row.get("readerRule") != ural_packages.METHOD
+            or "workbook_cell" not in (row.get("proof") or {}).get("checked", [])
+            or row.get("service") != "payment"
+            or row.get("plan") != event.get("plan")
+            or row.get("limit") != event.get("limit")
+        ):
+            return None
+        notes = [
+            n.get("quote")
+            for n in row.get("footnotes", ())
+            if n.get("loc") == ural_packages.loc(84)
+        ]
+        return notes[0] if len(notes) == 1 else None
+
+    prior = footnote(old, event.get("previousRow"))
+    current = footnote(new, event.get("id"))
+    addition = 'Исключение: переводы, сформированные в сервисе "Цифровая зарплата".'
+    if not prior or current != prior + " " + addition:
+        return None
+    return (
+        "Цена платежа сверх лимита прежняя. В примечание 6 добавили исключение для переводов через «Цифровую зарплату».",
+        "Сверьте порядок оплаты зарплатных переводов с договором на сервис. По этой сноске нельзя определить их стоимость.",
+        dict(loc=ural_packages.loc(84), quote=addition),
+    )
+
+
 def explain(state, docs, event):
     if not event.get("approved") or not event.get("eventKey") or not event.get("start"):
         return None
@@ -135,6 +178,9 @@ def explain(state, docs, event):
         return None
     warning = bool(observations.document_warning(state, new))
     impact, action = implication(event)
+    amendment = payment_amendment(old, new, event)
+    if amendment:
+        impact, action, next_["amendment"] = amendment
     if warning:
         action = "Проверить новую редакцию повторно не удалось. Перед решением откройте сборник на сайте банка."
     return dict(

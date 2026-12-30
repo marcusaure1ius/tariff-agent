@@ -17,7 +17,11 @@ export function ChangeEvidence({ note, showAction = true }) {
       <div className="changeEditions">
         {[note.before, note.after].map((d, i) => (
           <External key={i} href={fileTarget(d.doc, d.loc)}>
-            {[(i ? "Новая" : "Прежняя") + " редакция", d.cell || d.loc]
+            {[
+              (i ? "Новая" : "Прежняя") + " редакция",
+              d.cell || d.loc,
+              d.amendment?.loc,
+            ]
               .filter(Boolean)
               .join(" · ")}
           </External>

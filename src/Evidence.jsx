@@ -28,9 +28,11 @@ export function Evidence({ row, children }) {
           {row.requestedRegion} ·{" "}
           {row.geographicRule === "registration"
             ? "условия для клиентов с регистрацией в выбранном регионе"
-            : row.geographicRule === "national"
-              ? "действует общая ставка по России"
-              : "применяются местные условия"}
+            : row.geographicRule === "branch"
+              ? "условия подразделения банка в выбранном регионе"
+              : row.geographicRule === "national"
+                ? "действует общая ставка по России"
+                : "применяются местные условия"}
         </p>
       )}
       {children}
@@ -62,6 +64,11 @@ export function Evidence({ row, children }) {
           <div>
             {row.proof.effective.loc} · {row.proof.effective.quote}
           </div>
+          {row.proof.effective.until && (
+            <div>
+              Предыдущая редакция в реестре банка · {row.proof.effective.until}
+            </div>
+          )}
           {row.proof.effective.source?.startsWith("https://") &&
             row.proof.effective.pageDigest && (
               <div>

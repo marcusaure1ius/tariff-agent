@@ -313,3 +313,32 @@ def test_deposit_books_keep_provenance_without_inventing_rko_charges(monkeypatch
     extraction.enqueue(state)
     assert old["legacyRkoTasks"] == [job] and state["queue"] == []
     assert not store.active_rows(state)
+
+
+def test_current_branch_books_and_nearest_previous_leave_room_for_other_material():
+    files = {f"stale{i}": f"Тарифы РКО до 02.11.202{i}" for i in range(5)}
+    files["misc"] = "Прайс"
+    pending = [["file", url, title] for url, title in files.items()]
+    for suffix in ("north", "south"):
+        for kind, when in (("old", "до"), ("new", "с")):
+            files[kind + suffix] = f"Тарифы РКО ЮЛ/ИП {when} 30.11.2026 г."
+    files["official"] = "Сборник"
+    files["unclear"] = "Тарифы РКО с 30.12.2026"
+    origins = {k: "https://example.org/rko" for k in files if k != "unclear"}
+    order = crawl.file_queue(files, set(), {"official"}, pending, {}, origins, 10)
+    assert order[:5] == ["official", "newnorth", "newsouth", "oldnorth", "oldsouth"]
+    assert order[5:10] == [p[1] for p in pending[:5]]
+    assert (
+        crawl.file_queue(files, {"official"}, {"official"}, pending, {}, origins, 1)[0]
+        == "stale0"
+    )
+    assert "official" not in crawl.file_queue(
+        files, {"official"}, {"official"}, pending, {}, origins, 2
+    )
+    for caption in (
+        "Архив тарифов РКО с 30.11.2026",
+        "Тарифы РКО до 32.02.2026",
+        "Тарифы РКО с 31.10.2026 до 01.12.2026",
+        "Тарифы РКО 12.01.2027",
+    ):
+        assert crawl.rko_edition(caption) is None

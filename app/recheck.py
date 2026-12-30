@@ -18,7 +18,6 @@ from . import (
     store,
     terms,
     verification,
-    vtb_packages,
 )
 from . import fingerprints as fp
 
@@ -145,7 +144,10 @@ def merge(s, d, fresh):
     selected = []
     for row in fresh:
         key = fp.row_key(row)
-        if row.get("readerRule") in (city_packages.METHOD, vtb_packages.METHOD):
+        if row.get("readerRule") in (
+            city_packages.METHOD,
+            *(m.METHOD for m in verification.WORKBOOKS.values()),
+        ):
             cell = (row["loc"], row["service"], row["plan"])
             if any(
                 (*cell, area) in prior_cells for area in ("", "Россия", row["region"])

@@ -284,6 +284,21 @@ def automatic(old, row):
 def event(old, row):
     from .fingerprints import rule
 
+    # A catalogued successor can close the index interval of an old book.
+    # This alone says nothing about the economic terms of the service.
+    if (
+        old
+        and old.get("endSource") == "replacement"
+        and not row.get("end")
+        and old.get("end")
+        and row.get("start")
+    ):
+        from datetime import timedelta
+
+        if date.fromisoformat(row["start"]) - date.fromisoformat(
+            old["end"]
+        ) == timedelta(days=1):
+            old = dict(old, end="")
     if old is None or (rule(old) == rule(row) and old.get("end") == row.get("end")):
         return None
     if row["amount"] != old["amount"]:

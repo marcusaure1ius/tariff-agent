@@ -12,6 +12,8 @@ from . import official_pages, sources, terms
 from .capture_contract import identity
 
 METHOD = "vtb-account-packages-v1"
+CHECKED = ("index_receipt", "registration", "workbook_cell")
+PROMPT = "Сверьте ячейку, пакет, дату и адрес регистрации"
 INDEX = "https://www.vtb.ru/malyj-biznes/tarify-i-komissii/"
 BOOK = re.compile(
     r"https://www\.vtb\.ru/media-files/vtb\.ru/sitepages/tarify/korporativnym-klientam/"
@@ -309,32 +311,3 @@ def confirmed(row, expected):
     if monthly:
         return row.get("limit") is None
     return f"свыше {row['limit']} шт. в месяц" in row["quote"]
-
-
-def reconcile(state):
-    """The capture processor saves books before it commits the matching index."""
-    from . import store, verification
-
-    count = 0
-    for doc in reversed(state["docs"]):
-        if (
-            doc.get("bank") != "vtb"
-            or not doc.get("active")
-            or doc.get("referenceOnly")
-        ):
-            continue
-        todo = [
-            r
-            for r in doc["rows"]
-            if r.get("readerRule") == METHOD
-            and r.get("status") == "review"
-            and not r.get("approved")
-        ]
-        if not todo:
-            continue
-        try:
-            pages = store.pages(doc)
-        except (OSError, KeyError, ValueError):
-            continue
-        count += verification.approve_verified(state, doc, pages, todo)
-    return count

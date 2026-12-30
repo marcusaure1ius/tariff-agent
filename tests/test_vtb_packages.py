@@ -98,8 +98,8 @@ def test_new_index_can_link_a_previous_capture_only_by_exact_revision(source):
     state, doc, pages = source
     assert not verification.registered(state, doc)
     original = deepcopy(doc["capture"])
-    assert bank.reconcile(state) == 12
-    assert bank.reconcile(state) == 0
+    assert verification.reconcile(state, "vtb") == 12
+    assert verification.reconcile(state, "vtb") == 0
     assert doc["capture"] == original and not doc["start"]
     assert len(state["audit"]) == 12
     for r in doc["rows"]:

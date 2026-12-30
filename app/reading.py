@@ -181,10 +181,10 @@ def enrich(bank, pages, rows, plan="", ocr=None, profile=None):
         for i, (loc, text) in enumerate(lines)
     }
     section_rows = []
-    if bank == "vtb":
-        from .vtb_packages import packages as business_packages
+    if bank in ("vtb", "uralsib"):
+        from .verification import WORKBOOKS
 
-        section_rows = list(business_packages(pages, profile))
+        section_rows = list(WORKBOOKS[bank].packages(pages, profile))
         if section_rows:
             covered = {x["loc"] for x in section_rows}
             rows[:] = [r for r in rows if r["loc"] not in covered]

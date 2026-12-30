@@ -128,6 +128,17 @@ def slot(r, region, segment):
 def matches_region(r, region):
     if not region or canonical(r.get("region")) in (region, NATIONAL):
         return True
+    if r.get("regionSource") == "branch" and r.get("bank") == "uralsib":
+        from . import ural_packages
+
+        return bool(
+            r.get("approved")
+            and r.get("readerRule") == ural_packages.METHOD
+            and "branch" in (r.get("proof") or {}).get("checked", [])
+            and r.get("region") == ural_packages.OUTSIDE
+            and region in COMMON
+            and region not in ural_packages.CENTRAL
+        )
     # An account's operating city is not automatically the registration
     # district. Apply this rule only as a labelled registration scenario.
     if (
@@ -285,8 +296,8 @@ def select(state, rows, conflicts, day, region="", segment=""):
                 row = dict(
                     row,
                     requestedRegion=region,
-                    geographicRule="registration"
-                    if row.get("regionSource") == "registration"
+                    geographicRule=row["regionSource"]
+                    if row.get("regionSource") in ("registration", "branch")
                     else "national"
                     if row["region"] == NATIONAL
                     else "local",

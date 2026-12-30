@@ -229,6 +229,14 @@ def conditions(row):
             for k in ("source", "pageDigest", "quote", "loc", "row", "page")
             if k in effective
         }
+    elif row.get("regionSource") == "branch" and "branch" in (
+        row.get("proof") or {}
+    ).get("checked", []):
+        result["effectiveSource"] = {
+            k: effective[k] for k in ("quote", "loc", "until") if k in effective
+        }
+        if public(effective.get("parent") or ""):
+            result["effectiveSource"]["parent"] = effective["parent"]
     return result
 
 

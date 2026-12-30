@@ -271,6 +271,47 @@ try {
       "ВТБ · отбор по регистрации, базовая цена, скидка и второе подтверждение даты проверены",
     );
   }
+  if (process.argv.includes("--ural")) {
+    await choose(page, "Банки в матрице", "Все банки");
+    await choose(page, "Все регионы", "Москва");
+    for (const [day, prior] of [
+      ["2026-11-29", true],
+      ["2026-11-30", false],
+    ]) {
+      await input.fill(day);
+      const row = page
+        .locator('table.matrix[aria-busy="false"] tbody button')
+        .filter({ hasText: "Удобный" })
+        .filter({ hasText: "Свыше 10 платежей" });
+      await row.waitFor();
+      assert.equal(await row.count(), 1);
+      assert((await row.innerText()).replace(/\s/g, "").includes("99₽"));
+      await row.click();
+      const d = page.locator("dialog[open]");
+      const proof = d
+        .locator("details.sourceContext")
+        .filter({ hasText: "Как агент подтвердил условие" });
+      await proof.locator("summary").click();
+      const text = await d.innerText();
+      assert(text.includes("E13") && text.includes("Титул.лист · G6"));
+      assert(
+        text.includes(
+          prior
+            ? "без отдельного исключения"
+            : "Платежи через «Цифровую зарплату»",
+        ),
+      );
+      assert.equal(text.includes("Предыдущая редакция в реестре банка"), prior);
+      await expectFit();
+      await shot(prior ? "ural-previous" : "ural-current");
+      await page.keyboard.press("Escape");
+      await d.waitFor({ state: "hidden" });
+    }
+    await choose(page, "Все регионы", "Все регионы");
+    console.log(
+      "Уралсиб · та же цена и изменившееся исключение подтверждены в обеих редакциях",
+    );
+  }
   if (process.argv.includes("--deposits")) {
     await page.locator('a[href="#savings"]').click();
     const tab = async (name) =>
