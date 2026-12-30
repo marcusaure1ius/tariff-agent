@@ -487,6 +487,76 @@ def check_portfolio_projection():
             store.commit(restored)
 
 
+def check_price_history():
+    """A deferred URL after a failure must not turn a stale fee into a live quote."""
+    from app import observations, scenarios, snapshots
+
+    url = "https://example.org/maintained.pdf"
+    doc = dict(
+        id="known",
+        active=True,
+        url=url + "#page=5",
+        bank="alfa",
+        date="2026-12-21",
+        hash=scenarios.EDITIONS["SP377"],
+        profile={"region": "Москва", "segment": "ИП"},
+        rows=[],
+    )
+    error = dict(
+        url=url, state="parse_error", reason="test", segment="ИП", region="Москва"
+    )
+    success = dict(error, state="ok", reason="")
+    checks = [
+        dict(key="alfa", date="2026-12-21", attempts=[success]),
+        dict(
+            key="alfa", date="2026-12-22", attempts=[success, error], logs=["unrelated"]
+        ),
+        dict(
+            key="alfa",
+            date="2026-12-23",
+            attempts=[
+                dict(success, channel="news"),
+                dict(success, region="Казань"),
+                dict(success, segment="ЮЛ"),
+                dict(success, state="deferred"),
+                dict(success, url=url + "-other"),
+            ],
+        ),
+        dict(key="sber", date="2026-12-23", attempts=[success]),
+    ]
+    keys = ("docs", "checks", "check_history")
+    with store.LOCK:
+        original = store.load(*keys)
+        previous = {k: original.get(k, {} if k == "checks" else []) for k in keys}
+        store.commit(dict(docs=[doc], checks={"alfa": checks[2]}, check_history=checks))
+    try:
+        with db.web_connections():
+            for view in (
+                snapshots.profiles(),
+                snapshots.read(*snapshots.CALCULATOR, calculator=True),
+            ):
+                assert view["check_history"] == [
+                    dict(key="alfa", date="2026-12-22", attempts=[error])
+                ]
+                assert (
+                    observations.document_warning(view, doc)["status"] == "parse_error"
+                )
+            # A cached document can be unchanged when a new journal row resolves the issue.
+            assert store.load("check_history")["check_history"] == checks
+            with store.LOCK:
+                store.LOCK.append_check(
+                    dict(key="alfa", date="2026-12-24", attempts=[success])
+                )
+            refreshed = snapshots.profiles()
+            assert len(refreshed["check_history"]) == 1
+            assert not observations.document_warning(refreshed, doc)
+    finally:
+        with store.LOCK:
+            restored = store.load(*keys)
+            restored.update(previous)
+            store.commit(restored)
+
+
 def check():
     url = os.environ["TEST_DATABASE_URL"]
     if not url.split("?")[0].endswith("/radar_ci"):
@@ -496,6 +566,7 @@ def check():
         store.ROOT = Path(temp)
         db.initialize()
         check_portfolio_projection()
+        check_price_history()
         doc = str(uuid4())
         with store.LOCK:
             s = store.load()

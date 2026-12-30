@@ -118,7 +118,10 @@ def read(
     # One SQL statement preserves snapshot consistency. Streaming avoids buffering
     # the rest of the result alongside already decoded Python objects.
     tail = desk_sql.journal_queries(
-        collections, queue_counts=queue_counts, facts=facts, digest_view=digest_view
+        collections,
+        queue_counts=queue_counts,
+        facts=facts or calculator,
+        digest_view=digest_view,
     )
     projection = "payload"
     params = [[key for key in collections if key not in journal.NAMES]]
@@ -138,9 +141,11 @@ def read(
               WHERE d->'active'='true'::jsonb AND (d->>'bank'='vtb' OR d->>'hash' = ANY(%s))
             ) ELSE payload END
         """
-        params.insert(
-            0, [*scenarios.EDITIONS.values(), *(x[2] for x in SUPPORT.values())]
-        )
+        editions = [*scenarios.EDITIONS.values(), *(x[2] for x in SUPPORT.values())]
+        params.insert(0, editions)
+        if "docs" in collections and "check_history" not in collections:
+            tail += " UNION ALL " + desk_sql.PRICE_HISTORY
+            params.append(editions)
     cache = db.shared_reads
     rest = " FROM radar WHERE collection = ANY(%s)"
     conn = db.connect() if _connection is None else nullcontext(_connection)

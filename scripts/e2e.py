@@ -106,6 +106,34 @@ def seed():
         capture=dict(observed=store.now(), id="qa-rates", revision="qa"),
     )
     scenarios.EDITIONS["tbank"] = store.load()["docs"][0]["hash"]
+    # A stale calculation must be traceable to the last failed file even
+    # after a later check skips the document. No real bank data is required.
+    paused = "https://example.org/qa/paused.pdf"
+    store.ingest("wb", paused, b"paused fixture", "Пакеты ВБ", text={"Стр. 1": "Копия"})
+    with store.LOCK:
+        state = store.load()
+        old = state["docs"][0]
+        scenarios.EDITIONS["wb"] = old["hash"]
+        old["date"] = "2026-12-14T09:00:00+03:00"
+        store.commit(state)
+    market.save_check(
+        "wb",
+        dict(
+            date="2026-12-15T09:00:00+03:00",
+            count=0,
+            logs=[[paused, "HTTP 404"]],
+            failed=[paused],
+        ),
+    )
+    market.save_check(
+        "wb",
+        dict(
+            date="2026-12-16T09:00:00+03:00",
+            count=0,
+            logs=[],
+            pending=[("file", paused, "Пакеты")],
+        ),
+    )
     # The registry is fully readable, but a link on a page has expired.
     extra = "https://example.org/qa/expired.pdf"
     reason = collect.download_report("HTTP 404", "Нет документа")

@@ -1,5 +1,6 @@
 import { settingsStore } from "./ui";
 import { pricingVersion } from "./portraitModel";
+import { PriceSources } from "./PriceSources";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ArrowDown } from "lucide-react";
 import { useApp, api, Select, Logo, money, External } from "./ui";
@@ -156,7 +157,16 @@ export function Scenario() {
   }, [q, version]);
   const change = (key) => (value) => {
     set({ ...q, [key]: value });
-    update((old) => old && { ...old, base: null, offers: [], error: "" });
+    update(
+      (old) =>
+        old && {
+          ...old,
+          base: null,
+          offers: [],
+          error: "",
+          excludedSources: [],
+        },
+    );
   };
   const base = data?.base,
     offers = data?.offers || [],
@@ -257,6 +267,7 @@ export function Scenario() {
           </p>
         </details>
       )}
+      <PriceSources rows={data?.excludedSources} bank={bank} />
       {error || data?.error ? (
         <p role="alert">
           {error || data.error}{" "}

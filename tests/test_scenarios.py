@@ -982,3 +982,140 @@ def test_profile_projection_does_not_replace_postgres_index_collections():
     knowledge.checkpoint(partial, "2026-12-30T10:40:00+03:00", update_index=False)
     assert not {"rko_days", "rko_offers"} & partial.keys()
     assert len(partial["profile_days"]["2026-12-30"]) > 0
+
+
+def interrupted():
+    s = dict(state(), history=[], checks={}, check_history=[])
+    for doc in s["docs"]:
+        if doc["id"] in ("tbank", "sber-support", "SP377"):
+            bank = doc["bank"]
+            url = "https://example.org/" + doc["id"] + ".pdf"
+            doc.update(
+                url=url + "#page=4", profile={"region": "Москва", "segment": "ИП"}
+            )
+            attempt = dict(
+                url=url,
+                region="Москва",
+                segment="ИП",
+                channel="tariffs",
+                state="error",
+                reason="internal message",
+            )
+            s["check_history"].append(
+                dict(key=bank, date="2026-12-16", attempts=[attempt])
+            )
+            s["checks"][bank] = dict(
+                key=bank,
+                date="2026-12-17",
+                attempts=[
+                    dict(attempt, channel="news", state="ok"),
+                    dict(attempt, url=url + "-other", state="ok"),
+                    dict(attempt, state="ok", region="Казань"),
+                    dict(attempt, state="ok", segment="ЮЛ"),
+                    dict(attempt, state="deferred"),
+                ],
+            )
+    return s
+
+
+@pytest.mark.usefixtures("historical_books")
+def test_fresh_prices_require_each_file_and_keep_the_index_auditable():
+    from app import rko_history as hist
+
+    s = interrupted()
+    sample = scenarios.Scenario()
+    short = scenarios.calculate(s, sample)
+    assert {r["doc"] for r in short["excludedSources"]} == {"SP377", "tbank"}
+    assert any(x["bank"] == "sber" for x in short["offers"])
+    assert not any(x["bank"] == "tbank" for x in short["offers"])
+    assert scenarios.ALFA["SP377"][0] not in short["plans"]
+    assert not scenarios.calculate(
+        s, sample.model_copy(update={"plan": scenarios.ALFA["SP377"][0]})
+    )["base"]
+    assert not any(row["bank"] == "tbank" for row in knowledge.rulebook(s))
+    missing = {"sber-support", "SP377", "tbank"}
+    assert not any(missing.intersection(r["docs"]) for r in knowledge.costs(s))
+    knowledge.checkpoint(s, store.now())
+    day = store.now()[:10]
+    assert len(s["profile_days"][day]) == len(knowledge.comparable_days(s)[day])
+    assert len(s["profile_prices"]) == 390 - 72
+    assert set(s[hist.CALENDAR][day]["warnings"]) == missing
+    assert any(r["bank"] == "tbank" for r in s[hist.OFFERS].values())
+    assert not s["profile_history"]
+    for check in s["checks"].values():
+        check["attempts"].append(dict(check["attempts"][-1], state="ok"))
+    knowledge.checkpoint(s, store.now())
+    assert not s[hist.CALENDAR][day]["warnings"]
+    assert not scenarios.calculate(s, sample)["excludedSources"]
+    assert len(s["profile_prices"]) == 390
+    assert not s["profile_history"]
+
+
+@pytest.mark.usefixtures("historical_books")
+def test_no_stale_price_leaks_to_advice_simulation_or_agent_tools():
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app import assistant, main
+
+    s = interrupted()
+    p = next(profiles.presets())["profile"]
+    tools = {tool.tool_name: tool for tool in assistant.tools_for(s, [])}
+    response = json.loads(tools["compare_portrait"](**p, bank="tbank"))
+    assert "error" in response and "rows" not in response
+    assert {r["bank"] for r in response["excludedSources"]} == {"alfa", "tbank"}
+    short = json.loads(tools["compare_month"](income=500000, payments=9, bank="tbank"))
+    assert not any(row["bank"] == "tbank" for row in short["rows"])
+    assert {r["bank"] for r in short["excludedSources"]} == {"alfa", "tbank"}
+    assert "internal message" not in str([response, short])
+    with TestClient(main.app, headers={"X-Tariff": "local"}) as client:
+        with store.LOCK:
+            db = store.load()
+            db.update(s)
+            store.commit(db)
+        panel = client.get("/api/profiles").json()
+        assert len(panel["prices"]) == 390 - 72
+        gaps = panel["excludedSources"]
+        assert len(gaps) == 3
+        assert all(r["attemptedAt"] == "2026-12-16" for r in gaps)
+        assert "internal message" not in str(gaps) and "https://" not in str(gaps)
+        assert {p for r in gaps if r["bank"] == "tbank" for p in r["plans"]} == {
+            "Простой",
+            "Продвинутый",
+            "Профессиональный",
+        }
+        result = client.post("/api/profiles/calculate", json=p).json()
+        assert all(r["bank"] not in {"sber", "tbank"} for r in result)
+        advice = client.post(
+            "/api/profiles/insights", json={"bank": "tbank", "profile": p}
+        ).json()
+        assert advice["custom"] == {"status": "missing", "missing": "rival"}
+        request = {"plan": scenarios.ALFA["SP377"][0], "monthly": 800}
+        assert client.post("/api/profiles/simulate", json=request).status_code == 422
+        request["plan"] = scenarios.ALFA["SP397"][0]
+        simulation = client.post("/api/profiles/simulate", json=request).json()
+        for direction in ("before", "after"):
+            assert simulation[direction] and all(
+                r["bank"] not in {"tbank", "sber"}
+                and r["plan"] != scenarios.ALFA["SP377"][0]
+                for r in simulation[direction]
+            )
+
+
+def test_sber_estimate_needs_local_books_even_with_a_notice():
+    from app import observations, portrait_tariffs
+
+    sources = observations.PriceSources(state())
+    row = dict(
+        bank="sber",
+        plan="Бизнес Прайм",
+        estimate=True,
+        evidence=[dict(url=portrait_tariffs.SBER_NOTICE)],
+    )
+    assert not sources.current(row)
+    row["evidence"].append(dict(doc="sber-support"))
+    row["evidence"].append(dict(doc="sber"))
+    assert sources.current(row)
+    row["evidence"][0]["url"] = "https://example.org/news"
+    assert not sources.current(row)

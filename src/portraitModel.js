@@ -2,13 +2,18 @@
 export function pricingVersion(db) {
   return JSON.stringify([
     db.today,
-    db.checks?.vtb?.freshness?.tariffs,
-    db.checks?.vtb?.captureId,
+    ...[...new Set(db.docs.filter((doc) => doc.active).map((doc) => doc.bank))]
+      .sort()
+      .map((bank) => {
+        const check = db.checks?.[bank];
+        return [bank, check?.freshness?.tariffs, check?.captureId, check?.date];
+      }),
     ...db.docs
       .filter((doc) => doc.active)
       .map((d) => [
         d.id,
-        d.rows.filter((r) => r.status === "rejected").length,
+        d.date,
+        d.rows.filter((r) => r.status === "rejected").map((r) => r.id),
         d.bank === "vtb"
           ? d.rows.filter((r) => r.approved).map((r) => r.id)
           : null,

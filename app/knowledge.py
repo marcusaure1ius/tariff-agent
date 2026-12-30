@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from . import fingerprints as fp
 from . import (
+    observations,
     portrait_advice,
     profiles,
     rko_history,
@@ -72,8 +73,11 @@ def rulebook(s):
         schedule=schedule,
     )
     rejected = profiles.rejected_terms(s)
+    sources = observations.PriceSources(s)
     for row in bases + offers:
         ext.attach_support(s, row, today)
+        if not sources.current(row):
+            continue
         bank, plan = row["bank"], row["plan"]
 
         def record(service, rule, refs, segment="ИП и ЮЛ"):
@@ -314,12 +318,13 @@ def catalogue(s):
     )
 
 
-def costs(s, *, hypothesis=None, capture=None, schedule=None):
+def costs(s, *, hypothesis=None, capture=None, schedule=None, sources=None):
+    sources = sources or observations.PriceSources(s)
     if capture:
         schedule = capture.schedule
     schedule = schedule or vtb_portfolio.Schedule(s, store.now()[:10])
     for preset in profiles.presets(s):
-        rows = profiles.compare(
+        rows = profiles.observed(
             s,
             profiles.Profile(**preset["profile"]),
             hypothesis=hypothesis,
@@ -330,6 +335,8 @@ def costs(s, *, hypothesis=None, capture=None, schedule=None):
             # Regional quotes are already recorded for both zones in Capture.finish().
             if capture and not row.get("registration"):
                 capture.collect(preset, row)
+            if not sources.current(row):
+                continue
             yield dict(
                 profile=preset["id"],
                 access=row["access"],

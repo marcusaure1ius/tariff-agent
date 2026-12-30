@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import profiles, scenarios, store, vtb_portfolio
+from . import observations, profiles, scenarios, store, vtb_portfolio
 from .sources import registry
 
 
@@ -200,9 +200,10 @@ def analyze(s, q):
     result = {}
     day = store.now()[:10]
     schedule = vtb_portfolio.Schedule(s, day)
+    sources = observations.PriceSources(s)
     for item in items:
         p = profiles.Profile(**item["profile"])
-        prices = profiles.compare(s, p, as_of=day, schedule=schedule)
+        prices = profiles.compare(s, p, as_of=day, schedule=schedule, sources=sources)
         offers = {}
         for k in order:
             if q.bank and k not in ("alfa", q.bank):

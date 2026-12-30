@@ -1,0 +1,56 @@
+.priceSources {
+  margin: 12px 0;
+  color: #525866;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.priceSources > summary {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  color: #885300;
+  cursor: pointer;
+  font-weight: 500;
+}
+.priceSources > summary svg {
+  flex-shrink: 0;
+}
+.priceSources[open] > summary svg {
+  transform: rotate(180deg);
+}
+.priceSources .priceSourceName,
+.priceSources time {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+.priceSources ul {
+  padding: 0;
+  list-style: none;
+  margin: 4px 0 0;
+}
+.priceSources li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 10px 0;
+}
+.priceSources li + li {
+  border-top: 1px solid #e5e8ed;
+}
+.priceSources li > strong {
+  color: #191b20;
+}
+.priceSources li > div {
+  display: flex;
+  align-items: center;
+  gap: 6px 18px;
+  flex-wrap: wrap;
+}
+.priceSources li a {
+  max-width: 100%;
+  white-space: normal;
+}

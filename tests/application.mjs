@@ -201,6 +201,29 @@ try {
     await probe.locator('a[href="#savings"]').click();
     await problem.getByRole("button", { name: "Обновить страницу" }).click();
     await probe.locator(".savTable").waitFor();
+    await probe.locator('a[href="#profiles"]').click();
+    const excluded = probe.locator(".portraitPage .priceSources");
+    await excluded.waitFor();
+    await probe.setViewportSize({ width: 320, height: 780 });
+    await excluded.locator("summary").click();
+    const stalePlan = excluded.locator("li").filter({ hasText: "Бизнес Лайт" });
+    await stalePlan.waitFor();
+    assert.match(await stalePlan.innerText(), /Не удалось загрузить документ/);
+    assert.equal(
+      await stalePlan.locator("time").first().getAttribute("datetime"),
+      "2026-12-15T09:00:00+03:00",
+    );
+    const oldLink = await stalePlan.locator("a").getAttribute("href");
+    assert.match(oldLink, /^\/api\/file\//);
+    assert.equal((await probe.request.get(url + oldLink)).status(), 200);
+    assert(
+      await probe.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    );
+    await stalePlan.getByRole("button", { name: "Проверки банка" }).click();
+    await probe.waitForURL("**/#sources?bank=wb");
+    await probe.locator("#source-wb").waitFor();
     await probe.close();
     // Show an operation that has not completed yet, independently of the last finished job.
     const running = await context.newPage();

@@ -5,8 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import observations, scenarios, store, vtb_portfolio
 from . import portrait_tariffs as ext
-from . import scenarios, store, vtb_portfolio
 
 DECK = "https://docs.google.com/presentation/d/1TF1A1eKdsnAmqQCNMk-Z259ZG1x-QPhhvDqYTrKjj5A/edit#slide=id."
 SLIDES = {"ИП": "h6d0524afbaae79d8_50_548", "ЮЛ": "h6d0524afbaae79d8_50_694"}
@@ -571,7 +571,15 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
     )
 
 
-def compare(s, p, *, hypothesis=None, as_of=None, schedule=None):
+def compare(s, p, *, hypothesis=None, as_of=None, schedule=None, sources=None):
+    """Only quotes whose supporting documents passed the latest relevant check."""
+    sources = sources or observations.PriceSources(s)
+    rows = observed(s, p, hypothesis=hypothesis, as_of=as_of, schedule=schedule)
+    return [row for row in rows if sources.current(row)]
+
+
+def observed(s, p, *, hypothesis=None, as_of=None, schedule=None):
+    """Archive candidate costs, including stale observations for the historical index."""
     q = scenarios.Scenario(segment=p.segment, income=p.income, payments=p.payments)
     today = as_of or store.now()[:10]
     schedule = schedule or vtb_portfolio.Schedule(s, today)

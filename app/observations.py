@@ -296,7 +296,9 @@ def document_warning(state, doc):
     link = urldefrag(doc.get("url", "")).url
     if not link:
         return None
-    profile = doc.get("profile") or {}
+    profile = doc.get("profile")
+    if not isinstance(profile, dict):
+        profile = {}
     bank = doc["bank"]
     last_check = state.get("checks", {}).get(bank, {})
     # Look back through checks where this file was actually requested. A deferred
@@ -326,7 +328,7 @@ def document_warning(state, doc):
                     status=record["state"],
                     attemptedAt=record.get("at") or check.get("date"),
                     observed=doc["date"],
-                    reason=record["reason"],
+                    reason=record.get("reason", ""),
                 )
             if record["state"] == "ok":
                 return None
@@ -488,3 +490,54 @@ def causes(check, channel):
         dict(code=code, label=CAUSES[code][0], hint=CAUSES[code][1], count=n)
         for code, n in counts.most_common()
     ]
+
+
+class PriceSources:
+    """Resolve each document once per request and keep unavailable quotes out of ranks."""
+
+    def __init__(self, state):
+        self.state = state
+        self.docs = {d["id"]: d for d in state["docs"] if d.get("id")}
+        self.checked = {}
+        self.gaps = {}
+
+    def current(self, row):
+        valid = True
+        backed = False
+        for ref in (*row.get("evidence", ()), *row.get("support", ())):
+            uid = ref.get("doc")
+            if uid is None and row.get("estimate") and row["bank"] == "sber":
+                # The ATM estimate cites a notice separately from the two
+                # required books. It cannot stand in for either document.
+                from .portrait_tariffs import SBER_NOTICE
+
+                if ref.get("url") == SBER_NOTICE:
+                    continue
+            doc = self.docs.get(uid)
+            if not doc or doc["bank"] != row["bank"]:
+                return False
+            backed = True
+            if uid not in self.checked:
+                self.checked[uid] = document_warning(self.state, doc)
+            warning = self.checked[uid]
+            if not warning:
+                continue
+            valid = False
+            # No raw error text or source URL is required to explain the exclusion.
+            entry = self.gaps.setdefault(
+                uid,
+                dict(
+                    bank=doc["bank"],
+                    doc=uid,
+                    status=warning["status"],
+                    attemptedAt=warning.get("attemptedAt"),
+                    observed=doc.get("date"),
+                    plans=[],
+                ),
+            )
+            if row["plan"] not in entry["plans"]:
+                entry["plans"].append(row["plan"])
+        return valid and backed
+
+    def summary(self):
+        return sorted(self.gaps.values(), key=lambda d: (d["bank"], d["doc"]))

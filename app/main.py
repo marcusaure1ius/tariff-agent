@@ -467,6 +467,7 @@ def knowledge_base():
                 "recoveries",
                 "watch",
                 "service_review",
+                "official_pages",
                 "aliases",
                 "rulings",
                 "checks",
@@ -481,11 +482,13 @@ def knowledge_base():
 def presets():
     s = access_api.private(snapshots.profiles())
     schedule = vtb_portfolio.Schedule(s, store.now()[:10])
-    prices = list(knowledge.costs(s, schedule=schedule))
+    sources = observations.PriceSources(s)
+    prices = list(knowledge.costs(s, schedule=schedule, sources=sources))
     presets = list(profiles.presets(s))
     return dict(
         presets=presets,
         vtb=schedule.coverage(s, presets, prices),
+        excludedSources=sources.summary(),
         days=knowledge.comparable_days(s),
         parameters=[profiles.parameters(k) for k in profiles.ALFA],
         labels=profiles.LABELS,
@@ -547,7 +550,11 @@ def save_portrait(q: SavedPortrait):
     with store.LOCK:
         s = store.load(*snapshots.PROFILES)
         item = add(s)
+        if db.url():
+            s["check_history"] = store.LOCK.history_for_publish()
         knowledge.checkpoint(s, store.now(), update_index=False)
+        if db.url():
+            del s["check_history"]
         store.commit(s)
     return item
 

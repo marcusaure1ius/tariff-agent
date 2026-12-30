@@ -208,7 +208,7 @@ def record(state, stamp):
     capture = Capture(state, stamp)
     for preset in profiles.presets():
         p = profiles.Profile(**preset["profile"])
-        for row in profiles.compare(
+        for row in profiles.observed(
             state, p, as_of=stamp[:10], schedule=capture.schedule
         ):
             if not row.get("registration"):

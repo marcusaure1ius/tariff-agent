@@ -24,6 +24,7 @@ import {
   pricingVersion,
 } from "./portraitModel";
 import { Advice, useAdvice } from "./PortraitAdvice";
+import { PriceSources } from "./PriceSources";
 import { Simulation, Timeline } from "./PortraitLab";
 
 const bands = {
@@ -555,6 +556,7 @@ export function Profiles() {
   return (
     <div className="portraitPage">
       {nav}
+      <PriceSources rows={data.excludedSources} />
       {incomplete && (
         <p className="productHint">
           Пакет «{incomplete.plan}» исключён из сравнения.{" "}

@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import store
+from . import observations, store
 
 # A changed book, even at the same URL, requires rechecking columns and footnotes.
 EDITIONS = {
@@ -298,7 +298,12 @@ def calculate(s, q, *, all_bases=False, as_of=None, schedule=None, bases_only=Fa
                 raise ValueError("Дата проверки не совпадает с датой расчёта")
             offers.extend(schedule.offers(n))
     if all_bases:
+        # Internal observations retain the archived amount. Full portraits
+        # screen it only after all supporting documents have been attached.
         return bases, offers
+    sources = observations.PriceSources(s)
+    bases = [r for r in bases if sources.current(r)]
+    offers = [r for r in offers if sources.current(r)]
     base = (
         next((r for r in bases if r["plan"] == q.plan), None)
         if q.plan
@@ -322,5 +327,6 @@ def calculate(s, q, *, all_bases=False, as_of=None, schedule=None, bases_only=Fa
         assumptions=ASSUMPTIONS,
         base=base,
         offers=sorted(offers, key=lambda x: x["total"]),
+        excludedSources=sources.summary(),
         error=error,
     )
