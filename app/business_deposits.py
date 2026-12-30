@@ -1,4 +1,4 @@
-"""T-Bank RUB contracts. Date codes in footers are never effective dates.
+"""T-Bank RUB and CNY contracts. Date codes in footers are never effective dates.
 
 Fingerprint all text except annual rates and the six-digit publication code.
 Join the exact plan columns to each term band. A new clause or column order
@@ -7,6 +7,7 @@ invalidates the shape, even when the quoted interest rates have not changed.
 
 import hashlib
 import re
+from dataclasses import replace
 from decimal import Decimal
 
 from .placement_terms import Offer, normalized, required
@@ -16,7 +17,18 @@ CLASSIC = "https://cdn.tbank.ru/static/documents/business-tariff-deposit.pdf"
 OVERNIGHT = (
     "https://cdn.tbank.ru/static/documents/business-tariff-deposit-overnight.pdf"
 )
+BUSINESS = (
+    "https://cdn.tbank.ru/static/documents/43d45d85-75f9-4b72-9e53-e976b765be7f.pdf"
+)
+BUSINESS_HASH = "e789c838046cfab7fd45ab49c8c5510f3d9ad49b2bc91749ddb4d9ae2d5eb1fd"
+CNY = "https://cdn.tbank.ru/static/documents/business-tariff-tpd-classic-cny.pdf"
+CNY_BANDS = ((31, 90), (91, 180), (181, 365))
+CNY_LINE = re.compile(r"^(от (\d+) до (\d+) дней)((?: \d{1,2},\d{1,2}%){4})$", re.M)
 SHAPES = {
+    CNY: (
+        "0f5b42d473d7948a43b21596e5ae2638859ac0d6432eb8b6d3e63efdb06bb0ca",
+        "9ce8cebc80e81d352319ed02681982bcfd0978ef5984fa769201fd792da2ee2a",
+    ),
     CLASSIC: (
         "9195b5121415f173a778deb0542deee2dc14f030087c347a5d6d918e3cba9b84",
         "7cb2a27a7979aa9af17f20191d7ff60d9451104ee17ee9abc3507c58a1a28091",
@@ -44,9 +56,13 @@ def validate_shape(m):
     if set(m.blocks) != {f"Стр. {i}" for i in range(1, len(expected) + 1)}:
         raise ValueError("Изменилось число страниц")
     for i, signature in enumerate(expected, 1):
-        text = normalized(m.blocks[f"Стр. {i}"])
-        text = RATE.sub("%", text)
-        text = re.sub(r"(ТПД-(?:КЛАССИКА-ALL|ОВЕРНАЙТ)-)\d{6}$", r"\1", text)
+        raw = m.blocks[f"Стр. {i}"]
+        if m.url == CNY:
+            # Never mask the minimum guarantee or the early withdrawal clause.
+            text = normalized(CNY_LINE.sub(r"\1 % % % %", raw))
+        else:
+            text = RATE.sub("%", normalized(raw))
+            text = re.sub(r"(ТПД-(?:КЛАССИКА-ALL|ОВЕРНАЙТ)-)\d{6}$", r"\1", text)
         if hashlib.sha256(text.encode()).hexdigest() != signature:
             raise ValueError("Изменились условия или порядок колонок")
 
@@ -221,6 +237,135 @@ def extract(m):
     validate_shape(m)
     if m.url == OVERNIGHT and "overnight" in m.topics:
         return overnight(m)
+    if m.url == CNY and "deposit" in m.topics:
+        return yuan(m)
     if m.url == CLASSIC and "deposit" in m.topics:
         return classic(m)
     raise ValueError("Не совпадает направление документа")
+
+
+def yuan(m):
+    """The two tariff grids have different payout dates, even at the same term."""
+    offers = []
+    for page, cycle in ((1, "monthly"), (2, "end")):
+        label = f"Стр. {page}"
+        text = m.blocks[label]
+        rows = list(CNY_LINE.finditer(text))
+        if tuple((int(x[2]), int(x[3])) for x in rows) != CNY_BANDS:
+            raise ValueError("Изменились сроки договора в юанях")
+        guarantee = required(
+            m, r"гарантированная ставка\s+составляет: 0,5% годовых", page
+        )
+        grid = []
+        for match, (start, end) in zip(rows, CNY_BANDS, strict=True):
+            rates = {
+                Decimal(token[:-1].replace(",", ".")) for token in match[4].split()
+            }
+            if len(rates) != 1 or min(rates) < Decimal("0.5"):
+                raise ValueError(
+                    "Ставки в юанях различаются по пакетам или ниже минимальной"
+                )
+            grid.append(dict(from_days=start, days=end, rate=rates.pop()))
+        monthly = cycle == "monthly"
+        title = "С капитализацией" if monthly else "Выплата в конце срока"
+        conditions = (
+            required(m, HEADER, page),
+            required(m, r"1\. Минимальная сумма\s+Вклада 10 000 юаней", page),
+            required(
+                m,
+                r"2\.1\. Тип Вклада Неизымаемый и непополняемый(?: с возможностью ежемесячной\s+капитализации)?",
+                page,
+            ),
+            m.evidence(label, text[rows[0].start() : rows[-1].end()]),
+            required(m, r"Проценты выплачиваются в (?:дату|день)[^.]+\.", page),
+            required(
+                m,
+                r"4\. Сумма всех Вкладов в Банке не может превышать — 100 000 000 юаней",
+                page,
+            ),
+            guarantee,
+        )
+        rules = Rules(
+            product="deposit",
+            currency="CNY",
+            minimum=10000,
+            maximum=100000000,
+            terms=grid,
+            payment=cycle,
+            compound=monthly,
+            payout_anniversary=monthly,
+        )
+        note = "Ограничение 100 млн юаней относится ко всем вкладам в банке. Другие вклады клиента в расчёт не входят. Используем фактическую длину года."
+        if monthly:
+            note += " Для сценария выбрана капитализация. В коротком месяце используем последний день, если числа открытия нет."
+        offers.append(
+            Offer(
+                f"tbank-cny-{cycle}",
+                m.bank,
+                "Классический в юанях · " + title.lower(),
+                rules,
+                None,
+                None,
+                conditions,
+                title
+                + ". Срок от 31 до 365 дней. Без пополнения и изъятия. Все четыре пакета РКО дают одинаковую ставку для выбранного срока.",
+                (m,),
+                caution=note,
+                variant=dict(
+                    group="Т-Банк · Классический в юанях",
+                    label=title,
+                    packages=list(PLANS),
+                    withdrawal=False,
+                    topUp=False,
+                    payment=cycle,
+                ),
+            )
+        )
+    return offers
+
+
+def add_business_day(offer, contract):
+    """Combine a tariff window with the applicable business account agreement."""
+    if (
+        offer.bank != "tbank"
+        or offer.product != "overnight"
+        or offer.sources[0].url != OVERNIGHT
+        or contract.url != BUSINESS
+        or contract.bank != "tbank"
+        or contract.kind != "book"
+        or "overnight" not in contract.topics
+        or contract.item["hash"] != BUSINESS_HASH
+    ):
+        raise ValueError("Неизвестная редакция условий овернайта")
+    proof = (
+        required(
+            contract,
+            r"3\.1\. Начисление процентов [\s\S]+?до дня окончания срока Вклада \(включительно\)",
+            67,
+        ),
+        required(
+            contract,
+            r"Иной крайний срок для\s+пополнения [\s\S]+?может быть установлен Тарифным планом",
+            67,
+        ),
+        required(
+            contract,
+            r"6\.6\. Вклад овернайт открывается в Банке на срок 1 \(один\) рабочий день\.",
+            68,
+        ),
+        required(
+            contract, r"6\.7\. Выплата процентов [\s\S]+?вместе с суммой\s+Вклада\.", 68
+        ),
+    )
+    return replace(
+        offer,
+        rules=Rules(
+            **(
+                offer.rules.model_dump()
+                | dict(shift=True, require_next_business_day=False)
+            )
+        ),
+        proof=offer.proof + proof,
+        sources=(*offer.sources, contract),
+        caution="Расчёт до следующего рабочего дня по пятидневному календарю. Проценты зачисляются вместе со вкладом. Учитываем календарные дни со следующего дня по дату возврата включительно. Время приёма берём из тарифа, границу считаем строгой. Индивидуальные ограничения и обязательства клиента не учтены.",
+    )

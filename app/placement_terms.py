@@ -498,7 +498,7 @@ def modul(m):
     return records
 
 
-def extract(materials):
+def extract(materials, *, now=None):
     """An unrecognized or partially readable edition leaves this product incomplete."""
     from . import business_balances, business_deposits, delo_balance
 
@@ -507,11 +507,16 @@ def extract(materials):
     pages = []
     wb_docs = []
     tax_pages = []
+    contracts = []
     wb_rates = []
     issues = []
     for m in materials:
         key = m.item["hash"]
         try:
+            if m.bank == "tbank" and m.url == business_deposits.BUSINESS:
+                if m.item["active"]:
+                    contracts.append(m)
+                continue
             if m.bank == "delo" and m.kind == "book" and "savings" in m.topics:
                 offers.extend(delo_balance.read(m))
                 continue
@@ -566,6 +571,27 @@ def extract(materials):
                 offers.append(vtb_example(m))
         except (ValueError, KeyError, ArithmeticError):
             issues.append(m)
+    if len(contracts) > 1:
+        issues.extend(contracts)
+    if len(contracts) == 1:
+        agreement = contracts[0]
+        for i, offer in enumerate(offers):
+            if offer.bank != "tbank" or offer.product != "overnight":
+                continue
+            if not all(
+                src.item["active"]
+                and src.attempt.get("state") == "ok"
+                and not src.attempt.get("deferredAt")
+                and src.attempt.get("at")
+                and (now is None or not observations.age(src.attempt["at"], now))
+                for src in (*offer.sources, agreement)
+            ):
+                continue
+            try:
+                offers[i] = business_deposits.add_business_day(offer, agreement)
+            except (ValueError, KeyError, ArithmeticError):
+                issues.append(agreement)
+                break
     if schedules:
         try:
             offers.append(business_balances.ubrr(pages, schedules))

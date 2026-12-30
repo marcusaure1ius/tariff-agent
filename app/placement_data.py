@@ -31,6 +31,10 @@ RETAIL = re.compile(
     r"для\s+(?:физических лиц|физлиц|частных лиц)|розничн\w+ клиент", re.I
 )
 LINK_KINDS = {"terms", "page", "file"}
+# Necessary, not sufficient. Each hit still has to pass the full-line patterns.
+STATUS_WORD = re.compile(
+    r"предлага|предоставля|открыва|индивидуально|публикуют|доступны", re.I
+)
 
 
 def stamp(value):
@@ -62,18 +66,25 @@ def status_sentence(line, product):
     return None
 
 
-def attempts(s):
+def attempts(s, banks=None):
     """Collapse transports for the same timestamp but keep exact geography and failed parses."""
     index = {}
     latest_slot = {}
+    scopes = {}
     history = [
         (row["key"], row) for row in s.get("check_history", []) if row.get("key")
     ]
     for bank, check in [*history, *s.get("checks", {}).items()]:
+        if banks is not None and bank not in banks:
+            continue
         for item in check.get("attempts", []):
             if not item.get("url") or item.get("channel") in {"news", "catalog"}:
                 continue
-            key = bank, roster.key(item)
+            # An address can occur in many runs and on multiple transports.
+            raw = item["url"], item.get("region", ""), item.get("segment", "")
+            if raw not in scopes:
+                scopes[raw] = roster.key(item)
+            key = bank, scopes[raw]
             previous = index.get(key)
             when = item.get("at") or check.get("date")
             if not when:
@@ -185,6 +196,29 @@ def materials(s, index):
             yield Material(bank, topics, kind, item, index.get((bank, scope), {}))
 
 
+@dataclass(frozen=True)
+class Evidence:
+    """One read-only inventory for extraction and coverage within this request."""
+
+    visits: dict
+    files: tuple
+    banks: frozenset
+    products: tuple
+
+
+def prepare(s, *, banks=None, product=None):
+    scope = frozenset(sources.registry(s) if banks is None else banks)
+    index = attempts(s, scope)
+    pool = tuple(
+        m
+        for m in materials(s, index)
+        if m.bank in scope and (product is None or product in m.topics)
+    )
+    return Evidence(
+        index, pool, scope, tuple(PRODUCTS) if product is None else (product,)
+    )
+
+
 def declarations(materials, product):
     signals = []
     for m in materials:
@@ -195,16 +229,20 @@ def declarations(materials, product):
         ):
             continue
         for loc, text in m.blocks.items():
+            if not STATUS_WORD.search(text):
+                continue
             for line in text.splitlines():
-                if code := status_sentence(line, product):
+                if STATUS_WORD.search(line) and (
+                    code := status_sentence(line, product)
+                ):
                     signals.append(dict(code=code, proof=m.evidence(loc, line.strip())))
     books = [x for x in signals if x["proof"]["kind"] == "book"]
     return books or signals
 
 
-def source_list(s, bank, product, index):
+def source_list(s, bank, product, index, *, specs=None):
     result = []
-    for spec in sources.inventory(s, bank):
+    for spec in specs if specs is not None else sources.inventory(s, bank):
         if spec["kind"] not in LINK_KINDS:
             continue
         topics = spec.get("directions", ())
@@ -240,7 +278,7 @@ def discovery_key(url):
     return host, path, urlencode(params)
 
 
-def catalog_findings(s, bank, product, links):
+def catalog_findings(s, bank, product, links, *, entries=None):
     """A clue is only a target for investigation, never an approved source or a price."""
     if product == "rko":
         return []
@@ -249,18 +287,18 @@ def catalog_findings(s, bank, product, links):
     ] + sources.EXTRA.get(bank, [])
     known = {discovery_key(link["url"]) for link in links}
     found = []
-    for page in s.get("products", []):
+    for page in entries if entries is not None else s.get("products", []):
         url = page.get("url", "")
         title = page.get("title", "").strip()
         if (
             page.get("bank") != bank
             or page.get("archived")
             or not url.startswith("https://")
+            or not re.search(TOPIC[product], title, re.I)
+            or RETAIL.search(title)
             or not trusted(url, domains)
             or official_pages.EXCLUDED.search(urlsplit(url).path)
             or not catalog.listing(page)
-            or RETAIL.search(title)
-            or not re.search(TOPIC[product], title, re.I)
             or discovery_key(url) in known
         ):
             continue
@@ -336,26 +374,33 @@ def decision(links, signals, terms, available, stale):
     return "review", "Адрес открылся, но подтверждённых условий для бизнеса пока нет."
 
 
-def coverage(s, *, at=None, offers=()):
+def coverage(s, *, at=None, offers=(), evidence=None):
     now = at or datetime.now(store.TZ)
     today = now.date().isoformat()
-    index = attempts(s)
+    evidence = evidence or prepare(s)
     by_bank = defaultdict(list)
-    for item in materials(s, index):
+    for item in evidence.files:
         by_bank[item.bank].append(item)
+    candidates = defaultdict(list)
+    for entry in s.get("products", ()):
+        candidates[entry.get("bank")].append(entry)
     rates = defaultdict(list)
-    for r in store.active_rows(s, today):
-        if not r.get("warning") and r["sourceType"] in ("book", "page"):
-            rates[r["bank"], "rko"].append(r)
+    if "rko" in evidence.products:
+        for r in store.active_rows(s, today):
+            if not r.get("warning") and r["sourceType"] in ("book", "page"):
+                rates[r["bank"], "rko"].append(r)
     for fact in offers:
         if fact["verified"]:
             rates[fact["bank"], fact["product"]].append(fact)
     results = []
     for bank, (name, _) in sources.registry(s).items():
+        if bank not in evidence.banks:
+            continue
         check = s.get("checks", {}).get(bank, {})
         discovery = catalog_check(s, bank)
-        for product in PRODUCTS:
-            links = source_list(s, bank, product, index)
+        specs = sources.inventory(s, bank)
+        for product in evidence.products:
+            links = source_list(s, bank, product, evidence.visits, specs=specs)
             signals = declarations(by_bank[bank], product) if product != "rko" else []
             terms = rates[bank, product]
             available = [
@@ -365,7 +410,7 @@ def coverage(s, *, at=None, offers=()):
             ]
             stale = any(observations.age(x["at"], now) for x in links)
             status, reason = decision(links, signals, terms, available, stale)
-            clues = catalog_findings(s, bank, product, links)
+            clues = catalog_findings(s, bank, product, links, entries=candidates[bank])
             if not links and clues:
                 status, reason = (
                     "candidate",

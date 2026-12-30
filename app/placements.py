@@ -20,8 +20,8 @@ class Comparison(Model):
     banks: tuple[str, ...] = Field(default=(), max_length=100)
 
 
-def identify(s):
-    return terms.extract(coverage.materials(s, coverage.attempts(s)))
+def identify(source, now=None):
+    return terms.extract(source.files, now=now)
 
 
 def preset_choices():
@@ -39,9 +39,10 @@ def preset_choices():
 
 def overview(s, now=None):
     now = now or datetime.now(store.TZ)
-    offers, issues = identify(s)
+    evidence = coverage.prepare(s)
+    offers, issues = identify(evidence, now)
     facts = list(terms.current_facts(offers, issues, now))
-    data = coverage.coverage(s, at=now, offers=facts)
+    data = coverage.coverage(s, at=now, offers=facts, evidence=evidence)
     for row in data["items"]:
         for fact in facts:
             if (row["bank"], row["product"]) == (fact["bank"], fact["product"]):
@@ -328,10 +329,14 @@ def comparison(s, query: Comparison, now=None):
     }
     if selected.difference(banks):
         raise ValueError("Один из банков отсутствует в реестре")
-    offers, issues = identify(s)
+    evidence = coverage.prepare(s, banks=banks, product=product)
+    offers, issues = identify(evidence, now)
     offers = [x for x in offers if x.product == product and x.bank in banks]
     measured = coverage.coverage(
-        s, at=now, offers=list(terms.current_facts(offers, issues, now))
+        s,
+        at=now,
+        offers=list(terms.current_facts(offers, issues, now)),
+        evidence=evidence,
     )
     pairs = {
         x["bank"]: x

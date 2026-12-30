@@ -187,3 +187,161 @@ def test_term_boundaries_missing_days_and_interpolation_are_mutually_exclusive()
     rules["terms"][1]["from_days"] = 6
     with pytest.raises(ValidationError):
         Rules(**rules)
+
+
+def cny_doc():
+    doc = book("tbank", "deposit", "Учебные ставки в CNY")
+    doc.item["url"] = terms.CNY
+    for n, (payment, rate) in enumerate(
+        [("дату открытия", "2,3"), ("день окончания", "2,5")], 1
+    ):
+        doc.blocks[f"Стр. {n}"] = "\n".join(
+            [
+                HEADER,
+                "гарантированная ставка составляет: 0,5% годовых",
+                "1. Минимальная сумма Вклада 10 000 юаней",
+                "2.1. Тип Вклада Неизымаемый и непополняемый",
+                *[
+                    f"от {x} до {y} дней" + (" " + value + "%") * 4
+                    for (x, y), value in zip(
+                        terms.CNY_BANDS, ("0,7", "1,25", rate), strict=True
+                    )
+                ],
+                f"Проценты выплачиваются в {payment}.",
+                "4. Сумма всех Вкладов в Банке не может превышать — 100 000 000 юаней",
+            ]
+        )
+    return doc
+
+
+def accept_test_format(monkeypatch, source):
+    from hashlib import sha256
+
+    def digest(text):
+        if source.url == terms.CNY:
+            text = terms.CNY_LINE.sub(r"\1 % % % %", text)
+        else:
+            text = terms.RATE.sub("%", text)
+        return sha256(" ".join(text.split()).encode()).hexdigest()
+
+    monkeypatch.setitem(
+        terms.SHAPES, source.url, tuple(digest(p) for p in source.blocks.values())
+    )
+
+
+def test_yuan_two_payouts_do_not_inherit_ruble_dates_or_premium():
+    source = cny_doc()
+    monthly, end = terms.yuan(source)
+    for o, page, rate in [(monthly, 1, "2.3"), (end, 2, "2.5")]:
+        assert {x["loc"] for x in o.proof} == {f"Стр. {page}"}
+        assert o.quality(NOW)[0] == "undated"
+        assert len(o.variant["packages"]) == 4
+        assert o.rules.compound == (o is monthly)
+        assert calculate(scenario("deposit", days=181), o.rules)["income"] is None
+
+        def place(days, amount=10000):
+            s = scenario("deposit", days=days, amount=amount, currency="CNY")
+            return calculate(s, o.rules)
+
+        for days in (30, 366):
+            assert not place(days)["availableForPlacement"]
+        for days in (31, 90, 91, 180, 181, 365):
+            assert place(days)["rate"] == D(
+                "0.7" if days <= 90 else "1.25" if days <= 180 else rate
+            )
+        assert place(90, 9999)["income"] is None
+        assert place(90, 100000001)["income"] is None
+
+
+def test_yuan_repricing_must_keep_columns_terms_and_conditions(monkeypatch):
+    source = cny_doc()
+    accept_test_format(monkeypatch, source)
+    page = source.blocks["Стр. 1"]
+    source.blocks["Стр. 1"] = page.replace("2,3%", "2,41%")
+    assert terms.extract(source)[0].rules.terms[-1].rate == D("2.41")
+    for changed in [
+        page.replace("2,3%", "2,9%", 1),
+        page.replace("0,5%", "0,6%"),
+        page.replace("0,7%", "0,3%"),
+        page.replace("90 дней", "92 дней"),
+        page.replace("10 000", "20 000"),
+        page + " новый пункт",
+    ]:
+        source.blocks["Стр. 1"] = changed
+        assert placement_terms.extract([source]) == ([], [source])
+
+
+def contract_doc(monkeypatch):
+    m = book("tbank", "overnight", "Учебные условия")
+    m.item["url"] = terms.BUSINESS
+    monkeypatch.setattr(terms, "BUSINESS_HASH", m.item["hash"])
+    m.blocks.update(
+        {
+            "Стр. 67": "3.1. Начисление процентов по счёту до дня окончания срока Вклада (включительно).\nИной крайний срок для пополнения счёта может быть установлен Тарифным планом.",
+            "Стр. 68": "6.6. Вклад овернайт открывается в Банке на срок 1 (один) рабочий день.\n6.7. Выплата процентов в последний день вместе с суммой Вклада.",
+        }
+    )
+    return m
+
+
+def test_contract_gives_weekend_maturity_without_promoting_a_rate(monkeypatch):
+    tariff = synthetic_overnight()
+    accept_test_format(monkeypatch, tariff)
+    agreement = contract_doc(monkeypatch)
+    for docs in ([tariff, agreement], [agreement, tariff]):
+        offers, issues = placement_terms.extract(docs, now=NOW)
+        assert not issues and len(offers) == 3
+        o = offers[0]
+        assert o.sources == (tariff, agreement)
+        assert len(o.proof) == 9 and o.as_dict(NOW)["status"] == "undated"
+        r = calculate(scenario(start="2027-01-15", time="16:59"), o.rules)
+        assert r["days"] == 3 and r["returned"] == date(2027, 1, 18)
+        assert r["income"] == D("316.44")
+        assert (
+            calculate(scenario(start="2027-01-15", time="17:00"), o.rules)["income"]
+            is None
+        )
+        year = calculate(scenario(start="2026-12-30", time="16:30"), o.rules)
+        assert year["days"] == 12 and year["returned"] == date(2027, 1, 11)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "missing",
+        "expiry",
+        "error",
+        "changed",
+        "scope",
+        "duplicate",
+        "deferred",
+        "incomplete",
+    ],
+)
+def test_weekend_needs_one_current_applicable_business_agreement(monkeypatch, failure):
+    tariff = synthetic_overnight()
+    accept_test_format(monkeypatch, tariff)
+    m = contract_doc(monkeypatch)
+    sources = [tariff, m]
+    if failure == "missing":
+        sources.pop()
+    if failure == "expiry":
+        m.attempt["at"] = "2026-12-28T10:00:00+03:00"
+    if failure == "error":
+        m.attempt["state"] = "error"
+    if failure == "changed":
+        m.item["hash"] = "0" * 64
+    if failure == "scope":
+        m.topics = ("deposit",)
+    if failure == "duplicate":
+        sources.append(m)
+    if failure == "deferred":
+        tariff.attempt["deferredAt"] = NOW.isoformat()
+    if failure == "incomplete":
+        m.blocks.pop("Стр. 68")
+    offers, _ = placement_terms.extract(sources, now=NOW)
+    assert len(offers) == 3
+    for o in offers:
+        assert o.sources == (tariff,)
+        r = calculate(scenario(start="2027-01-15", time="16:59"), o.rules)
+        assert r["income"] is None and "нерабочий" in r["reason"]

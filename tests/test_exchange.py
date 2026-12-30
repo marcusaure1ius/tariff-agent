@@ -460,7 +460,7 @@ def test_valid_costs_and_income_publish_only_comparable_quotes(client, monkeypat
         sample.offer("alfa", 9, fresh=False),
         sample.offer("vtb", 25, example=True),
     ]
-    monkeypatch.setattr(placements, "identify", lambda st: (offers, []))
+    monkeypatch.setattr(placements, "identify", lambda st, now=None: (offers, []))
     fn = placements.comparison
     monkeypatch.setattr(placements, "comparison", lambda st, q: fn(st, q, sample.NOW))
     payload = sample.request().model_dump(mode="json", exclude={"hypothesis"})

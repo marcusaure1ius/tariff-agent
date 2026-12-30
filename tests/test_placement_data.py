@@ -236,3 +236,76 @@ def test_business_product_hints_exclude_custody_machines_and_duplicate_campaigns
     assert [
         x["url"] for x in find(state, bank="tbank", product="tax")["candidates"]
     ] == [b + "savetax"]
+
+
+def test_same_results_for_single_pair_and_request_snapshot(monkeypatch):
+    from app import placements
+
+    s = store.defaults({})
+    s["checks"]["alfa"] = dict(attempts=[source()])
+    s["products"] = [
+        dict(
+            bank="alfa",
+            url="https://alfabank.ru/business/deposit/test/",
+            title="Депозит для малого бизнеса",
+        ),
+        dict(
+            bank="sber",
+            url="https://www.sberbank.ru/business/deposit/other/",
+            title="Депозит для юридических лиц",
+        ),
+    ]
+    page(s, "Ставки по депозиту для бизнеса не публикуются")
+    page(s, "Для бизнеса действует вклад", bank="sber")
+    before = find(s)
+    originals = coverage.attempts, coverage.official_pages.read_text
+    visits = []
+    reads = []
+
+    def visit(*args, **kwargs):
+        visits.append(True)
+        return originals[0](*args, **kwargs)
+
+    def read(item):
+        reads.append(item["bank"])
+        return originals[1](item)
+
+    monkeypatch.setattr(coverage, "attempts", visit)
+    monkeypatch.setattr(coverage.official_pages, "read_text", read)
+    ev = coverage.prepare(s, banks={"alfa"}, product="deposit")
+    data = coverage.coverage(s, at=NOW, evidence=ev)
+    assert data["items"] == [before] and data["totals"]["pairs"] == 1
+    assert reads == ["alfa"]
+    monkeypatch.setattr(
+        store,
+        "active_rows",
+        lambda *args: pytest.fail("No need to resolve an RKO matrix"),
+    )
+    query = placements.Comparison(
+        scenario=dict(start="2026-12-29", days=90, amount=100000, product="deposit"),
+        banks=("alfa",),
+    )
+    placements.comparison(s, query, now=NOW)
+    assert len(visits) == 2 and reads == ["alfa", "alfa"]
+
+
+def test_placement_attempt_scope_includes_region_segment_and_bank():
+    s = store.defaults({})
+    row = source()
+    s["checks"]["alfa"] = dict(
+        attempts=[
+            dict(row, region="Казань", segment="ИП"),
+            dict(row, region="Казань", segment="ЮЛ", state="parse_error"),
+            dict(row, region="Омск", segment="ИП", state="error"),
+        ]
+    )
+    s["checks"]["sber"] = dict(attempts=[dict(row, region="Омск", segment="ИП")])
+    index = coverage.attempts(s)
+    assert len(index) == 4
+    assert sorted(x["state"] for x in index.values()) == [
+        "error",
+        "ok",
+        "ok",
+        "parse_error",
+    ]
+    assert len(coverage.attempts(s, {"alfa"})) == 3

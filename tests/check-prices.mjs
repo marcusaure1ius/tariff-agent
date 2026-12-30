@@ -70,9 +70,20 @@ try {
       "clauses-v1",
     );
     const data = await response.json();
-    assert(data.clauses.length >= 10 && data.clauses.length < 40);
     const rows = data.rows.filter((r) => r.bank === "raif");
     assert.equal(rows.length, 345);
+    // Two pairs of plan prices share their evidence. Group by clause text
+    // separately from the ten combinations of PDF page, service and plan.
+    assert.equal(
+      new Set(rows.map((x) => [x.loc, x.service, x.plan].join("|"))).size,
+      10,
+    );
+    assert.equal(new Set(rows.map((x) => x.region)).size, 69);
+    assert.equal(new Set(rows.map((x) => x.clauseRef)).size, 8);
+    assert.equal(
+      new Set(data.clauses.map((c) => JSON.stringify(c))).size,
+      data.clauses.length,
+    );
     assert(
       rows.every(
         (r) => !r.footnotes && data.clauses[r.clauseRef]?.footnotes.length,
@@ -238,6 +249,51 @@ try {
     await expectFit();
     await shot("deposit-phone");
     await page.setViewportSize({ width: 1480, height: 940 });
+    const extended = process.argv.includes("--extended");
+    const calculate = async () => {
+      const response = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/api/placements/compare") &&
+          r.request().method() === "POST",
+      );
+      await page
+        .getByRole("button", { name: "Сравнить условия", exact: true })
+        .click();
+      assert.equal((await response).status(), 200);
+      await page.locator(".plResult").waitFor();
+    };
+    if (extended) {
+      await choose(page, "Валюта", "CNY · юань");
+      await page
+        .getByLabel("Дата размещения", { exact: true })
+        .fill("2027-01-15");
+      await page
+        .getByLabel("Сумма размещения", { exact: true })
+        .fill("1000000");
+      await page.getByLabel("Срок", { exact: true }).fill("181");
+      await calculate();
+      await classic
+        .getByText(/Классический в юанях/i)
+        .first()
+        .waitFor();
+      assert.equal(await classic.count(), 1);
+      assert.equal(await condition.locator("option").count(), 2);
+      for (const [label, amount] of [
+        ["С капитализацией", "17482,13"],
+        ["Выплата в конце срока", "17852,05"],
+      ]) {
+        await condition.selectOption({ label });
+        await classic.first().click();
+        const stats = await detail.locator(".plStats").first().innerText();
+        assert(
+          stats.replace(/\s/g, "").includes(amount) && stats.includes("¥"),
+          stats,
+        );
+        assert.match(await classic.innerText(), /Без даты/i);
+      }
+      await expectFit();
+      await shot("yuan");
+    }
     await tab("Овернайт");
     await page.locator(".plResult").waitFor();
     const night = page.locator(".plOffer").filter({ hasText: "Т-Банк" });
@@ -257,6 +313,20 @@ try {
     await night.filter({ hasText: "Премиум" }).click();
     await page.locator(".plResult").scrollIntoViewIfNeeded();
     await shot("overnight");
+    if (extended) {
+      await chooseDay.fill("2027-01-15");
+      await page
+        .getByLabel("Сумма размещения", { exact: true })
+        .fill("1000000");
+      await page.getByLabel("Регистрация, МСК", { exact: true }).fill("16:59");
+      await calculate();
+      const friday = night.filter({ hasText: "Продвинутый" });
+      await friday.click();
+      assert.match(await friday.innerText(), /719,18/);
+      assert.match(await detail.innerText(), /рабочего дня/);
+      await shot("friday");
+      await expectFit();
+    }
     console.log(
       "Депозит · 8 вариантов и 2 группы пакетов. Овернайт · 3 пакета OK",
     );

@@ -156,6 +156,14 @@ PLACEMENT_FILES = {
         ],
     },
     "tbank": {
+        "https://cdn.tbank.ru/static/documents/business-tariff-tpd-classic-cny.pdf": [
+            "Депозиты для бизнеса в китайских юанях",
+            ["deposit"],
+        ],
+        "https://cdn.tbank.ru/static/documents/43d45d85-75f9-4b72-9e53-e976b765be7f.pdf": [
+            "Общие условия для бизнеса, раздел о вкладе овернайт",
+            ["overnight"],
+        ],
         "https://cdn.tbank.ru/static/documents/business-tariff-deposit.pdf": [
             "Условия размещения депозитов",
             ["deposit"],

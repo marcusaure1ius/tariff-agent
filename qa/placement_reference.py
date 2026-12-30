@@ -30,7 +30,7 @@ def projected(rubles, basis_points, days):
     return Decimal(int(cents + Fraction(1, 2))) / 100
 
 
-def validate(page, checks, *, delo=False):
+def validate(page, checks, *, delo=False, extended=False):
     def add(product, case, test):
         checks.setdefault(product, []).append(
             dict(case=case, outcome="pass" if test else "fail")
@@ -257,6 +257,77 @@ def validate(page, checks, *, delo=False):
             not blocked["result"]["availableForPlacement"]
             and blocked["result"]["income"] is None,
         )
+    if extended:
+        contract = "e789c838046cfab7fd45ab49c8c5510f3d9ad49b2bc91749ddb4d9ae2d5eb1fd"
+        yuan = "be7e09e87d6070631607ac2686ab7d8e9337d43ed97beb786bc550475655fe6c"
+        for start, end, days in (
+            ("2027-01-15", "2027-01-18", 3),
+            ("2026-12-30", "2027-01-11", 12),
+        ):
+            weekend = quote(
+                "overnight",
+                "tbank-overnight-1",
+                tbank_overnight,
+                contract,
+                start=start,
+                time="16:59",
+            )
+            res = weekend["result"]
+            add(
+                "overnight",
+                "Один рабочий день · " + start,
+                res["days"] == days
+                and res["returned"] == end
+                and res["shifted"]
+                and Decimal(res["income"]) == projected(1000000, 875, days)
+                and not weekend["offer"]["comparable"]
+                and weekend["rank"] is None,
+            )
+        for cycle in ("end", "monthly"):
+            # This particular 181-day interval has six complete monthly periods.
+            pay = 1000000
+            periods = [31, 28, 31, 30, 31, 30] if cycle == "monthly" else [181]
+            for length in periods:
+                pay += projected(
+                    Fraction(pay), 350 if cycle == "monthly" else 360, length
+                )
+            item = quote(
+                "deposit",
+                "tbank-cny-" + cycle,
+                yuan,
+                start="2027-01-15",
+                days=181,
+                currency="CNY",
+            )
+            o, r = item["offer"], item["result"]
+            add(
+                "deposit",
+                "Юани · " + cycle,
+                r["returned"] == "2027-07-15"
+                and Decimal(r["income"]) == pay - 1000000
+                and o["rules"]["currency"] == "CNY"
+                and o["status"] == "undated"
+                and len(o["variant"]["packages"]) == 4
+                and all(
+                    x["loc"] == ("Стр. 1" if cycle == "monthly" else "Стр. 2")
+                    for x in o["proof"]
+                )
+                and item["rank"] is None,
+            )
+        short = quote(
+            "deposit",
+            "tbank-cny-end",
+            yuan,
+            start="2027-01-15",
+            days=30,
+            currency="CNY",
+        )
+        add(
+            "deposit",
+            "Не экстраполировать ставку в юанях на 30 дней",
+            short["result"]["income"] is None
+            and not short["result"]["availableForPlacement"],
+        )
     if delo:
         handbook = "66f175d59e30dce31fecbcc54bb258de4f84e499f75b8a066d663fde338a04e2"
         for n, basis in enumerate([440, 490, 610], 1):
@@ -298,6 +369,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("revision")
     parser.add_argument("--delo", action="store_true")
+    parser.add_argument("--extended", action="store_true")
     args = parser.parse_args()
     if not __debug__ or not re.fullmatch("[a-f0-9]{40}", args.revision):
         raise ValueError("Укажите полный SHA сборки")
@@ -317,7 +389,7 @@ def main():
         u, p = Path(".local/test-stage/access.txt").read_text().splitlines()[:2]
         client.post("/api/login", json=dict(username=u, password=p)).raise_for_status()
         try:
-            n = validate(client, checks, delo=args.delo)
+            n = validate(client, checks, delo=args.delo, extended=args.extended)
             check_build()
         finally:
             client.post("/api/logout").raise_for_status()
