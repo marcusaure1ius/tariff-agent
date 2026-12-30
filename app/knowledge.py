@@ -369,16 +369,28 @@ def costs(s, *, hypothesis=None, capture=None, schedule=None, sources=None):
 def comparable_days(s):
     # Older triples only store total, number of paid services and access.
     partial = ("alfa", scenarios.ALFA["SP313"][0])
+    cashless = {
+        row["id"] for row in profiles.presets(s) if row["profile"].get("cash") == 0
+    }
+
+    def eligible(key, value, day):
+        fields = key.split("|")
+        bank_plan = tuple(fields[1:3])
+        if bank_plan == partial:
+            return False
+        if bank_plan == ("sber", "Бизнес Прайм"):
+            # Old Sber triples do not say whether the ATM notice was used.
+            # Only a known cashless portrait can exclude this dependency.
+            return fields[0] in cashless
+        return (
+            day <= vtb_portfolio.LEGACY_END
+            or fields[1:2] != ["vtb"]
+            or value[3:] == [vtb_portfolio.MARK]
+        )
+
     return {
         day: {
-            key: value[:3]
-            for key, value in daily.items()
-            if tuple(key.split("|")[1:3]) != partial
-            and (
-                day <= vtb_portfolio.LEGACY_END
-                or key.split("|")[1:2] != ["vtb"]
-                or value[3:] == [vtb_portfolio.MARK]
-            )
+            key: value[:3] for key, value in daily.items() if eligible(key, value, day)
         }
         for day, daily in s.get("profile_days", {}).items()
     }
@@ -389,7 +401,8 @@ def identity(r):
 
 
 def insights(s, prices):
-    signature = fp.digest([1, list(profiles.presets(s)), prices])
+    # v2 excludes preliminary amounts from recommendations in existing snapshots.
+    signature = fp.digest([2, list(profiles.presets(s)), prices])
     cached = s.get("profile_insights", {})
     if cached.get("signature") == signature:
         return cached
@@ -413,7 +426,7 @@ def checkpoint(s, stamp, *, update_index=True):
     s["profile_insights"] = dict(insights(s, prices), date=stamp)
     for r in prices:
         key = identity(r)
-        if not r.get("missingFee"):
+        if not r.get("missingFee") and not r.get("estimate"):
             snapshot[key] = [r["total"], len(r["paid"]), r["access"]]
             if r.get("pricingRevision") == vtb_portfolio.MARK:
                 snapshot[key].append(vtb_portfolio.MARK)
@@ -495,6 +508,7 @@ def alerts(s):
         for r in s.get("profile_history", []):
             if (
                 recent(r["date"])
+                and not r.get("estimate")
                 and include(r["bank"], [group(k) for k in r["fields"]])
                 and abs(Decimal(r["total"]) - Decimal(r["before"]))
                 >= watch.get("threshold", 0)
@@ -520,7 +534,7 @@ def alerts(s):
         available = defaultdict(set)
         gaps = defaultdict(list)
         for row in s.get("profile_prices", {}).values():
-            if row["profile"] not in presets:
+            if row["profile"] not in presets or row.get("estimate"):
                 continue
             plan = row["plan"]
             if row["bank"] == "vtb" and plan == "Все включено":

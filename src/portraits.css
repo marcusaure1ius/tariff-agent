@@ -385,9 +385,77 @@
   margin-left: auto;
 }
 @media (max-width: 680px) {
-  .breakdown td small {
-    min-width: 110px;
-    max-width: 145px;
+  .portraitDetails .scroll {
+    max-height: none;
+  }
+  .portraitDetails .breakdown,
+  .portraitDetails .breakdown :is(thead, tbody, tfoot) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+  .portraitDetails .breakdown tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "name difference"
+      "base other";
+    align-items: baseline;
+    border-bottom: 1px solid var(--rule);
+    column-gap: 12px;
+    padding: 12px 8px;
+  }
+  .portraitDetails .breakdown thead {
+    background: #f7f8fa;
+  }
+  .portraitDetails .breakdown tr :is(th, td) {
+    border: 0;
+    padding: 0;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .portraitDetails .breakdown tr :is(th, td):first-child {
+    grid-area: name;
+  }
+  .portraitDetails .breakdown tr :is(th, td):last-child {
+    grid-area: difference;
+  }
+  .portraitDetails .breakdown tr :is(th, td):is(:first-child, :last-child) {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+  .portraitDetails .breakdown tr :is(th, td):nth-child(2) {
+    grid-area: base;
+    text-align: left;
+  }
+  .portraitDetails .breakdown tr :is(th, td):nth-child(3) {
+    grid-area: other;
+  }
+  .portraitDetails .breakdown tr :is(th, td) small {
+    min-width: 0;
+    max-width: none;
+    margin: 2px 0 0;
+    line-height: 1.4;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .portraitDetails .breakdown thead th {
+    background: transparent;
+    color: var(--ink);
+  }
+  .portraitDetails .breakdown tfoot tr {
+    border-bottom: 0;
+  }
+  .portraitDetails .breakdown tfoot tr td small {
+    display: inline;
+    color: inherit;
+    margin-left: 5px;
   }
 }
 @media (min-width: 761px) {

@@ -16,6 +16,7 @@ import {
   cause,
   cent,
   choices,
+  comparable,
   compare,
   fit,
   label,
@@ -77,7 +78,6 @@ function Summary({ results, onPick, mode, data, query, simulate }) {
             <div className="briefMeta">
               <Logo bank={best.bank} />
               {bankName(best.bank)} · {titleFor(p)}
-              {best.estimate && " · предварительно"}
             </div>
             <h3>
               {gap === 0
@@ -277,7 +277,10 @@ function Matrix({ results, banks, current, choose, view, vtb }) {
               </td>
               {banks.map((k) => {
                 const r = offers[k];
-                const diff = alfa && r ? cent(r.total - alfa.total) : null;
+                const diff =
+                  comparable(alfa) && comparable(r)
+                    ? cent(r.total - alfa.total)
+                    : null;
                 const reason =
                   k === "vtb" && (vtb?.note || vtb?.missing?.[p.id]);
                 if (!r && reason)
@@ -340,11 +343,15 @@ function Matrix({ results, banks, current, choose, view, vtb }) {
                       }}
                     >
                       <b>
-                        {view === "cost" || !delta ? money(r.total) : delta}
+                        {r.estimate && view !== "cost"
+                          ? "—"
+                          : view === "cost" || !delta
+                            ? money(r.total)
+                            : delta}
                       </b>
                       <small>
                         {label(r)}
-                        {r.estimate && <small>Предварительно</small>}
+                        {r.estimate && <small>Оценка вне рейтинга</small>}
                       </small>
                     </button>
                   </td>
@@ -443,7 +450,8 @@ export function Profiles() {
     ),
   );
   const historical = Object.keys(db.banks).filter(
-    (k) => all.includes(k) || historicBanks.has(k),
+    (k) =>
+      historicBanks.has(k) || quotes.some((r) => r.bank === k && comparable(r)),
   );
   const items = data.presets.filter(
     (x) =>
@@ -465,6 +473,9 @@ export function Profiles() {
   const results = items.map((p) =>
     compare(p, quotes, banks, access, mode, { alfa: a, [selectedBank]: b }),
   );
+  const sberEstimate =
+    results.find((r) => r.offers.sber?.estimate && r.p.id === current?.id) ||
+    results.find((r) => r.offers.sber?.estimate);
   const choose = (p, k, scroll = false) => {
     setId(p.id);
     save(null);
@@ -577,8 +588,8 @@ export function Profiles() {
       {tab !== "matrix" &&
         data.prices.some((r) => r.bank === "sber" && r.estimate) && (
           <p className="productHint">
-            Сбер · стоимость портретов со снятием наличных предварительная.
-            Комиссия взята из уведомления банка.
+            Сбер · при снятии наличных есть только предварительная оценка. В
+            динамике и симуляторе учитываем цены с подтверждёнными комиссиями.
           </p>
         )}
       {tab === "sim" ? (
@@ -722,13 +733,13 @@ export function Profiles() {
                     </button>
                   )}
                 </p>
-                {results.some(({ offers }) => offers.sber?.estimate) && (
+                {sberEstimate && (
                   <p className="productHint">
-                    Сбер участвует в рейтинге с предварительной оценкой.
-                    Комиссию за снятие взяли из уведомления банка.{" "}
+                    Сбер · комиссию за снятие взяли из уведомления банка. До
+                    сверки со сборником оценка не влияет на место Альфы.{" "}
                     <button
                       className="link"
-                      onClick={() => choose(current, "sber", true)}
+                      onClick={() => choose(sberEstimate.p, "sber", true)}
                     >
                       Посмотреть расчёт
                     </button>

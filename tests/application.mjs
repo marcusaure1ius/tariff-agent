@@ -5,7 +5,12 @@ import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 
 import { restoreEvidence } from "../src/rateAreas.js";
-import { pick as pickPortrait, fit, minimum } from "../src/portraitModel.js";
+import {
+  pick as pickPortrait,
+  compare as comparePortrait,
+  fit,
+  minimum,
+} from "../src/portraitModel.js";
 
 const incompleteFee = {
   bank: "alfa",
@@ -33,6 +38,48 @@ assert.equal(
   pickPortrait([incompleteFee, fullFee], "alfa", incompleteFee.plan),
   undefined,
 );
+
+const profile = { id: "ip0" };
+const liveBase = { ...fullFee, profile: profile.id };
+const provisional = {
+  ...liveBase,
+  bank: "sber",
+  paid: [],
+  total: 1,
+  estimate: true,
+  plan: "Предварительный",
+};
+const checked = { ...liveBase, bank: "tbank", total: 300 };
+for (const mode of [fit, minimum]) {
+  const table = comparePortrait(
+    profile,
+    [liveBase, provisional, checked],
+    ["alfa", "sber", "tbank"],
+    "",
+    mode,
+  );
+  assert.equal(table.offers.sber, provisional);
+  assert.equal(table.best, checked);
+  assert.equal(table.count, 2);
+  assert.equal(table.rank, 1);
+  assert.equal(table.gap, -100);
+  const single = comparePortrait(
+    profile,
+    [liveBase, provisional],
+    ["alfa", "sber"],
+    "",
+    mode,
+  );
+  assert.equal(single.best, undefined);
+  assert.equal(single.rank, null);
+  assert.equal(single.gap, null);
+  const verified = { ...checked, bank: "sber" };
+  assert.equal(pickPortrait([provisional, verified], "sber", mode), verified);
+  assert.equal(
+    pickPortrait([provisional, verified], "sber", provisional.plan),
+    provisional,
+  );
+}
 
 // Shared text never overrides a region's price, document or filter metadata.
 const legacy = { rows: [{ region: "Уфа" }] };

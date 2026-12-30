@@ -81,6 +81,7 @@ export function Advice({
   if (error) return <p role="alert">{error}</p>;
   if (!insight) return <p role="status">Проверяем условия…</p>;
   const { alfa: base, rivals, proposal, alternative, status } = insight;
+  if (status === "preliminary") return <p>{insight.reason}</p>;
   const target = rivals?.[0];
   if (
     !target ||
@@ -100,12 +101,6 @@ export function Advice({
       )}
       {target.access === "existing" && (
         <small>Пакет конкурента доступен только действующим клиентам.</small>
-      )}
-      {target.estimate && (
-        <small>
-          Предварительная оценка по уведомлению банка. Проверьте стоимость
-          снятия.
-        </small>
       )}
       {alternative && (
         <p>
@@ -192,7 +187,6 @@ export function Advice({
             <div key={r.bank} className="feeCompare">
               <b>
                 {bankName(r.bank)} · {r.label}
-                {r.estimate && " · предварительно"}
                 {restrictions[r.access]}
               </b>
               <dl>

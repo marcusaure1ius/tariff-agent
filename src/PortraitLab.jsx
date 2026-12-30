@@ -4,6 +4,7 @@ import { Input } from "@alfalab/core-components-input";
 import { api, Btn, useApp, Logo, money, Select, date } from "./ui";
 import {
   compare,
+  comparable,
   cent,
   fit,
   label,
@@ -240,7 +241,6 @@ function Lab({ seed, data, mode, access, plan, baseline, draft, edit }) {
                     <b>{money(sourceRow.next.alfa.total)}</b> ·{" "}
                     {bankName(sourceRow.next.best.bank)}{" "}
                     {money(sourceRow.next.best.total)}
-                    {sourceRow.next.best.estimate ? " (предварительно)" : ""}
                   </p>
                 )}
                 <p>
@@ -416,7 +416,7 @@ export function Timeline({ data, items, current, banks, setId, mode, access }) {
               access,
             };
           })
-        : data.prices;
+        : data.prices.filter(comparable);
       return { day, ...compare(current, prices, banks, access, mode) };
     });
   const max = Math.max(

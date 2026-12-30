@@ -680,9 +680,12 @@ def test_portfolio_day_and_saved_profile_api():
             "/api/profiles/insights",
             json={"profile": a["presets"][0]["profile"], "bank": "sber"},
         ).json()["custom"]
-        assert custom["rivals"][0]["estimate"] and len(custom["rivals"]) == 1
+        assert custom["estimates"][0]["estimate"] and not custom["rivals"]
+        assert custom["status"] == "preliminary"
+        assert "rank" not in custom and "proposal" not in custom
         assert len(a["days"]) == 1
-        assert len(a["days"]["2026-12-18"]) == 378
+        # 12 missing mandatory fees and 12 ATM estimates have no ranked price.
+        assert len(a["days"]["2026-12-18"]) == 366
         assert (
             len(a["prices"]) == 390
             and sum(bool(r.get("missingFee")) for r in a["prices"]) == 12
@@ -749,7 +752,13 @@ def test_agent_portrait_uses_full_pricing_and_exact_documents():
     result = json.loads(tool(**p, bank="tbank", by_limits=False))
     assert Decimal(result["delta"]) == -21
     assert result["rows"][0]["limits"]["own"] == 100000
-    assert json.loads(tool(**p, bank="sber"))["rows"][1]["estimate"]
+    preliminary = json.loads(tool(**p, bank="sber"))
+    assert preliminary["rows"][1]["estimate"]
+    assert preliminary["delta"] is None
+    assert preliminary["advice"]["status"] == "preliminary"
+    assert "proposal" not in preliminary["advice"]
+    cashless = json.loads(tool(**dict(p, cash=0), bank="sber"))
+    assert cashless["delta"] is not None and "rank" in cashless["advice"]
     assert "error" in json.loads(tool(**p, bank="psb"))
 
 
@@ -1119,3 +1128,57 @@ def test_sber_estimate_needs_local_books_even_with_a_notice():
     assert sources.current(row)
     row["evidence"][0]["url"] = "https://example.org/news"
     assert not sources.current(row)
+
+
+def test_preliminary_offer_remains_visible_outside_the_rank_and_optimizer():
+    s = state()
+    profile = profiles.Profile(**next(profiles.presets())["profile"])
+    rows = profiles.compare(s, profile)
+    alfa = next(
+        x for x in rows if x["bank"] == "alfa" and x["plan"] == "Быстрое развитие"
+    )
+    preliminary = next(x for x in rows if x["bank"] == "sber")
+    verified = next(x for x in rows if x["bank"] == "tbank")
+    assert preliminary["total"] < verified["total"] < alfa["total"]
+    for mode in ("fit", "price"):
+        assert portrait_advice.select([preliminary, verified], mode) is verified
+    baseline = portrait_advice.explain(s, profile, alfa, [verified], [alfa])
+    mixed = portrait_advice.explain(s, profile, alfa, [preliminary, verified], [alfa])
+    assert mixed.pop("estimates") == [portrait_advice.summary(preliminary)]
+    assert mixed == baseline and mixed["rank"] == 2
+    partial = portrait_advice.explain(s, profile, alfa, [preliminary], [alfa])
+    assert partial["status"] == "preliminary" and not partial["rivals"]
+    assert {"rank", "proposal", "alternative"}.isdisjoint(partial)
+
+
+def test_projection_filters_legacy_notice_prices_and_leaves_originals_intact():
+    from copy import deepcopy
+
+    from app import fingerprints
+
+    s = state()
+    p = next(profiles.presets())["profile"]
+    items = [
+        dict(id="cashless", profile=dict(p, cash=0)),
+        dict(id="some-cash", profile=p),
+    ]
+    s["custom_profiles"] = items
+    historical = {
+        f"{key}|sber|Бизнес Прайм|": ["400", 1, "all"]
+        for key in ("ip0", "org2", "some-cash", "cashless", "unknown")
+    }
+    stored = deepcopy(historical)
+    s["profile_days"] = {"2026-12-15": historical}
+    assert set(knowledge.comparable_days(s)["2026-12-15"]) == {
+        "cashless|sber|Бизнес Прайм|"
+    }
+    assert historical == stored
+    prices = list(knowledge.costs(s))
+    old = fingerprints.digest([1, list(profiles.presets(s)), prices])
+    s["profile_insights"] = dict(signature=old, rows={"stale": True})
+    assert "stale" not in knowledge.insights(s, prices)["rows"]
+    knowledge.checkpoint(s, store.now())
+    latest = s["profile_days"][store.now()[:10]]
+    assert [key for key in latest if "|sber|" in key] == ["cashless|sber|Бизнес Прайм|"]
+    assert any(r["estimate"] for r in s["profile_prices"].values())
+    assert historical == stored

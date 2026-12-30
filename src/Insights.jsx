@@ -26,13 +26,16 @@ import {
   pick as selectPrice,
   pricingVersion,
   available,
+  comparable,
   cause,
 } from "./portraitModel";
 const format = (n) =>
   Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
 const signed = (n) => (n > 0 ? "+" : "") + money(n);
 const delta = (a, b) =>
-  a && b ? Math.round((Number(b.total) - Number(a.total)) * 100) / 100 : null;
+  comparable(a) && comparable(b)
+    ? Math.round((Number(b.total) - Number(a.total)) * 100) / 100
+    : null;
 export const preferenceKey = "radar.portraits.v1";
 const arrayOptions = (values) => Object.fromEntries(values.map((v) => [v, v]));
 const bankOptions = (db) =>
@@ -99,14 +102,20 @@ function PriceCell({ quote, field, values }) {
   if (!quote) return <td>—</td>;
   const v = values[field === "transfers" ? "payments" : field];
   const limit = quote.limits?.[field];
-  const amount = (n) => (field === "transfers" ? format(n) + " шт." : money(n));
+  const amount = (n) => (field === "transfers" ? format(n) + " шт." : money(n));
   return (
     <td>
       {money(quote.costs[field])}
       {v > 0 && limit !== undefined && (
         <small>
-          Без комиссии · {limit === null ? "без лимита" : amount(limit)}
-          {limit !== null && v > limit && <> · сверх {amount(v - limit)}</>}
+          {limit === 0 ? (
+            "Без бесплатного лимита"
+          ) : (
+            <>
+              Без комиссии · {limit === null ? "без лимита" : amount(limit)}
+              {limit !== null && v > limit && <> · сверх {amount(v - limit)}</>}
+            </>
+          )}
         </small>
       )}
     </td>
@@ -179,8 +188,9 @@ export function Details({
   const pick = (b, name) => selectPrice(rows, b, name, access);
   const a = pick("alfa", base),
     b = pick(bank, rival);
+  const canCompare = comparable(a) && comparable(b);
   const recommendation = useAdvice(
-    a && b
+    canCompare
       ? {
           profile: values,
           access,
@@ -245,8 +255,8 @@ export function Details({
           поступления. Сначала ИП переводит себе в тот же банк. Другим физлицам
           — по реквизитам в другой банк. Переводы каждого типа равными частями,
           снятие в своём банкомате за один раз или по дням в пределах лимита
-          карты. Без промо, предоплаты, трат по карте и стоимости её выпуска и
-          обслуживания.
+          карты. Без промо, предоплаты и трат по карте. Для ВТБ учитываем
+          ежемесячную плату за одну физическую карту в сумме снятия.
         </p>
       </details>
       {error ? (
@@ -255,7 +265,13 @@ export function Details({
         <p>Рассчитываем…</p>
       ) : (
         <>
-          {a && b && (
+          {b?.estimate && (
+            <p className="productHint">
+              Снятие рассчитано по уведомлению банка. Пока комиссия не
+              подтверждена сборником, сравнение цен и рекомендации недоступны.
+            </p>
+          )}
+          {canCompare && (
             <>
               <p className="portraitReason">{cause(a, b, data.labels)}</p>
               <Advice
@@ -275,21 +291,25 @@ export function Details({
             </>
           )}
           <div className="scroll">
-            <table className="insTable breakdown">
+            <table
+              className="insTable breakdown"
+              aria-label="Состав расходов за месяц"
+              role="table"
+            >
               <thead>
                 <tr>
-                  <th>Состав расходов</th>
-                  <th>
+                  <th scope="col">Состав расходов</th>
+                  <th scope="col">
                     Альфа-Банк<small>{a ? label(a) : "—"}</small>
                   </th>
-                  <th>
+                  <th scope="col">
                     {bank ? bankName(bank) : "Конкурент"}
                     <small>
                       {b ? label(b) : "—"}
                       {b?.estimate && " · предварительно"}
                     </small>
                   </th>
-                  <th>Разница</th>
+                  <th scope="col">Разница</th>
                 </tr>
               </thead>
               <tbody>
@@ -297,7 +317,7 @@ export function Details({
                   .filter(([k]) => k !== "own" || values.segment === "ИП")
                   .map(([k, v]) => (
                     <tr key={k}>
-                      <td>{v}</td>
+                      <td role="rowheader">{v}</td>
                       {[a, b].map((quote, i) => (
                         <PriceCell
                           key={i}
@@ -307,7 +327,7 @@ export function Details({
                         />
                       ))}
                       <td>
-                        {a && b
+                        {canCompare
                           ? signed(
                               Math.round((b.costs[k] - a.costs[k]) * 100) / 100,
                             )
@@ -317,7 +337,7 @@ export function Details({
                   ))}
                 {values.segment === "ИП" && (
                   <tr className="subtotal">
-                    <td>Из них все переводы ФЛ</td>
+                    <td role="rowheader">Все переводы физлицам</td>
                     {[a, b].map((r, i) => (
                       <td key={i}>
                         {r
@@ -326,7 +346,7 @@ export function Details({
                       </td>
                     ))}
                     <td>
-                      {a && b
+                      {canCompare
                         ? signed(
                             Math.round(
                               (Number(b.costs.own) +
@@ -343,7 +363,7 @@ export function Details({
               </tbody>
               <tfoot>
                 <tr>
-                  <td>Итого за месяц</td>
+                  <td role="rowheader">Итого за месяц</td>
                   <td>{a ? money(a.total) : "—"}</td>
                   <td>{b ? money(b.total) : "—"}</td>
                   <td>
@@ -419,6 +439,7 @@ export function Details({
                 >
                   <span>
                     {bankName(r.bank)} · {label(r)}
+                    {r.estimate && " · предварительно"}
                   </span>
                   <b>{money(r.total)}</b>
                   <ChevronRight size={14} />
@@ -464,7 +485,7 @@ export function MonthlyCosts({ data, error }) {
   const item = presets.find((r) => r.id === choice);
   if (!item) return null;
   const p = item.profile;
-  const rows = data.prices.filter((r) => r.profile === choice && available(r));
+  const rows = data.prices.filter((r) => r.profile === choice && comparable(r));
   const prices = [...new Set(rows.map((r) => r.bank))].map((bank) =>
     rows.find((r) => r.bank === bank),
   );

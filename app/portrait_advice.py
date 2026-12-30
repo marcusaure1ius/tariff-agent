@@ -30,6 +30,7 @@ def select(rows, choice):
     return min(
         rows,
         key=lambda r: (
+            bool(r.get("estimate")),
             len(r["paid"]) if choice == "fit" else 0,
             r["total"],
             label(r).casefold(),
@@ -150,15 +151,27 @@ def summary(row):
 
 
 def explain(s, p, a, rivals, alternatives):
-    if not a or a.get("missingFee"):
+    if not a or a.get("missingFee") or a.get("estimate"):
         return dict(status="missing", missing="alfa")
-    rivals = [r for r in rivals if not r.get("missingFee")]
+    # Keep a requested estimate visible, but never optimise a price around it.
+    estimates = [
+        summary(r) for r in rivals if r.get("estimate") and not r.get("missingFee")
+    ]
+    rivals = [r for r in rivals if not r.get("missingFee") and not r.get("estimate")]
     if not rivals:
+        if estimates:
+            return dict(
+                status="preliminary",
+                alfa=summary(a),
+                estimates=estimates,
+                rivals=[],
+                reason="Предварительные оценки исключены из рейтинга. Для расчёта разницы требуется подтверждённая комиссия.",
+            )
         return dict(status="missing", missing="rival")
     rivals = sorted(rivals, key=lambda r: r["total"])
     best = rivals[0]
     gap = a["total"] - best["total"]
-    alt = select(alternatives, "price")
+    alt = select([r for r in alternatives if not r.get("estimate")], "price")
 
     def breakdown(r):
         diff = {
@@ -178,6 +191,7 @@ def explain(s, p, a, rivals, alternatives):
         status="loss" if gap > 0 else "tie" if gap == 0 else "lead",
         alfa=summary(a),
         rivals=[breakdown(r) for r in rivals],
+        **({"estimates": estimates} if estimates else {}),
         rank=1 + sum(r["total"] < a["total"] for r in rivals),
         alternative=dict(
             **summary(alt),
