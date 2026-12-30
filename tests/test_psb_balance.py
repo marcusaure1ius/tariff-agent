@@ -86,6 +86,7 @@ def state(monkeypatch, tmp_path):
         docs.append(
             dict(
                 id="id" + str(i),
+                rows=[],
                 bank="psb",
                 url=url,
                 kind="docx",
@@ -128,6 +129,7 @@ def test_base_only_with_date_specific_evidence(state):
     n = inspect(state)
     assert len(n["proof"]) == 24
     first, second = n["balanceSheets"]
+    assert "supplements" not in first and "supplements" not in second
     assert first["effective"] == "2026-12-28" and second["effective"] == "2027-01-11"
     assert first["rows"][1] == dict(band="Диапазон 1", first=["1", "3.2"], later="2")
     assert second["rows"][1]["first"] == ["1", "3.2", "5"]
@@ -293,3 +295,190 @@ def test_edition_needs_both_verified_original_and_its_text_layer(state, failure)
     elif failure == "rejected":
         doc["rows"] = [{"status": "rejected"}]
     assert inspect(state) is None
+
+
+def refresh_failed(state):
+    prior = dict(state["checks"]["psb"], key="psb")
+    state["check_history"] = [prior]
+    failed = NOW + timedelta(hours=1)
+    state["checks"]["psb"] = dict(
+        date=failed.isoformat(),
+        captureId="failed",
+        files=[],
+        attempts=[
+            dict(
+                url=url,
+                channel="tariffs",
+                state="error",
+                reason="HTTP 403",
+                at=failed.isoformat(),
+            )
+            for url in (*DOCUMENTS, psb.ROOT)
+        ],
+    )
+    return failed
+
+
+def saved_report(state, at):
+    return placements.comparison(
+        state,
+        placements.Comparison(
+            scenario=savings.Scenario(
+                product="savings", start=at.date(), amount=100000, days=80
+            ),
+            banks=["psb"],
+        ),
+        at,
+    )
+
+
+def test_failed_refresh_can_only_show_verified_previous_documents_in_the_archive(state):
+    failed = refresh_failed(state)
+    result = saved_report(state, failed)
+    assert result["rows"] == result["groups"] == result["notices"] == []
+    assert result["compared"] == 0 and len(result["gaps"]) == 1
+    (archive,) = result["archivedNotices"]
+    assert (
+        archive["checkedAt"] == NOW.isoformat()
+        and archive["failedAt"] == failed.isoformat()
+    )
+    assert "HTTP 403" in archive["reason"]
+    assert len(archive["proof"]) == 24 and len(archive["balanceSheets"]) == 2
+    assert (
+        not {"income", "rank", "balanceSelection", "selection", "rate"} & archive.keys()
+    )
+    pair = next(
+        p
+        for p in placements.overview(state, failed)["items"]
+        if p["bank"] == "psb" and p["product"] == "savings"
+    )
+    assert (
+        pair["status"] == "failed" and not pair["complete"] and not pair["comparable"]
+    )
+    assert pair["notice"] is None and pair["archive"]["proof"] == archive["proof"]
+    assert not pair["proof"] and not pair["terms"]
+    # Crossing the effective date cannot promote a saved grid to a live quote.
+    after = saved_report(state, failed + timedelta(days=14))
+    assert not after["notices"] and after["archivedNotices"] == [archive]
+    state["checks"]["psb"] = state["check_history"][0]
+    result = saved_report(state, NOW)
+    assert not result["archivedNotices"] and result["notices"][0]["balanceSelection"]
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "replacement",
+        "hash",
+        "parse",
+        "scope",
+        "collision",
+        "new-bad-parse",
+        "duplicate",
+        "unknown",
+        "missing-receipt",
+        "after",
+        "future",
+        "revoked",
+        "sensitive",
+        "changed",
+        "missing-file",
+        "inactive",
+    ],
+)
+def test_archive_forbids_missing_or_ambiguous_receipts(state, cause):
+    failed = refresh_failed(state)
+    old = state["check_history"][0]
+    current = state["checks"]["psb"]
+    doc = state["docs"][0]
+    if cause == "replacement":
+        old["files"][0]["revision"] = "wrong"
+    elif cause == "hash":
+        doc["hash"] = "0" * 64
+    elif cause == "parse":
+        old["files"][0]["parseFailure"] = "unreadable"
+    elif cause == "scope":
+        old["attempts"][0]["region"] = "Москва"
+    elif cause == "collision":
+        state["check_history"].append(dict(old, captureId="different"))
+    elif cause == "new-bad-parse":
+        state["check_history"].append(
+            dict(
+                old,
+                date=(NOW + timedelta(minutes=30)).isoformat(),
+                attempts=[dict(old["attempts"][0], state="parse_error")],
+            )
+        )
+    elif cause == "duplicate":
+        state["docs"].append(dict(doc))
+    elif cause == "unknown":
+        old["date"] = "unknown"
+        # Use a timestamp accepted by the evidence index but no check date.
+        for item in old["attempts"]:
+            item["at"] = NOW.isoformat()
+    elif cause == "missing-receipt":
+        old.pop("captureId")
+    elif cause == "after":
+        old["date"] = (failed + timedelta(minutes=1)).isoformat()
+        for item in old["attempts"]:
+            item["at"] = NOW.isoformat()
+    elif cause == "future":
+        current["attempts"][0]["at"] = (failed + timedelta(minutes=1)).isoformat()
+    elif cause == "revoked":
+        doc["rows"] = [dict(status="rejected")]
+    elif cause == "sensitive":
+        doc["sensitive"] = True
+    elif cause == "changed":
+        store.pages(doc)[psb.TABLE + "7"] += " | 7% годовых"
+    elif cause == "missing-file":
+        (store.ROOT / "files" / (doc["hash"] + ".docx")).unlink()
+    elif cause == "inactive":
+        doc["active"] = False
+    result = saved_report(state, failed)
+    assert not result["notices"] and not result["archivedNotices"]
+
+
+def test_product_page_alone_cannot_promote_failed_editions_to_live_terms(state):
+    failed = refresh_failed(state)
+    state["checks"]["psb"]["attempts"][-1]["state"] = "ok"
+    result = saved_report(state, failed)
+    assert (
+        result["archivedNotices"] and not result["notices"] and not result["compared"]
+    )
+
+
+@pytest.mark.parametrize("link", DOCUMENTS)
+def test_annex_is_specific_to_pinned_original_and_only_complete_proofs(link):
+    book = SimpleNamespace(
+        item=dict(hash=psb.SUPPLEMENTS[link]),
+        blocks={loc: "fragment " + loc for loc in psb.ANNEX},
+        evidence=lambda loc, text: dict(loc=loc, quote=text),
+    )
+    note = psb.supplements(book, link)
+    assert len(note["proof"]) == len(set(psb.ANNEX)) == 13
+    assert all(x["quote"] == book.blocks[x["loc"]] for x in note["proof"])
+    assert [v["points"] for v in note["newClient"]] == ["3", "1.5"] + (
+        ["3"] if link == NEW else []
+    )
+    assert note["trade"] == "3" and set(note) == {"newClient", "trade", "proof"}
+    assert psb.supplements(book, OLD if link == NEW else NEW) is None
+    missing = psb.ANNEX[-1]
+    del book.blocks[missing]
+    assert psb.supplements(book, link) is None
+    book.blocks[missing] = "note"
+    book.item["hash"] = "0" * 64
+    assert psb.supplements(book, link) is None
+    book.item.clear()
+    assert psb.supplements(book, "unknown") is None
+
+
+def test_invalid_annex_anchor_cannot_supply_add_ons():
+    def unavailable(_loc, _text):
+        raise ValueError("No original")
+
+    book = SimpleNamespace(
+        item=dict(hash=psb.SUPPLEMENTS[OLD]),
+        blocks=dict.fromkeys(psb.ANNEX, "phrase"),
+        evidence=unavailable,
+    )
+    assert psb.supplements(book, OLD) is None

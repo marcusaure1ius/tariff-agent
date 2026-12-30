@@ -20,6 +20,7 @@ import TaskEditor, {
   days,
   formats,
   conditions,
+  rankOf,
   fees,
   notices,
   noticeOf,
@@ -257,7 +258,7 @@ function Summary({ row, runId, busy, change, edit }) {
           <small>{t.group || "Банки"}</small>
           <strong>
             {t.banks.map((k) => bankName(k)).join(", ") ||
-              (t.condition?.kind === "rank"
+              (rankOf(t.condition?.kind) || t.condition?.fee
                 ? "Все банки"
                 : "По цели исследования")}
           </strong>
@@ -293,8 +294,12 @@ function Summary({ row, runId, busy, change, edit }) {
               ? " · " +
                 bankName(t.condition.bank) +
                 " · " +
-                t.condition.threshold +
-                (t.condition.kind === "rank" ? "" : " %")
+                String(t.condition.threshold).replace(".", ",") +
+                (rankOf(t.condition.kind)
+                  ? t.portfolio
+                    ? " по расходам на РКО"
+                    : " по доходу"
+                  : " %")
               : ""}
         </p>
       )}

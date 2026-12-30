@@ -5,6 +5,7 @@ const names = {
   map: "Дорожная карта",
   board: "Канбан",
   releases: "Релизы",
+  quality: "Приёмка",
 };
 const labels = {
   todo: "Бэклог",
@@ -155,6 +156,111 @@ function sweepDetails(state) {
   </section>`;
 }
 
+const directions = {
+  rko: "РКО",
+  savings: "Накопительные счета",
+  deposit: "Депозиты",
+  overnight: "Овернайт",
+  tax: "Налоговые копилки",
+};
+const indicators = {
+  numbers: "Числа и единицы",
+  mapping: "Сопоставление условий",
+  extraction: "Полнота извлечения",
+  changes: "Выявление изменений",
+  news_precision: "Точность Market Watch",
+  news_recall: "Полнота Market Watch",
+};
+function coveragePanel(sample) {
+  const head =
+    '<section class="panel reach" aria-label="Покрытие источников"><h2>Покрытие источников</h2>';
+  if (sample?.state !== "present")
+    return `${head}<p class="context">${sample?.state === "invalid" ? "Отчёт неполный или относится к другой сборке. Нужна повторная сверка." : "Для этой сборки ещё нет снимка с тестового стенда."}</p></section>`;
+  const columns = [
+    "Со ссылкой",
+    "Для сравнения",
+    "Прочитано",
+    "Ошибки",
+    "Осталось",
+    "Сигналы",
+    "Сверки",
+  ];
+  const item = (v, total) => `<b>${esc(v)}</b> <span>/ ${esc(total)}</span>`;
+  return `${head}<p class="context">20 банков · ${esc(date(sample.at))}</p>
+  <table><thead><tr><th scope="col">Направление</th>${columns.map((s) => `<th scope="col">${s}</th>`).join("")}</tr></thead><tbody>
+  ${Object.entries(directions)
+    .map(([k, title]) => {
+      const r = sample.rows[k];
+      return `<tr><th scope="row">${title}</th>${[item(r.sourced, 20), item(r.comparable, 20), item(r.read, r.links), esc(r.errors), esc(r.links - r.read - r.errors), esc(r.news), r.checks ? item(r.passed, r.checks) : "—"].map((v, i) => `<td data-label="${columns[i]}" class="${(i === 3 && r.errors > 0) || (i === 6 && r.passed < r.checks) ? "warn" : ""}">${v}</td>`).join("")}</tr>`;
+    })
+    .join("")}</tbody></table>
+  <p class="context">Для сравнения подходят банки с подтверждёнными условиями на дату снимка. В «Осталось» входят отложенные адреса и ссылки без результата. Один адрес может относиться к разным продуктам. Сверки показывают результат на знакомых примерах.</p>
+  <div class="pressSummary"><strong>Market Watch</strong> · ${esc(sample.selected)} сигналов из ${esc(sample.total)} публикаций. Объяснение отбора есть у ${esc(sample.explained)}. Новость может касаться нескольких продуктов.</div></section>`;
+}
+function independentPanel(q) {
+  const result = q.independent;
+  const notes = {
+    unsealed:
+      "Независимая выборка ещё не утверждена. Сначала эксперты проверяют спорные случаи и часть совпавших ответов моделей.",
+    absent: "Выборка утверждена. На этой сборке ещё нет данных для проверки.",
+    invalid:
+      "Проверка выборки не завершилась. Для этой сборки требуется повторная оценка.",
+    measured:
+      "Раскройте показатель, чтобы увидеть результат каждого направления.",
+  };
+  const measured = result.state === "measured";
+  const reading = (key, k) => {
+    const v = measured ? result.rows[k][key] : null;
+    return typeof v?.ratio === "number" ? v : null;
+  };
+  const keys = Object.keys(indicators);
+  const products = Object.keys(directions);
+  const all = keys
+    .flatMap((key) => products.map((k) => reading(key, k)))
+    .filter(Boolean);
+  const passed = all.filter((v) => v.passed).length;
+  const fields = keys.map((key) => {
+    const spec = q.limits[key];
+    const records = products.map((k) => reading(key, k));
+    const seen = records.filter(Boolean).length;
+    const accepted = records.filter((v) => v?.passed).length;
+    const rows = products.map((k, i) => {
+      const m = records[i];
+      const value = !m
+        ? "Не измерено"
+        : (100 * m.ratio).toLocaleString("ru-RU", {
+            maximumFractionDigits: 3,
+          }) + " %";
+      const size = !m
+        ? ""
+        : `<span>${esc(m.total)} наблюдений · ${esc(m.clusters)} групп · эффективный объём ${Math.floor(m.effective)}</span>`;
+      const state = !m
+        ? ""
+        : m.passed
+          ? "Пройдено"
+          : m.deficit > 0
+            ? `Не хватает ${esc(m.deficit)}`
+            : "Ниже порога";
+      return `<div class="measure"><div><b>${directions[k]}</b>${size}</div><div>${value}${state ? `<span class="${m.passed ? "pass" : "warn"}">${state}</span>` : ""}</div></div>`;
+    });
+    return `<details data-rel="qa-${key}"><summary><strong>${indicators[key]}</strong><span>от ${esc(spec.threshold)} %</span><span>от ${esc(spec.minimum)}</span><b class="${accepted === 5 ? "pass" : seen ? "warn" : ""}">${seen ? `${accepted} из 5` : "—"}</b></summary><div class="readings">${rows.join("")}</div></details>`;
+  });
+  return `<section class="panel thresholds" aria-label="Независимая оценка"><h2>Независимая оценка</h2>
+ <p class="context">Измерено ${all.length} из ${keys.length * products.length} · ${all.length ? `пройдено ${passed}` : "точность пока неизвестна"}</p>
+ <p class="seal">${esc(notes[result.state] || notes.invalid)}</p>
+ <div class="metricHead"><span>Показатель</span><span>Порог</span><span>Объём</span><span>Прошли</span></div>${fields.join("")}
+ <p class="context">Каждый порог и минимальный объём применяются отдельно к пяти направлениям. Повторы из одной редакции уменьшают эффективный объём. Прочерк означает, что измерения пока нет.</p></section>`;
+}
+function quality() {
+  const t = data.github?.technical;
+  if (!t?.quality || !/^[a-f0-9]{40}$/.test(t.revision))
+    return `<section class="panel"><h2>Нет отчёта о качестве</h2><p>После первой сверки здесь появятся результаты по каждому направлению.</p></section>${technicalPanel()}`;
+  const q = t.quality;
+  return `<div class="acceptance"><div class="qaStamp"><span>Сборка ${link("/commit/" + t.revision, t.revision.slice(0, 12))} · ${esc(date(t.at))}</span>${stageLink}</div>
+ ${coveragePanel(q.coverage)}
+ <div class="qaColumns"><div>${independentPanel(q)}<section class="panel decision"><h2>Решение о выпуске</h2><p>Выпуск требует всех технических проверок, независимой оценки и личного подтверждения владельца.</p><button class="link" data-id="REL-001">Критерии выпуска ${icon("arrow")}</button></section></div>${technicalPanel()}</div></div>`;
+}
+
 function technicalPanel() {
   const state = data.github?.technical;
   if (!state?.statuses || !/^[a-f0-9]{40}$/.test(state.revision)) return "";
@@ -244,6 +350,7 @@ function technicalPanel() {
       .join("")}
     ${sweepDetails(state)}
     <p class="source">Прочерк означает, что для этой сборки нет отчёта. Для выпуска нужны независимая оценка по пяти направлениям и решение владельца.</p>
+    ${view === "overview" ? `<button class="link" data-view="quality">Покрытие и качество ${icon("arrow")}</button>` : ""}
   </section>`;
 }
 
@@ -472,7 +579,7 @@ function render() {
   $("nav").innerHTML = Object.keys(names)
     .map(
       (k, i) =>
-        `<button data-view="${k}" class="${k === view ? "active" : ""}">${icon(["grid", "map", "board", "tag"][i])}${names[k]}</button>`,
+        `<button data-view="${k}" class="${k === view ? "active" : ""}">${icon(["grid", "map", "board", "tag", "grade"][i])}${names[k]}</button>`,
     )
     .join("");
   $("#stages").innerHTML =
@@ -484,11 +591,12 @@ function render() {
       )
       .join("");
   $("h1").textContent = names[view];
+  $("#searchbox").hidden = view === "quality";
   const ts = selectedRows();
   const filter = (name, title, value, items) =>
     `<select id="${name}" aria-label="${title}"><option value="">${title}</option>${items.map(([k, v]) => `<option value="${k}" ${k === value ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
   $("#filters").innerHTML =
-    view === "overview"
+    view === "overview" || view === "quality"
       ? ""
       : `<div class="filter">${filter(
           "version",
@@ -496,9 +604,12 @@ function render() {
           version,
           data.releases.map((r) => [r.version, r.version + " · " + r.title]),
         )}${filter("epic", "Все эпики", epic, Object.entries(data.epics))}<span class="note">${ts.length} из ${data.tasks.length}</span>${epic || version || $("#q").value ? '<button class="link" data-clear>Сбросить</button>' : ""}</div>`;
-  $("#page").innerHTML = ts.length
-    ? { overview, map: road, board, releases }[view](ts)
-    : empty("По этому запросу задач нет");
+  $("#page").innerHTML =
+    view === "quality"
+      ? quality()
+      : ts.length
+        ? { overview, map: road, board, releases }[view](ts)
+        : empty("По этому запросу задач нет");
   const conflicts = Object.entries(data.github.tasks || {}).filter(
     ([, v]) => v.conflict,
   );
@@ -555,7 +666,12 @@ $("#filters").addEventListener("change", (e) => {
   render();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "/" && !selected && e.target.tagName !== "INPUT") {
+  if (
+    e.key === "/" &&
+    view !== "quality" &&
+    !selected &&
+    e.target.tagName !== "INPUT"
+  ) {
     e.preventDefault();
     $("#q").focus();
   }
@@ -578,7 +694,7 @@ if (location.protocol !== "file:")
         );
         data = next;
         render();
-        if (view === "map" || view === "overview")
+        if (["map", "overview", "quality"].includes(view))
           document
             .querySelectorAll("details")
             .forEach((e) => (e.open = expanded.includes(e.dataset.rel)));

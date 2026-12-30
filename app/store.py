@@ -106,30 +106,50 @@ def save_text(sha, content):
 def initialize():
     db.initialize()
     with LOCK:
-        raw = LOCK.read()
-        if db.url() and not raw:
-            raw = db.local_read(ROOT)
-        s = defaults(raw)
-        if not s.get("version"):
-            if s["schedule"].get("days") == []:
-                s["schedule"].update(time="06:00", days=list(range(7)))
-            s["schedule"].setdefault("publish", "09:00")
-            for d in s["docs"]:
-                text = pages(d)
-                d["start"] = terms.effective("\n".join(list(text.values())[:2]))
-                for r in d["rows"]:
-                    terms.prepare(r, d)
-                    if d["bank"] == "ozon" and "юридического лица" in r["quote"]:
-                        r["segment"] = "ЮЛ"
-                    if "Москва" in r["plan"]:
-                        r["region"] = "Москва"
-                db.index(d["id"], text)
-            s["version"] = 2
-        SERVICES.update(s["custom_services"])
-        commit(s)
+        # On an initialized database only the schedule can need defaults.
+        # Leave documents, users, queues and monitoring history in PostgreSQL.
+        meta = LOCK.read("version", "custom_services", "schedule") if db.url() else {}
+        if meta.get("version"):
+            existing = LOCK.collections()
+            current = defaults(meta)
+            SERVICES.update(current["custom_services"])
+            commit(
+                {
+                    k: v
+                    for k, v in current.items()
+                    if k == "schedule" or k not in existing
+                }
+            )
+        else:
+            _initialize_data()
     from . import polza
 
     polza.bootstrap()
+
+
+def _initialize_data():
+    """Initial import, file storage and unversioned data still need the full state."""
+    raw = LOCK.read()
+    if db.url() and not raw:
+        raw = db.local_read(ROOT)
+    s = defaults(raw)
+    if not s.get("version"):
+        if s["schedule"].get("days") == []:
+            s["schedule"].update(time="06:00", days=list(range(7)))
+        s["schedule"].setdefault("publish", "09:00")
+        for d in s["docs"]:
+            text = pages(d)
+            d["start"] = terms.effective("\n".join(list(text.values())[:2]))
+            for r in d["rows"]:
+                terms.prepare(r, d)
+                if d["bank"] == "ozon" and "юридического лица" in r["quote"]:
+                    r["segment"] = "ЮЛ"
+                if "Москва" in r["plan"]:
+                    r["region"] = "Москва"
+            db.index(d["id"], text)
+        s["version"] = 2
+    SERVICES.update(s["custom_services"])
+    commit(s)
 
 
 def source_key(url):

@@ -181,7 +181,9 @@ def test_board_projects_only_known_statuses_for_current_commit(tmp_path, monkeyp
     first = rendered[-1]
     assert first["tasks"] == {"QA-005": {"issue": 37}}
     snapshot = first["technical"]
-    assert set(snapshot) == {"revision", "at", "statuses"}
+    assert set(snapshot) == {"revision", "at", "statuses", "quality"}
+    assert snapshot["quality"]["coverage"] == {"state": "absent"}
+    assert set(snapshot["quality"]["limits"]) == set(quality.LIMITS)
     assert snapshot["revision"] == REV
     statuses = snapshot["statuses"]
     assert set(statuses) == quality.SUITES | quality.CRITICAL

@@ -82,7 +82,11 @@ def observation_log(versions):
                     validTo=offer.end,
                 )
             )
-    unique = {(row["id"], row["hash"]): row for row in rows}
+    # A prior publication may also attest the date of its successor.
+    # Keep the dates of its own offer when it appears as evidence twice.
+    unique = {}
+    for row in rows:
+        unique.setdefault((row["id"], row["hash"]), row)
     return sorted(
         unique.values(),
         key=lambda row: observations.instant(row["first"]),
@@ -434,6 +438,14 @@ def comparison(s, query: Comparison, now=None):
             for bank, v in pairs.items()
             if bank not in seen
             and v.get("notice")
+            and scenario.currency == "RUB"
+            and scenario.start == now.date()
+        ],
+        archivedNotices=[
+            dict(v["archive"], bank=bank, bankName=banks[bank])
+            for bank, v in pairs.items()
+            if bank not in seen
+            and v.get("archive")
             and scenario.currency == "RUB"
             and scenario.start == now.date()
         ],

@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { api, Btn, date, External, Logo, Panel, Select, useApp } from "./ui";
 import "./savings.css";
-import { PlacementDesk, PublicTerms } from "./PlacementDesk";
+import { ArchivedTerms, PlacementDesk, PublicTerms } from "./PlacementDesk";
 import { titles } from "./placementModel";
 
 const labels = {
@@ -104,6 +104,11 @@ export function CoveragePanel({ row, onCompare }) {
           <button className="link" onClick={() => go("matrix", row.bank)}>
             Перейти в матрицу РКО <ArrowRight size={16} />
           </button>
+        )}
+        {row.archive && (
+          <ArchivedTerms
+            archive={{ ...row.archive, bank: row.bank, bankName: row.bankName }}
+          />
         )}
         {row.notice && (
           <section>

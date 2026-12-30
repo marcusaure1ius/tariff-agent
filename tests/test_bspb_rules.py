@@ -13,7 +13,9 @@ from app import official_pages, placement_terms, sources
 from app.savings import Scenario, calculate
 
 
-def projection(rows, *, visible="", url=b.REGISTER, tab_name="Правила и условия"):
+def projection(
+    rows, *, visible="", url=b.REGISTER, tab_name="Правила и условия", raw=False
+):
     tab = dict(
         name=tab_name,
         page_tab=dict(
@@ -34,6 +36,8 @@ def projection(rows, *, visible="", url=b.REGISTER, tab_name="Правила и 
         + json.dumps(state, ensure_ascii=False)
         + "</script></body></html>"
     )
+    if raw:
+        return html
     return official_pages.sample(html, dict(kind="terms", url=b.REGISTER), url)["text"]
 
 
@@ -205,3 +209,39 @@ def test_no_rate_from_a_second_or_failed_grid():
     g.blocks[b.PANEL] += "\n" + g.blocks[b.PANEL]
     offers, issues = placement_terms.extract([a, f, r, g], now=NOW)
     assert issues == [g] and len(offers) == 1 and not offers[0].rules.base
+
+
+@pytest.mark.parametrize(
+    "mode", ["same", "redirect", "replaced", "unconfirmed", "different"]
+)
+def test_index_with_browser_capture_never_mixes_two_documents(mode, monkeypatch):
+    from hashlib import sha256
+
+    from app import crawl
+
+    direct = projection(
+        [entry(status="ARCHIVE" if mode == "unconfirmed" else "ACTIVE")], raw=True
+    )
+    thin = "<main><h1>Тарифы РКО для бизнеса</h1><p>Стоимость обслуживания в новом интерфейсе</p></main>"
+    if mode == "different":
+        thin = projection([entry(startDate="2027-01-01")], raw=True)
+    if mode == "replaced":
+        direct = projection([entry()], visible="Условия до замены", raw=True)
+        thin = projection([entry()], visible="Заменено на новые тарифы", raw=True)
+    profile = next(x for x in sources.inventory({}, "bspb") if x["url"] == b.REGISTER)
+    monkeypatch.setattr(crawl, "inventory", lambda *_: [profile])
+    monkeypatch.setattr(crawl, "fetch_retry", lambda u, d: (direct.encode(), u))
+    monkeypatch.setattr(
+        crawl.Browser,
+        "visit",
+        lambda self, u, *args: (thin, b.SERVICE if mode == "redirect" else u, {}),
+    )
+    result = crawl.collect("bspb", {}, lambda *args: pytest.fail("unexpected file"))
+    [saved] = result["officialPages"]
+    assert (b.REGISTRY_ROW in saved["text"]) == (mode in ("same", "replaced"))
+    assert ("новом интерфейсе" in saved["text"]) == (
+        mode in ("redirect", "unconfirmed")
+    )
+    assert ("Заменено" in saved["text"]) == (mode == "replaced")
+    assert "DO_NOT_STORE" not in saved["text"]
+    assert saved["hash"] == sha256(saved["text"].encode()).hexdigest()

@@ -95,7 +95,12 @@ def test_only_when_receipt_page_layout_and_period_match(example, monkeypatch):
             for k in refs.values()
             for r in k
         )
-    monkeypatch.setattr(main.snapshots, "read", lambda *args: deepcopy(s))
+
+    def public_facts(*keys, facts=False):
+        assert "check_history" in keys and facts
+        return deepcopy(s)
+
+    monkeypatch.setattr(main.snapshots, "read", public_facts)
     actual = main.compare(main.Compare(region="Москва", detail=True))
     assert actual["references"]["ubrr"] == refs
     assert not actual["rows"] and not actual["zones"]

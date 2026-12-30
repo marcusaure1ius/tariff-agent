@@ -441,6 +441,90 @@ try {
     0,
   );
   await regional.getByRole("button", { name: "Отменить", exact: true }).click();
+  await prompt.fill(
+    "Сравни депозиты Альфы и ВТБ. Сообщай, если ставка ВТБ не ниже 10,5%.",
+  );
+  await taskAction("Заполнить из текста");
+  const metricForm = guest.locator(".taskEditor");
+  const metricKind = metricForm.getByLabel("Условие", { exact: true });
+  const targetBank = metricForm.getByLabel("Наблюдаемый банк", { exact: true });
+  const percent = metricForm.getByLabel("Порог ставки, %");
+  const confirmMetric = metricForm.getByRole("button", {
+    name: "Подтвердить расписание",
+  });
+  assert.equal(await targetBank.inputValue(), "vtb");
+  assert.equal(await metricKind.inputValue(), "rate_at_least");
+  assert.equal(await percent.inputValue(), "10.5");
+  assert.equal(await targetBank.locator("option").count(), 3);
+  await percent.fill("8.125");
+  await metricKind.selectOption("rate_below");
+  assert.equal(await targetBank.inputValue(), "vtb");
+  assert.equal(await percent.inputValue(), "8.125");
+  await metricKind.selectOption("rank_enter");
+  assert.equal(await targetBank.inputValue(), "vtb");
+  assert.equal(await confirmMetric.isDisabled(), true);
+  await metricForm.getByLabel("Граница топа").fill("1");
+  await metricKind.selectOption("rank");
+  assert.equal(await metricForm.getByLabel("Граница топа").inputValue(), "1");
+  assert.equal(await confirmMetric.isEnabled(), true);
+  await metricForm
+    .getByRole("button", { name: "Отменить", exact: true })
+    .click();
+  await prompt.fill(
+    "Сравни депозиты Альфы и ВТБ. Сообщай, если ставка ниже 10,5%.",
+  );
+  await taskAction("Заполнить из текста");
+  assert.equal(await metricKind.inputValue(), "changed");
+  assert.equal(await confirmMetric.isDisabled(), true);
+  await metricForm.getByLabel("Сообщать о любом изменении материалов").check();
+  assert.equal(await confirmMetric.isEnabled(), true);
+  await metricKind.selectOption("rate_below");
+  assert.equal(await targetBank.inputValue(), "");
+  assert.equal(await percent.inputValue(), "");
+  assert.equal(await confirmMetric.isDisabled(), true);
+  await targetBank.selectOption("vtb");
+  await percent.fill("10.5");
+  assert.equal(await confirmMetric.isEnabled(), true);
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await capture(guest, "task-limits");
+  await metricForm
+    .getByRole("button", { name: "Отменить", exact: true })
+    .click();
+  for (const pct of ["0,2", "2"]) {
+    const dictated =
+      "Проверь тарифы проколу Альфа-банк и Сберра. Сообщи, если комиссия за перевод физическому лицу превысит " +
+      pct +
+      "%.";
+    const corrected = speechHints(speechHints(dictated)[0].next)[0].next;
+    assert.equal(
+      corrected,
+      "Проверь тарифы по РКО у Альфа-Банка и Сбера. Сообщи, если комиссия за перевод физическому лицу превысит " +
+        pct +
+        "%.",
+    );
+  }
+  assert.equal(
+    speechHints("Тарифы проколу Альфа-Банка")[0].next,
+    "Тарифы по РКО у Альфа-Банка",
+  );
+  for (const literal of [
+    "Договор относится к проколу покрытия.",
+    "Сравнивая верный курс, проверь тарифы у конкурентов.",
+    "Проверь тарифы по проколу колеса",
+  ]) {
+    assert.deepEqual(speechHints(literal), []);
+  }
+  assert.equal(
+    speechHints(
+      "Сравнивая верный на 50 миллионов рублей у основных конкурентов.",
+    )[0].next,
+    "сравнивай овернайт на 50 миллионов рублей у основных конкурентов.",
+  );
   let voiceExample =
     "Каждый будний день в 9 часов 30 минут, сравнивая вернейт на 50 миллионов рублей у основных конкурентов. Сообщай, если Альфа выпадет из стройки.";
   assert.equal(

@@ -1,5 +1,33 @@
 import assert from "node:assert/strict";
 
+async function checkSupplements(section) {
+  const extra = section.locator(".plSupplement");
+  await extra.waitFor();
+  assert.match(await extra.innerText(), /сноске 3/);
+  const open = extra.locator(":scope > details > summary");
+  await open.click();
+  assert.deepEqual(await extra.locator(".plBonusRates dd").allTextContents(), [
+    "+3%",
+    "+1,5%",
+    "+3%",
+  ]);
+  assert.match(await extra.innerText(), /с 11\.01\.2027/);
+  assert.match(await extra.innerText(), /не суммирует их/);
+  const proof = extra.locator("details details > summary");
+  await proof.click();
+  assert.equal(await extra.locator("dt").count(), 29);
+  assert.equal(await extra.locator(".plBalanceSource").count(), 2);
+  assert.equal(
+    await extra
+      .locator(".plBalanceSource")
+      .getByText("Таблица 6 · строка 4", { exact: true })
+      .count(),
+    2,
+  );
+  await proof.click();
+  await open.click();
+}
+
 // Regression for the two published grids. A simulated preview must never
 // be used as a stage receipt. Run against live evidence before 11 January.
 export async function checkPsb(page) {
@@ -8,6 +36,7 @@ export async function checkPsb(page) {
     .filter({ hasText: "«Деньги в деле»" });
   const panel = section.locator(".plBalanceSheets");
   await panel.waitFor({ timeout: 19000 });
+  await checkSupplements(section);
   const rates = panel.locator(".plBaseRates b");
   assert.deepEqual(await rates.allTextContents(), [
     "13,5%",
@@ -49,7 +78,7 @@ export async function checkPsb(page) {
   }
   await page.setViewportSize(size);
   await section.locator(":scope > details > summary").click();
-  const originals = section.locator(".plBalanceSource");
+  const originals = section.locator(":scope > details .plBalanceSource");
   assert.equal(await originals.count(), 2);
   assert.equal(await originals.locator("dl dt").count(), 24);
   for (const [i, start] of ["28122026", "11012027"].entries()) {
@@ -61,6 +90,87 @@ export async function checkPsb(page) {
         ".docx",
     );
   }
+}
+
+export async function checkPsbArchive(page) {
+  const archive = page
+    .locator(".plArchive")
+    .filter({ hasText: "«Деньги в деле»" });
+  const head = archive.locator(":scope > summary");
+  await head.waitFor({ timeout: 19000 });
+  assert.match(await head.innerText(), /Архив .*проверка/);
+  assert.equal(await archive.evaluate((x) => x.open), false);
+  assert.equal(
+    await page
+      .getByLabel("Ориентиры с сайтов банков", { exact: true })
+      .getByText(/«Деньги в деле»/)
+      .count(),
+    0,
+  );
+  await head.click();
+  assert.match(await archive.innerText(), /Актуальность не подтверждена/);
+  assert.match(await archive.innerText(), /Последняя попытка/);
+  assert.equal(await archive.locator("mark, .plBaseRates").count(), 0);
+  await checkSupplements(archive);
+  const versions = archive.locator(".plBalanceSheets > details");
+  assert.equal(await versions.count(), 2);
+  for (const [i, stamp] of ["28.12.2026", "11.01.2027"].entries()) {
+    const row = versions.nth(i);
+    const title = row.locator("summary");
+    assert((await title.innerText()).includes("Редакция с " + stamp));
+    await title.click();
+    assert.equal(await row.locator("tbody tr").count(), 4);
+    assert.equal(await row.locator("thead th").count(), 4 + i);
+    assert.match(await row.innerText(), /13,5%/);
+  }
+  assert.doesNotMatch(
+    await archive.innerText(),
+    /Действует с|Открытие сегодня|действующей шкале/,
+  );
+  const size = page.viewportSize();
+  for (const width of [size.width, 390, 320]) {
+    await page.setViewportSize({ width, height: 860 });
+    await archive.scrollIntoViewIfNeeded();
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    );
+    for (const table of await archive.locator(".plScroll").all()) {
+      assert(
+        await table.evaluate(
+          (node) => node.scrollWidth <= node.clientWidth + 1,
+        ),
+      );
+    }
+    await archive.screenshot({
+      path: ".local/reports/psb-archive-" + width + ".png",
+    });
+  }
+  await page.setViewportSize(size);
+  await archive
+    .getByText("Сохранённые документы и фрагменты", { exact: true })
+    .click();
+  assert.equal(
+    await archive
+      .locator(":scope > .plNotice > details .plBalanceSource dl dt")
+      .count(),
+    24,
+  );
+  const sources = await archive
+    .locator(":scope > .plNotice > details")
+    .getByRole("link", { name: /Сайт банка/ })
+    .evaluateAll((items) => items.map((i) => i.href));
+  assert.deepEqual(
+    sources,
+    ["28122026", "11012027"].map(
+      (d) =>
+        "https://www.psbank.ru/qpstorage/psb/images/business/deposits/dengi_v_dele/tarify_s_" +
+        d +
+        ".docx",
+    ),
+  );
+  await head.click();
 }
 
 // Service tariffs in RKO books cannot establish an APR or a new connection.

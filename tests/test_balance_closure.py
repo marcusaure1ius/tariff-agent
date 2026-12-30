@@ -223,3 +223,151 @@ def test_similar_download_paths_must_not_borrow_rates(doc, change):
     if change == "press":
         item["channel"] = "news"
     assert not placement_data.prepare(dict(docs=[item])).files
+
+
+@pytest.fixture
+def handbooks(doc, tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    from app import fingerprints, store
+    from app.source_map import DELO_JANUARY
+
+    monkeypatch.setattr(store, "ROOT", tmp_path)
+    (tmp_path / "files").mkdir()
+
+    doc.blocks["Стр. 1"] += "\n" + delo_balance.TRANSITION
+    copy = {"Стр. 1": "Справочник по состоянию на 01 января 2027 г."}
+    for n in (174, 187, 188, 271):
+        copy[f"Стр. {n + 1}"] = doc.blocks[f"Стр. {n}"]
+    copy["Стр. 272"] = copy["Стр. 272"].replace("3,0% 4,0%", "3,5% 4,2%")
+    item = dict(doc.item, id="next", url=DELO_JANUARY)
+    later = placement_data.Material(
+        "delo", ("savings",), "book", item, dict(doc.attempt, url=DELO_JANUARY)
+    )
+    later.__dict__["blocks"] = copy
+    monkeypatch.setattr(
+        delo_balance,
+        "JANUARY_LAYOUT",
+        {n: delo_balance.digest(copy[f"Стр. {n}"]) for n in (175, 188, 189, 272)},
+    )
+    for m, attr in ((doc, "ANNOUNCED"), (later, "JANUARY")):
+        blob = json.dumps(m.blocks).encode()
+        key = hashlib.sha256(blob).hexdigest()
+        m.item["hash"] = key
+        monkeypatch.setattr(delo_balance, attr, key)
+        (tmp_path / "files" / (key + ".pdf")).write_bytes(blob)
+        monkeypatch.setattr(fingerprints, "scans", lambda *_: {})
+        fingerprints.describe(
+            m.item, fingerprints.manifest(tmp_path, m.item, m.blocks, blob)
+        )
+    return doc, later
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_delo_dated_announcement_is_enough_only_with_both_originals(handbooks, reverse):
+    base, new = handbooks
+    pair = [new, base] if reverse else [base, new]
+    offers, issues = placement_terms.extract(pair, now=NOW)
+    assert len(offers) == 6 and not issues
+    groups = placement_terms.group_offers(offers)
+    assert len(groups) == 3
+    versions = groups["delo-balance-1"]
+    previous, bad = placement_terms.choose(versions, date(2026, 12, 31))
+    assert not bad and previous.start is None and previous.end == date(2026, 12, 31)
+    assert previous.proof[0]["loc"] == "Стр. 271"
+    assert previous.rules.base.tiers[1].rate == Decimal(3)
+    assert previous.proof[-1]["quote"] == delo_balance.TRANSITION
+    chosen, bad = placement_terms.choose(versions, date(2027, 1, 1))
+    assert not bad and chosen.start == date(2027, 1, 1) and chosen.end is None
+    assert (
+        chosen.proof[0]["loc"] == "Стр. 272"
+        and chosen.proof[0]["hash"] == new.item["hash"]
+    )
+    assert chosen.proof[-1]["hash"] == base.item["hash"]
+    assert chosen.rules.base.tiers[1].rate == Decimal("3.5")
+    assert chosen.quality(NOW)[0] == "estimate"
+    assert [when for when, _, _ in placement_terms.points(versions)] == [
+        date(2027, 1, 1)
+    ]
+    assert not list(placement_terms.current_facts(offers, issues, NOW))
+    observations = placements.observation_log(versions)
+    assert len(observations) == 2
+    old = next(row for row in observations if row["id"] == "book")
+    assert old["validFrom"] is None and old["validTo"] == date(2026, 12, 31)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "missing",
+        "withdrawn",
+        "duplicate",
+        "tampered",
+        "text",
+        "unknown",
+        "rejected",
+        "redirect",
+        "scope",
+    ],
+)
+def test_delo_never_returns_expired_sheet_when_new_edition_cannot_be_verified(
+    handbooks, tmp_path, problem
+):
+    base, new = handbooks
+    materials = [base, new]
+    if problem == "missing":
+        materials.pop()
+    elif problem == "withdrawn":
+        new.item["active"] = False
+    elif problem == "duplicate":
+        materials.append(new)
+    elif problem == "tampered":
+        (tmp_path / "files" / (new.item["hash"] + ".pdf")).write_bytes(b"changed")
+    elif problem == "text":
+        new.blocks["Стр. 272"] = new.blocks["Стр. 272"].replace("3,5%", "9,0%")
+    elif problem == "unknown":
+        new.item["hash"] = "e" * 64
+    elif problem == "rejected":
+        new.item["rows"] = [dict(status="rejected")]
+    elif problem == "redirect":
+        new.item.update(source=new.url, url="https://example.org/other.pdf")
+    elif problem == "scope":
+        new.item["profile"] = {"region": "Казань"}
+    offers, issues = placement_terms.extract(materials, now=NOW)
+    assert len(offers) == 3
+    assert not any(o.applies(date(2027, 1, 1)) for o in offers)
+    if problem not in ("missing", "withdrawn"):
+        assert new in issues
+
+
+def test_delo_never_deduces_an_effective_date_from_a_future_cover_alone(handbooks):
+    base, new = handbooks
+    assert placement_terms.extract([new]) == ([], [new])
+    base.blocks["Стр. 1"] = "Справочник по состоянию на 12 декабря 2026 г."
+    offers, issues = placement_terms.extract([base, new])
+    assert issues and all(o.start is None for o in offers)
+
+
+def test_delo_registered_document_is_a_single_explicit_destination(monkeypatch):
+    from app import bank_tls, collect, sources
+    from app.source_map import DELO_JANUARY as url
+
+    monkeypatch.setenv("RADAR_BANK_TLS", "1")
+    assert bank_tls.enabled_for(url)
+    assert collect.trusted(url, ["delo.ru"])
+    assert not collect.trusted(url, ["other.ru"])
+    assert not any(
+        collect.trusted(u, ["delo.ru"])
+        for u in (
+            url + "?download",
+            url + "#1",
+            url + "/another",
+            url.replace("cdn.", "test."),
+        )
+    )
+    assert sources.owner({}, url) == "delo"
+    [configured] = [
+        item for item in sources.inventory({}, "delo") if item["url"] == url
+    ]
+    assert configured["kind"] == "file" and configured["directions"] == ["savings"]

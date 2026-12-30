@@ -40,7 +40,10 @@ export const noticeOf = (t) =>
     : t.condition && t.notify !== "always"
       ? "condition"
       : "always";
-const metricOf = (kind) => ["rank", "rate_above", "rate_below"].includes(kind);
+export const rankOf = (kind) => kind === "rank" || kind === "rank_enter";
+const rateOf = (kind) =>
+  ["rate_above", "rate_below", "rate_at_least", "rate_at_most"].includes(kind);
+const metricOf = (kind) => rankOf(kind) || rateOf(kind);
 export const fees = {
   person: ["Перевод физлицу", "%"],
   own: ["Перевод ИП себе", "%"],
@@ -61,7 +64,10 @@ export const conditions = {
   fee_above: "Комиссия РКО стала выше порога",
   fee_below: "Комиссия РКО стала ниже порога",
   news: "Появилась публикация",
-  rank: "Банк вышел из топа по доходу",
+  rank: "Банк вышел из топа",
+  rank_enter: "Банк вошёл в топ",
+  rate_at_least: "Ставка достигла порога или стала выше",
+  rate_at_most: "Ставка снизилась до порога или ниже",
   rate_above: "Ставка стала выше порога",
   rate_below: "Ставка стала ниже порога",
 };
@@ -229,12 +235,31 @@ export default function TaskEditor({
     w = value.when,
     t = value.terms;
   const recurring = w.kind === "weekly";
+  const [acceptedGoal, accept] = useState(null);
+  const targets = value.banks.length
+    ? Object.fromEntries(
+        Object.entries(bankNames).filter(([k]) => value.banks.includes(k)),
+      )
+    : bankNames;
+  const watching = metricOf(c?.kind);
+  const watchError = !watching
+    ? ""
+    : !targets[c.bank]
+      ? "Укажите, за каким банком из выборки следить."
+      : rankOf(c.kind) && Object.keys(targets).length <= Number(c.threshold)
+        ? "В сравнении должно быть больше банков, чем мест в топе."
+        : rankOf(c.kind) && value.portfolio
+          ? ""
+          : value.products.length !== 1 || value.products[0] === "rko"
+            ? "Для наблюдения за ставкой или доходом выберите один продукт накоплений. По РКО можно следить за местом в рейтинге расходов."
+            : "";
   const unclearCondition =
     c?.kind === "changed" &&
-    /(?:выпадет из|выйдет из|входит в|перестанет входить|выше|ниже|превысит|топ[- ]?\d)/iu.test(
+    /(?:выпадет из|выйдет из|входит в|перестанет входить|войд[её]т в|тройк|пят[её]рк|выше|ниже|больше|меньше|превысит|если.+%|топ[- ]?\d)/iu.test(
       value.goal,
     );
 
+  const needsReview = unclearCondition && acceptedGoal !== value.goal;
   const unit = fees[c?.fee?.service]?.[1];
   const wrongFeeProduct =
     !!c?.fee &&
@@ -267,6 +292,8 @@ export default function TaskEditor({
       voice ||
       !action ||
       wrongFeeProduct ||
+      watchError ||
+      (action === "confirm" && needsReview) ||
       (value.portfolio && value.portfolio.terms.region.trim().length < 2)
     )
       return;
@@ -371,11 +398,20 @@ export default function TaskEditor({
         disabled={busy}
       />
       {unclearCondition && (
-        <p className="rsNote" role="status">
-          Проверьте условие. Сейчас агент сообщит о любом изменении материалов.
-          Для наблюдения за комиссией РКО выберите услугу и порог. Для ставки
-          или места в рейтинге укажите продукт и банк.
-        </p>
+        <div className="rsNote">
+          <p role="status">
+            Проверьте условие. Для ставки или места в рейтинге укажите один банк
+            и один порог. Для комиссии РКО выберите услугу и порог.
+          </p>
+          <label className="taskSwitch">
+            <input
+              type="checkbox"
+              checked={!needsReview}
+              onChange={(e) => accept(e.target.checked ? value.goal : null)}
+            />
+            Сообщать о любом изменении материалов
+          </label>
+        </div>
       )}
       <fieldset className="taskBlock">
         <legend>
@@ -489,11 +525,25 @@ export default function TaskEditor({
                 onChange={(kind) => {
                   const metric = metricOf(kind);
                   const charge = kind.startsWith("fee_");
+                  const sameUnit =
+                    (rateOf(c.kind) && rateOf(kind)) ||
+                    (rankOf(c.kind) && rankOf(kind)) ||
+                    (c.fee && charge);
+                  const target = targets[c.bank]
+                    ? c.bank
+                    : value.banks.length === 1
+                      ? value.banks[0]
+                      : null;
+                  accept(null);
                   event({
                     kind,
-                    bank: metric ? value.banks[0] || "alfa" : null,
+                    bank: metric ? target : null,
                     fee: charge ? c.fee || { service: "", plan: "" } : null,
-                    threshold: charge ? (c.fee ? c.threshold : "") : "3",
+                    threshold: sameUnit
+                      ? c.threshold
+                      : charge || rateOf(kind)
+                        ? ""
+                        : "3",
                   });
                 }}
               />
@@ -564,22 +614,39 @@ export default function TaskEditor({
                 <>
                   <Menu
                     label="Наблюдаемый банк"
-                    choices={bankNames}
-                    value={c.bank}
+                    choices={{ "": "Выберите банк", ...targets }}
+                    required
+                    value={targets[c.bank] ? c.bank : ""}
                     onChange={(bank) => event({ bank })}
                   />
                   <label>
-                    {c.kind === "rank" ? "Граница топа" : "Порог ставки, %"}
+                    {rankOf(c.kind) ? "Граница топа" : "Порог ставки, %"}
                     <input
                       type="number"
-                      min={c.kind === "rank" ? 1 : 0}
-                      max={c.kind === "rank" ? 19 : 10000}
-                      step={c.kind === "rank" ? 1 : "0.0001"}
+                      min={rankOf(c.kind) ? 1 : 0}
+                      max={rankOf(c.kind) ? 19 : 10000}
+                      step={rankOf(c.kind) ? 1 : "0.0001"}
                       value={c.threshold}
                       required
                       onChange={(e) => event({ threshold: e.target.value })}
                     />
                   </label>
+                  {watchError ? (
+                    <p className="rsError taskWide" role="alert">
+                      {watchError}
+                    </p>
+                  ) : (
+                    <small className="taskWide">
+                      {rankOf(c.kind)
+                        ? (value.portfolio
+                            ? "Рейтинг по расходам на РКО. "
+                            : "Рейтинг по доходу. ") +
+                          "Место сравним только при полном составе группы. "
+                        : "Сравним лучшую подтверждённую ставку банка. "}
+                      Первое наблюдение задаёт точку отсчёта. Уведомление придёт
+                      только при переходе через указанную границу.
+                    </small>
+                  )}
                 </>
               )}
             </>
@@ -653,7 +720,7 @@ export default function TaskEditor({
             <span>
               {value.banks.length
                 ? "Банки · " + value.banks.map((k) => bankNames[k]).join(", ")
-                : c?.kind === "rank" || c?.fee
+                : rankOf(c?.kind) || c?.fee
                   ? "Все банки"
                   : "Все банки или выбор из вопроса"}
             </span>
@@ -944,7 +1011,7 @@ export default function TaskEditor({
           <Btn
             type="submit"
             value="draft"
-            disabled={busy || voice || wrongFeeProduct}
+            disabled={busy || voice || wrongFeeProduct || !!watchError}
             view="outlined"
             icon={Save}
           >
@@ -953,7 +1020,9 @@ export default function TaskEditor({
           <Btn
             type="submit"
             value="confirm"
-            disabled={busy || voice || wrongFeeProduct}
+            disabled={
+              busy || voice || wrongFeeProduct || !!watchError || needsReview
+            }
             view="primary"
             icon={Play}
           >

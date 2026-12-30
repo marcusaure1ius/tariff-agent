@@ -8,7 +8,13 @@ const stage = "https://radar-test.aimolniya.ru";
 const revision = process.env.TEST_BUILD?.slice(0, 12);
 assert.match(revision || "", /^[0-9a-f]{12}$/);
 const outage = process.argv.includes("--speech-off");
-const file = resolve(".local/asr-qa/exact.wav");
+const example = process.argv.includes("--fee-low")
+  ? "low"
+  : process.argv.includes("--fee-high")
+    ? "high"
+    : "exact";
+const charge = example !== "exact";
+const file = resolve(".local/asr-qa/" + example + ".wav");
 assert.equal(readFileSync(file).subarray(0, 4).toString(), "RIFF");
 const browser = await chromium.launch({
   args: [
@@ -97,6 +103,7 @@ try {
   } else {
     await page.getByRole("button", { name: "Отменить вставку" }).waitFor();
     const firstAndFinal = Date.now() - started;
+    const raw = await field.inputValue();
     let suggested = 0;
     const offers = page
       .locator(".voiceControl button")
@@ -106,32 +113,67 @@ try {
       suggested++;
     }
     const output = await field.inputValue();
-    assert.match(output, /50\s+(млн|миллион)/i);
-    const needsCorrection =
-      !/овернайт/i.test(output) ||
-      !/из тройки/i.test(output) ||
-      !/основных конкурентов/i.test(output);
-    if (needsCorrection)
-      await field.fill(
-        "Каждый будний день в 09:30 МСК сравнивай овернайт на 50 млн ₽ у основных конкурентов. Сообщай, если Альфа выпадет из тройки.",
+    // Select only suggestions actually offered to the user. Replacing
+    // the transcript with the expected text would mask a speech failure.
+    assert.deepEqual(
+      output.match(/\d+(?:[.,]\d+)?/g),
+      raw.match(/\d+(?:[.,]\d+)?/g),
+    );
+    if (charge) {
+      assert.match(output, /по РКО у/i);
+      assert.match(output, /физическому лицу/i);
+      await click("Заполнить из текста");
+      assert.equal(
+        await page.getByLabel("Условие", { exact: true }).inputValue(),
+        "fee_above",
       );
-    await click("Заполнить из текста");
-    assert.equal(
-      await page.getByLabel("Группа сравнения", { exact: true }).inputValue(),
-      "key",
-    );
-    assert.equal(
-      await page.getByLabel("Условие", { exact: true }).inputValue(),
-      "rank",
-    );
-    const clock = page.getByLabel("Время запуска");
-    assert.equal(await clock.inputValue(), "09:30");
-    await clock.fill("10:00");
-    assert.equal(
-      Number(await page.getByLabel("Сумма размещения").inputValue()),
-      50000000,
-    );
-    assert.equal(await clock.inputValue(), "10:00");
+      assert.equal(
+        await page.getByLabel("Услуга РКО", { exact: true }).inputValue(),
+        "person",
+      );
+      assert.equal(
+        await page.getByLabel("Порог комиссии, %").inputValue(),
+        example === "low" ? "0.2" : "2",
+      );
+      const chosen = page.locator(".taskBankList summary");
+      assert.match(await chosen.innerText(), /Альфа/);
+      assert.match(await chosen.innerText(), /Сбер/);
+      assert.equal(
+        await page.locator(".taskBankList input:checked").count(),
+        2,
+      );
+    } else {
+      assert.match(output, /50\s+(млн|миллион)/i);
+      assert.match(output, /овернайт/i);
+      assert.match(output, /из тройки/i);
+      assert.match(output, /основных конкурентов/i);
+      await click("Заполнить из текста");
+      assert.equal(
+        await page.getByLabel("Группа сравнения", { exact: true }).inputValue(),
+        "key",
+      );
+      assert.equal(
+        await page.getByLabel("Условие", { exact: true }).inputValue(),
+        "rank",
+      );
+      const clock = page.getByLabel("Время запуска");
+      assert.equal(await clock.inputValue(), "09:30");
+      await clock.fill("10:00");
+      assert.equal(
+        Number(await page.getByLabel("Сумма размещения").inputValue()),
+        50000000,
+      );
+      assert.equal(await clock.inputValue(), "10:00");
+      assert.equal(
+        await page.getByLabel("Наблюдаемый банк", { exact: true }).inputValue(),
+        "alfa",
+      );
+      assert.equal(await page.getByLabel("Граница топа").inputValue(), "3");
+      assert.equal(
+        await page.locator(".taskBankList input:checked").count(),
+        6,
+      );
+    }
     await page
       .locator(".taskEditor")
       .getByRole("button", { name: "Отменить", exact: true })
@@ -145,7 +187,8 @@ try {
       JSON.stringify({
         firstAndFinal,
         suggested,
-        manualCorrection: needsCorrection,
+        example,
+        transcript: suggested ? "accepted-hints" : "direct",
       }),
     );
   }

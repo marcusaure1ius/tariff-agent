@@ -11,6 +11,7 @@ from . import (
     catalog,
     observations,
     official_pages,
+    placement_archive,
     placement_notices,
     roster,
     sources,
@@ -492,6 +493,12 @@ def coverage(s, *, at=None, offers=(), evidence=None):
                 else t["comparable"]
                 for t in terms
             )
+            notice = None
+            if not terms and not signals and status in {"review", "waiting", "partial"}:
+                # A missing annex suppresses the annex, never certifies the pair.
+                notice = placement_notices.notice(
+                    bank, product, by_bank[bank], now, check=check
+                )
             results.append(
                 dict(
                     bank=bank,
@@ -512,15 +519,18 @@ def coverage(s, *, at=None, offers=(), evidence=None):
                     candidates=clues,
                     proof=[x["proof"] for x in signals],
                     materials=available,
-                    # The public summary has its own freshness and scope checks.
-                    # A missing annex suppresses the annex, never certifies the pair.
-                    notice=placement_notices.notice(
-                        bank, product, by_bank[bank], now, check=check
+                    # Archives stay separate from today's verified offers, source
+                    # notices, and comparison coverage, even for the same URL.
+                    archive=placement_archive.previous_balance(
+                        by_bank[bank], s.get("check_history", ()), now
                     )
-                    if not terms
+                    if (bank, product) == ("psb", "savings")
+                    and status in {"failed", "partial"}
+                    and not notice
+                    and not terms
                     and not signals
-                    and status in {"review", "waiting", "partial"}
                     else None,
+                    notice=notice,
                 )
             )
     cohort = [r for r in results if r["bank"] in sources.BANKS]

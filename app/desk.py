@@ -20,9 +20,15 @@ _last_review = (None, None)
 def review_snapshot(s, day):
     """Cache the common display only. Writes always recheck the full current decision."""
     global _last_review
-    token = hashlib.sha256(
-        to_json([day, s.get("docs", []), s.get("audit", []), s.get("rulings", {})])
-    ).digest()
+    # Hash each document in order without making a second copy of every
+    # tariff in one allocation. JSON escapes newlines inside string values.
+    fingerprint = hashlib.sha256(
+        to_json([day, s.get("audit", []), s.get("rulings", {})])
+    )
+    for doc in s.get("docs", []):
+        fingerprint.update(b"\n")
+        fingerprint.update(to_json(doc))
+    token = fingerprint.digest()
     with _review_lock:
         if token != _last_review[0]:
             _last_review = token, triage.summarize(s, day)

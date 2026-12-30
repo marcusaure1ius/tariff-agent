@@ -199,6 +199,7 @@ def test_cycle():
     check_projections()
     check_anonymous_counts()
     check_reference_pack()
+    check_dashboard_reads()
 
 
 def check_reference_pack():
@@ -419,6 +420,108 @@ def check_anonymous_counts():
                 assert not database.shared_reads.known(["queue"], False)
             assert snapshots.dashboard()["queue"] == raw
             assert store.load("queue")["queue"] == raw
+
+
+def check_dashboard_reads():
+    from unittest.mock import patch
+
+    from app import cadence, inbox, observations
+
+    # A restart may add missing defaults, but it must not fetch or replace
+    # any existing document, account or queue.
+    with database.connect() as conn:
+        conn.execute("DELETE FROM radar WHERE collection = 'events'")
+    before = store.load()
+    with patch.object(store.LOCK, "read", wraps=store.LOCK.read) as read:
+        store.initialize()
+    assert all(
+        c.args and set(c.args) <= {"schedule", "version", "custom_services"}
+        for c in read.call_args_list
+    )
+    assert store.load() == before
+    assert store.LOCK.read("events") == {"events": []}
+    today = store.now()
+    link = "https://example.org/tariffs"
+    doc = dict(bank="alfa", url=link, date=today)
+    failed = dict(url=link, state="error", reason="Не загрузился " * 64)
+    other = dict(url=link, channel="news", state="ok")
+    previous = dict(
+        key="alfa",
+        date=today,
+        attempts=[failed],
+        logs=["old"] * 200,
+        captureId="old",
+        files=[dict(url=link, id="old", revision="a" * 64)],
+    )
+    recent = dict(
+        previous, attempts=[other, dict(other, channel="tariffs", state="deferred")]
+    )
+    first = dict(
+        day=today[:10],
+        created=today,
+        alerts=["frozen"],
+        partial=True,
+        history=[],
+        news=[],
+        future=[],
+        attention=["test"],
+        revision=2,
+    )
+    second = dict(first, revision=1, cutoff=True, partial=False)
+    with store.LOCK:
+        store.commit(
+            dict(check_history=[previous, recent], checks={}, digests=[first, second])
+        )
+    with database.web_connections():
+        full = snapshots.dashboard()
+        for _ in range(2):
+            compact = snapshots.dashboard(queue_counts=True)
+            evidence = snapshots.read(*snapshots.TARIFFS, facts=True)
+            assert evidence["check_history"] == compact["check_history"]
+            assert evidence["check_history"][0]["files"] == previous["files"]
+            assert evidence["check_history"][0]["captureId"] == "old"
+            assert "logs" not in compact["check_history"][0]
+            assert compact["check_history"][0]["attempts"] == [failed]
+            assert compact["check_history"][1]["attempts"] == recent["attempts"][1:]
+            warning = observations.document_warning(compact, doc)
+            assert warning and warning == observations.document_warning(full, doc)
+            assert (
+                compact["digests"][0] == first and "alerts" not in compact["digests"][1]
+            )
+            assert (
+                cadence.timeline(compact, observations.instant(today))["cutoff"]
+                == today
+            )
+            assert snapshots.dashboard()["check_history"] == [previous, recent]
+            assert snapshots.source_history("alfa") == [recent, previous]
+            assert snapshots.source_history("other") == []
+            assert snapshots.read("digests")["digests"] == [first, second]
+            archive = snapshots.read("digests", digest_view="archive")["digests"]
+            assert [r["revision"] for r in archive] == [
+                2,
+                1,
+            ] and "alerts" not in archive[0]
+            assert inbox.common() == list(inbox.public_changes(full))
+        with store.LOCK:
+            store.commit(
+                dict(
+                    check_history=[
+                        previous,
+                        dict(previous, key="sber"),
+                        dict(recent, attempts=[dict(other, channel="tariffs")]),
+                    ]
+                )
+            )
+        assert (
+            observations.document_warning(snapshots.dashboard(queue_counts=True), doc)
+            is None
+        )
+        assert snapshots.source_history("sber") == [dict(previous, key="sber")]
+        assert snapshots.source_history("alfa")[0]["attempts"] == [
+            dict(other, channel="tariffs")
+        ]
+        assert len(snapshots.source_history("alfa")) == 2
+    print("Bounded restart, tariff evidence, cutoff, full logs, archive and inbox OK")
 
 
 def check():

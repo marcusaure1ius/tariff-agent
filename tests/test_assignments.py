@@ -810,3 +810,72 @@ def test_fee_watch_scheduled_delivery_keeps_last_quote_and_requires_explicit_con
     assert "0,1 → 0,3 %" in runs[2]["message"] and "ВТБ" in runs[2]["message"]
     notices = [i for i in inbox.view()["items"] if i["kind"] == "task"]
     assert len(notices) == 1 and notices[0]["run"] == runs[2]["id"]
+
+
+@pytest.mark.parametrize("team", [None, "rko"])
+def test_one_bank_boundary_delivery_and_retargeting(users, monkeypatch, team):
+    from app import inbox, task_runner, task_signals
+
+    stamp = at("2027-01-04 09:00")
+    monkeypatch.setattr(identity, "now", lambda: stamp)
+    goal = "Сравни депозиты Альфы и ВТБ. Уведоми, если ставка ВТБ не ниже 10,5%."
+    task = tasks.draft(tasks.Prompt(text=goal))
+    task.steps = 1
+    assert task.banks == ["alfa", "vtb"]
+    key = tasks.update(tasks.Save(action="confirm", team=team, task=task))["id"]
+
+    def compare(req):
+        assert req.banks == ["alfa", "vtb"] and req.tool == "placement"
+        rows = [
+            dict(
+                kind="quote",
+                bank=b,
+                comparable=True,
+                title="Депозит",
+                text="Расчёт",
+                url="https://example.org/" + b,
+                rate=rate,
+            )
+            for b, rate in rates.items()
+            if rate is not None
+        ]
+        return dict(
+            summary="Расчёт",
+            items=rows,
+            count=len(rows),
+            measurements=task_signals.measurements(rows, req.banks),
+        )
+
+    monkeypatch.setattr(research, "read", compare)
+    for i, (a, v) in enumerate(
+        [("10", "10"), ("11", "10"), ("11", None), ("11", "10.50"), ("11", "11")]
+    ):
+        rates = {"alfa": a, "vtb": v}
+        stamp = at("2027-01-04 09:00") + i * 3600
+        assert task_runner.dispatch()
+        drain()
+    runs = list(reversed(tasks.get(key)["history"]))
+    assert [r["alert"] for r in runs] == [False, False, False, True, False]
+    assert runs[2]["status"] == "partial" and "ВТБ" in runs[3]["message"]
+    assert "не ниже 10,5 %" in runs[3]["message"]
+    assert len([i for i in inbox.view()["items"] if i["kind"] == "task"]) == 1
+    task.condition.bank = "alfa"
+    task.condition.kind = "rate_at_most"
+    tasks.update(tasks.Save(action="confirm", team=team, task=task, id=key, version=1))
+    rates = {"alfa": "8", "vtb": "11"}
+    stamp += 3600
+    assert task_runner.dispatch()
+    drain()
+    last = tasks.get(key)["history"][0]
+    assert not last["alert"] and "Первое наблюдение" in last["message"]
+
+
+def test_market_condition_requires_a_registered_target_even_without_bank_filter(users):
+    task = interpret(
+        "Сообщи, если ВТБ войдёт в тройку по овернайту", at("2027-01-05 09:00")
+    )
+    assert not task.banks
+    task.condition.bank = "unregistered"
+    with pytest.raises(identity.AccessError, match="из реестра"):
+        tasks.update(tasks.Save(action="confirm", task=task))
+    assert tasks.directory(team="")["items"] == []

@@ -1,4 +1,4 @@
-import { checkAlfaFees, checkPsb } from "./balance-grid.mjs";
+import { checkAlfaFees, checkPsb, checkPsbArchive } from "./balance-grid.mjs";
 import { choose } from "./select-helper.mjs";
 // Real workbook on the test environment only. Never signs into a different origin.
 import assert from "node:assert/strict";
@@ -666,6 +666,13 @@ try {
       await checkAlfaFees(page, false);
       console.log(
         "Альфа · 16 разделов, 8 пакетов, исключения для «Специального выбора»",
+      );
+    }
+    if (process.argv.includes("--psb-archive")) {
+      await tab("Накопительный счёт");
+      await checkPsbArchive(page);
+      console.log(
+        "ПСБ · две архивные редакции после отказа, без заявлений об актуальности",
       );
     }
     if (process.argv.includes("--psb-grid")) {

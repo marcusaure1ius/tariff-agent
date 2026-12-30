@@ -1025,7 +1025,7 @@ export function SourceForm() {
 export function Archive() {
   const [items, set] = useState([]);
   useEffect(() => {
-    api("digests").then(set);
+    api("digests?summary=true").then(set);
   }, []);
   return (
     <Panel title="Архив обзоров">

@@ -668,6 +668,79 @@
 .plNotices {
   margin-top: 24px;
 }
+.plSupplement {
+  font-size: 14px;
+  margin-top: 12px;
+}
+.plSupplement > p {
+  padding: 10px 14px;
+  background: #fff5db;
+  border-radius: 9px;
+  color: #614217;
+}
+.plSupplement h4 {
+  margin: 18px 0 6px;
+  font-size: 15px;
+}
+.plSupplement summary {
+  color: #2455ad;
+  font-weight: 500;
+  padding-block: 6px;
+  cursor: pointer;
+}
+.plSupplement ul {
+  padding-inline-start: 20px;
+  max-width: 80ch;
+}
+.plSupplement li {
+  margin-top: 6px;
+}
+.plBonusRates {
+  display: grid;
+  width: min(100%, 440px);
+  padding: 12px;
+  border-radius: 10px;
+  background: #f2f5f9;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 14px;
+  font-variant-numeric: tabular-nums;
+}
+.plBonusRates dd {
+  text-align: right;
+  margin: 0;
+  font-weight: 600;
+}
+.plArchive {
+  margin-top: 12px;
+  border: 1px solid #e7d5a0;
+  border-radius: 12px;
+  padding: 0 14px;
+  color: #333c49;
+  overflow-wrap: anywhere;
+}
+.plArchive > summary {
+  padding: 14px 0;
+  color: #79500e;
+  cursor: pointer;
+  font-size: 14px;
+}
+.plArchive > summary > span:first-of-type {
+  font-weight: 600;
+}
+.plArchive > summary > span:last-child {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+}
+.plArchive > summary img {
+  width: 18px;
+  height: 18px;
+  vertical-align: text-bottom;
+  margin-right: 6px;
+}
+.plArchive .plNotice {
+  padding-top: 8px;
+}
 .plNotices > h3 {
   margin: 0 0 6px;
 }

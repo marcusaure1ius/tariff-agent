@@ -50,10 +50,14 @@ class SharedReads:
             return self._metrics[:2] if self._metrics is not None else None
 
     @staticmethod
-    def key(name, calculator):
-        return (name, bool(calculator and name == "docs"))
+    def key(name, calculator, *, desk=False):
+        # Reduced history must never satisfy a request for complete source logs.
+        projected = (calculator and name == "docs") or (
+            desk and name == "check_history"
+        )
+        return (name, bool(projected))
 
-    def known(self, collections, calculator):
+    def known(self, collections, calculator, *, desk=False):
         # Pin only the immutable compressed buffers needed by this query. A
         # simultaneous response can evict an entry without changing these bytes.
         now = time.monotonic()
@@ -64,19 +68,19 @@ class SharedReads:
                     self.size -= len(data)
                     del self.entries[key]
             for name in collections:
-                key = self.key(name, calculator)
+                key = self.key(name, calculator, desk=desk)
                 if key in self.entries:
                     self.entries.move_to_end(key)
                     result[name] = self.entries[key][:2]
         return result
 
-    def save(self, name, calculator, revision, data):
+    def save(self, name, calculator, revision, data, *, desk=False):
         if name not in PUBLIC or not (512 <= len(data) <= MAX_COLLECTION):
             return
         compressed = zlib.compress(data, 1)
         if len(compressed) > self.budget:
             return
-        key = self.key(name, calculator)
+        key = self.key(name, calculator, desk=desk)
         with self.lock:
             prior = self.entries.pop(key, None)
             if prior:
@@ -87,9 +91,9 @@ class SharedReads:
             self.entries[key] = (revision, compressed, time.monotonic() + TTL)
             self.size += len(compressed)
 
-    def resolve(self, known, calculator, name, revision, data):
+    def resolve(self, known, calculator, name, revision, data, *, desk=False):
         if data is not None:
-            self.save(name, calculator, revision, data)
+            self.save(name, calculator, revision, data, desk=desk)
             return data
         saved = known.get(name)
         if not saved or saved[0] != revision:

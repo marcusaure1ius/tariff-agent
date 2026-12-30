@@ -719,7 +719,7 @@ function publishedRate(v) {
   return v == null ? "Без процентов" : rate(v);
 }
 
-function BalanceSheets({ sheets, selection }) {
+function BalanceSheets({ sheets, selection, archived = false }) {
   const active = sheets[0];
   const chosen = active.rows[selection?.row];
   const announced = sheets[1]?.rows[selection?.row];
@@ -739,7 +739,7 @@ function BalanceSheets({ sheets, selection }) {
           </span>
         </p>
       )}
-      {sheets.length > 1 && (
+      {!archived && sheets.length > 1 && (
         <p>
           С {day(sheets[1].effective)} банк меняет шкалу.
           {announced && (
@@ -763,8 +763,8 @@ function BalanceSheets({ sheets, selection }) {
       {sheets.map(({ effective, cohorts, rows }, i) => (
         <details key={effective}>
           <summary>
-            {i === 0 ? "Действует" : "Вступит в силу"} с {day(effective)} ·
-            ставки по датам открытия
+            {archived ? "Редакция" : i === 0 ? "Действует" : "Вступит в силу"} с{" "}
+            {day(effective)} · ставки по датам открытия
           </summary>
           <p className="savMeta">
             Годовые ставки по дате открытия. С 61-го дня действует единая шкала
@@ -846,6 +846,86 @@ function PackageFees({ packages, total }) {
   );
 }
 
+function SupplementRules({ sheets }) {
+  const reviewed = sheets.filter((sheet) => sheet.supplements);
+  if (!reviewed.length) return null;
+  const active = reviewed.at(-1).supplements;
+  return (
+    <section className="plSupplement">
+      <p>
+        <strong>Ограничение по ВЭД.</strong> По сноске 3 надбавка не действует в
+        первые 60 дней при остатке от 10 000 ₽ и меньше 1 500 000 ₽. В пункте
+        2.2.2 для этого диапазона приведена ставка с надбавкой. В расчёт она не
+        входит.
+      </p>
+      <details>
+        <summary>Надбавки, исключения и сноски</summary>
+        <p>
+          Тариф для малого бизнеса распространяется на юридических лиц, ИП и лиц
+          с частной практикой. Годовая выручка клиента или группы за прошлый
+          календарный год должна быть не выше 2 млрд ₽ или эквивалента в другой
+          валюте.
+        </p>
+        <h4>Новые клиенты</h4>
+        <p>
+          Размер зависит от даты открытия. Надбавка действует только в первые 60
+          календарных дней при фактическом остатке от 10 000 ₽ включительно до 1
+          500 000 ₽, не включая верхнюю границу.
+        </p>
+        <dl className="plBonusRates" aria-label="Надбавка по дате открытия">
+          {active.newClient.map((row) => (
+            <React.Fragment key={row.opening}>
+              <dt>{row.opening}</dt>
+              <dd>+{rate(row.points)}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+        <p className="savMeta">
+          По редакции с {day(reviewed.at(-1).effective)}. В пункте 2.3.1 банк
+          указывает надбавки в процентах годовых.
+        </p>
+        <p>Нужно выполнить одно из условий.</p>
+        <ul>
+          <li>
+            До 21.09.2026 у клиента не было расчётных счетов в банке. Он открыл
+            первый накопительный счёт в течение 30 календарных дней с даты
+            открытия первого расчётного счёта.
+          </li>
+          <li>
+            В третьем квартале 2026 года по рублёвым расчётным счетам в банке не
+            было поступлений. Надбавка относится к первому накопительному счёту,
+            открытому с 30.10.2026 по 31.12.2026 включительно.
+          </li>
+        </ul>
+        <h4>Внешнеэкономическая деятельность · +{rate(active.trade)}</h4>
+        <p>
+          Банк учитывает постановку на учёт или перевод в ПСБ внешнеторгового
+          контракта или кредитного договора с 01.07.2026. Уполномоченное лицо
+          должно отправить запрос через PSB On-Line так, чтобы банк получил его
+          до конца последнего рабочего дня этого месяца. Одновременно нужны
+          права первой подписи, второй подписи и исполнителя.
+        </p>
+        <p>
+          Надбавка применяется к самому раннему накопительному счёту с первого
+          дня следующего месяца до конца месяца снятия контракта с учёта или
+          перевода в другой банк. Действует ограничение из сноски 3.
+        </p>
+        <p>
+          Обе надбавки могут действовать на одном счёте. На время начисления
+          процентов по отдельному соглашению ни одна из них не действует. Радар
+          не суммирует их с базовой ставкой.
+        </p>
+        <details>
+          <summary>Проверить условия в документах · {reviewed.length}</summary>
+          <BalanceSources
+            proof={reviewed.flatMap((sheet) => sheet.supplements.proof)}
+          />
+        </details>
+      </details>
+    </section>
+  );
+}
+
 function BalanceSources({ proof }) {
   const documents = new Map();
   for (const item of proof) {
@@ -892,6 +972,9 @@ export function PublicTerms({ notice, compact = false }) {
           selection={notice.balanceSelection}
         />
       )}
+      {notice.balanceSheets && (
+        <SupplementRules sheets={notice.balanceSheets} />
+      )}
       <p className="savMeta">{notice.action}</p>
       {notice.campaign && <p className="plCampaign">{notice.campaign}</p>}
       <details>
@@ -905,6 +988,36 @@ export function PublicTerms({ notice, compact = false }) {
         )}
       </details>
     </article>
+  );
+}
+
+export function ArchivedTerms({ archive }) {
+  return (
+    <details className="plArchive">
+      <summary>
+        <span>
+          {archive.bankName && <Logo bank={archive.bank} />}
+          {archive.bankName} · {archive.title}
+        </span>
+        <span>Архив · проверка {date(archive.checkedAt, true)} МСК</span>
+      </summary>
+      <div className="plNotice">
+        <p>
+          <strong>Актуальность не подтверждена.</strong> {archive.reason}{" "}
+          Последняя попытка {date(archive.failedAt, true)} МСК.
+        </p>
+        <p>
+          Здесь сохранены базовые ставки из предыдущей проверки. Они не
+          участвуют в расчёте дохода, рейтинге и уведомлениях о ставках.
+        </p>
+        <BalanceSheets archived sheets={archive.balanceSheets} />
+        <SupplementRules sheets={archive.balanceSheets} />
+        <details>
+          <summary>Сохранённые документы и фрагменты</summary>
+          <BalanceSources proof={archive.proof} />
+        </details>
+      </div>
+    </details>
   );
 }
 
@@ -1189,7 +1302,9 @@ function Evidence({ row, unit }) {
                 day(o.validFrom) +
                 (o.validTo ? " по " + day(o.validTo) : "")
               : o.editionAsOf
-                ? "Редакция на " + day(o.editionAsOf)
+                ? "Редакция на " +
+                  day(o.editionAsOf) +
+                  (o.validTo ? " · по " + day(o.validTo) : "")
                 : "Без даты вступления"}
         </span>
       </div>
@@ -1494,6 +1609,18 @@ function Result({ result, data }) {
             </p>
             {result.notices.map((n) => (
               <PublicTerms key={n.bank} notice={n} />
+            ))}
+          </section>
+        )}
+        {result.archivedNotices?.length > 0 && (
+          <section className="plNotices" aria-label="Архив условий">
+            <h3>Сохранённые условия</h3>
+            <p className="savMeta">
+              Последняя проверка завершилась ошибкой. Откройте архив, чтобы
+              сверить прежние документы.
+            </p>
+            {result.archivedNotices.map((archive) => (
+              <ArchivedTerms key={archive.bank} archive={archive} />
             ))}
           </section>
         )}

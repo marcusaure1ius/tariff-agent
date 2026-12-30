@@ -6,7 +6,7 @@ import os
 from psycopg.types.json import set_json_loads
 from pydantic_core import from_json
 
-from . import db, queue_metrics, read_cache, scenarios, store
+from . import db, desk_sql, queue_metrics, read_cache, scenarios, store
 from .loop_lock import LoopLock
 from .sources import SUPPORT
 
@@ -97,14 +97,26 @@ def decode(value):
     return from_json(bytes(value), cache_strings="keys")
 
 
-def read(*collections, calculator=False, queue_counts=False):
+def read(
+    *collections, calculator=False, queue_counts=False, digest_view=None, facts=False
+):
+    if sum((calculator, queue_counts, digest_view is not None, facts)) > 1:
+        raise ValueError("Choose one snapshot projection")
     if not collections:
         raise ValueError("Specify the collections needed by this projection")
     if not db.url():
         return store.defaults(store.LOCK.read(*collections))
     # One SQL statement preserves snapshot consistency. Streaming avoids buffering
     # the rest of the result alongside already decoded Python objects.
-    projection = "payload"
+    projection = {
+        None: "payload",
+        "inbox": desk_sql.INBOX,
+        "archive": desk_sql.ARCHIVE,
+    }[digest_view]
+    if queue_counts:
+        projection = desk_sql.DESK
+    elif facts:
+        projection = desk_sql.FACTS
     params = [list(collections)]
     if calculator:
         # Only the currently supported editions and explicit reviewer exclusions
@@ -129,7 +141,7 @@ def read(*collections, calculator=False, queue_counts=False):
             return store.defaults(
                 dict(cursor.stream("SELECT collection, " + projection + rest, params))
             )
-        known = cache.known(collections, calculator)
+        known = cache.known(collections, calculator, desk=queue_counts or facts)
         if (
             queue_counts
             and "queue" in collections
@@ -157,7 +169,9 @@ def read(*collections, calculator=False, queue_counts=False):
                 result[name] = metrics
                 del data
                 continue
-            raw = cache.resolve(known, calculator, name, revision, data)
+            raw = cache.resolve(
+                known, calculator, name, revision, data, desk=queue_counts or facts
+            )
             result[name] = decode(raw)
             del raw, data
         return store.defaults(result)
@@ -173,6 +187,26 @@ def dashboard(*, queue_counts=False):
     if queue_counts:
         state["queue"] = queue_metrics.summarize(state["queue"])
     return state
+
+
+def source_history(key):
+    """Return complete checks for this bank in reverse capture order, including ties."""
+    if not db.url():
+        return [
+            c
+            for c in reversed(read("check_history")["check_history"])
+            if c["key"] == key
+        ]
+    with db.connect() as connection, connection.cursor() as cursor:
+        set_json_loads(decode, cursor)
+        rows = cursor.stream(
+            """SELECT c FROM radar
+            CROSS JOIN LATERAL jsonb_array_elements(payload) WITH ORDINALITY AS checks(c,pos)
+            WHERE collection='check_history' AND c->>'key'=%s
+            ORDER BY pos DESC""",
+            (key,),
+        )
+        return [r[0] for r in rows]
 
 
 def book_index(bank):

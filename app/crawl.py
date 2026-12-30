@@ -428,7 +428,10 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             and profile
             and (page := official_pages.sample(html, profile, u))
         ):
-            page_text[profile["url"], page["region"], page["segment"]] = page
+            slot = profile["url"], page["region"], page["segment"]
+            page_text[slot] = official_pages.capture_page(
+                page_text.get(slot), page, profile, html
+            )
         if kind != "press" and (item := supplement.extract(bank, u, html)):
             references[item["url"]] = item
         if kind in ("terms", "page") and "<table" in html.lower():

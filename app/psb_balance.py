@@ -94,6 +94,43 @@ def original(book):
     return fingerprints.matches_manifest(store.ROOT, doc, book.blocks)
 
 
+# The two reviewed documents carry superscript references to the six
+# footnotes. A future DOCX with identical extracted text could move a
+# reference. Restrict the explanation to those exact originals.
+SUPPLEMENTS = {
+    source_map.PSB_DECEMBER: "cb03c597bf73996813c791101506408dfb8a5281224b7e5645ada77be2633fdd",
+    source_map.PSB_JANUARY: "5e254a2b26e9c9f5b42fe2c2692d3b6d6ed006d9f47b2837a751850bae10cbb0",
+}
+ANNEX = (
+    "Таблица 1 · строка 2",
+    *(TABLE + str(i) for i in (12, 13, 14, 15, 17)),
+    "Таблица 5 · строка 2",
+    *(f"Таблица 6 · строка {i}" for i in range(2, 8)),
+)
+
+
+def supplements(book, link):
+    if link not in SUPPLEMENTS or book.item.get("hash") != SUPPLEMENTS[link]:
+        return None
+    try:
+        proof = [book.evidence(loc, book.blocks[loc]) for loc in ANNEX]
+    except (ValueError, KeyError):
+        return None
+    january = link == source_map.PSB_JANUARY
+    return dict(
+        proof=proof,
+        newClient=[
+            dict(opening="До 28.12.2026", points="3"),
+            dict(
+                opening="С 28.12.2026 до 11.01.2027" if january else "С 28.12.2026",
+                points="1.5",
+            ),
+            *([dict(opening="С 11.01.2027", points="3")] if january else []),
+        ],
+        trade="3",
+    )
+
+
 def read(book, link, check):
     if (
         not book
@@ -114,6 +151,8 @@ def read(book, link, check):
         if not original(book):
             return None
         sheet = parse(book.blocks, EDITIONS[link])
+        if extra := supplements(book, link):
+            sheet["supplements"] = extra
         proof = [
             book.evidence(loc, book.blocks[loc])
             for loc in (

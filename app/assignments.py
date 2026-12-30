@@ -327,12 +327,12 @@ def draft(request: Prompt):
 
 @router.post("")
 def update(item: Command):
-    if (
-        isinstance(item, Save)
-        and item.task.banks
-        and set(item.task.banks) - sources.registry(snapshots.read("sources")).keys()
-    ):
-        raise identity.AccessError("Выберите банки из реестра.", 422)
+    if isinstance(item, Save):
+        requested = set(item.task.banks)
+        if item.task.condition and item.task.condition.bank:
+            requested.add(item.task.condition.bank)
+        if requested and requested - sources.registry(snapshots.read("sources")).keys():
+            raise identity.AccessError("Выберите банки из реестра.", 422)
     with repo.connect(write=True) as c:
         actor = workspaces.user(c)
         now = identity.now()

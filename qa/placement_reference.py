@@ -330,7 +330,10 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
             and not short["result"]["availableForPlacement"],
         )
     if delo:
-        handbook = "66f175d59e30dce31fecbcc54bb258de4f84e499f75b8a066d663fde338a04e2"
+        handbook = "fd56145514dc39efd37e394e610c382de1e4dfd108813d2885b3db77a76a5d53"
+        january_book = (
+            "f79ec4d4a67b18e929262228478972e0433f2581495a5d7af83bcf089c628730"
+        )
         for n, basis in enumerate([440, 490, 610], 1):
             item = quote(
                 "savings", f"delo-balance-{n}", handbook, start="2026-12-30", days=32
@@ -347,6 +350,35 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
                 and r["forfeited"][0].get("closingMonth")
                 and r["forfeited"][0]["end"] == "2027-01-31"
                 and o["proof"][0]["loc"] == "Стр. 271",
+            )
+            january = quote(
+                "savings",
+                f"delo-balance-{n}",
+                january_book,
+                handbook,
+                start="2027-01-01",
+                days=35,
+            )
+            replacement = january["offer"]
+            add(
+                "savings",
+                "Переход справочника на 1 января · " + o["title"],
+                o["validTo"] == "2026-12-31"
+                and replacement["validFrom"] == "2027-01-01"
+                and replacement["editionAsOf"] == "2027-01-01"
+                and replacement["status"] == "estimate"
+                and not replacement["comparable"]
+                and january["rank"] is None
+                and replacement["proof"][0]["loc"] == "Стр. 272"
+                and replacement["proof"][0]["hash"] == january_book
+                and any(
+                    p["hash"] == handbook
+                    and p["loc"] == "Стр. 1"
+                    and "01.01.2027" in p["quote"]
+                    for p in replacement["proof"]
+                )
+                and Decimal(january["result"]["income"])
+                == projected(1000000, basis, 30),
             )
         missing = quote(
             "savings",

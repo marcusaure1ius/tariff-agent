@@ -139,6 +139,7 @@ PLACEMENT_PAGES = {
 DELO_REFERENCE = "https://delo.ru/documents/" + quote(
     "Тарифный_справочник_ПАО_Банк_Синара.pdf"
 )
+DELO_JANUARY = "https://cdn.sinara.ru/files/tarifnyj_spravochnik_01012027.pdf"
 PSB_FOLDER = (
     "https://www.psbank.ru/qpstorage/psb/images/business/deposits/dengi_v_dele/"
 )
@@ -152,7 +153,13 @@ PLACEMENT_FILES = {
     "tochka": {
         TOCHKA_AUTO_RULES: ["Правила автоматического размещения средств", ["overnight"]]
     },
-    "delo": {DELO_REFERENCE: ["Справочник Банка Синара · Приложение 12", ["savings"]]},
+    "delo": {
+        DELO_REFERENCE: ["Справочник Банка Синара · Приложение 12", ["savings"]],
+        DELO_JANUARY: [
+            "Справочник Банка Синара с 01.01.2027 · Приложение 12",
+            ["savings"],
+        ],
+    },
     "ubrr": {
         UBRR_PROMOTION: ["Условия акции «Свои в прибыли»", ["deposit"]],
         "https://www.ubrr.ru/sites/default/files/ds_k_dbs_ezhednevn.pdf": [

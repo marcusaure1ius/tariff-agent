@@ -13,11 +13,65 @@ const fixture = async (width, height) => {
     /<script id="snapshot" type="application\/json">([\s\S]*?)<\/script>/;
   const [, json] = doc.match(marker);
   const data = JSON.parse(json);
+  const products = ["rko", "savings", "deposit", "overnight", "tax"];
+  const metrics = [
+    "numbers",
+    "mapping",
+    "extraction",
+    "changes",
+    "news_precision",
+    "news_recall",
+  ];
+  const per = (keys, fn) => Object.fromEntries(keys.map((k) => [k, fn(k)]));
+  const quality = {
+    coverage: {
+      state: "present",
+      at: "2026-12-30T12:00:00+03:00",
+      total: 125,
+      selected: 34,
+      explained: 31,
+      rows: per(products, (k) => ({
+        sourced: k === "rko" ? 20 : 6,
+        comparable: k === "rko" ? 4 : 0,
+        links: 71,
+        read: 49,
+        errors: 21,
+        checks: 18,
+        passed: 17,
+        news: 7,
+      })),
+    },
+    limits: per(metrics, (k) => ({
+      threshold: k === "numbers" ? 99 : 90,
+      minimum: k === "numbers" ? 299 : 29,
+    })),
+    independent:
+      width === 320
+        ? {
+            state: "measured",
+            rows: per(products, () =>
+              per(metrics, (k) =>
+                k === "numbers"
+                  ? {
+                      ratio: 0.99,
+                      passed: false,
+                      total: 100,
+                      clusters: 1,
+                      effective: 1,
+                      deficit: 298,
+                    }
+                  : { ratio: null, passed: false },
+              ),
+            ),
+          }
+        : { state: "unsealed" },
+  };
   data.github = {
     technical: {
       revision: "a".repeat(40),
       at: "2026-12-30T11:00:00Z",
       statuses: { runtime_load: "fail" },
+      quality,
       sweep: {
         read: 111,
         errors: 56,
@@ -111,6 +165,44 @@ const fixture = async (width, height) => {
       /в работе · 0.+повторной проверки · 14/,
     );
     assert.ok(await trial.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await test.locator(".technical [data-view=quality]").click();
+    assert.equal(await test.locator("#q:visible,#filters select").count(), 0);
+    assert.equal(await test.locator(".reach tbody tr").count(), 5);
+    assert.match(
+      await test.locator(".reach tbody tr").first().innerText(),
+      /49\s*\/ 71/,
+    );
+    assert.match(
+      await test.locator(".pressSummary").innerText(),
+      /34 сигналов из 125/,
+    );
+    assert.equal(await test.locator(".thresholds details").count(), 6);
+    assert.match(
+      await test.locator(".thresholds .context").first().innerText(),
+      width === 320 ? /Измерено 5 из 30/ : /Измерено 0 из 30/,
+    );
+    await test.locator(".thresholds summary").first().click();
+    const first = test.locator("[data-rel=qa-numbers]");
+    assert.equal(await first.locator(".measure:visible").count(), 5);
+    assert.match(await first.innerText(), /от 99 %/);
+    assert.match(
+      await first.innerText(),
+      width === 320 ? /Не хватает 298/ : /Не измерено/,
+    );
+    assert.equal(await test.locator(".measure .pass").count(), 0);
+    if (process.env.PREVIEW)
+      await test.screenshot({
+        path: ".local/reports/qa-" + width + ".png",
+        fullPage: true,
+      });
+    assert.ok(
+      await test.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+      "Acceptance " + width,
+    );
+    await test.locator(".decision button").click();
+    await test.locator("#detail[open]").waitFor();
   } finally {
     await test.close();
   }
@@ -120,6 +212,7 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.setDefaultTimeout(3500);
 try {
+  await fixture(320, 740);
   for (const [width, height] of [
     [1400, 920],
     [390, 840],
@@ -177,7 +270,7 @@ try {
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: ".local/reports/board-" + width + ".png" });
     }
-    for (const view of ["map", "board", "releases", "overview"]) {
+    for (const view of ["map", "board", "releases", "quality", "overview"]) {
       await page.locator("nav [data-view=" + view + "]").click();
       assert.ok(
         await page.evaluate(

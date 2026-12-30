@@ -555,6 +555,7 @@ def extract(materials, *, now=None):
     from . import business_balances, business_deposits, delo_balance
 
     offers = []
+    delo_books = []
     schedules = []
     pages = []
     wb_docs = []
@@ -581,7 +582,7 @@ def extract(materials, *, now=None):
                     contracts.append(m)
                 continue
             if m.bank == "delo" and m.kind == "book" and "savings" in m.topics:
-                offers.extend(delo_balance.read(m))
+                delo_books.append(m)
                 continue
             if m.bank == "ubrr" and m.item.get("active") and "savings" in m.topics:
                 if m.kind == "book" and m.url in business_balances.UBRR:
@@ -634,6 +635,10 @@ def extract(materials, *, now=None):
                 offers.append(vtb_example(m))
         except (ValueError, KeyError, ArithmeticError):
             issues.append(m)
+    if delo_books:
+        scoped, problems = delo_balance.series(delo_books)
+        offers.extend(scoped)
+        issues.extend(problems)
     if len(contracts) > 1:
         issues.extend(contracts)
     if len(contracts) == 1:

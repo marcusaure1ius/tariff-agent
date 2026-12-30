@@ -319,8 +319,9 @@ def summary(folder, revision):
 
 
 def publish(folder, revision):
-    """Project just the known suite names, the commit and statuses to the local board."""
+    """Project only known statuses and verified aggregate statistics to the board."""
     from planning import board
+    from qa import readiness
 
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("Нужен идентификатор сборки")
@@ -332,7 +333,12 @@ def publish(folder, revision):
             statuses[key] = "missing"
         else:
             statuses[key] = event["outcome"]
-    snapshot = dict(revision=revision, at=board.now(), statuses=statuses)
+    snapshot = dict(
+        revision=revision,
+        at=board.now(),
+        statuses=statuses,
+        quality=readiness.panel(folder.parent, revision),
+    )
     if statuses["runtime_load"] in ("pass", "fail"):
         from qa.runtime_load import local_panel
 

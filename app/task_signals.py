@@ -3,7 +3,7 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from . import fee_watch
+from . import fee_watch, sources, task_alerts
 from .fingerprints import digest
 
 
@@ -37,8 +37,8 @@ def measurements(items, selected):
 
 
 def threshold(condition, old, steps):
-    label = "место" if condition.kind == "rank" else "ставка"
-    key = "rank" if condition.kind == "rank" else "rate"
+    label = "место" if condition.kind in task_alerts.RANK_KINDS else "ставка"
+    key = "rank" if condition.kind in task_alerts.RANK_KINDS else "rate"
     record = next(
         (
             s.get("measurements", {}).get(condition.bank)
@@ -64,14 +64,12 @@ def threshold(condition, old, steps):
     if key == "rank" and old and old.get("cohort") != record["cohort"]:
         previous = None
 
-    def crossed(v):
-        return (
-            v < condition.threshold
-            if condition.kind == "rate_below"
-            else v > condition.threshold
-        )
-
-    alarm = previous is not None and crossed(value) and not crossed(Decimal(previous))
+    crosses = task_alerts.CROSSED[condition.kind]
+    alarm = (
+        previous is not None
+        and crosses(value, condition.threshold)
+        and not crosses(Decimal(previous), condition.threshold)
+    )
     stamp = dict(value=str(value), cohort=record.get("cohort"))
 
     def formatted(x):
@@ -86,11 +84,23 @@ def threshold(condition, old, steps):
             if any(s["tool"] == "indices" for s in steps)
             else "по доходу"
         )
-        text = f"Банк вышел из топ-{int(condition.threshold)} {basis}. Место {change}."
+        direction = "вошёл в" if condition.kind == "rank_enter" else "вышел из"
+        text = (
+            f"Банк {direction} топ-{int(condition.threshold)} {basis}. Место {change}."
+        )
     elif alarm:
-        text = f"Лучшая сопоставимая ставка пересекла порог {formatted(condition.threshold)}. Ставка {change}."
+        side = {
+            "rate_above": "выше",
+            "rate_below": "ниже",
+            "rate_at_least": "не ниже",
+            "rate_at_most": "не выше",
+        }[condition.kind]
+        text = f"Лучшая сопоставимая ставка теперь {side} {formatted(condition.threshold)}. Ставка {change}."
     else:
         text = f"{label.capitalize()} · {change}."
+    if alarm:
+        name = sources.BANKS.get(condition.bank, (condition.bank,))[0]
+        text = f"{name} · {text}"
     return stamp, alarm, text, False
 
 
@@ -155,7 +165,7 @@ def evaluate(condition, old, steps):
         return fee_watch.observe(condition, old, steps)
     if condition.kind in ("page_minimum", "page_rate"):
         return page_metric(condition.kind.removeprefix("page_"), old, steps)
-    if condition.kind in ("rank", "rate_above", "rate_below"):
+    if condition.kind in task_alerts.METRICS:
         return threshold(condition, old, steps)
     values = []
     # A feed is append-only. Prices, however, can move A → B → A and must

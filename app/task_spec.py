@@ -8,7 +8,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 
-from . import comparison_groups, fee_watch, indices, regions, research_tools, sources
+from . import (
+    comparison_groups,
+    fee_watch,
+    indices,
+    regions,
+    research_tools,
+    sources,
+    task_alerts,
+)
 from .model_gateway import Strict
 from .research_plan import Request
 from .savings import Amount, Clock, Currency, DayCount, Rate, Scenario
@@ -86,8 +94,11 @@ class Condition(Strict):
         "changed",
         "news",
         "rank",
+        "rank_enter",
         "rate_above",
         "rate_below",
+        "rate_at_least",
+        "rate_at_most",
         "fee_above",
         "fee_below",
         "page_minimum",
@@ -113,9 +124,9 @@ class Condition(Strict):
                 )
         elif self.fee or self.threshold > 10000:
             raise ValueError("Проверьте вид и порог наблюдения")
-        if self.kind in {"rank", "rate_below", "rate_above"} and not self.bank:
+        if self.kind in task_alerts.METRICS and not self.bank:
             raise ValueError("Укажите банк для наблюдения")
-        if self.kind == "rank" and not (
+        if self.kind in task_alerts.RANK_KINDS and not (
             1 <= self.threshold <= 19 and self.threshold == int(self.threshold)
         ):
             raise ValueError("Место в рейтинге должно быть от 1 до 19")
@@ -205,15 +216,19 @@ class Task(Strict):
                 raise ValueError("Для порога комиссии выберите только РКО без индекса")
             if c.bank and self.banks and c.bank not in self.banks:
                 raise ValueError("Добавьте отслеживаемый банк в выборку")
-            if c.kind in {"rank", "rate_above", "rate_below"}:
-                if not (c.kind == "rank" and self.portfolio) and (
+            if c.kind in task_alerts.METRICS:
+                if not (c.kind in task_alerts.RANK_KINDS and self.portfolio) and (
                     len(self.products) != 1
                     or self.products[0] not in sources.DIRECTIONS
                 ):
                     raise ValueError(
                         "Для этого условия выберите один продукт накоплений"
                     )
-                if c.kind == "rank" and self.banks and len(self.banks) <= c.threshold:
+                if (
+                    c.kind in task_alerts.RANK_KINDS
+                    and self.banks
+                    and len(self.banks) <= c.threshold
+                ):
                     raise ValueError(
                         "В сравнении должно быть больше банков, чем мест в группе"
                     )
@@ -228,11 +243,7 @@ class Task(Strict):
         if self.condition:
             if self.condition.fee:
                 chosen.insert(0, "rates")
-            if not self.portfolio and self.condition.kind in (
-                "rank",
-                "rate_above",
-                "rate_below",
-            ):
+            if not self.portfolio and self.condition.kind in task_alerts.METRICS:
                 chosen.insert(0, "placement")
             if self.condition.kind == "news":
                 chosen.insert(0, "news")
@@ -275,7 +286,12 @@ class Task(Strict):
                 )
             yield Request(
                 question=self.goal,
-                banks=self.banks,
+                banks=self.banks
+                or (
+                    [self.condition.bank]
+                    if self.condition and self.condition.kind in task_alerts.RATE_KINDS
+                    else []
+                ),
                 product=product,
                 query=self.query,
                 area=self.area,
@@ -304,7 +320,10 @@ class Task(Strict):
                 independent=True,
                 market=bool(
                     self.condition
-                    and (self.condition.kind == "rank" or self.condition.fee)
+                    and (
+                        self.condition.kind in task_alerts.RANK_KINDS
+                        or self.condition.fee
+                    )
                     and not self.banks
                 ),
             )
@@ -431,7 +450,7 @@ def interpret(text, now):
         )
     condition = None
     if re.search(
-        r"сообщ\w*(?: мне)?,? (?:если|когда|как только|об измен)|уведом\w*|следи\b|отслеживай|при изменени|выйдет из|выпадет из|перестанет входить",
+        r"(?:сообщ\w*|скажи|предупред\w*|оповест\w*)(?: мне)?,? (?:если|когда|как только|об измен)|уведом\w*|следи\b|отслеживай|при изменени|выйдет из|выпадет из|перестанет входить|(?:войдет|попадет|вернется) в (?:топ|тройк|пятерк|десятк)",
         q,
     ):
         if not when.get("kind"):
@@ -441,30 +460,16 @@ def interpret(text, now):
             condition = bound
             terms = {}
         elif portfolio or (len(products) == 1 and products[0] in sources.DIRECTIONS):
-            if m := re.search(r"(?:топ[ -]?(\d+)|тройк|пятерк|десятк)", q):
-                condition = dict(
-                    kind="rank",
-                    threshold=int(
-                        m[1] or (5 if "пятерк" in q else 10 if "десятк" in q else 3)
-                    ),
-                    bank=banks[0] if banks else "alfa",
-                )
-                if len(banks) <= condition["threshold"]:
+            metric = task_alerts.parse(
+                q,
+                banks,
+                lambda clause: research_tools.banks_for(clause, sources.BANKS),
+                portfolio=bool(portfolio),
+            )
+            if metric:
+                condition = metric
+                if metric["kind"] in task_alerts.RANK_KINDS and len(banks) == 1:
                     banks = []
-            elif (
-                not portfolio
-                and banks
-                and (
-                    m := re.search(
-                        r"(выше|ниже|превысит|меньше|больше)\s*(\d+(?:[.,]\d+)?)\s*%", q
-                    )
-                )
-            ):
-                condition = dict(
-                    kind="rate_below" if m[1] in ("ниже", "меньше") else "rate_above",
-                    threshold=m[2].replace(",", "."),
-                    bank=banks[0],
-                )
         if page and re.search(
             r"минимальн\w+ (?:сумм|размер|взнос)|сумм\w* размещени", q
         ):
@@ -475,7 +480,7 @@ def interpret(text, now):
         if condition and (
             condition.get("bank")
             and condition["bank"] not in cohort
-            or condition["kind"] == "rank"
+            or condition["kind"] in task_alerts.RANK_KINDS
             and len(cohort) <= condition["threshold"]
         ):
             raise ValueError("Условие не подходит для выбранной группы")

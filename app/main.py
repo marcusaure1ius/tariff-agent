@@ -355,7 +355,7 @@ def read_state(
             officialPages=[x for x in s.get("official_pages", []) if x["active"]],
         )
     elif view == "products":
-        s = snapshots.read(*snapshots.PRODUCTS)
+        s = snapshots.read(*snapshots.PRODUCTS, facts=True)
         result = dict(
             products=list(catalog.products(s)),
             catalogScans=s.get("catalog_scans", {}),
@@ -452,6 +452,7 @@ def knowledge_base():
                 "rulings",
                 "checks",
                 "check_history",
+                facts=True,
             )
         )
     )
@@ -564,7 +565,7 @@ def placement_map():
 
 def placement_snapshot():
     return snapshots.read(
-        *snapshots.TARIFFS, "official_pages", "products", "catalog_scans"
+        *snapshots.TARIFFS, "official_pages", "products", "catalog_scans", facts=True
     )
 
 
@@ -584,26 +585,35 @@ def compare_placements(query: placements.Comparison):
 
 @app.get("/api/coverage")
 def coverage():
-    return market.live_coverage(snapshots.read(*snapshots.COVERAGE))
+    return market.live_coverage(snapshots.read(*snapshots.COVERAGE, facts=True))
 
 
 @app.get("/api/products")
 def products():
-    return list(catalog.products(snapshots.read(*snapshots.PRODUCTS)))
+    return list(catalog.products(snapshots.read(*snapshots.PRODUCTS, facts=True)))
 
 
 @app.get("/api/digests")
-def digests():
-    return snapshots.read("digests")["digests"]
+def digests(summary: bool = False):
+    if not summary:
+        return snapshots.read("digests")["digests"]
+    rows = snapshots.read("digests", digest_view="archive")["digests"]
+    return [
+        dict(
+            day=d.get("day"),
+            created=d.get("created"),
+            revision=d.get("revision"),
+            attention=d.get("attention") or [],
+            history=d.get("history") or [],
+            news=d.get("news") or [],
+        )
+        for d in rows
+    ]
 
 
 @app.get("/api/sources/{key}/history")
 def check_history(key: str, summary: bool = False):
-    rows = [
-        r
-        for r in reversed(snapshots.read("check_history")["check_history"])
-        if r["key"] == key
-    ]
+    rows = snapshots.source_history(key)
     if not summary:
         return rows
     return [
@@ -651,7 +661,7 @@ def tariffs(
     return [
         r
         for r in store.active_rows(
-            snapshots.read(*snapshots.TARIFFS),
+            snapshots.read(*snapshots.TARIFFS, facts=True),
             as_of.isoformat() if as_of else None,
             region=region,
             segment=segment,
@@ -702,7 +712,9 @@ def compare(q: Compare, x_radar_layout: str = Header(default="")):
             s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan
             store.commit(s)
     day = q.as_of.isoformat() if q.as_of else store.now()[:10]
-    s = snapshots.read(*snapshots.TARIFFS, *(("official_pages",) if q.detail else ()))
+    s = snapshots.read(
+        *snapshots.TARIFFS, *(("official_pages",) if q.detail else ()), facts=True
+    )
     candidates, issues = resolution.view(s, day, q.region, q.segment)
     rates = [
         r

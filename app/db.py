@@ -180,6 +180,14 @@ class Transaction:
                 local.before = {}
                 self._mutex.release()
 
+    def collections(self):
+        """Read only key names while holding the PostgreSQL writer lock."""
+        if not url() or not getattr(self._local, "depth", 0):
+            raise RuntimeError("Collection discovery needs a database transaction")
+        return {
+            row[0] for row in self._local.conn.execute("SELECT collection FROM radar")
+        }
+
     def read(self, *collections):
         if not url():
             return local_read(path())

@@ -93,6 +93,25 @@ def sample(html, profile, final):
     )
 
 
+def capture_page(prior, page, profile, html):
+    """Preserve the actual public index, not a reconstruction of its metadata.
+
+    A crawl can see the same URL first via HTTP and then in Chromium.
+    The latter strips all scripts, including the index. Keep one whole
+    snapshot from this visit. Never copy a row into a different version.
+    """
+    if (
+        prior
+        and profile.get("kind") == "terms"
+        and prior["url"] == page["url"] == page["source"] == bspb_rules.REGISTER
+        and not (page["region"] or page["segment"])
+        and prior["text"].splitlines()[:1] == [bspb_rules.REGISTRY_ROW]
+        and "__NEXT_DATA__" not in html
+    ):
+        return prior
+    return page
+
+
 def store_text(key, text):
     path = store.ROOT / "page-text"
     path.mkdir(parents=True, exist_ok=True)

@@ -17,6 +17,10 @@ from .documents import MAX_BYTES, clean
 
 def trusted(url, domains):
     p = urlsplit(url)
+    if p.hostname == "cdn.sinara.ru":
+        from .source_map import DELO_JANUARY
+
+        return "delo.ru" in domains and url == DELO_JANUARY
     # BSPB publishes dated workbooks on a multi-tenant object store.
     # Only the exact public collection path is a tariff source.
     if p.hostname == "s3.ru-msk.k2.cloud":

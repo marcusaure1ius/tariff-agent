@@ -262,3 +262,48 @@ def test_step_details_are_server_timed_and_do_not_expose_payloads():
         dict(value, at=1),
     ):
         assert desk.capture_progress(invalid, AT) is None
+
+
+def test_source_history_retains_interleaved_errors_and_ties():
+    stamp = AT.isoformat()
+    previous = dict(
+        key="tochka",
+        date=stamp,
+        count=3,
+        logs=[["one", "HTTP 404"]],
+        failed=["one"],
+        skipped=4,
+    )
+    other = dict(previous, key="sber", count=99)
+    current = dict(
+        key="tochka",
+        date=stamp,
+        count=1,
+        attempts=[dict(state="parse_error", reason="Формат")],
+        processingErrors=["two"],
+    )
+    with store.LOCK:
+        store.commit({"check_history": [previous, other, current]})
+    assert main.check_history("tochka") == [current, previous]
+    assert main.check_history("sber") == [other]
+    assert main.check_history("none", True) == []
+    assert main.check_history("tochka", True) == [
+        dict(
+            date=stamp,
+            count=1,
+            tables=0,
+            errors=0,
+            parseErrors=1,
+            deferred=0,
+            reason="Формат",
+        ),
+        dict(
+            date=stamp,
+            count=3,
+            tables=0,
+            errors=1,
+            parseErrors=0,
+            deferred=4,
+            reason="HTTP 404",
+        ),
+    ]

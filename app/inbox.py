@@ -146,7 +146,14 @@ def public_changes(s):
 def common():
     return list(
         public_changes(
-            snapshots.read("history", "notifications", "sources", "news", "digests")
+            snapshots.read(
+                "history",
+                "notifications",
+                "sources",
+                "news",
+                "digests",
+                digest_view="inbox",
+            )
         )
     )
 
