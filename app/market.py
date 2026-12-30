@@ -130,7 +130,7 @@ def save_check(key, result):
             store.LOCK.append_check(entry)
         else:
             s["check_history"].append(entry)
-        feed.merge(s, press)
+        feed.merge(s, press, at=stamp)
         merge_products(s, key, result, items, announce=bool(previous.get("discovered")))
         store.commit(s)
 

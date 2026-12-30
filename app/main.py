@@ -624,6 +624,7 @@ def check_history(key: str, summary: bool = False):
             errors=len(r.get("failed", [])),
             parseErrors=len(r.get("processingErrors", [])),
             deferred=r.get("skipped", 0),
+            **({"rssWindow": r["rssWindow"]} if r.get("rssWindow") else {}),
             reason=(observations.explain(r) or [{}])[0].get("reason"),
         )
         for r in rows

@@ -4,7 +4,7 @@ import re
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
-from . import config, market_watch, polza, publications, store
+from . import config, market_watch, polza, publications, rss_updates, store
 from .catalog import CATEGORIES, category
 from .collect import rules
 from .sources import registry
@@ -210,7 +210,54 @@ def add_press_metadata(existing, card, banks):
         annotate(existing, banks)
 
 
-def merge(s, items):
+def same_story(n, title, x, t):
+    return (
+        (not n.get("bank") or not x.get("bank") or n["bank"] == x["bank"])
+        and (
+            (n.get("undated") and x.get("undated") and len(title) > 28)
+            or (
+                not n.get("undated")
+                and not x.get("undated")
+                and x["date"][:10] == n["date"][:10]
+            )
+            or (
+                x.get("observed", "")[:10] == n.get("observed", "")[:10]
+                and len(title) > 28
+                and (n.get("undated") or x.get("undated"))
+            )
+        )
+        and (
+            t == title
+            or (
+                len(title) > 28
+                and abs(len(t) - len(title)) < 9
+                and re.findall(r"\d+", t) == re.findall(r"\d+", title)
+                and SequenceMatcher(None, t, title).ratio() > 0.92
+            )
+        )
+    )
+
+
+def reconcile_copies(items, updated):
+    """When a cited story changes topic, keep the other report discoverable."""
+    copies = [row for row in items if row.get("duplicate") == updated["url"]]
+    title = re.sub(r"\W", "", updated["title"].casefold())
+    promoted = []
+    for row in copies:
+        label = re.sub(r"\W", "", row["title"].casefold())
+        if same_story(updated, title, row, label):
+            row["duplicate"] = updated.get("duplicate") or updated["url"]
+            continue
+        primary = next((x for t, x in promoted if same_story(row, label, x, t)), None)
+        if primary is not None:
+            row["duplicate"] = primary["url"]
+        else:
+            del row["duplicate"]
+            row["novelty"] = "update" if row.get("rssEdit") else "new"
+            promoted.append((label, row))
+
+
+def merge(s, items, *, at=None):
     banks = registry(s)
     seen = {market_watch.identifier(n): n for n in s["news"]}
     titles = [(re.sub(r"\W", "", n["title"].casefold()), n) for n in s["news"][:500]]
@@ -225,7 +272,20 @@ def merge(s, items):
         n.setdefault("undated", not n.get("date"))
         identity = market_watch.identifier(n)
         existing = seen.get(identity)
+        revising = None
+        if "rssPrior" in n:
+            if existing is None:
+                continue
+            replacement = rss_updates.refresh(existing, n, at or store.now())
+            if replacement is None:
+                continue
+            revising, existing, n = existing, None, replacement
+            titles[:] = [(t, x) for t, x in titles if x is not revising]
         if existing:
+            if n.get("rss") and (
+                not existing.get("rss") or existing.get("source") != n.get("source")
+            ):
+                continue
             before = existing["title"]
             if n.get("pressCard"):
                 if (
@@ -268,7 +328,7 @@ def merge(s, items):
         text = n["title"] + " " + n.get("summary", "")
         n.setdefault("topic", rules(text))
         n.setdefault("model", "Правила")
-        n.setdefault("observed", store.now())
+        n.setdefault("observed", at or store.now())
         n.setdefault("category", category(text))
         n.setdefault("summary", "")
         annotate(n, banks)
@@ -277,29 +337,7 @@ def merge(s, items):
             (
                 x
                 for t, x in titles
-                if (not n.get("bank") or not x.get("bank") or n["bank"] == x["bank"])
-                and (
-                    (n.get("undated") and x.get("undated") and len(title) > 28)
-                    or (
-                        not n.get("undated")
-                        and not x.get("undated")
-                        and x["date"][:10] == n["date"][:10]
-                    )
-                    or (
-                        x.get("observed", "")[:10] == n.get("observed", "")[:10]
-                        and len(title) > 28
-                        and (n.get("undated") or x.get("undated"))
-                    )
-                )
-                and (
-                    t == title
-                    or (
-                        len(title) > 28
-                        and abs(len(t) - len(title)) < 9
-                        and re.findall(r"\d+", t) == re.findall(r"\d+", title)
-                        and SequenceMatcher(None, t, title).ratio() > 0.92
-                    )
-                )
+                if not x.get("duplicate") and same_story(n, title, x, t)
             ),
             None,
         )
@@ -313,6 +351,14 @@ def merge(s, items):
             for t, x in titles[:100]
         ):
             n["novelty"] = "update"
+        if revising is not None:
+            if not candidate:
+                n["novelty"] = "update"
+            revising.clear()
+            revising.update(n)
+            reconcile_copies(s["news"], revising)
+            titles.append((title, revising))
+            continue
         n["id"] = store.uid()
         seen[identity] = n
         s["news"].append(n)
@@ -330,18 +376,29 @@ def enrich(limit=60):
         key=lambda n: (not n.get("bank"), n.get("topic") == "ignore"),
     )[:limit]
 
+    def key(n):
+        return (
+            n["url"],
+            n["title"],
+            n.get("summary"),
+            (n.get("rssEdit") or {}).get("number"),
+        )
+
     def run(n):
+        revision = key(n)
         try:
-            return n["url"], classify(n, banks)
+            return revision, classify(n, banks)
         except Exception:
-            return n["url"], dict(model="Правила · Jev отложен")
+            return revision, dict(model="Правила · Jev отложен")
 
     with ThreadPoolExecutor(2) as pool:
         results = dict(pool.map(polza.tracked(run), candidates))
     with store.LOCK:
         s = store.load("news")
+        applied = 0
         for n in s["news"]:
-            if n["url"] in results:
-                n.update(results[n["url"]])
+            if not n.get("duplicate") and (result := results.get(key(n))):
+                n.update(result)
+                applied += int(result.get("model") == "Jev")
         store.commit(s)
-    return sum(1 for r in results.values() if r.get("model") == "Jev")
+    return applied

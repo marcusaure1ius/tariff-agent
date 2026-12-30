@@ -8,7 +8,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import catalog_scan, collect, crawl, db
+from . import catalog_scan, collect, crawl, db, rss_updates
 from .capture_contract import Check, Material, Request
 from .sources import feeds, registry
 
@@ -59,13 +59,7 @@ def acquire(req: Request, persist, *, on_step=lambda *a: None) -> Check:
     try:
         if source in channels:
             report_step("rss", "HTTP")
-            entries = collect.read_news(source, url, set(req.known_urls))
-            report = dict(
-                count=len(entries),
-                logs=[[url, "Новых записей · " + str(len(entries))]],
-                press=entries,
-                failed=[],
-            )
+            report = rss_updates.report(source, url, set(req.known_urls), req.known_rss)
         else:
             report = crawl.collect(source, context, save, on_step=report_step)
     except Exception as exc:

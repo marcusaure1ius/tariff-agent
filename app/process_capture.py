@@ -6,7 +6,7 @@ import time
 
 from psycopg import Error as DatabaseError
 
-from . import catalog_scan, db, market, store, word
+from . import catalog_scan, db, market, rss_updates, store, word
 from .capture_contract import Check, Request
 from .sources import feeds
 
@@ -25,6 +25,7 @@ def request_for(job, key, state):
         pending=state["checks"].get(key, {}).get("pending", []),
         regional_links=state["checks"].get(key, {}).get("regionalLinks", {}),
         known_urls=[i["url"] for i in state["news"]] if key in feeds(state) else [],
+        known_rss=rss_updates.index(key, state["news"]) if key in feeds(state) else {},
     )
 
 

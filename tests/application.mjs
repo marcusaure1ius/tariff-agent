@@ -799,6 +799,17 @@ try {
         const only = page.locator(".newsPage .story");
         assert.equal(await only.count(), 1);
         await only.getByText("Почему в ленте").click();
+        if (filter === "Рынок и регулирование") {
+          await only.getByText(/Обновлено в источнике/).click();
+          const edit = await only.locator(".storyEdit").innerText();
+          for (const text of [
+            "ЦБ уточнит",
+            "Сроки пока не объявлены",
+            "Сроки опубликованы",
+            "замечено правок · 1",
+          ])
+            assert.ok(edit.includes(text), text);
+        }
         const body = await only.innerText();
         for (const field of [title, reason, date, "Тестовое СМИ"])
           assert.ok(body.includes(field), field);
@@ -815,6 +826,26 @@ try {
         .screenshot({ path: ".local/reports/watch-products.png" });
     }
     if (section === "sources" && fixture) {
+      const rss = page.locator('[id="source-Тестовое СМИ"]');
+      const caption = rss.locator(":scope > summary");
+      assert.match(await caption.innerText(), /Новых · 0 · Исправлено · 1/);
+      await caption.click();
+      assert.match(
+        await rss.locator(".rssWindow").innerText(),
+        /Проверено записей · 3.*Исправлено · 1.*Без изменений · 2/,
+      );
+      await rss.getByRole("button", { name: /История проверок/ }).click();
+      const windows = rss.locator(".sourceHistory .rssWindow");
+      await windows.nth(1).waitFor();
+      assert.doesNotMatch(
+        await windows.first().innerText(),
+        /Нет общих ссылок/,
+      );
+      assert.match(
+        await windows.nth(1).innerText(),
+        /Нет общих ссылок.*между проверками/,
+      );
+      await caption.click();
       const source = page.locator("#source-tbank");
       if (!(await source.evaluate((e) => e.open)))
         await source.locator(":scope > summary").click();

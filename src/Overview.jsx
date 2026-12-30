@@ -259,6 +259,32 @@ export function News({ compact = false }) {
             ) : (
               <b>{n.title}</b>
             )}
+            {!compact && n.rssEdit && (
+              <details className="method storyReason storyEdit">
+                <summary>
+                  Обновлено в источнике · {date(n.rssEdit.at, true)} МСК
+                </summary>
+                {n.rssEdit.title !== n.title && (
+                  <p>
+                    <b>Прежний заголовок</b> {n.rssEdit.title}
+                  </p>
+                )}
+                {(n.rssEdit.summary || "") !== (n.summary || "") && (
+                  <>
+                    <p>
+                      <b>Было</b> {n.rssEdit.summary || "Без описания"}
+                    </p>
+                    <p>
+                      <b>Стало</b> {n.summary || "Без описания"}
+                    </p>
+                  </>
+                )}
+                <small>
+                  По тому же адресу. Показана последняя правка. Всего замечено
+                  правок · {n.rssEdit.number}.
+                </small>
+              </details>
+            )}
             {!compact && n.reason && (
               <details className="method storyReason">
                 <summary>Почему в ленте</summary>

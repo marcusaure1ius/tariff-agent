@@ -198,19 +198,40 @@ def read_news(source, url, seen):
 
 def listing_entries(source, url, seen, body):
     """Decode a previously fetched RSS listing without contacting any classifier."""
+    return listing_window(source, url, seen, body)[0]
+
+
+RSS_FIRST = 60
+RSS_LIMIT = 240
+
+
+def listing_window(source, url, seen, body, *, familiar=None):
+    """Keep a bounded prefix through the last shared item on repeat reads.
+
+    Feed order may include a pinned story. Stopping at the first shared
+    address would lose items published since the last observation.
+    """
     entries = feedparser.parse(body).entries
     if not entries:
         raise ValueError("Нет записей RSS")
     result = []
-    for e in entries[:60]:
+    domain = urlsplit(url).hostname.removeprefix("www.")
+    limit = RSS_LIMIT if familiar else RSS_FIRST
+    last_shared = shared = 0
+    for index, e in enumerate(entries[:limit], 1):
         link = e.get("link", "")
-        if (
-            not trusted(link, [urlsplit(url).hostname.removeprefix("www.")])
-            or link in seen
-        ):
+        try:
+            if not link or link in seen or not trusted(link, [domain]):
+                continue
+        except ValueError:
+            continue
+        title = clean(e.get("title", ""))[:300]
+        if not title:
             continue
         seen.add(link)
-        title = clean(e.get("title", ""))[:300]
+        if familiar and familiar(link):
+            last_shared = index
+            shared += 1
         snippet = BeautifulSoup(e.get("summary", ""), "html.parser").get_text(
             " ", strip=True
         )[:500]
@@ -219,14 +240,22 @@ def listing_entries(source, url, seen, body):
             e.get("published_parsed") or e.get("updated_parsed") or time.gmtime()
         )
         result.append(
-            dict(
-                source=source,
-                summary=snippet,
-                rss=True,
-                undated=not dated,
-                url=link,
-                title=title,
-                date=datetime(*published[:6], tzinfo=timezone.utc).isoformat(),
+            (
+                index,
+                dict(
+                    source=source,
+                    summary=snippet,
+                    rss=True,
+                    undated=not dated,
+                    url=link,
+                    title=title,
+                    date=datetime(*published[:6], tzinfo=timezone.utc).isoformat(),
+                ),
             )
         )
-    return result
+    count = min(len(entries), limit)
+    # A pinned header cannot establish continuity below it. A short block of
+    # familiar stories ONLY at the top does not justify dropping the tail.
+    if last_shared >= RSS_FIRST or last_shared > shared:
+        count = min(count, max(RSS_FIRST, last_shared))
+    return [row for i, row in result if i <= count], count, len(entries) > RSS_LIMIT

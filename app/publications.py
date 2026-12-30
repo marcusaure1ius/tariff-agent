@@ -164,6 +164,10 @@ def release_time(item):
     if not published:
         return None
     first = wall_time(item.get("observed"))
+    if item.get("rss") and (edited := wall_time((item.get("rssEdit") or {}).get("at"))):
+        # A correction is a new signal. The publication date remains the original.
+        if not first or edited >= first:
+            return max(edited, published)
     if not first:
         return published
     if first.date() - published.date() > timedelta(days=1):
@@ -203,7 +207,14 @@ def apply_updates(updates):
         state = store.load("news")
         for item in state["news"]:
             if item["url"] in updates and item.get("undated"):
-                item.update(updates[item["url"]])
+                patch = updates[item["url"]]
+                if item.get("rss"):
+                    # Do not alternate between a web headline and an RSS headline
+                    # on every sweep. Only this feed can revise the stored text.
+                    patch = {
+                        k: v for k, v in patch.items() if k not in ("title", "summary")
+                    }
+                item.update(patch)
         sort_news(state["news"])
         store.commit(state)
 

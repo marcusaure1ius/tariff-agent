@@ -22,6 +22,7 @@ from . import (
     process_capture,
     publications,
     roster,
+    rss_updates,
     store,
     telemetry,
 )
@@ -109,12 +110,12 @@ def run_one(key):
     try:
         if key in feeds(s):
             url = feeds(s)[key]
-            entries = collect.read_news(key, url, {n["url"] for n in s["news"]})
-            result = dict(
-                count=len(entries),
-                logs=[[url, "Новых записей · " + str(len(entries))]],
-                press=entries,
-                failed=[],
+            result = rss_updates.report(
+                key,
+                url,
+                {n["url"] for n in s["news"]},
+                rss_updates.index(key, s["news"]),
+                classify=True,
             )
         else:
 

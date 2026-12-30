@@ -13,7 +13,7 @@ from pathlib import Path
 import bcrypt
 import uvicorn
 
-from app import config, market, official_pages, scenarios, store
+from app import config, market, official_pages, rss_updates, scenarios, store
 
 
 def seed():
@@ -118,7 +118,8 @@ def seed():
                     date="2026-12-16T13:20:00+03:00",
                 ),
                 dict(
-                    title="ЦБ изменил комиссии за переводы бизнеса в цифровых рублях",
+                    title="ЦБ уточнит комиссии за переводы бизнеса в цифровых рублях",
+                    summary="Сроки пока не объявлены",
                     url="https://example.org/news/rules",
                     source="Тестовое СМИ",
                     rss=True,
@@ -132,6 +133,59 @@ def seed():
                     date="2026-12-17T17:20:00+03:00",
                 ),
             ],
+        ),
+    )
+    with store.LOCK:
+        s = store.load("news", "sources")
+        s["sources"].append(
+            dict(
+                kind="rss",
+                bank="rss",
+                name="Тестовое СМИ",
+                url="https://example.org/feed",
+            )
+        )
+        original = next(n for n in s["news"] if n["url"].endswith("/news/rules"))
+        store.commit(s)
+    market.save_check(
+        "Тестовое СМИ",
+        dict(
+            date="2026-12-18T18:15:00+03:00",
+            count=3,
+            failed=[],
+            logs=[["https://example.org/feed", "Выдача сменилась."]],
+            rssWindow=dict(
+                examined=3,
+                new=3,
+                changed=0,
+                dated=0,
+                unchanged=0,
+                skipped=0,
+                noOverlap=True,
+            ),
+        ),
+    )
+    market.save_check(
+        "Тестовое СМИ",
+        dict(
+            date="2026-12-19T09:15:00+03:00",
+            count=0,
+            failed=[],
+            logs=[["https://example.org/feed", "Прочитаны 3 записи."]],
+            press=[
+                dict(
+                    title="ЦБ изменил комиссии за переводы бизнеса в цифровых рублях",
+                    summary="Сроки опубликованы в сообщении регулятора",
+                    url=original["url"],
+                    source=original["source"],
+                    date=original["date"],
+                    rss=True,
+                    rssPrior=rss_updates.version(original),
+                )
+            ],
+            rssWindow=dict(
+                examined=3, new=0, changed=1, dated=0, unchanged=2, skipped=0
+            ),
         ),
     )
     # An optional tariff page started at the tail of the queue. It was

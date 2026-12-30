@@ -79,6 +79,42 @@ export function Timings({ row }) {
   );
 }
 
+function rssCaption(counts) {
+  return [
+    "Новых · " + counts.new,
+    counts.changed && "Исправлено · " + counts.changed,
+    counts.dated && "Уточнена дата · " + counts.dated,
+    counts.noOverlap && "Возможен пропуск",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function RssWindow({ counts }) {
+  return (
+    <small className="rssWindow">
+      Проверено записей · {counts.examined}. Новых · {counts.new}. Исправлено ·{" "}
+      {counts.changed}. Уточнена дата · {counts.dated}. Без изменений ·{" "}
+      {counts.unchanged}. Пропущено · {counts.skipped}.
+      {counts.skipped > 0 &&
+        " Пропускаем повторы, ссылки за пределами источника и записи без заголовка или адреса."}
+      {counts.noOverlap && (
+        <strong className="channelCause">
+          {" "}
+          Нет общих ссылок с предыдущими проверками. Часть новостей могла выйти
+          и исчезнуть из ленты между проверками.
+        </strong>
+      )}
+      {counts.limited && (
+        <span>
+          {" "}
+          Источник вернул больше записей. Проверили первые {counts.examined}.
+        </span>
+      )}
+    </small>
+  );
+}
+
 export function CheckResult({ check, feed }) {
   if (!check) return <span className="tag">Нет проверок</span>;
   const channel = check.freshness?.[feed ? "news" : "tariffs"];
@@ -93,7 +129,9 @@ export function CheckResult({ check, feed }) {
   const caption = feed
     ? failed
       ? "Лента недоступна"
-      : "Новых записей · " + (check.count || 0)
+      : check.rssWindow
+        ? rssCaption(check.rssWindow)
+        : "Новых записей · " + (check.count || 0)
     : parsed
       ? "Разобрано · " + parsed
       : check.pageIds?.length
@@ -215,6 +253,7 @@ export function SourceStatus({ bank, check, feed, causes }) {
   return (
     <div className="sourceStatus">
       <Progress check={check} />
+      {feed && check.rssWindow && <RssWindow counts={check.rssWindow} />}
       <div className="channelGrid">
         {Object.entries(check.freshness || {})
           .filter(([k, c]) =>
@@ -334,12 +373,16 @@ export function SourceStatus({ bank, check, feed, causes }) {
           {history.map((r, i) => (
             <article key={i}>
               <b>{when(r.date)}</b>
-              <small>
-                {feed ? "Публикации" : "Файлы"} · {r.count}
-                {r.tables ? ` · Таблицы ${r.tables}` : ""} · Ошибки загрузки{" "}
-                {r.errors} · Ошибки разбора {r.parseErrors} · Отложено{" "}
-                {r.deferred}
-              </small>
+              {feed && r.rssWindow ? (
+                <RssWindow counts={r.rssWindow} />
+              ) : (
+                <small>
+                  {feed ? "Публикации" : "Файлы"} · {r.count}
+                  {r.tables ? ` · Таблицы ${r.tables}` : ""} · Ошибки загрузки{" "}
+                  {r.errors} · Ошибки разбора {r.parseErrors} · Отложено{" "}
+                  {r.deferred}
+                </small>
+              )}
               {r.reason && <small>{r.reason}</small>}
             </article>
           ))}

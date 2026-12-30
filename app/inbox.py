@@ -13,6 +13,7 @@ from . import (
     market_watch,
     publications,
     regions,
+    rss_updates,
     snapshots,
     sources,
     store,
@@ -107,11 +108,15 @@ def public_changes(s):
             or not public_url(n.get("url"))
         ):
             continue
+        edit = n.get("rssEdit") if n.get("rss") else None
+        ref = market_watch.identifier(n)
+        if edit:
+            ref = ("rss-edit", ref, edit["number"], rss_updates.version(n, dated=False))
         yield item(
             "market",
-            market_watch.identifier(n),
-            moment(n.get("observed") or n.get("date")),
-            n["title"],
+            ref,
+            moment((edit or {}).get("at") or n.get("observed") or n.get("date")),
+            ("Уточнение · " if edit else "") + n["title"],
             (n.get("meaning") or n.get("reason") or n.get("summary") or "")[:360],
             bank=n.get("bank"),
             url=n["url"],
