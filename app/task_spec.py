@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 
-from . import comparison_groups, regions, research_tools, sources
+from . import comparison_groups, indices, regions, research_tools, sources
 from .model_gateway import Strict
 from .research_plan import Request
 from .savings import Amount, Clock, Currency, DayCount, Rate, Scenario
@@ -132,6 +132,7 @@ class Task(Strict):
     area: str = Field(default="", max_length=90)
     segment: Literal["", "ИП", "ЮЛ"] = ""
     terms: Terms = Field(default_factory=Terms)
+    portfolio: indices.Window | None = None
     format: Literal["brief", "report", "table"] = "report"
     when: Timing = Field(default_factory=Timing)
     condition: Condition | None = None
@@ -162,6 +163,10 @@ class Task(Strict):
             not self.banks or not self.group.strip() or not self.group.isprintable()
         ):
             raise ValueError("Выберите банки для группы сравнения")
+        if self.portfolio:
+            if self.products != ["rko"] or self.portfolio.through:
+                raise ValueError("В заданиях выберите РКО и окно на дату запуска")
+            self.portfolio.query(self.banks, self.group, date.today())
         if self.browser and len(self.banks) != 1:
             raise ValueError("Для поиска в браузере выберите один банк")
         if self.requireConnector and not self.connector:
@@ -184,7 +189,7 @@ class Task(Strict):
             if c.bank and self.banks and c.bank not in self.banks:
                 raise ValueError("Добавьте отслеживаемый банк в выборку")
             if c.kind in {"rank", "rate_above", "rate_below"}:
-                if (
+                if not (c.kind == "rank" and self.portfolio) and (
                     len(self.products) != 1
                     or self.products[0] not in sources.DIRECTIONS
                 ):
@@ -204,7 +209,11 @@ class Task(Strict):
     def required(self, product):
         chosen = list(self.sources)
         if self.condition:
-            if self.condition.kind in ("rank", "rate_above", "rate_below"):
+            if not self.portfolio and self.condition.kind in (
+                "rank",
+                "rate_above",
+                "rate_below",
+            ):
                 chosen.insert(0, "placement")
             if self.condition.kind == "news":
                 chosen.insert(0, "news")
@@ -218,6 +227,7 @@ class Task(Strict):
             raise ValueError("Выбранный источник не подходит для продукта")
         if (
             len(local)
+            + int(self.portfolio is not None)
             + int(self.browser)
             + int(bool(self.page))
             + int(bool(self.skill))
@@ -253,6 +263,16 @@ class Task(Strict):
                 segment=self.segment,
                 readers=self.required(product),
                 scenario=scenario,
+                group=self.group,
+                portfolio=self.portfolio.model_copy(
+                    update={
+                        "through": datetime.fromtimestamp(
+                            instant, ZoneInfo("Europe/Moscow")
+                        ).date()
+                    }
+                )
+                if self.portfolio
+                else None,
                 steps=self.steps,
                 tokens=self.tokens,
                 browser=self.browser,
@@ -354,6 +374,16 @@ def interpret(text, now):
             when["day"] = date(int(m[3]), int(m[2]), int(m[1]))
         elif "завтра" in q or "сегодня" in q or "clock" in when:
             when["day"] = today + timedelta(days=int("завтра" in q))
+    portfolio = None
+    if products == ["rko"] and re.search(
+        r"индекс|стоимость (?:обслуживания|месяца)|место в рейтинг", q
+    ):
+        portfolio = indices.Window(
+            profile="org0" if terms.get("eligible") == "company" else "ip0",
+            terms={"region": regions.question_area(text, {"docs": []}) or "Москва"},
+            mode="fixed" if "фиксирован" in q else "best",
+            days=30,
+        )
     condition = None
     if re.search(
         r"сообщ\w*(?: мне)?,? (?:если|когда|как только|об измен)|уведом\w*|следи\b|отслеживай|при изменени|выйдет из|выпадет из|перестанет входить",
@@ -362,7 +392,7 @@ def interpret(text, now):
         if not when.get("kind"):
             when = {"kind": "event"}
         condition = {"kind": "news" if "новост" in q else "changed"}
-        if len(products) == 1 and products[0] in sources.DIRECTIONS:
+        if portfolio or (len(products) == 1 and products[0] in sources.DIRECTIONS):
             if m := re.search(r"(?:топ[ -]?(\d+)|тройк|пятерк|десятк)", q):
                 condition = dict(
                     kind="rank",
@@ -373,9 +403,13 @@ def interpret(text, now):
                 )
                 if len(banks) <= condition["threshold"]:
                     banks = []
-            elif banks and (
-                m := re.search(
-                    r"(выше|ниже|превысит|меньше|больше)\s*(\d+(?:[.,]\d+)?)\s*%", q
+            elif (
+                not portfolio
+                and banks
+                and (
+                    m := re.search(
+                        r"(выше|ниже|превысит|меньше|больше)\s*(\d+(?:[.,]\d+)?)\s*%", q
+                    )
                 )
             ):
                 condition = dict(
@@ -405,6 +439,7 @@ def interpret(text, now):
         products=products,
         banks=banks,
         group=group,
+        portfolio=portfolio,
         terms=terms,
         when=when,
         condition=condition,

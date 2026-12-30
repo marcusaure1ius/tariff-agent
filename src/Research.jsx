@@ -1,3 +1,6 @@
+import { PortfolioReport } from "./CostDetail";
+import { useDirectory } from "./ComparisonGroups";
+import { PortfolioInput } from "./PortfolioFields";
 import Dictation from "./Dictation";
 import { ResearchSpace, ShareReport, Report, studyLink } from "./ResearchSpace";
 import { ChangeEvidence } from "./ChangeNotes";
@@ -25,6 +28,7 @@ const status = {
   failed: "Нужен повтор",
 };
 const category = {
+  portfolio: "Стоимость месяца РКО",
   page: "Открытая страница",
   mcp: "MCP · материал команды",
   relocated: "Сборник перемещён",
@@ -58,6 +62,7 @@ const count = (n) => Number(n).toLocaleString("ru-RU");
 const when = (time) => date(time * 1000, true);
 
 export function ResearchForm({
+  team = "",
   model,
   browser,
   connectors = [],
@@ -73,6 +78,10 @@ export function ResearchForm({
   const [browse, setBrowse] = useState(false);
   const [remote, choose] = useState(false);
   const [product, pick] = useState("");
+  const directory = useDirectory(team);
+  const [groupId, setGroup] = useState("");
+  const group = directory.groups.find((g) => g.id === groupId);
+  const [portfolio, changePortfolio] = useState(null);
   const [explicit, configure] = useState(false);
   const prompt = useRef();
   const key = useRef("");
@@ -99,6 +108,16 @@ export function ResearchForm({
       requireConnector: !!connection && !!p.requiredMcp,
       requestId: key.current,
     };
+    if (groupId && !group) return;
+    if (group) {
+      input.banks = group.banks;
+      input.group = group.name;
+    }
+    if (product === "rko" && portfolio) {
+      input.portfolio = portfolio;
+      input.area = portfolio.terms.region;
+      input.segment = portfolio.profile.startsWith("ip") ? "ИП" : "ЮЛ";
+    }
     if (input.model) input.tokens = Number(p.tokens);
     if (p.amount)
       input.scenario = {
@@ -154,7 +173,10 @@ export function ResearchForm({
               <select
                 aria-label="Продукт"
                 value={product}
-                onChange={(e) => pick(e.target.value)}
+                onChange={(e) => {
+                  pick(e.target.value);
+                  changePortfolio(null);
+                }}
               >
                 <option value="">Из вопроса</option>
                 {Object.entries(products).map(([k, name]) => (
@@ -165,8 +187,30 @@ export function ResearchForm({
               </select>
             </label>
             <label>
+              Группа сравнения
+              <select
+                aria-label="Группа сравнения в исследовании"
+                value={groupId}
+                onChange={(e) => setGroup(e.target.value)}
+                disabled={browse || !!skill}
+              >
+                <option value="">Из вопроса или вручную</option>
+                {directory.groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} · {g.banks.length}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {directory.error && (
+              <p role="alert" className="rsError">
+                {directory.error}
+              </p>
+            )}
+            <label>
               Банк
               <select
+                disabled={!!group}
                 aria-label="Банк"
                 name="bank"
                 required={browser && browse}
@@ -201,6 +245,7 @@ export function ResearchForm({
               <label>
                 Навык чтения
                 <select
+                  disabled={!!group}
                   aria-label="Навык чтения"
                   value={skill}
                   onChange={(e) => setSkill(e.target.value)}
@@ -240,6 +285,7 @@ export function ResearchForm({
             {browser && (
               <label className="rsTick">
                 <input
+                  disabled={!!group}
                   name="browser"
                   type="checkbox"
                   checked={browse}
@@ -247,6 +293,13 @@ export function ResearchForm({
                 />
                 Найти сборник на сайте через Browser Use. Выберите один банк.
               </label>
+            )}
+            {product === "rko" && (
+              <PortfolioInput
+                portfolio={portfolio}
+                set={changePortfolio}
+                allowDate
+              />
             )}
             {product && product !== "rko" && (
               <>
@@ -641,6 +694,12 @@ export function ResearchDetail({ row, change, busy, spaces = [], refresh }) {
           <h3>Что удалось установить</h3>
           <p>{report.title}</p>
           {row.outputs
+            .filter((x) => x.portfolio)
+            .map((o) => (
+              <PortfolioReport key={o.tool} result={o.portfolio} />
+            ))}
+
+          {row.outputs
             .filter((o) => o.scenario)
             .map((o) => (
               <Scenario data={o} key={o.tool} />
@@ -780,6 +839,7 @@ export default function Research() {
       />
       {list?.canEdit && (
         <ResearchForm
+          team={team}
           skills={list?.skills}
           connectors={list?.connectors}
           browser={list?.browser}

@@ -67,8 +67,8 @@ def charge(amount, rate):
     )
 
 
-def calculate(s, q, *, all_bases=False):
-    today = store.now()[:10]
+def calculate(s, q, *, all_bases=False, as_of=None):
+    today = as_of or store.now()[:10]
     hashes = {v: k for k, v in EDITIONS.items()}
     books = {}
     for d in s["docs"]:

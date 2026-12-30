@@ -1,3 +1,4 @@
+import { PortfolioReport } from "./CostDetail";
 import Dictation from "./Dictation";
 import React, { useEffect, useState } from "react";
 import {
@@ -124,6 +125,11 @@ function Delivered({ run, format, team }) {
             {r?.report ? (
               <>
                 <p>{r.report.title}</p>
+                {r.outputs
+                  .filter((x) => x.portfolio)
+                  .map((o) => (
+                    <PortfolioReport key={o.tool} result={o.portfolio} />
+                  ))}
                 {format === "table" && !!matches.length && (
                   <div className="taskTableWrap">
                     <table>

@@ -486,6 +486,115 @@ try {
   assert.match(guest.url(), /run=[0-9a-f]{32}/);
   const afterOpen = await (await guest.request.get(url + "/api/inbox")).json();
   assert.ok(afterOpen.items.find((x) => x.title === "События банка").readAt);
+  await guest.goto(url + "/#indices");
+  const ixGroup = guest.getByLabel("Группа сравнения", { exact: true });
+  await guest.locator(".ixStats").waitFor();
+  await taskAction("Создать группу");
+  await guest.getByLabel("Название группы").fill("Сравнение Север");
+  await taskAction("Снять выбор конкурентов");
+  await guest.locator(".ixChecks").getByLabel("Сбер", { exact: true }).check();
+  await guest
+    .locator(".ixChecks")
+    .getByLabel("Т-Банк", { exact: true })
+    .check();
+  await taskAction("Сохранить группу");
+  await guest
+    .locator(".ixResults")
+    .getByText(/Сравнение Север/)
+    .waitFor();
+  const id = await ixGroup.inputValue();
+  assert.match(id, /^[a-f0-9]{32}$/);
+  assert.equal(await guest.locator(".ixBanks tbody tr").count(), 3);
+  assert.match(await guest.locator(".ixStats").innerText(), /1\s*050\s*₽/);
+  const ownGroup = (
+    await (await guest.request.get(url + "/api/comparison-groups")).json()
+  ).groups.find((x) => x.id === id);
+  const ownerGroups = (
+    await (await admin.request.get(url + "/api/comparison-groups")).json()
+  ).groups;
+  assert.ok(!ownerGroups.find((x) => x.id === id));
+  assert.deepEqual(ownGroup.banks, ["alfa", "sber", "tbank"]);
+  await guest.locator(".ixStats").scrollIntoViewIfNeeded();
+  await capture(guest, "group");
+  assert.ok(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await guest.locator(".ixResults .ixTo").click();
+  await guest.locator("table.matrix thead th:nth-child(4)").waitFor();
+  assert.equal(await guest.locator("table.matrix thead th").count(), 4);
+  await guest.locator(".ixMatrixSummary").waitFor();
+  assert.match(
+    await guest.locator(".ixMatrixSummary").innerText(),
+    /Медиана\s+1\s*050\s*₽/u,
+  );
+  await guest.goto(url + "/#research");
+  await guest
+    .getByLabel("Новое исследование")
+    .fill("Покажи месячную стоимость обслуживания");
+  await guest.locator(".rsAsk .rsSettings>summary").click();
+  await guest.getByLabel("Продукт", { exact: true }).selectOption("rko");
+  await guest.getByLabel("Группа сравнения в исследовании").selectOption(id);
+  await guest.getByLabel("Рассчитать стоимость РКО по портрету").check();
+  await guest.getByLabel("Дней в периоде").fill("2");
+  await guest.getByLabel("Лимит шагов").selectOption("1");
+  await taskAction("Запустить в фоне");
+  const output = guest.locator(".rsResults .ixReport");
+  await output.waitFor({ timeout: 15000 });
+  assert.match(await output.innerText(), /Сравнение Север/);
+  assert.match(await output.innerText(), /1\s*050\s*₽/);
+  assert.equal(
+    await output.locator("tbody tr").first().locator("td").nth(2).innerText(),
+    "95",
+  );
+  await guest.goto(url + "/#tasks");
+  await taskAction("Пустая форма");
+  await guest.getByLabel("Название задания").fill("Месяц РКО");
+  await guest.getByLabel("Цель исследования").fill("Сравнить стоимость РКО");
+  await guest.locator(".taskChecks").getByLabel("РКО", { exact: true }).check();
+  await group.selectOption(id);
+  await guest.getByLabel("Рассчитать стоимость РКО по портрету").check();
+  await guest.getByLabel("Дней в периоде").fill("2");
+  await taskAction("Подтвердить и запустить");
+  await guest.locator(".taskDelivery .ixReport").waitFor({ timeout: 18000 });
+  assert.match(
+    await guest.locator(".taskDelivery .ixReport").innerText(),
+    /1\s*050\s*₽/,
+  );
+  const ixTask =
+    url +
+    "/api/tasks/" +
+    new URLSearchParams(guest.url().split("?")[1]).get("task");
+  await guest.goto(url + "/#indices");
+  await ixGroup.selectOption(id);
+  await taskAction("Изменить");
+  await guest
+    .locator(".ixChecks")
+    .getByLabel("Т-Банк", { exact: true })
+    .uncheck();
+  await taskAction("Сохранить группу");
+  await guest
+    .locator(".ixResults")
+    .getByText(/Сравнение Север.*2 из 2/)
+    .waitFor();
+  assert.deepEqual(
+    (await (await guest.request.get(ixTask)).json()).task.banks,
+    ownGroup.banks,
+  );
+  await taskAction("Изменить");
+  await taskAction("В архив");
+  await taskAction("Подтвердить удаление");
+  await guest
+    .locator(".ixResults")
+    .getByText(/Весь рынок/)
+    .waitFor();
+  assert.equal(await ixGroup.locator('option[value="' + id + '"]').count(), 0);
+  assert.deepEqual(
+    (await (await guest.request.get(ixTask)).json()).task.banks,
+    ownGroup.banks,
+  );
+  console.log("Подборки · график, матрица, исследование, поручение и архив OK");
   const remove = await admin.request.post(url + "/api/access/membership", {
     headers: { "x-tariff": "local" },
     data: { team: "savings", account: result.user.id, role: null },

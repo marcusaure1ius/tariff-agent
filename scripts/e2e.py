@@ -183,6 +183,80 @@ def seed():
     market.publish()
 
 
+def seed_portfolios():
+    """Two controlled observations in the throwaway browser store, never on staging."""
+    from datetime import date, timedelta
+
+    from app import profiles
+    from app import rko_history as archive
+
+    today = date.fromisoformat(store.now()[:10])
+    with store.LOCK:
+        s = store.load()
+        catalogue = s[archive.OFFERS] = {}
+        days = s[archive.CALENDAR] = {}
+        current_doc = next(d for d in s["docs"] if d["bank"] == "alfa")
+        for i in (0, 1):
+            day = (today - timedelta(days=1 - i)).isoformat()
+            keys = []
+            rows = [
+                ("alfa", "Базовый", 1000 + i * 200),
+                ("sber", "Старт", 900 + i * 50),
+                ("tbank", "Рост", 1100 + i * 50),
+                ("vtb", "Оптима", 1000),
+            ]
+            if i:
+                rows.append(("alfa", "Быстрое развитие", 950))
+            else:
+                rows.append(("tochka", "Первые шаги", 870))
+            for bank, name, amount in rows:
+                addon = "Альфа-платежи" if name == "Быстрое развитие" else ""
+                id = store.uid()
+                costs = {
+                    k: str(
+                        amount - (50 if addon else 0)
+                        if k == "monthly"
+                        else 50
+                        if addon and k == "subscription"
+                        else 0
+                    )
+                    for k in profiles.LABELS
+                }
+                catalogue[id] = dict(
+                    bank=bank,
+                    segment="ИП",
+                    access="all",
+                    plan=name,
+                    addon=addon,
+                    costs=costs,
+                    total=str(amount),
+                    limits={},
+                    note="Синтетический пример для проверки графика.",
+                    estimate=False,
+                    evidence=[
+                        dict(
+                            id=current_doc["id"],
+                            hash=current_doc["hash"],
+                            title="Демонстрационный документ",
+                            areas=["Москва", "Казань"],
+                            start=(today - timedelta(days=5)).isoformat(),
+                            end="",
+                            received=day,
+                            locs=["Стр. 1"],
+                        )
+                    ],
+                )
+                keys.append(id)
+            days[day] = dict(
+                observed=day + "T09:30:00+03:00",
+                inputs=dict(ip0=archive.BUILTINS["ip0"]),
+                refs={"ip0": keys},
+                warnings={},
+                local=[],
+            )
+        store.commit(s)
+
+
 def run(personal=False):
     # This process must never pick up a developer's database or paid provider.
     config.read_env = lambda: None
@@ -196,7 +270,7 @@ def run(personal=False):
     os.environ.update(
         RADAR_ENV="test",
         RADAR_BUILD="browser-ci",
-        RADAR_VERSION="0.9.0-dev",
+        RADAR_VERSION="0.10.0-dev",
         RADAR_WORKER="external",
         RADAR_HASH=bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
         POLZA_DAILY_LIMIT="0",
@@ -281,6 +355,7 @@ def run(personal=False):
             )
         else:
             seed()
+        seed_portfolios()
         from app.main import app
 
         sock.bind(("127.0.0.1", 0))

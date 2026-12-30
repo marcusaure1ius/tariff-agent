@@ -65,6 +65,29 @@ def check_accounts():
     model_settings.update(
         model_settings.Setup(action="delete", revision=row["revision"])
     )
+    from app import comparison_groups as cohorts
+
+    os.environ["RADAR_ACCESS"] = "personal"
+
+    group = cohorts.update(cohorts.Change(name="Группа аналитика", banks=["sber"]))
+    assert cohorts.listing(team="")["groups"][-1]["banks"] == ["alfa", "sber"]
+    cohorts.update(cohorts.Change(id=group["id"], version=1, action="archive"))
+    team_group = cohorts.update(
+        cohorts.Change(name="Группа аналитика", banks=["tbank"], team="rko")
+    )
+    identity_db.initialize()
+    assert cohorts.listing(team="rko")["groups"][-1]["id"] == team_group["id"]
+    assert all(row["id"] != group["id"] for row in cohorts.listing(team="")["groups"])
+    with identity_db.connect() as c:
+        assert (
+            len(
+                c.all(
+                    "SELECT version FROM comparison_group_versions WHERE id=?",
+                    (group["id"],),
+                )
+            )
+            == 2
+        )
     from app import research
     from app.research_plan import Request
 

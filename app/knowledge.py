@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from . import fingerprints as fp
-from . import portrait_advice, profiles, scenarios, store, terms
+from . import portrait_advice, profiles, rko_history, scenarios, store, terms
 from . import portrait_tariffs as ext
 
 SERVICE_CODES = {"cash": "withdraw", "transfers": "payment"}
@@ -296,12 +296,17 @@ def catalogue(s):
     )
 
 
-def costs(s, *, hypothesis=None):
+def costs(s, *, hypothesis=None, capture=None):
     for preset in profiles.presets(s):
         rows = profiles.compare(
-            s, profiles.Profile(**preset["profile"]), hypothesis=hypothesis
+            s,
+            profiles.Profile(**preset["profile"]),
+            hypothesis=hypothesis,
+            as_of=capture.day if capture else None,
         )
         for row in rows:
+            if capture:
+                capture.collect(preset, row)
             yield dict(
                 profile=preset["id"],
                 access=row["access"],
@@ -339,7 +344,9 @@ def checkpoint(s, stamp):
     events = s.setdefault("profile_history", [])
     seen = set()
     snapshot = {}
-    prices = list(costs(s))
+    capture = rko_history.Capture(s, stamp)
+    prices = list(costs(s, capture=capture))
+    capture.finish()
     s["profile_insights"] = dict(insights(s, prices), date=stamp)
     for r in prices:
         key = identity(r)
