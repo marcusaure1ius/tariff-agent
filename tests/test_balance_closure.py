@@ -139,3 +139,87 @@ def test_disallow_contradictory_loss_rules():
                     | changes
                 )
             )
+
+
+def test_registered_identical_utf8_origin_attaches_without_creating_a_second_book(
+    doc, monkeypatch
+):
+    from urllib.parse import unquote
+
+    from app import store
+
+    original = unquote(DELO_REFERENCE)
+    item = dict(
+        doc.item,
+        bank="delo",
+        url=original,
+        origins=[dict(url=DELO_REFERENCE, key=DELO_REFERENCE)],
+    )
+    attempt = dict(
+        state="ok", kind="file", channel="tariffs", at=item["date"], url=DELO_REFERENCE
+    )
+    state = dict(docs=[item], checks={"delo": dict(attempts=[attempt])})
+    monkeypatch.setattr(store, "pages", lambda x: doc.blocks)
+    summary = placement_data.prepare(state)
+    [source] = summary.files
+    assert source.attempt == attempt and source.url == DELO_REFERENCE
+    assert "source" not in item
+    assert source.link()["finalUrl"] == original and source.item["id"] == item["id"]
+    offers, issues = placement_terms.extract(summary.files, now=NOW)
+    assert not issues and len(offers) == 3
+    assert all(
+        o.quality(NOW)[0] == "estimate" and o.proof[0]["loc"] == "Стр. 271"
+        for o in offers
+    )
+    attempt["state"] = "error"
+    [failed] = placement_data.prepare(state).files
+    assert failed.attempt["state"] == "error" and all(
+        o.quality(NOW)[0] == "failed" for o in delo_balance.read(failed)
+    )
+    item["origins"][0]["detached"] = True
+    assert not placement_data.prepare(state).files
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "query",
+        "fragment",
+        "slash",
+        "unrelated",
+        "other_bank",
+        "host",
+        "nested",
+        "legacy_without_receipt",
+        "press",
+    ],
+)
+def test_similar_download_paths_must_not_borrow_rates(doc, change):
+    from urllib.parse import unquote
+
+    original = unquote(DELO_REFERENCE)
+    item = dict(
+        doc.item,
+        bank="delo",
+        url=original,
+        origins=[dict(url=DELO_REFERENCE, key=DELO_REFERENCE)],
+    )
+    if change == "query":
+        item["url"] += "?tariff=other"
+    if change == "fragment":
+        item["url"] += "#term"
+    if change == "slash":
+        item["url"] = original.replace("/documents/", "/documents%2F")
+    if change == "unrelated":
+        item["url"] = "https://delo.ru/another/тарифы.pdf"
+    if change == "other_bank":
+        item["bank"] = "vtb"
+    if change == "host":
+        item["url"] = original.replace("delo.ru", "example.org")
+    if change == "nested":
+        item["url"] = original.replace("Т", "%25D0%25A2")
+    if change == "legacy_without_receipt":
+        item.pop("origins")
+    if change == "press":
+        item["channel"] = "news"
+    assert not placement_data.prepare(dict(docs=[item])).files

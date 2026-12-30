@@ -397,6 +397,9 @@ try {
       ]) {
         await condition.selectOption({ label });
         await classic.first().click();
+        await detail
+          .getByRole("button", { name: "Расчёт", exact: true })
+          .click();
         const stats = await detail.locator(".plStats").first().innerText();
         assert(
           stats.replace(/\s/g, "").includes(amount) && stats.includes("¥"),

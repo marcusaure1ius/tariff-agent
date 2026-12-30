@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from . import (
     catalog,
@@ -177,9 +177,34 @@ class Material:
         return dict(self.link(), loc=location, quote=phrase)
 
 
+def placement_book(item):
+    """A byte-identical mirror may carry the registered UTF-8 spelling.
+
+    Keep the stored document ID and final URL. Do not infer aliases by
+    decoding a separator, dropping a query or trusting an unrelated mirror.
+    """
+    if not item.get("origins") or item.get("source"):
+        return item
+    url = item.get("url") or ""
+    if not url.startswith("https://") or url.isascii():
+        return item
+    parts = urlsplit(url)
+    if not parts.netloc.isascii() or parts.path.isascii():
+        return item
+    path = re.sub(r"[^\x00-\x7f]+", lambda m: quote(m[0], safe=""), parts.path)
+    encoded = parts._replace(path=path).geturl()
+    if any(
+        x.get("url") == encoded and not x.get("detached") for x in item["origins"]
+    ) and sources.placement_topics(item["bank"], encoded):
+        return dict(item, source=encoded)
+    return item
+
+
 def materials(s, index):
     for kind, key in [("book", "docs"), ("page", "official_pages")]:
         for item in s.get(key, []):
+            if kind == "book":
+                item = placement_book(item)
             url = item.get("source") or item.get("url", "")
             bank = item["bank"]
             topics = sources.placement_topics(bank, url)
