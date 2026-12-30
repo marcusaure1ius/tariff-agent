@@ -496,6 +496,7 @@ export function Rate({ row: r }) {
               </>
             )}
             {r.exception &&
+              r.exception !== r.packagePrice?.details?.join(" ") &&
               r.exception !== r.footnotes?.map((x) => x.quote).join("\n") && (
                 <p>{r.exception}</p>
               )}

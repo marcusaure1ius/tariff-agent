@@ -507,9 +507,14 @@ function Statement({ r, unit }) {
           ["Доход", r.income == null ? "Нет ставки" : amount(r.income)],
         ]
       : [
-          ["Доход", amount(r.income)],
+          ["Доход", r.income == null ? "Нет ставки" : amount(r.income)],
           ["Ставка годовых", effectiveRate(r)],
-          ["Дни начисления", r.days],
+          [
+            r.forfeited?.length || r.incomeIssue
+              ? "Срок, дней"
+              : "Дни начисления",
+            r.days,
+          ],
           [
             r.proceeds != null ? "Сумма с доходом" : "Остаток",
             amount(r.proceeds ?? r.closing),
@@ -525,6 +530,18 @@ function Statement({ r, unit }) {
           </div>
         ))}
       </div>
+      {r.incomeIssue && <p className="plWarn">{r.incomeIssue}</p>}
+      {r.forfeited?.map((x) => (
+        <p key={x.start} className="plWarn">
+          {x.closingMonth
+            ? "За весь месяц закрытия счёта проценты не начисляются. Из расчёта исключён период " +
+              range(x.start, x.end) +
+              "."
+            : "За неполный период " +
+              range(x.start, x.end) +
+              " при закрытии проценты не выплачиваются."}
+        </p>
+      ))}
       {r.taxShare != null && (
         <>
           <p>
@@ -536,7 +553,6 @@ function Statement({ r, unit }) {
               ? "Для расчёта дохода нет ставки."
               : ""}
           </p>
-          {r.incomeIssue && <p className="plWarn">{r.incomeIssue}</p>}
           {+r.unfunded > 0 && (
             <p className="plWarn">
               Пропущено отчислений из-за нехватки средств · {amount(r.unfunded)}
@@ -550,12 +566,6 @@ function Statement({ r, unit }) {
           {r.credits.map((x) => (
             <p key={x.day}>
               Ожидаются проценты до {day(x.day)} · {amount(x.amount)}
-            </p>
-          ))}
-          {r.forfeited.map((x) => (
-            <p key={x.start}>
-              За неполный период {range(x.start, x.end)} при закрытии проценты
-              не выплачиваются.
             </p>
           ))}
         </>
@@ -887,7 +897,9 @@ function Evidence({ row, unit }) {
             ? "С " +
               day(o.validFrom) +
               (o.validTo ? " по " + day(o.validTo) : "")
-            : "Без даты вступления"}
+            : o.editionAsOf
+              ? "Редакция на " + day(o.editionAsOf)
+              : "Без даты вступления"}
         </span>
       </div>
       <div className="plLocalTabs">
@@ -933,6 +945,22 @@ function Evidence({ row, unit }) {
                   ? "по частям суммы"
                   : "единая ставка на остаток"}
               </h3>
+              {rules.forfeit_closing_month && (
+                <p className="savMeta">
+                  Последний день сценария считается датой закрытия счёта. Пакет
+                  выбирают по договору на дату открытия.
+                </p>
+              )}
+              {rules.method === "opening" &&
+                rules.uncertain_bounds?.length > 0 && (
+                  <p className="plWarn">
+                    В справочнике нет ставки для точной суммы{" "}
+                    {rules.uncertain_bounds
+                      .map((x) => value(x, unit))
+                      .join(", ")}
+                    . Следующая ставка применяется строго выше этой суммы.
+                  </p>
+                )}
               {rules.base.above != null && (
                 <p className="savMeta">
                   Шкала действует для остатков строго больше{" "}

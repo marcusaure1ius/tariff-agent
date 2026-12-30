@@ -182,6 +182,13 @@ def explain(o, s, calc, changes, reason, eligible):
         )
     income = calc["income"]
     unit = {"RUB": "₽", "EUR": "€", "CNY": "¥", "USD": "$"}[s.currency]
+    if s.product != "tax" and income is None:
+        return dict(
+            summary=calc.get("incomeIssue")
+            or "Для выбранных условий нет однозначной ставки.",
+            action="Уточните ставку в документе банка. До сверки предложение не участвует в рейтинге.",
+            changes=[],
+        )
     if s.product == "tax":
         summary = f"Из поступлений в резерв переведено {money_label(calc['transferred'])} {unit}. На расчётном счёте осталось {money_label(calc['available'])} {unit}."
         action = "Проверьте исключённые поступления и переводы, которые ожидают следующего рабочего дня."
@@ -201,6 +208,9 @@ def explain(o, s, calc, changes, reason, eligible):
             action = "Уточните у банка согласие на досрочное расторжение."
         if s.product == "savings":
             action = "Сравните результат на той же истории остатков и проверьте, сколько денег попало на каждую ступень."
+            if any(p.get("closingMonth") for p in calc.get("forfeited", [])):
+                summary += " За месяц закрытия счёта проценты исключены."
+                action = "Проверьте пакет при открытии и последствия закрытия в другом календарном месяце."
         if o.rules.intro and s.promo:
             action = "Проверьте право на акцию и доход после её окончания."
     deltas = []
@@ -256,6 +266,9 @@ def evaluate(o, versions, conflict, issues, query, now, group_status):
         caution = (
             "Расчёт на другую дату. Для рейтинга текущих предложений выберите сегодня."
         )
+    if calculation.get("incomeIssue") and s.product == "savings":
+        permitted = False
+        caution = calculation["incomeIssue"]
     meta["comparable"] = permitted
     meta["reason"] = caution
     if conflict:

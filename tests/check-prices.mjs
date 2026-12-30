@@ -34,7 +34,15 @@ async function build() {
   assert(build.test && build.commit === revision);
 }
 async function shot(id) {
+  await page.locator("dialog[open]").evaluateAll(async (panels) => {
+    await Promise.all(
+      panels.flatMap((p) =>
+        p.getAnimations().map((x) => x.finished.catch(() => {})),
+      ),
+    );
+  });
   await page.screenshot({
+    animations: "disabled",
     path: ".local/reports/package-" + id + "-" + revision + ".png",
     mask: [page.locator('[type="password"]')],
   });

@@ -30,7 +30,7 @@ def projected(rubles, basis_points, days):
     return Decimal(int(cents + Fraction(1, 2))) / 100
 
 
-def validate(page, checks):
+def validate(page, checks, *, delo=False):
     def add(product, case, test):
         checks.setdefault(product, []).append(
             dict(case=case, outcome="pass" if test else "fail")
@@ -257,12 +257,47 @@ def validate(page, checks):
             not blocked["result"]["availableForPlacement"]
             and blocked["result"]["income"] is None,
         )
+    if delo:
+        handbook = "66f175d59e30dce31fecbcc54bb258de4f84e499f75b8a066d663fde338a04e2"
+        for n, basis in enumerate([440, 490, 610], 1):
+            item = quote(
+                "savings", f"delo-balance-{n}", handbook, start="2026-12-30", days=32
+            )
+            o, r = item["offer"], item["result"]
+            add(
+                "savings",
+                "Входящий остаток и месяц закрытия · " + o["title"],
+                o["validFrom"] is None
+                and o["editionAsOf"] == "2026-12-22"
+                and not o["comparable"]
+                and item["rank"] is None
+                and Decimal(r["income"]) == projected(1000000, basis, 1)
+                and r["forfeited"][0].get("closingMonth")
+                and r["forfeited"][0]["end"] == "2027-01-31"
+                and o["proof"][0]["loc"] == "Стр. 271",
+            )
+        missing = quote(
+            "savings",
+            "delo-balance-1",
+            handbook,
+            start="2026-12-30",
+            days=32,
+            amount="50000000",
+        )
+        add(
+            "savings",
+            "Ровно 50 млн не включены в следующую ступень",
+            missing["result"]["income"] is None
+            and bool(missing["result"]["incomeIssue"])
+            and missing["rank"] is None,
+        )
     return len(seen)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("revision")
+    parser.add_argument("--delo", action="store_true")
     args = parser.parse_args()
     if not __debug__ or not re.fullmatch("[a-f0-9]{40}", args.revision):
         raise ValueError("Укажите полный SHA сборки")
@@ -282,7 +317,7 @@ def main():
         u, p = Path(".local/test-stage/access.txt").read_text().splitlines()[:2]
         client.post("/api/login", json=dict(username=u, password=p)).raise_for_status()
         try:
-            n = validate(client, checks)
+            n = validate(client, checks, delo=args.delo)
             check_build()
         finally:
             client.post("/api/logout").raise_for_status()

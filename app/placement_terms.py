@@ -61,6 +61,7 @@ class Offer:
     example: bool = False
     conditional: bool = False
     variant: dict | None = None
+    edition_as_of: date | None = None
 
     @property
     def product(self):
@@ -71,7 +72,11 @@ class Offer:
         return self.code + "-" + "-".join(m.item["hash"][:12] for m in self.sources)
 
     def applies(self, dt):
-        return (not self.start or self.start <= dt) and (not self.end or dt <= self.end)
+        return (
+            (not self.start or self.start <= dt)
+            and (not self.end or dt <= self.end)
+            and (not self.edition_as_of or self.edition_as_of <= dt)
+        )
 
     def quality(self, now):
         if self.example:
@@ -79,7 +84,7 @@ class Offer:
                 "example",
                 "Пример из описания продукта. Актуальная тарифная шкала не подтверждена.",
             )
-        if not self.start:
+        if not self.start and not self.edition_as_of:
             return (
                 "undated",
                 "В документе нет даты начала действия. Нужна сверка редакции.",
@@ -103,6 +108,11 @@ class Offer:
                 )
             if not visit.get("at") or observations.age(visit["at"], now):
                 return "stale", "Документ проверяли больше суток назад."
+        if not self.start and self.edition_as_of:
+            return (
+                "estimate",
+                f"Справочник по состоянию на {self.edition_as_of:%d.%m.%Y}. Дата вступления в силу не указана. Доход рассчитан для действующего договора.",
+            )
         if self.conditional:
             return (
                 "estimate",
@@ -119,6 +129,7 @@ class Offer:
             title=self.title,
             product=self.product,
             validFrom=self.start,
+            editionAsOf=self.edition_as_of,
             validTo=self.end,
             proof=self.proof,
             description=self.description,
@@ -489,7 +500,7 @@ def modul(m):
 
 def extract(materials):
     """An unrecognized or partially readable edition leaves this product incomplete."""
-    from . import business_balances, business_deposits
+    from . import business_balances, business_deposits, delo_balance
 
     offers = []
     schedules = []
@@ -501,6 +512,9 @@ def extract(materials):
     for m in materials:
         key = m.item["hash"]
         try:
+            if m.bank == "delo" and m.kind == "book" and "savings" in m.topics:
+                offers.extend(delo_balance.read(m))
+                continue
             if m.bank == "ubrr" and m.item.get("active") and "savings" in m.topics:
                 if m.kind == "book" and m.url in business_balances.UBRR:
                     schedules.append(m)

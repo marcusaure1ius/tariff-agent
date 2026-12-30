@@ -126,7 +126,11 @@ PLACEMENT_PAGES = {
 }
 
 # Several products may share an edition. Download it just once per scope.
+DELO_REFERENCE = "https://delo.ru/documents/" + quote(
+    "Тарифный_справочник_ПАО_Банк_Синара.pdf"
+)
 PLACEMENT_FILES = {
+    "delo": {DELO_REFERENCE: ["Справочник Банка Синара · Приложение 12", ["savings"]]},
     "ubrr": {
         "https://www.ubrr.ru/sites/default/files/ds_k_dbs_ezhednevn.pdf": [
             "Проценты на ежедневный остаток · соглашение к договору банковского счёта",

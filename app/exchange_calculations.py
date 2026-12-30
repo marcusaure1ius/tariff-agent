@@ -140,6 +140,7 @@ class Placement(Strict):
     bank: str
     code: str
     title: str
+    edition_as_of: date | None = None
     valid_from: date | None
     valid_to: date | None
     variant: Variant | None
@@ -214,6 +215,7 @@ def income(query: PlacementQuery) -> Income:
                 bank=o["bank"],
                 code=o["code"],
                 title=o["title"],
+                edition_as_of=o.get("editionAsOf"),
                 valid_from=o["validFrom"],
                 valid_to=o["validTo"],
                 variant=o.get("variant"),

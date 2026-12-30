@@ -199,6 +199,7 @@ class Rules(Model):
     locked: bool = False
     include_opening: bool = False
     forfeit_partial: bool = False
+    forfeit_closing_month: bool = False
     uncertain_bounds: tuple[Amount, ...] = Field(default=(), max_length=25)
     delay_business_days: int = Field(default=0, ge=0, le=10)
 
@@ -226,6 +227,14 @@ class Rules(Model):
             raise ValueError("Для депозита нужна шкала сроков")
         if self.product == "savings" and not self.base:
             raise ValueError("Нужна основная ставка")
+        if self.forfeit_closing_month and (
+            self.product != "savings"
+            or self.forfeit_partial
+            or self.payment != "monthly"
+        ):
+            raise ValueError(
+                "Отмена начисления за месяц закрытия требует ежемесячных выплат по счёту"
+            )
         if self.delay_business_days and (
             not self.compound or self.payment != "monthly" or self.product != "tax"
         ):
@@ -553,14 +562,26 @@ def variable(s, r, cal):
             )
             closing = current == s.end or current.month != (current + DAY).month
             if r.payment == "daily" or closing:
-                if (
+                if r.forfeit_closing_month and current == s.end:
+                    forfeited.append(
+                        dict(start=bucket[0]["day"], end=current, closingMonth=True)
+                    )
+                elif (
                     r.forfeit_partial
                     and current == s.end
                     and current.month == (current + DAY).month
                 ):
                     forfeited.append(dict(start=bucket[0]["day"], end=current))
                 elif (
-                    r.uncertain_bounds
+                    r.method == "opening"
+                    and r.uncertain_bounds
+                    and any(x["balance"] in r.uncertain_bounds for x in bucket)
+                ):
+                    income_issue = "На начало дня остаток попал на границу, для которой в документе нет однозначной ставки. Требуется уточнение."
+                    income = None
+                elif (
+                    r.method != "opening"
+                    and r.uncertain_bounds
                     and min(x["balance"] for x in bucket) in r.uncertain_bounds
                 ):
                     income_issue = "Минимум совпал с границей диапазонов. Уточните у банка, к какой ступени относится эта сумма."
