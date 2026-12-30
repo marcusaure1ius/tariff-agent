@@ -166,7 +166,7 @@ def decide(facts, day, decisions=None):
     top = levels[0]
     best = top[0]
     ruling = None
-    if len({(fp.rule(f), f.get("end")) for f in top}) > 1:
+    if len(top) > 1 and len({(fp.rule(f), f.get("end")) for f in top}) > 1:
         question = fp.digest(
             [
                 "conflict-v1",

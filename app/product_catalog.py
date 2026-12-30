@@ -7,7 +7,7 @@ from functools import lru_cache
 from urllib.parse import urljoin, urlsplit
 
 from . import store
-from .catalog import listing
+from .catalog import listings
 from .collect import trusted
 from .market_watch import editorial
 from .sources import CATALOGS, registry
@@ -466,7 +466,7 @@ def launch(n):
     )
 
 
-def entries(s, today):
+def entries(s, today, *, listed=None):
     banks = registry(s)
     known = set()
     captured = set()
@@ -476,9 +476,7 @@ def entries(s, today):
         if today.isoformat() >= INDEX_DATE
         for url, title in indexed_pages(bank)
     }
-    for p in s["products"]:
-        if not listing(p):
-            continue
+    for p in listings(s, listed):
         bank, url, title = p["bank"], p["url"], p["title"]
         link = (bank, url.rstrip("/"))
         if (
@@ -571,9 +569,9 @@ def entries(s, today):
             )
 
 
-def matrix(s, today):
+def matrix(s, today, *, listed=None):
     grouped = defaultdict(lambda: defaultdict(list))
-    for key, p in entries(s, today):
+    for key, p in entries(s, today, listed=listed):
         grouped[key][p["bank"]].append(p)
     rows = []
     for key in DISPLAY_ORDER:

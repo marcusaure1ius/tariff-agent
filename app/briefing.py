@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from . import config, polza, publications, store
-from .catalog import listing
+from .catalog import listings
 from .collect import SIGNAL_TOPICS
 from .market_watch import editorial
 from .product_catalog import (
@@ -102,16 +102,14 @@ def stories(s, today):
         )
 
 
-def discoveries(s, rows, today):
+def discoveries(s, rows, today, *, listed=None):
     # A regional URL or a second link to an existing product is not a launch.
     indexed = {
         (bank, family(title)) for bank in INDEX for _, title in indexed_pages(bank)
     }
     baseline = {}
     previous = {}
-    for p in s["products"]:
-        if not listing(p):
-            continue
+    for p in listings(s, listed):
         first = msk(p.get("first"))
         if first:
             bank = p["bank"]
@@ -158,12 +156,12 @@ def discoveries(s, rows, today):
                 )
 
 
-def candidates(s, rows, today):
+def candidates(s, rows, today, *, listed=None):
     items = list(stories(s, today))
     mentioned = {(n["bank"], n["family"]) for n in items if n["kind"] == "launch"}
     items.extend(
         x
-        for x in discoveries(s, rows, today)
+        for x in discoveries(s, rows, today, listed=listed)
         if (x["bank"], x["family"]) not in mentioned
     )
     return sorted(items, key=lambda n: (n["score"], n["date"]), reverse=True)
@@ -179,12 +177,13 @@ ACTIONS = {
 }
 
 
-def build(s, today=None):
+def build(s, today=None, *, listed=None):
     today = today or date.fromisoformat(store.now()[:10])
-    rows = matrix(s, today)
+    listed = listings(s, listed)
+    rows = matrix(s, today, listed=listed)
     lookup = {r["key"]: r for r in rows}
     notes = s.get("briefing", {}).get("notes", {})
-    items = candidates(s, rows, today)
+    items = candidates(s, rows, today, listed=listed)
     launches = defaultdict(set)
     for item in items:
         key = item["family"]

@@ -1,6 +1,7 @@
 """Profile compatibility, tariff versioning and evidence checks."""
 
 import re
+from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -212,15 +213,18 @@ def charge_for(row, volume):
 
 
 def compare(rows, plan="", volume=None):
+    # Keep duplicate bases. Two matching prices must still yield no delta.
+    bases = defaultdict(list)
+    for row in rows:
+        if (
+            row["bank"] == "alfa"
+            and (not plan or row["plan"] == plan)
+            and comparable(row, row)
+        ):
+            bases[row["service"]].append(row)
     result = []
     for r in rows:
-        possible = [
-            a
-            for a in rows
-            if a["bank"] == "alfa"
-            and (not plan or a["plan"] == plan)
-            and comparable(a, r)
-        ]
+        possible = [a for a in bases.get(r["service"], ()) if comparable(a, r)]
         delta = None
         if len(possible) == 1:
             delta = float(

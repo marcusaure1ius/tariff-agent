@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+from collections import Counter
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -16,7 +17,7 @@ from . import (
     terms,
     vtb_packages,
 )
-from .catalog import CATEGORIES, listing
+from .catalog import CATEGORIES, listing, listings
 from .collect import SIGNAL_TOPICS
 from .sources import BANKS, CATALOGS, PRESS, feeds, registry
 
@@ -221,21 +222,15 @@ def import_spool():
         store.commit(s)
 
 
-def coverage(s):
+def coverage(s, *, listed=None):
     out = []
+    sizes = Counter(
+        (p["bank"], p["category"]) for p in listings(s, listed) if not p.get("archived")
+    )
     for bank, (name, urls) in registry(s).items():
         c = s["checks"].get(bank, {})
         docs = [d for d in s["docs"] if d["bank"] == bank and d["active"]]
-        categories = {
-            k: sum(
-                p["category"] == k
-                and p["bank"] == bank
-                and not p["archived"]
-                and listing(p)
-                for p in s["products"]
-            )
-            for k in CATEGORIES
-        }
+        categories = {k: sizes[bank, k] for k in CATEGORIES}
         failed = c.get("failed", [])
         status = (
             "unavailable"
@@ -285,9 +280,9 @@ def coverage(s):
     return out
 
 
-def live_coverage(s):
-    rows = coverage(s)
-    stats = knowledge.comparison_coverage(s, [r["bank"] for r in rows])
+def live_coverage(s, *, rates=None, listed=None):
+    rows = coverage(s, listed=listed)
+    stats = knowledge.comparison_coverage(s, [r["bank"] for r in rows], rates=rates)
     now = observations.instant(store.now())
     pending = {
         key: job["status"]

@@ -6,7 +6,7 @@ import os
 from psycopg.types.json import set_json_loads
 from pydantic_core import from_json
 
-from . import db, read_cache, scenarios, store
+from . import db, queue_metrics, read_cache, scenarios, store
 from .loop_lock import LoopLock
 from .sources import SUPPORT
 
@@ -97,7 +97,7 @@ def decode(value):
     return from_json(bytes(value), cache_strings="keys")
 
 
-def read(*collections, calculator=False):
+def read(*collections, calculator=False, queue_counts=False):
     if not collections:
         raise ValueError("Specify the collections needed by this projection")
     if not db.url():
@@ -130,6 +130,12 @@ def read(*collections, calculator=False):
                 dict(cursor.stream("SELECT collection, " + projection + rest, params))
             )
         known = cache.known(collections, calculator)
+        if (
+            queue_counts
+            and "queue" in collections
+            and (counts := cache.known_metrics())
+        ):
+            known["queue"] = counts
         params.insert(0, json.dumps({k: v[0] for k, v in known.items()}))
         version = read_cache.VERSION
         statement = (
@@ -139,6 +145,18 @@ def read(*collections, calculator=False):
         set_json_loads(bytes, cursor)
         result = {}
         for name, revision, data in cursor.stream(statement, params):
+            if queue_counts and name == "queue":
+                if data is not None:
+                    metrics = queue_metrics.summarize(decode(data))
+                    cache.remember_metrics(revision, metrics)
+                else:
+                    saved = known.get(name)
+                    if not saved or saved[0] != revision:
+                        raise RuntimeError("Нет сводки для текущей очереди")
+                    metrics = saved[1]
+                result[name] = metrics
+                del data
+                continue
             raw = cache.resolve(known, calculator, name, revision, data)
             result[name] = decode(raw)
             del raw, data
@@ -149,8 +167,12 @@ def profiles():
     return read(*PROFILES, calculator=True)
 
 
-def dashboard():
-    return read(*DASHBOARD)
+def dashboard(*, queue_counts=False):
+    """Only the morning views need a count. Agent and worker keep the entire queue."""
+    state = read(*DASHBOARD, queue_counts=queue_counts)
+    if queue_counts:
+        state["queue"] = queue_metrics.summarize(state["queue"])
+    return state
 
 
 def book_index(bank):

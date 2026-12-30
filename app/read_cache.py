@@ -11,6 +11,8 @@ import zlib
 from collections import OrderedDict
 from threading import Lock
 
+from .queue_metrics import QueueMetrics
+
 PUBLIC = frozenset({"docs", "checks", "check_history", "history", "products", "news"})
 MAX_COLLECTION = 12 * 1024 * 1024
 LIMIT = 6 * 1024 * 1024
@@ -30,6 +32,22 @@ class SharedReads:
         self.budget = budget
         self.size = 0
         self.lock = Lock()
+        self._metrics = None
+
+    def remember_metrics(self, revision, metrics):
+        """Only a bounded set of anonymous counters. Never put the queue in PUBLIC."""
+        if not isinstance(metrics, QueueMetrics):
+            raise TypeError("Only queue counters are allowed")
+        if len(metrics) > min(self.budget, 65536):
+            return
+        with self.lock:
+            self._metrics = revision, metrics, time.monotonic() + TTL
+
+    def known_metrics(self):
+        with self.lock:
+            if self._metrics is not None and self._metrics[2] <= time.monotonic():
+                self._metrics = None
+            return self._metrics[:2] if self._metrics is not None else None
 
     @staticmethod
     def key(name, calculator):

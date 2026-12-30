@@ -57,6 +57,7 @@ from . import (
     polza,
     portrait_advice,
     profiles,
+    queue_metrics,
     reading,
     regions,
     research,
@@ -255,7 +256,7 @@ def history(s):
     ]
 
 
-def overview(s, intelligence=None):
+def overview(s, intelligence=None, *, rates=None, listed=None):
     digest = s["digests"][0] if s["digests"] else market.digest(s, partial=True)
     current = (intelligence or briefing.build(s)) if digest.get("events") else {}
     daily = list(
@@ -263,26 +264,7 @@ def overview(s, intelligence=None):
     )
     job = cadence.choose(s["jobs"])
     cost = polza.report()
-    cost["remainingPages"] = len(s["queue"])
-    cost["stalled"] = sum(t.get("attempts", 0) >= 3 for t in s["queue"])
-    cost["estimate"] = round(
-        sum(
-            0.45 if t["image"] else (cost["averageTextCost"] or 0.18)
-            for t in s["queue"]
-        ),
-        2,
-    )
-    cost["fragments"] = len(
-        {
-            (t["doc"], i)
-            for t in s["queue"]
-            for i in (
-                [item[0] for item in t["parts"]] if t.get("parts") else [t["index"]]
-            )
-        }
-    )
-    cost["groups"] = sum(bool(t.get("parts")) for t in s["queue"])
-    cost["groupRows"] = sum(len(t.get("parts", ())) for t in s["queue"])
+    cost.update(queue_metrics.summarize(s["queue"]).budget(cost["averageTextCost"]))
     cost["incomplete"] = sum(
         len(set(d.get("incomplete", []))) for d in s["docs"] if d["active"]
     )
@@ -300,7 +282,7 @@ def overview(s, intelligence=None):
         running=bool(job),
         monitoring=cadence.timeline(s),
         budget=cost,
-        coverage=market.live_coverage(s),
+        coverage=market.live_coverage(s, rates=rates, listed=listed),
         calculationServices=knowledge.SCOPE,
         serviceGroups=knowledge.GROUPS,
         pending=len(s["queue"]),
@@ -377,26 +359,30 @@ def read_state(
 
 
 def state(*, compact=False):
-    s = snapshots.dashboard()
+    s = snapshots.dashboard(queue_counts=True)
     s = access_api.private(s)
     SERVICES.update(s["custom_services"])
     s["news"] = list(feed.current_context(s["news"], registry(s)))
-    intelligence = briefing.build(s)
-    rows, conflicts = resolution.view(s, store.now()[:10])
+    today = store.now()[:10]
+    listed = catalog.listings(s)
+    intelligence = briefing.build(s, listed=listed)
+    rows, conflicts = resolution.view(s, today)
     data = dict(
         **{k: s[k] for k in ("schedule", "checks", "preferences", "sources", "events")},
         docs=[d for d in s["docs"] if not d.get("duplicateOf")],
-        **overview(s, intelligence),
+        **overview(s, intelligence, rates=rows, listed=listed),
         references=[x for x in s.get("references", []) if x["active"]],
         news=[x for x in s["news"] if not x.get("duplicate")],
-        products=[] if compact else list(catalog.products(s, intelligence["rows"])),
+        products=[]
+        if compact
+        else list(catalog.products(s, intelligence["rows"], listed=listed)),
         catalogScans=s.get("catalog_scans", {}),
         intelligence=intelligence,
         history=change_notes.annotate(s, regions.group_events(history(s))),
         rows=rows,
         conflicts=conflicts,
         desk=desk.summary(s, rows),
-        review=desk.review_snapshot(s, store.now()[:10]),
+        review=desk.review_snapshot(s, today),
         tariffZones=regions.zones(rows),
         services=SERVICES,
         categories={k: v[0] for k, v in catalog.CATEGORIES.items()},
@@ -408,7 +394,7 @@ def state(*, compact=False):
         canLogout=auth.required(),
         personalSettings=s.get("personalSettings", {}),
         account=identity.user().public() if identity.enabled() else None,
-        today=store.now()[:10],
+        today=today,
     )
     return desk.compact(data) if compact else data
 
@@ -542,7 +528,7 @@ def save_watch(q: Watch):
 
 @app.get("/api/overview")
 def get_overview():
-    return overview(access_api.private(snapshots.dashboard()))
+    return overview(access_api.private(snapshots.dashboard(queue_counts=True)))
 
 
 @app.get("/api/placements", tags=["Накопления"])

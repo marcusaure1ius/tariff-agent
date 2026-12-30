@@ -176,6 +176,7 @@ def test_cycle():
     )
     assert store.load()["preserve"] == {"marker": "external"}
     check_projections()
+    check_anonymous_counts()
 
 
 def check_projections():
@@ -220,6 +221,31 @@ def check_projections():
     print(
         "4 jobs, 2 editions, 1 retry after crash, 1 revision event and 1 notification OK"
     )
+
+
+def check_anonymous_counts():
+    # Same length, different coverage and cost. A count-only key must not pass.
+    from app.queue_metrics import summarize
+
+    def put(image):
+        job = dict(doc="internal", image=image, index=7, attempts=3 if image else 0)
+        with store.LOCK:
+            data = store.load("queue")
+            data["queue"] = [job]
+            store.commit(data)
+        return [job]
+
+    with database.web_connections():
+        for image in (True, False, True):
+            raw = put(image)
+            first = snapshots.dashboard(queue_counts=True)["queue"]
+            second = snapshots.dashboard(queue_counts=True)["queue"]
+            assert first == second == summarize(raw)
+            if database.shared_reads is not None:
+                assert second is first
+                assert not database.shared_reads.known(["queue"], False)
+            assert snapshots.dashboard()["queue"] == raw
+            assert store.load("queue")["queue"] == raw
 
 
 def check():

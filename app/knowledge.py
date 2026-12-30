@@ -114,7 +114,7 @@ def rulebook(s):
             )
 
 
-def comparison_coverage(s, banks):
+def comparison_coverage(s, banks, *, rates=None):
     """Keep package calculations separate from dated, like-for-like rates."""
     rules = {bank: {} for bank in banks}
     for r in rulebook(s):
@@ -122,7 +122,8 @@ def comparison_coverage(s, banks):
             segments = rules[r["bank"]].setdefault(r["service"], set())
             segments.update(r["segment"].split(" и "))
     base = rules.get("alfa", {})
-    rates = store.active_rows(s)
+    if rates is None:
+        rates = store.active_rows(s)
     paired = {bank: set() for bank in rules}
     paired.setdefault("alfa", set())
     reviewed = set(scenarios.EDITIONS.values()) | {x[2] for x in ext.SUPPORT.values()}
