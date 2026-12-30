@@ -123,6 +123,7 @@ export async function checkBookGaps(page) {
     assert.doesNotMatch(period, /в месяц/);
     await page.keyboard.press("Escape");
     await section.waitFor({ state: "hidden" });
+    await checkScales(page, date, common);
   } finally {
     await page.setViewportSize(viewport);
   }
@@ -131,5 +132,126 @@ export async function checkBookGaps(page) {
   await cell.waitFor({ state: "hidden" });
   console.log(
     "Сборники · нулевая плата, порог, особые условия и ссылки на страницы OK",
+  );
+}
+
+// A percentage scale has no single amount. A disconnected scale must never
+// turn a missing cell into a quote or receive the verified-price treatment.
+async function checkScales(page, date, common) {
+  const base = { ...common };
+  delete base.unit;
+  const view = {
+    ...base,
+    plan: "Шкала ИП",
+    service: "own",
+    qualifier: "ИП себе в Альфа-Банке",
+    counterLoc: "Стр. 27",
+    bands: [
+      { over: 0, through: 150000, percent: 0 },
+      { over: 150000, through: 500000, percent: 1.5, perTransfer: 29 },
+      { over: 500000, through: null, percent: 4, perTransfer: 29 },
+    ],
+  };
+  const atm = {
+    ...base,
+    plan: "Шкала снятия",
+    service: "withdraw",
+    qualifier: "Банкоматы Альфа-Банка",
+    counterLoc: "Стр. 35",
+    bands: [
+      { over: 0, through: 200000, percent: 4, minimum: 159 },
+      { over: 200000, through: null, percent: 15 },
+    ],
+  };
+  const gap = {
+    ...view,
+    plan: "Пропущен порог",
+    bands: [view.bands[0], view.bands[2]],
+  };
+  const failed = { ...view, plan: "Нет суммы", bands: [] };
+  const broken = {
+    ...view,
+    plan: "Нет процента",
+    bands: [{ over: 0, through: null, percent: null }],
+  };
+  await page.route(
+    "**/api/compare",
+    (route) =>
+      route.fulfill({
+        json: {
+          asOf: route.request().postDataJSON().as_of,
+          rows: [],
+          issues: [],
+          missing: {},
+          zones: [],
+          references: {
+            alfa: { own: [view, gap, failed, broken], withdraw: [atm] },
+          },
+        },
+      }),
+    { times: 1 },
+  );
+  await date.fill("2027-02-19");
+  const displayed = page.locator("table.matrix .referencePreview");
+  const withdrawal = displayed.filter({ hasText: "Шкала снятия" });
+  const self = displayed.filter({ hasText: "Шкала ИП" });
+  await withdrawal.waitFor();
+  await self.waitFor();
+  assert.equal(await displayed.count(), 2);
+  assert.doesNotMatch(
+    await self.innerText(),
+    /Пропущен порог|Нет суммы|Нет процента|undefined|NaN/,
+  );
+  assert.equal(await self.locator(".referenceLine").count(), 1);
+  assert.match(await self.innerText(), /1,5% → 4%/);
+  assert.match(await self.innerText(), /29 ₽ за платный перевод/);
+  assert.match(
+    await withdrawal.innerText(),
+    /Минимум 159 ₽ в первом диапазоне/,
+  );
+  assert.equal(
+    await page.locator("table.matrix td button:not(.gapButton)").count(),
+    0,
+  );
+  for (const [cell, item] of [
+    [withdrawal, atm],
+    [self, view],
+  ]) {
+    await cell.click();
+    const section = page.locator("dialog[open] .publicPackages");
+    const first = section.locator(".sourceContext").first();
+    await first.locator(":scope > summary").click();
+    const scale = first.getByRole("region", { name: "Шкала комиссии" });
+    assert.equal(await scale.locator("dd").count(), item.bands.length);
+    assert.equal(
+      await first
+        .locator("a")
+        .filter({ hasText: "Расчёт" })
+        .getAttribute("href"),
+      "/api/file/sample#page=" + item.counterLoc.slice(5),
+    );
+    if (item === atm) {
+      assert.match(await scale.innerText(), /4%, мин\. 159 ₽/);
+      assert.equal(await scale.locator("dd").last().innerText(), "15%");
+    } else {
+      assert.match(
+        await scale.locator("dd").nth(1).innerText(),
+        /1,5% \+ 29 ₽/,
+      );
+      assert.match(await scale.innerText(), /один раз/);
+    }
+    assert(
+      await section.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    );
+    await page.keyboard.press("Escape");
+    await section.waitFor({ state: "hidden" });
+  }
+  console.log(
+    "Шкалы · разные диапазоны, минимум, платежи, ссылка на расчёт и пропуск порога OK",
   );
 }

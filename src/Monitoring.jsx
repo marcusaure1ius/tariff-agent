@@ -362,6 +362,93 @@ export function gapKey(counts, check, other) {
 }
 // Show only references that are safe to read out of context. Comparisons use
 // the server's confirmed rows and never receive these amounts.
+function isScale(x) {
+  if (
+    x.kind !== "alfaBook" ||
+    !["own", "person", "withdraw"].includes(x.service) ||
+    !Array.isArray(x.bands) ||
+    !x.bands.length ||
+    x.bands.at(-1).through !== null
+  )
+    return false;
+  return x.bands.every(
+    (band, index) =>
+      band.over === (index ? x.bands[index - 1].through : 0) &&
+      (band.through === null
+        ? index === x.bands.length - 1
+        : Number.isSafeInteger(band.through) && band.through > band.over) &&
+      Number.isFinite(band.percent) &&
+      band.percent >= 0 &&
+      (band.perTransfer === undefined ||
+        (x.service !== "withdraw" &&
+          Number.isSafeInteger(band.perTransfer) &&
+          band.perTransfer > 0)) &&
+      (band.minimum === undefined ||
+        (x.service === "withdraw" &&
+          index === 0 &&
+          Number.isSafeInteger(band.minimum) &&
+          band.minimum > 0)),
+  );
+}
+
+const scaleAmount = (value) => value.toLocaleString("ru-RU") + " ₽";
+const scaleFee = (band) =>
+  band.percent ? band.percent.toLocaleString("ru-RU") + "%" : "0 ₽";
+
+function supplement(x) {
+  const extra = x.bands.find((b) => b.perTransfer)?.perTransfer;
+  if (extra) return "+ " + scaleAmount(extra) + " за платный перевод";
+  const first = x.bands[0];
+  if (first.minimum)
+    return (
+      "Минимум " +
+      scaleAmount(first.minimum) +
+      (first.through ? " в первом диапазоне" : "")
+    );
+  return "";
+}
+
+function scaleRange({ over, through }) {
+  if (through == null)
+    return over ? "Свыше " + scaleAmount(over) : "Любая сумма";
+  return (
+    (over ? "Свыше " + scaleAmount(over) + " " : "") +
+    (over ? "до " : "До ") +
+    scaleAmount(through) +
+    " включительно"
+  );
+}
+
+function CommissionScale({ item }) {
+  const bands = item.bands;
+  const fixed = bands.find((x) => x.perTransfer)?.perTransfer;
+  return (
+    <section className="commissionScale" aria-label="Шкала комиссии">
+      <dl>
+        {bands.map((band) => (
+          <div key={band.over}>
+            <dt>{scaleRange(band)}</dt>
+            <dd>
+              {scaleFee(band)}
+              {band.perTransfer && " + " + scaleAmount(band.perTransfer)}
+              {band.minimum && ", мин. " + scaleAmount(band.minimum)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {bands.length > 1 && (
+        <p>
+          При переходе через порог процент рассчитывается отдельно для каждой
+          части суммы.{" "}
+          {fixed && "Фиксированная плата берётся один раз за платный перевод."}
+          {bands[0].minimum &&
+            "Минимум применяется к сумме комиссий, только если снятие затрагивает первый диапазон."}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function gapPrices({ references, counts, issue, other }) {
   if (issue || other || counts?.conflict || counts?.area) return [];
   return references.filter(
@@ -376,15 +463,19 @@ export function gapPrices({ references, counts, issue, other }) {
       x.quote &&
       x.source &&
       x.plan &&
-      Number.isFinite(x.amount) &&
-      x.amount >= 0 &&
-      x.unit &&
+      (x.bands
+        ? isScale(x)
+        : Number.isFinite(x.amount) && x.amount >= 0 && x.unit) &&
       (isBook(x) ||
         (!x.kind && x.region === "Москва" && ["ИП", "ЮЛ"].includes(x.segment))),
   );
 }
 
 function rateLabel(x) {
+  if (x.bands)
+    return isScale(x)
+      ? x.bands.map(scaleFee).join(" → ")
+      : "Требуется проверка шкалы";
   const rub = (n) => n.toLocaleString("ru-RU");
   const alternative = x.waiver ? rub(x.waiver.amount) + " или " : "";
   return alternative + rub(x.amount) + " " + x.unit;
@@ -407,6 +498,14 @@ function ReferenceSummary({ items, id }) {
         <span className="referenceLine" key={[x.doc, x.plan].join("/")}>
           <span>{x.plan}</span>
           <b>{rateLabel(x)}</b>
+          {isScale(x) && (
+            <>
+              {x.bands[0].percent === 0 && x.bands[0].through && (
+                <span>Бесплатно до {scaleAmount(x.bands[0].through)}</span>
+              )}
+              {supplement(x) && <span>{supplement(x)}</span>}
+            </>
+          )}
           {x.limit > 0 && (
             <span>
               Сверх {x.limit} платежей{" "}
@@ -594,7 +693,11 @@ function PackageList({ items }) {
               {x.plan} · {rateLabel(x)}
               {(x.restricted || x.qualifier) && (
                 <small>
-                  {[x.restricted && "По решению банка", x.qualifier]
+                  {[
+                    x.restricted && "По решению банка",
+                    x.qualifier,
+                    isScale(x) && supplement(x),
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </small>
@@ -628,6 +731,7 @@ function PackageList({ items }) {
             </p>
           )}
           <p>{x.note}</p>
+          {isScale(x) && <CommissionScale item={x} />}
           {x.serviceScope && <p>{x.serviceScope}</p>}
           {x.prepaid?.length > 0 && (
             <dl className="prepaidPrices">
@@ -661,9 +765,14 @@ function PackageList({ items }) {
           {x.companion && <Companion item={x.companion} />}
           <div className="flex">
             <External href={fileTarget(x.doc, x.loc)}>Цена · {x.loc}</External>
+            {x.counterLoc && x.counterLoc !== x.loc && (
+              <External href={fileTarget(x.doc, x.counterLoc)}>
+                Расчёт · {x.counterLoc}
+              </External>
+            )}
             {x.rule && x.rule !== x.loc && (
               <External href={fileTarget(x.doc, x.rule)}>
-                Условия · {x.rule}
+                {x.kind === "alfaBook" ? "Подключение" : "Условия"} · {x.rule}
               </External>
             )}
             <External href={x.source}>

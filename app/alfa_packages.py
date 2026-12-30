@@ -2,7 +2,8 @@
 
 import re
 
-from . import alfa_books, fingerprints, scenarios, sources, store, terms
+from . import alfa_bands, alfa_books, fingerprints, scenarios, sources, store, terms
+from .alfa_books import passage
 from .catalog import category
 
 # Exact extracted text of each reviewed PDF, including headings, exceptions and
@@ -53,14 +54,6 @@ COUNTERS = {
     "SP385": (41, 46),
     "SP308": (80, 84),
 }
-
-
-def passage(pages, page, start, end):
-    key = f"Стр. {page}"
-    lines = pages[key].splitlines()
-    if not 0 <= start < end <= len(lines):
-        raise ValueError("Не найдено условие тарифа")
-    return dict(loc=key, quote="\n".join(lines[start:end]))
 
 
 def single(text, pattern):
@@ -182,6 +175,12 @@ def read(doc, url, check, code, day):
     page, lo, hi, scope = SCOPE[code]
     requirement = passage(pages, page, lo, hi)
     rows = [monthly(code, pages), payment(code, pages)]
+    for service in alfa_bands.SECTIONS:
+        try:
+            rows.append(alfa_bands.read(code, pages, service))
+        except (KeyError, IndexError, TypeError, ValueError):
+            # Each scale needs its own checked section and counter.
+            continue
     for row in rows:
         row["conditions"].append(requirement)
         row.update(
@@ -196,7 +195,7 @@ def read(doc, url, check, code, day):
             edition=issue.isoformat(),
             observed=check["date"],
             region="",
-            segment="ИП и ЮЛ",
+            segment="ИП" if row["service"] == "own" else "ИП и ЮЛ",
             comparable=False,
         )
     return rows
@@ -206,8 +205,9 @@ def add_offers(out, state, day, q):
     check = state.get("checks", {}).get("alfa", {})
     services = {
         key
-        for key in ("monthly", "payment")
-        if (not q.service or q.service == key)
+        for key in ("monthly", "payment", *alfa_bands.SECTIONS)
+        if (key != "own" or q.segment != "ЮЛ")
+        and (not q.service or q.service == key)
         and (not q.category or category(terms.SERVICES[key][0]) == q.category)
     }
     if (

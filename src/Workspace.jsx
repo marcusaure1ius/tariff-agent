@@ -434,6 +434,7 @@ function RatesMatrix() {
     (k) =>
       rows.some((r) => r.service === k) ||
       issues.some((i) => i.service === k) ||
+      ids.some((bank) => references[bank]?.[k]?.length) ||
       (filters.category
         ? Object.values(missing).some((v) => v[k])
         : [

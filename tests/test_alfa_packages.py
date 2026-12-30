@@ -234,3 +234,113 @@ def test_never_use_yesterdays_check_or_future_edition(books, monkeypatch):
     assert len(offers(books, "2026-12-10")["payment"]) == 7
     del check["captureId"]
     assert not offers(books, "2026-12-10", region="Москва")
+
+
+def scales():
+    pages = synthetic_pages("SP313")
+    padding = [f"Условие {i}" for i in range(85)]
+
+    def add(page, start, value):
+        lines = pages.get(f"Стр. {page}", "\n".join(padding)).splitlines()
+        lines[start] = value
+        pages[f"Стр. {page}"] = "\n".join(lines)
+
+    add(27, 77, "Комиссия ИП · 2.1.1.2.2, 2.1.1.3.2")
+    add(
+        28,
+        3,
+        "2.1.1.2.2. Тест на собственный счет до 150 000 включительно 0 руб. свыше 150 000 до 500 000 включительно 1,50 % + 29 руб. свыше 500 000 4 % + 29 руб.",
+    )
+    add(28, 4, "2.1.1.3. Другая операция 8 %")
+    add(29, 3, "2.1.2. Внешние переводы в валюте РФ")
+    add(30, 28, "2.1.2.12 и 3.2.6 учитываются вместе.")
+    pages["Стр. 31"] += (
+        "\n2.1.2.12. Тест на счета по вкладам физических лиц до 500 000 включительно 1,50 % + 29 руб. свыше 500 000 4 % + 29 руб.\n2.1.2.13. Другая операция 7 %"
+    )
+    add(35, 55, "3.2.6 и 2.1.2.12 учитываются вместе.")
+    add(
+        36,
+        3,
+        "3.2.6. Тест в банкоматах Банка до 200 000 включительно 4% 159 руб. свыше 200 000 15%",
+    )
+    add(36, 4, "3.2.7. В других банкоматах 8%")
+    return pages
+
+
+def install_scales(books, monkeypatch, pages):
+    doc = next(d for d in books["docs"] if d["id"] == "SP313")
+    monkeypatch.setitem(alfa_packages.LAYERS, "SP313", fingerprints.digest(pages))
+    (store.ROOT / "files" / f"{doc['hash']}.json").write_text(json.dumps(pages))
+    return doc
+
+
+def test_scale_scopes_sources_and_both_sides_of_thresholds(books, monkeypatch):
+    pages = scales()
+    doc = install_scales(books, monkeypatch, pages)
+    result = offers(books, segment="ИП", region="Омск")
+    assert set(result) == {"person", "own", "withdraw", "payment", "monthly"}
+    own, person, cash = (result[k][0] for k in ("own", "person", "withdraw"))
+    for r in [own, person, cash]:
+        assert "amount" not in r and not r["comparable"] and not r["region"]
+        assert r["doc"] == doc["id"] and r["quote"] in pages[r["loc"]]
+        assert all(c["quote"] in pages[c["loc"]] for c in r["conditions"])
+        assert r["counterLoc"] in {c["loc"] for c in r["conditions"]}
+        assert "Другая операция" not in r["quote"]
+    assert (own["segment"], own["counter"]) == ("ИП", "self")
+    assert own["bands"] == [
+        dict(over=0, through=150000, percent=0),
+        dict(over=150000, through=500000, percent=1.5, perTransfer=29),
+        dict(over=500000, through=None, percent=4, perTransfer=29),
+    ]
+    assert cash["counter"] == person["counter"] == "shared"
+    assert person["bands"][0] == dict(
+        over=0, through=500000, percent=1.5, perTransfer=29
+    )
+    assert cash["bands"] == [
+        dict(over=0, through=200000, percent=4, minimum=159),
+        dict(over=200000, through=None, percent=15),
+    ]
+    assert offers(books, service="own", segment="ЮЛ") == {}
+    assert offers(books, category="cash") == dict(withdraw=[cash])
+    assert set(offers(books, category="payments", segment="ЮЛ")) == {
+        "payment",
+        "person",
+    }
+    assert "own" in offers(books)
+    assert offers(books, service="cash") == {}
+    assert not store.active_rows(books, DAY)
+    doc["rows"] = [dict(status="rejected")]
+    assert not offers(books, service="withdraw")
+
+
+@pytest.mark.parametrize(
+    "service,page,old,new",
+    [
+        ("own", 28, "150 000 включительно", "150 000 исключая границу"),
+        ("own", 28, "свыше 150 000", "свыше 140 000"),
+        ("own", 28, "1,50 %", "1,55 %"),
+        ("own", 28, "2.1.1.3.", "2.1.1.2.2."),
+        ("own", 27, "2.1.1.3.2", "другой пункт"),
+        ("person", 31, "+ 29 руб.", "+ 39 руб."),
+        ("person", 31, "+ 29 руб.", "29 руб."),
+        ("person", 30, "3.2.6", "другой пункт"),
+        ("person", 29, "Внешние переводы", "Внутренние переводы"),
+        ("withdraw", 36, "159 руб.", ""),
+        ("withdraw", 36, "15%", "15% 159 руб."),
+        ("withdraw", 36, "в банкоматах Банка", "в чужих банкоматах"),
+        ("withdraw", 35, "2.1.2.12", "другой пункт"),
+    ],
+)
+def test_unconfirmed_scale_is_suppressed_in_full(
+    books, monkeypatch, service, page, old, new
+):
+    pages = scales()
+    location = f"Стр. {page}"
+    assert old in pages[location]
+    pages[location] = pages[location].replace(old, new)
+    install_scales(books, monkeypatch, pages)
+    result = offers(books)
+    assert set(result) == {"own", "person", "withdraw", "payment", "monthly"} - {
+        service
+    }
+    assert len(result["monthly"]) == len(result["payment"]) == 8

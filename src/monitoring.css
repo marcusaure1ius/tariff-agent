@@ -207,6 +207,46 @@ button.channelLine .channelCause,
   display: block;
   margin-bottom: 16px;
 }
+.commissionScale {
+  margin: 12px 0;
+}
+.commissionScale dl {
+  margin: 0;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: #f5f7fa;
+  font-variant-numeric: tabular-nums;
+}
+.commissionScale dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  align-items: baseline;
+  padding: 9px 0;
+}
+.commissionScale dl > div + div {
+  border-top: 1px solid #dce2e9;
+}
+.commissionScale dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+.publicPackages .commissionScale p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+@media (max-width: 550px) {
+  .commissionScale dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .commissionScale dd {
+    text-align: left;
+  }
+}
+
 .publicPackages .prepaidPrices {
   font-variant-numeric: tabular-nums;
 }

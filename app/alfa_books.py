@@ -47,3 +47,11 @@ def intact(doc, url, check, code):
         return False
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+
+
+def passage(pages, page, start, end):
+    key = f"Стр. {page}"
+    lines = pages[key].splitlines()
+    if not 0 <= start < end <= len(lines):
+        raise ValueError("Не найдено условие тарифа")
+    return dict(loc=key, quote="\n".join(lines[start:end]))
