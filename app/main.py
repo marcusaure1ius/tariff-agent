@@ -66,6 +66,7 @@ from . import (
     research_api,
     resolution,
     reviewed,
+    roster,
     scenarios,
     snapshots,
     store,
@@ -342,9 +343,9 @@ def read_state(
     x_radar_layout: str = Header(default=""),
 ):
     if view == "sources":
-        s = store.LOCK.read("checks", "catalog_scans", "official_pages")
+        s = store.LOCK.read("checks", "catalog_scans", "official_pages", "sources")
         result = dict(
-            checks=s.get("checks", {}),
+            checks=roster.display_checks(s),
             sourceCauses={
                 k: {
                     name: observations.causes(check, name)
@@ -400,6 +401,7 @@ def state(*, compact=False):
         queue_counts=True, news_preview=True, retain_news=not compact
     )
     s = access_api.private(s)
+    s = dict(s, checks=roster.display_checks(s))
     SERVICES.update(s["custom_services"])
     today = store.now()[:10]
     listed = catalog.listings(s)
@@ -642,6 +644,7 @@ def check_history(key: str, summary: bool = False):
             errors=len(r.get("failed", [])),
             parseErrors=len(r.get("processingErrors", [])),
             deferred=r.get("skipped", 0),
+            **roster.summary(r),
             **({"rssWindow": r["rssWindow"]} if r.get("rssWindow") else {}),
             reason=(observations.explain(r) or [{}])[0].get("reason"),
         )

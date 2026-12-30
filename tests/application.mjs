@@ -247,7 +247,14 @@ try {
     const monitor = page.locator(".monitor");
     await monitor.getByText("Тарифные материалы", { exact: true }).click();
     const dialog = page.locator("dialog[open]");
-    await dialog.getByText(/При ошибке запрос/).waitFor();
+    await dialog
+      .getByText(/материал не удалось загрузить или разобрать/)
+      .waitFor();
+    const sber = dialog.locator(".channelLine").filter({ hasText: "Сбер" });
+    assert.match(
+      await sber.innerText(),
+      /Ошибок по реестру · 0.*По дополнительным ссылкам · 1/,
+    );
     const tochka = dialog.locator(".channelLine").filter({ hasText: "Точка" });
     assert.match(await tochka.innerText(), /14 дек/);
     assert.match(await tochka.innerText(), /18 дек/);
@@ -891,10 +898,64 @@ try {
         /Нет общих ссылок.*между проверками/,
       );
       await caption.click();
+      const bank = page.locator("#source-sber");
+      const head = bank.locator(":scope > summary");
+      assert.match(await head.innerText(), /ошибок вне реестра 1/);
+      if (!(await bank.evaluate((el) => el.open))) await head.click();
+      await bank.getByText(/Все адреса реестра прочитаны/).waitFor();
+      await bank
+        .locator(".channelGrid")
+        .getByText("Частично", { exact: true })
+        .waitFor();
+      await bank
+        .getByRole("button", { name: "Дополнительные ссылки. Показать ошибки" })
+        .click();
+      const journal = bank.locator(".sourceAttempts");
+      assert.equal(await journal.locator("article").count(), 1);
+      assert.match(
+        await journal.innerText(),
+        /Вне реестра[\s\S]*expired.pdf[\s\S]*HTTP 404/,
+      );
+      const groups = bank.getByRole("group", { name: "Группа адресов" });
+      await groups.getByRole("button", { name: "Реестр", exact: true }).click();
+      assert.equal(await journal.locator("article").count(), 8);
+      assert.doesNotMatch(await journal.innerText(), /expired.pdf/);
+      await bank.getByRole("button", { name: /^Ещё \d+ из/ }).click();
+      assert.ok((await journal.locator("article").count()) > 8);
+      await groups
+        .getByRole("button", { name: "Дополнительные ссылки", exact: true })
+        .click();
+      assert.equal(await journal.locator("article").count(), 1);
+      await bank.getByRole("button", { name: "История проверок" }).click();
+      await bank
+        .locator(".sourceHistory")
+        .getByText(/ошибок вне реестра 1/)
+        .waitFor();
+      for (const width of [1440, 390, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        const box = bank.locator(".sourceStatus");
+        assert.ok(
+          await box.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+          "Ширина журнала при " + width,
+        );
+        if (screenshots)
+          await box.screenshot({
+            path: ".local/reports/registry-" + width + ".png",
+          });
+      }
+      await page.setViewportSize({ width: 1440, height: 920 });
+      await head.click();
       const source = page.locator("#source-tbank");
       if (!(await source.evaluate((e) => e.open)))
         await source.locator(":scope > summary").click();
       await source.getByText("Адреса реестра", { exact: true }).waitFor();
+      await source
+        .getByRole("button", { name: /Нет записи о запросе ·/ })
+        .click();
+      assert.match(
+        await source.locator(".sourceAttempts").innerText(),
+        /Причина неизвестна/,
+      );
       await source.locator(".pageVersions > summary").click();
       await source
         .getByRole("button", { name: "Условия для предпринимателя" })

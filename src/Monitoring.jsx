@@ -182,8 +182,8 @@ export function ChannelPanel({ channel }) {
             : "Успешная проверка источника учитывается и тогда, когда новых публикаций нет."}
       </p>
       <p className="hint">
-        При ошибке запрос завершился неудачно. Для отложенной ссылки запрос ещё
-        не отправляли.
+        Ошибка означает, что материал не удалось загрузить или разобрать. По
+        отложенной ссылке запрос ещё не отправляли.
       </p>
       {summary.rows.map((r) => (
         <button
@@ -214,7 +214,15 @@ export function ChannelPanel({ channel }) {
           )}
           {(r.errors > 0 || r.deferred > 0) && (
             <small>
-              Ошибок · {r.errors} &nbsp; Отложено · {r.deferred}
+              {r.errorOrigins ? (
+                <>
+                  Ошибок по реестру · {r.errorOrigins.registered} · По
+                  дополнительным ссылкам · {r.errorOrigins.additional}
+                </>
+              ) : (
+                <>Ошибок · {r.errors}</>
+              )}{" "}
+              &nbsp; Отложено · {r.deferred}
             </small>
           )}
         </button>

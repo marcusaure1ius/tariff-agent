@@ -14,7 +14,7 @@ from pathlib import Path
 import bcrypt
 import uvicorn
 
-from app import config, market, official_pages, rss_updates, scenarios, store
+from app import config, market, official_pages, roster, rss_updates, scenarios, store
 
 
 def seed():
@@ -97,12 +97,25 @@ def seed():
         capture=dict(observed=store.now(), id="qa-rates", revision="qa"),
     )
     scenarios.EDITIONS["tbank"] = store.load()["docs"][0]["hash"]
+    # The registry is fully readable, but a link on a page has expired.
+    extra = "https://example.org/qa/expired.pdf"
+    planned = roster.inventory({}, "sber")
+    papers = [dict(url=item["url"]) for item in planned if item["kind"] == "file"]
     market.save_check(
         "sber",
         dict(
             date="2026-12-18T06:04:00+03:00",
-            count=0,
-            logs=[],
+            count=len(papers),
+            files=papers,
+            logs=[[extra, "HTTP 404"]],
+            failed=[extra],
+            attempts=[
+                *[
+                    dict(url=item["url"], kind=item["kind"], state="ok")
+                    for item in planned
+                ],
+                dict(url=extra, kind="file", state="error", reason="HTTP 404"),
+            ],
             press=[
                 dict(
                     bank="sber",

@@ -10,7 +10,7 @@ from threading import Lock
 import httpx
 from pydantic_core import to_json
 
-from . import cadence, db, observations, regions, resolution, store, triage
+from . import cadence, db, observations, regions, resolution, roster, store, triage
 from .sources import feeds, registry
 
 _review_lock = Lock()
@@ -70,6 +70,7 @@ def channel(s, keys, name, at):
                 errors=unresolved,
                 deferred=waiting,
                 causes=observations.causes(check, name),
+                **roster.error_origins(check, name, unresolved),
                 **(
                     {"withoutArticles": entry["withoutArticles"]}
                     if entry.get("withoutArticles")

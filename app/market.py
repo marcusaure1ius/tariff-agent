@@ -120,7 +120,7 @@ def save_check(key, result):
         observations.update(
             result, previous, is_feed=key in feeds(s), tables=len(unique_tables)
         )
-        result["roster"] = roster.coverage(s, key, result)
+        result.update(roster.breakdown(s, key, result))
         s["checks"][key] = result
         if verify_index:
             verification.reconcile(s, key)
@@ -269,6 +269,7 @@ def coverage(s, *, listed=None):
                 ),
                 freshness=c.get("freshness", {}),
                 reasons=observations.explain(c),
+                **roster.summary(c),
                 tableCount=c.get("tableCount", 0),
                 parseErrors=len(c.get("processingErrors", [])),
                 lastVerified=observations.latest(

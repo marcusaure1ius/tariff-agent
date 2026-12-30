@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Evidence, fileTarget } from "./Evidence";
 import { PageVersions } from "./OfficialPages";
 import { SourceStatus, CheckResult } from "./SourceStatus";
+import { AddressSummary } from "./SourceJournal";
 import { Input } from "@alfalab/core-components-input";
 import { ChevronRight, RefreshCw, Plus, Check, Upload } from "lucide-react";
 import {
@@ -864,6 +865,12 @@ export function Sources() {
                 <small>
                   {check ? date(check.date, true) : "Ещё не проверяли"}
                 </small>
+                {!feed && (
+                  <AddressSummary
+                    roster={check?.roster}
+                    additional={check?.linkScope?.additional}
+                  />
+                )}
               </span>
               <CheckResult check={check} feed={feed} />
               <ChevronRight size={16} />
