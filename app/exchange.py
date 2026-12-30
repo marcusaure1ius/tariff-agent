@@ -212,7 +212,14 @@ def select(row, q):
 def conditions(row):
     return {
         k: row[k]
-        for k in (*terms.RULES, "limitUnit", "footnotes", "note", "packagePrice")
+        for k in (
+            *terms.RULES,
+            "limitUnit",
+            "footnotes",
+            "supplements",
+            "note",
+            "packagePrice",
+        )
         if row.get(k) is not None
     }
 

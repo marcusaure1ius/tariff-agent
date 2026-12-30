@@ -8,7 +8,17 @@ from collections import Counter, defaultdict
 
 from psycopg.conninfo import conninfo_to_dict
 
-from . import batches, db, documents, ocr, reading, store, verification
+from . import (
+    batches,
+    city_packages,
+    db,
+    documents,
+    ocr,
+    reading,
+    store,
+    terms,
+    verification,
+)
 from . import fingerprints as fp
 
 READ = (
@@ -113,6 +123,16 @@ def merge(s, d, fresh):
     # Treat an analyst's rejection as binding even if this reader chose another label.
     retained = [r for r in d["rows"] if protected(r)]
     fixed = {fp.row_key(r) for r in retained}
+    prior_cells = {
+        (
+            r["loc"],
+            r.get("service"),
+            r.get("plan", "").split(" · ")[0],
+            r.get("region") or "",
+        )
+        for r in retained
+        if r.get("plan")
+    }
     rejected = {evidence(r) for r in retained if r.get("status") == "rejected"}
     old = defaultdict(list)
     for row in d["rows"]:
@@ -122,6 +142,12 @@ def merge(s, d, fresh):
     selected = []
     for row in fresh:
         key = fp.row_key(row)
+        if row.get("readerRule") == city_packages.METHOD:
+            cell = (row["loc"], row["service"], row["plan"])
+            if any(
+                (*cell, area) in prior_cells for area in ("", "Россия", row["region"])
+            ):
+                continue
         if key in fixed or evidence(row) in rejected:
             continue
         if old[key]:
@@ -182,6 +208,22 @@ def run(apply=False, *, bank=None, limit=None):
         previous = d.get("reader", "legacy")
         original = len(d["rows"])
         known = {r["id"] for r in d["rows"]}
+        # An older reader may have missed a native date on the cover. Never
+        # change existing decisions, OCR text or an explicit date on replay.
+        if not d.get("start") and not any(protected(r) for r in d["rows"]):
+            header = list(pages)[:2]
+            day = terms.effective("\n".join(pages[k] for k in header))
+            if (
+                day
+                and not any(scans.get(k, {}).get("status") == "read" for k in header)
+                and any(
+                    terms.effective(line) == day
+                    for k in header
+                    for line in pages[k].splitlines()
+                )
+            ):
+                d["start"] = day
+                summary["dates"] += 1
         selected = merge(state, d, fresh)
         d.update(reader=store.READER, ocr=scans)
         if d["kind"] in ("xlsx", "xls"):

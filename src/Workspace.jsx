@@ -1,3 +1,4 @@
+import { foldAreas, regionLabel } from "./rateAreas";
 import {
   lastCalculation,
   rememberCalculation,
@@ -64,19 +65,9 @@ export function Dashboard() {
       : db.rows[0]?.service || "monthly",
   );
   const list = db.rows.filter((r) => r.service === chosen);
-  const grouped = new Map();
-  for (const zone of db.tariffZones || [])
-    if (zone.service === chosen && zone.sources.length > 1) {
-      for (const source of zone.sources) grouped.set(source.id, zone.sources);
-    }
-  const head = list
-    .flatMap((row) => {
-      const areas = grouped.get(row.id);
-      if (!areas) return [row];
-      if (areas[0].id !== row.id) return [];
-      return [{ ...row, areas }];
-    })
-    .sort((a, b) => a.amount - b.amount);
+  const head = foldAreas(list, db.tariffZones).sort(
+    (a, b) => a.amount - b.amount,
+  );
   const current = d.created;
   const basePending = db.docs
     .filter((x) => x.bank === "alfa" && x.active)
@@ -135,7 +126,7 @@ export function Dashboard() {
                           ? "с " + dayLabel(r.start)
                           : "дата действия уточняется"}
                         {r.areas?.length > 1
-                          ? " · " + r.areas.map((x) => x.region).join(", ")
+                          ? " · " + regionLabel(r)
                           : r.region
                             ? " · " + r.region
                             : ""}
@@ -300,12 +291,7 @@ export function Dashboard() {
                 <span>
                   {r.plan}
                   <small>
-                    {[
-                      r.segment,
-                      r.areas?.map((a) => a.region).join(", ") || r.region,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {[r.segment, regionLabel(r)].filter(Boolean).join(" · ")}
                   </small>
                 </span>
                 <b>{amount(r)}</b>
@@ -419,7 +405,8 @@ function RatesMatrix() {
         )
         .map((r) => ({ ...r, bank: d.bank, doc: d.id, candidate: true })),
     );
-  const rows = preview ? [...confirmed, ...proposed] : confirmed;
+  const visible = foldAreas(confirmed, zones);
+  const rows = preview ? [...visible, ...proposed] : visible;
   const peers = Object.keys(db.banks).filter((b) => b !== "alfa");
   const covered = new Set(confirmed.map((r) => r.bank));
   const ids = [
@@ -724,7 +711,7 @@ function RatesMatrix() {
                               )}
                               <small>
                                 {r.plan} · {r.segment || "Сегмент не указан"} ·{" "}
-                                {r.region || "Регион не указан"}
+                                {regionLabel(r) || "Регион не указан"}
                               </small>
                               {b !== "alfa" && r.delta != null && (
                                 <span

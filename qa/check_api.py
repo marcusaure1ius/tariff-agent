@@ -107,7 +107,49 @@ async def from_mcp(token, expected, changes, more):
             print("MCP · совпали все результаты ·", len(tools.tools), "инструментов")
 
 
-def run(browser, revision):
+def check_cities(data, route):
+    digest = "797c81374632751129cb700cedc4db3b83e0439144de0682167bf9051596c823"
+
+    def rates(**inputs):
+        params = dict(as_of="2026-12-31", bank="raif", plan="Оптимум", segment="ИП")
+        return (
+            data.get(route, params={**params, **inputs})
+            .raise_for_status()
+            .json()["items"]
+        )
+
+    for city, monthly, limit, amount, start in (
+        ("Москва", "2900", 60, "25", 5),
+        ("Казань", "1990", 100, "49", 9),
+    ):
+        values = rates(region=city)
+        assert len(values) == 2
+        by = {item["service"]: item for item in values}
+        assert {q["region"] for q in values} == {city}
+        for q in values:
+            assert q["evidence"]["sha256"] == digest and q["valid_from"] == "2026-11-01"
+            assert q["conditions"]["footnotes"]
+            assert q["conditions"]["packagePrice"]["details"]
+        assert by["monthly"]["amount"] == monthly
+        assert by["monthly"]["evidence"]["locator"] == f"Стр. {start}"
+        p = by["payment"]
+        assert p["amount"] == amount and p["evidence"]["locator"] == f"Стр. {start + 1}"
+        assert p["conditions"]["limit"] == limit and p["conditions"]["supplements"]
+    assert not rates(region="Тверь")
+    assert not rates(region="Москва", as_of="2026-10-31")
+    rows = []
+    for offset in (0, 100, 200, 300):
+        rows.extend(rates(plan="", offset=offset, limit=100))
+    assert len(rows) == len({q["id"] for q in rows}) == 345
+    assert len({q["region"] for q in rows}) == 69
+    assert {q["evidence"]["sha256"] for q in rows} == {digest}
+    print(
+        "Региональный сборник · 69 городов · суммы, лимиты, сноски, даты и 4 страницы выдачи совпали",
+        flush=True,
+    )
+
+
+def run(browser, revision, cities=False):
     def build():
         b = browser.get("/api/build").raise_for_status().json()
         assert b["test"] and len(revision) >= 12 and b["commit"] == revision[:12]
@@ -149,6 +191,8 @@ def run(browser, revision):
             assert len(directory["banks"]) == 20 and "bspb" in directory["banks"]
             assert data.get("responses/resp_" + "a" * 32).status_code == 403
             assert browser.get("/v1/directory").status_code == 401
+            if cities:
+                check_cities(data, urls["tariffs"])
             values = data.get(urls["tariffs"], params=FILTER).raise_for_status().json()
             expected = Matrix.model_validate(values)
             assert expected.total == 1 and expected.items[0].amount == "1.9"
@@ -315,8 +359,9 @@ def run(browser, revision):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("revision")
+    parser.add_argument("--cities", action="store_true")
     args = parser.parse_args()
     with httpx.Client(
         base_url=STAGE, headers={"x-tariff": "local"}, trust_env=False, timeout=50
     ) as client:
-        run(client, args.revision)
+        run(client, args.revision, args.cities)

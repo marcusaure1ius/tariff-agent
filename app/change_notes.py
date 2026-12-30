@@ -63,6 +63,16 @@ def implication(event):
     how = "выше" if delta > 0 else "ниже"
     text = f"{label} на {display(abs(delta))} {suffix} {how}."
     price = event.get("packagePrice") or {}
+    if price.get("kind") == "calendar":
+        return (
+            f"Плата за полный месяц с движением по счёту на {display(abs(delta))} {suffix} {how}.",
+            "Сверьте город и дату договора, операции по счетам и месяц открытия или закрытия.",
+        )
+    if price.get("kind") == "overage":
+        return (
+            text,
+            "Проверьте число внешних платежей и лимит своего пакета в этом городе.",
+        )
     if price.get("kind") == "base":
         impact = f"Базовая плата на {display(abs(delta))} {suffix} {how}."
         if price.get("preferential"):

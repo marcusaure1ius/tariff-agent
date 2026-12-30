@@ -1,3 +1,4 @@
+import { choose } from "./select-helper.mjs";
 // Real workbook on the test environment only. Never signs into a different origin.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -95,6 +96,66 @@ try {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     console.log(day, "F7", amount, "льгота и документ OK");
+  }
+  if (process.argv.includes("--cities")) {
+    await choose(page, "Банки в матрице", "Все банки");
+    const cells = page
+      .locator('table.matrix[aria-busy="false"] tbody button')
+      .filter({ hasText: "Оптимум" })
+      .filter({ hasText: "Полный месяц" });
+    const payments = page
+      .locator('table.matrix[aria-busy="false"] tbody button')
+      .filter({ hasText: "Оптимум" })
+      .filter({ hasText: "платежей в месяц" });
+    for (const [city, fee, limit, rate, source] of [
+      ["Москва", "2900", "60", "25", "5"],
+      ["Казань", "1990", "100", "49", "9"],
+    ]) {
+      if (city !== "Москва") await choose(page, "Все регионы", city);
+      const cell = cells.filter({ hasText: city });
+      await cell.waitFor();
+      assert.equal(await cells.count(), 1);
+      assert((await cell.innerText()).replace(/\s/g, "").includes(fee + "₽"));
+      assert.match(
+        await payments.innerText(),
+        new RegExp("^" + rate + "\\s*₽"),
+      );
+      assert(
+        (await payments.innerText()).includes("Свыше " + limit + " платежей"),
+      );
+      await cell.click();
+      const dialog = page.locator("dialog[open]");
+      await dialog.locator(".price-basis").waitFor();
+      assert((await dialog.innerText()).includes("Договор с 06.04.2022"));
+      assert((await dialog.innerText()).includes("Без списаний и зачислений"));
+      assert(
+        (await dialog.locator('a[href$="#page=' + source + '"]').count()) > 0,
+      );
+      if (city === "Казань") {
+        await shot("city-fee");
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expectFit();
+        await shot("city-phone");
+        await page.setViewportSize({ width: 1480, height: 940 });
+      }
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+    }
+    await choose(page, "Все регионы", "Все регионы");
+    await cells.filter({ hasText: "и ещё" }).first().waitFor();
+    assert.equal(await cells.count(), 2);
+    assert.equal(await payments.count(), 2);
+    await cells.first().click();
+    const dialog = page.locator("dialog[open]");
+    const cities = dialog
+      .locator("details")
+      .filter({ hasText: "Регионы с одинаковой ставкой" });
+    assert([34, 35].includes(await cities.locator("div.spread").count()));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    console.log(
+      "Москва и Казань · два набора цен и лимитов, ссылки на оригинал и группировка проверены",
+    );
   }
   if (process.argv.includes("--deposits")) {
     await page.locator('a[href="#savings"]').click();

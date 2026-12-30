@@ -1,3 +1,4 @@
+import { regionLabel } from "./rateAreas";
 import React, { useState } from "react";
 import {
   ArrowRight,
@@ -107,8 +108,7 @@ export function Changes({ compact = false }) {
               <span className="sub">
                 {db.services[r.service][0]}
                 {(!compact || r.packagePrice) && " · " + r.plan}
-                {r.areas?.length > 1 &&
-                  " · " + r.areas.map((x) => x.region).join(", ")}
+                {r.areas?.length > 1 && " · " + regionLabel(r)}
               </span>
               <span className="flex numbers">
                 {money(r.before, r.service, r.unit)}
@@ -346,11 +346,12 @@ export function Rate({ row: r }) {
           </div>
         )}
         {r.areas?.length > 1 && (
-          <details className="sourceContext" open>
+          <details className="sourceContext" open={r.areas.length <= 4}>
             <summary>
               {r.previous
                 ? "Ставка изменилась в нескольких регионах"
-                : "Регионы с одинаковой ставкой"}
+                : "Регионы с одинаковой ставкой"}{" "}
+              · {r.areas.length}
             </summary>
             {r.areas.map((a) => (
               <div className="spread" key={a.eventKey || a.id}>
@@ -416,9 +417,12 @@ export function Rate({ row: r }) {
                   : r.packagePrice.caption}
               </strong>
               <small>
-                {r.region} · {r.segment === "Все" ? "ИП и ЮЛ" : r.segment} · с{" "}
-                {dayLabel(r.start)}
+                {regionLabel(r)} · {r.segment === "Все" ? "ИП и ЮЛ" : r.segment}{" "}
+                · с {dayLabel(r.start)}
               </small>
+              {r.packagePrice.details?.map((detail) => (
+                <small key={detail}>{detail}</small>
+              ))}
               {r.packagePrice.priorMonth && (
                 <PackageDiscount price={r.packagePrice} />
               )}

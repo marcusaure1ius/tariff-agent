@@ -7,8 +7,8 @@ from urllib.parse import urlsplit
 
 from openpyxl.utils import column_index_from_string
 
+from . import city_packages, package_fees, reading, regions, resolution, terms
 from . import fingerprints as fp
-from . import package_fees, reading, regions, resolution, terms
 from .collect import trusted
 from .sources import EXTRA, canonical, inventory, registry
 
@@ -241,7 +241,7 @@ def applicability(row, d, pages):
     return len(supported) == 3
 
 
-def reason(row, d, pages):
+def reason(row, d, pages, *, city_contract=None):
     if d.get("kind") == "docx":
         return "Сверьте оформление, приложения и сноски документа Word"
     if row.get("ocr") or row.get("method") in ("ocr", "vision"):
@@ -249,6 +249,10 @@ def reason(row, d, pages):
     if row.get("needsContext"):
         return row["needsContext"]
 
+    if row.get("readerRule") == city_packages.METHOD:
+        if city_packages.confirmed(row, city_contract):
+            return ""
+        return "Сверьте тарифную зону, колонку пакета и условия оплаты"
     if row.get("tiers") or any(
         row.get(k) is not None
         for k in ("limit", "fixed", "percent", "maximum", "minimum")
@@ -282,6 +286,7 @@ def approve_verified(state, d, pages, rows=None):
     day = terms.effective(header)
     if not day or not matches:
         return 0
+    city_contract = city_packages.contract(d, pages) if d["bank"] == "raif" else None
     pending = defaultdict(list)
     for r in d["rows"]:
         if (
@@ -310,7 +315,7 @@ def approve_verified(state, d, pages, rows=None):
                 )
             continue
         for r in candidates:
-            if issue := reason(r, d, pages):
+            if issue := reason(r, d, pages, city_contract=city_contract):
                 r["checkReason"] = issue
                 continue
             loc = matches[0][0]
@@ -343,6 +348,8 @@ def approve_verified(state, d, pages, rows=None):
                 r["proof"]["checked"].extend(
                     ["package_column", "linked_notes", "price_basis"]
                 )
+            if r.get("readerRule") == city_packages.METHOD:
+                r["proof"]["checked"].extend(["regional_section", "contract_period"])
             remember(state, d, r, True)
             total += 1
             break
