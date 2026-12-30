@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; connect-src 'none'"
+      content="default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; connect-src 'none'; img-src data:"
     />
     <meta name="referrer" content="no-referrer" />
     <title>Market Watch · экспертная проверка</title>
@@ -261,6 +261,79 @@
         font-weight: 650;
         background: white;
       }
+      mark {
+        background: #ffe8a8;
+        color: #37250d;
+        border-radius: 3px;
+        padding: 1px 2px;
+        font-weight: 680;
+      }
+      .passages article {
+        font:
+          18px/1.55 Georgia,
+          serif;
+        max-height: none;
+        margin-bottom: 9px;
+      }
+      .passages #choices button::before {
+        border-radius: 50%;
+      }
+      .passages #choices button:last-child {
+        grid-column: 1 / -1;
+      }
+      .passages mark.date {
+        white-space: nowrap;
+      }
+      dialog {
+        border: 0;
+        border-radius: 16px;
+        padding: 0;
+        width: min(1050px, 98vw);
+        max-width: 98vw;
+        max-height: 94dvh;
+        color: inherit;
+      }
+      dialog::backdrop {
+        background: rgb(12 28 42 / 68%);
+      }
+      dialog header {
+        padding: 10px 14px;
+      }
+      #sheet-window {
+        overflow: auto;
+        overscroll-behavior: contain;
+        height: min(74dvh, 950px);
+        border-block: 1px solid var(--line);
+        background: #e8edf0;
+      }
+      #sheet {
+        position: relative;
+        margin: auto;
+        width: 100%;
+      }
+      #sheet.large {
+        min-width: 1370px;
+      }
+      #sheet img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      #indicator {
+        position: absolute;
+        box-shadow: 0 0 0 2px #923f0c;
+        border-radius: 2px;
+        background: #ffcc005c;
+        mix-blend-mode: multiply;
+        pointer-events: none;
+      }
+      #sheet-note {
+        padding: 10px 14px;
+      }
+      #evidence {
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
       @media (max-width: 510px) {
         main {
           padding: 17px 12px;
@@ -302,10 +375,10 @@
     <main>
       <header>
         <div class="brand">Тарифный радар</div>
-        <span>Market Watch · локальная проверка</span>
+        <span id="subject">Market Watch · локальная проверка</span>
       </header>
-      <h1>Какие темы затрагивает новость?</h1>
-      <p class="fine">
+      <h1 id="title">Какие темы затрагивает новость?</h1>
+      <p id="hint" class="fine">
         Работайте по карточке. Выберите все подходящие темы. Решения моделей
         скрыты.
       </p>
@@ -325,6 +398,12 @@
           >
         </div>
         <article tabindex="0" id="text"></article>
+        <div class="between">
+          <p class="fine" id="evidence" hidden></p>
+          <button class="plain" id="preview" aria-haspopup="dialog" hidden>
+            Смотреть страницу
+          </button>
+        </div>
         <p id="prompt">Темы публикации</p>
         <div id="choices" role="group" aria-labelledby="prompt"></div>
         <div class="actions">
@@ -335,7 +414,25 @@
         </div>
         <p role="status" id="notice"></p>
       </section>
-      <details>
+      <details id="paper-help" hidden>
+        <summary>Как сверять фрагменты</summary>
+        <p>
+          Выберите один ответ по выделенной фразе. Дата закона, на который
+          ссылается банк, и дата начала действия тарифа могут различаться. Если
+          в цитате недостаточно сведений, выберите первый вариант.
+        </p>
+        <p>
+          Вопросы с одинаковым текстом объединены. В карточке есть ссылка на
+          пример в архиве банка. Решение касается только фрагмента. Для
+          сравнения цен отдельно проверяют пакет, регион и условия применения.
+        </p>
+        <p>
+          Кнопка «Есть вопрос» откладывает карточку. Жёлтая отметка помогает
+          вернуться к ней. В каждой группе до десяти карточек. Решения моделей
+          скрыты.
+        </p>
+      </details>
+      <details id="press-help">
         <summary>Как принимать решение</summary>
         <p>
           Учитывайте материал о новом или изменившемся продукте, условиях,
@@ -376,6 +473,26 @@
         </p>
       </footer>
     </main>
+    <dialog id="viewer" aria-labelledby="sheet-title">
+      <header>
+        <strong id="sheet-title"></strong>
+        <div>
+          <button type="button" id="zoom"></button>
+          <button type="button" id="hide-viewer" autofocus>Закрыть</button>
+        </div>
+      </header>
+      <div
+        tabindex="0"
+        id="sheet-window"
+        role="region"
+        aria-label="Страница PDF"
+      >
+        <div id="sheet">
+          <span id="indicator" hidden></span>
+        </div>
+      </div>
+      <p id="sheet-note" class="fine"></p>
+    </dialog>
     <script id="packet" type="application/json">
       /*BATCH*/
     </script>
@@ -383,10 +500,26 @@
       "use strict";
       const $ = (id) => document.getElementById(id);
       const batch = JSON.parse($("packet").textContent);
-      const rows = batch.articles;
+      const paper = batch.subject === "rko-passages";
+      const rows = paper ? batch.passages : batch.articles;
       const ids = new Set(rows.map((x) => x.id));
-      const storeKey = "radar:news:" + batch.key;
-      const valid = (v) => typeof v === "string" && /^[01]{5}$/.test(v);
+      const storeKey = (paper ? "radar:rko:" : "radar:news:") + batch.key;
+      const valid = (v) =>
+        typeof v === "string" && (paper ? /^[0-4]$/ : /^[01]{5}$/).test(v);
+      if (paper) {
+        document.title = "Сборники РКО · экспертная проверка";
+        document.body.classList.add("passages");
+        $("subject").textContent = "Сборники РКО · локальная проверка";
+        $("title").textContent = "Даты и комиссии в тарифах";
+        $("hint").textContent =
+          "Оцените выделенную фразу. Выберите один ответ по тексту, затем сохраните решение.";
+        $("press-help").hidden = true;
+        $("paper-help").hidden = false;
+        $("evidence").hidden = false;
+        const graphic = document.createElement("img");
+        graphic.id = "page-image";
+        $("sheet").prepend(graphic);
+      }
       const read = (data) => {
         if (
           !data ||
@@ -428,15 +561,25 @@
       }
       function options() {
         $("choices").replaceChildren();
-        [...batch.labels, "Ни одна из пяти"].forEach((s, i) => {
+        const labels = paper
+          ? batch.labels[rows[idx].kind]
+          : [...batch.labels, "Ни одна из пяти"];
+        labels.forEach((s, i) => {
           const button = document.createElement("button");
           button.textContent = s;
           button.setAttribute(
             "aria-pressed",
-            String(i === 5 ? draft === "00000" : draft[i] === "1"),
+            String(
+              paper
+                ? draft === String(i)
+                : i === 5
+                  ? draft === "00000"
+                  : draft[i] === "1",
+            ),
           );
           button.onclick = () => {
-            if (i === 5) draft = "00000";
+            if (paper) draft = String(i);
+            else if (i === 5) draft = "00000";
             else {
               let next = (draft || "00000").split("");
               next[i] = next[i] === "1" ? "0" : "1";
@@ -470,7 +613,29 @@
           ? row.bank
           : new URL(row.url).hostname.replace(/^www\./, "");
         $("url").href = row.url;
-        $("text").textContent = row.text.trim();
+        if (paper) {
+          $("bank").textContent = row.bank + " · с. " + row.page;
+          $("url").textContent = "PDF на сайте банка ↗";
+          const quote = document.createElement("mark");
+          quote.textContent = row.mark;
+          quote.className = row.kind;
+          $("preview").hidden = !batch.pictures?.[row.picture];
+          $("text").replaceChildren(
+            row.left ? "…" + row.left : "",
+            quote,
+            row.right ? row.right + "…" : "",
+          );
+          $("prompt").textContent = batch.prompts[row.kind];
+          $("evidence").textContent =
+            "Вхождений " +
+            row.occurrences +
+            " · Документов " +
+            row.files +
+            " · SHA-256 " +
+            row.document.slice(0, 12);
+        } else {
+          $("text").textContent = row.text.trim();
+        }
         $("text").scrollTop = 0;
         $("notice").textContent =
           message || (answers[row.id] === "?" ? "Отмечено для уточнения" : "");
@@ -498,6 +663,58 @@
         }
         options();
       }
+      function place() {
+        const box = rows[idx].box;
+        const scroll = $("sheet-window");
+        if (box) {
+          const [left, top, right, bottom] = box;
+          Object.assign($("indicator").style, {
+            left: left + "%",
+            top: top + "%",
+            width: right - left + "%",
+            height: bottom - top + "%",
+          });
+          scroll.scrollTo(
+            Math.max(
+              0,
+              (scroll.scrollWidth * (left + right)) / 200 -
+                scroll.clientWidth / 2,
+            ),
+            Math.max(
+              0,
+              ($("sheet").offsetHeight * (top + bottom)) / 200 -
+                scroll.clientHeight / 2,
+            ),
+          );
+        } else scroll.scrollTo(0, 0);
+        $("indicator").hidden = !box;
+        $("zoom").textContent = $("sheet").classList.contains("large")
+          ? "По ширине"
+          : "Увеличить";
+      }
+      $("preview").onclick = () => {
+        const row = rows[idx];
+        const source = batch.pictures[row.picture];
+        if (!source) return;
+        $("sheet-title").textContent = row.bank + " · страница " + row.page;
+        $("sheet-note").textContent = row.box
+          ? "Фраза выделена на странице."
+          : "Фраза встречается несколько раз или её положение не удалось определить.";
+        $("indicator").hidden = true;
+        const graphic = $("page-image");
+        graphic.alt =
+          "Копия страницы " + row.page + " с фрагментом «" + row.mark + "»";
+        graphic.onload = place;
+        $("sheet").classList.toggle("large", innerWidth < 760);
+        $("viewer").showModal();
+        graphic.src = "data:image/png;base64," + source;
+      };
+      $("zoom").onclick = () => {
+        $("sheet").classList.toggle("large");
+        place();
+      };
+      $("hide-viewer").onclick = () => $("viewer").close();
+      $("viewer").onclose = () => $("page-image").removeAttribute("src");
       function next() {
         const others = Array.from(
           { length: rows.length },
@@ -530,7 +747,8 @@
           new Blob([snapshot()], { type: "application/json" }),
         );
         link.href = url;
-        link.download = "market-watch-" + batch.key.slice(0, 12) + ".json";
+        link.download =
+          (paper ? "rko-" : "market-watch-") + batch.key.slice(0, 12) + ".json";
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       };

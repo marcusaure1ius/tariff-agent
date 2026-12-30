@@ -109,8 +109,94 @@ try {
       ),
     );
     assert.deepEqual(errors, []);
+    const bookFile = path.join(temp, "book.html");
+    const phrase = "01.01.2027";
+    const book = {
+      version: 1,
+      subject: "rko-passages",
+      key: "f".repeat(64),
+      labels: {
+        date: [
+          "Мало данных",
+          "Начало",
+          "Окончание",
+          "Дата документа",
+          "Другое",
+        ],
+        fee: ["Неясно", "Бесплатно", "В рублях", "В процентах", "По условиям"],
+      },
+      prompts: { date: "Что за дата?", fee: "Какова плата?" },
+      pictures: {
+        sample:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      },
+      passages: ["date", "fee"].map((kind, i) => ({
+        kind,
+        id: "rko-" + i,
+        left: "</script><img src=x> Условия с ",
+        mark: i ? "плата за ведение счёта" : phrase,
+        right: " по договору.",
+        url: "https://example.org/book.pdf#page=6",
+        document: "b".repeat(64),
+        bank: "Проверка",
+        page: 6,
+        occurrences: 5,
+        files: 2,
+        picture: "sample",
+        box: i ? null : [40, 20, 60, 23],
+      })),
+    };
+    await writeFile(
+      bookFile,
+      template.replace(
+        "/*BATCH*/",
+        JSON.stringify(book).replaceAll("<", "\\u003c"),
+      ),
+    );
+    await page.goto(pathToFileURL(bookFile).href);
+    assert.equal(await choices.count(), 5);
+    assert.equal(await page.locator("mark").textContent(), phrase);
+    assert.equal(await page.locator("img").count(), 1);
+    assert.equal(await status.innerText(), "Проверено 0 из 2");
+    await page.locator("#preview").click();
+    await page.locator("#indicator").waitFor();
+    await page.locator("#zoom").click();
+    await page.keyboard.press("Escape");
+    await choices.nth(1).click();
+    await choices.nth(0).click();
+    assert.equal(
+      await page.locator('#choices [aria-pressed="true"]').count(),
+      1,
+    );
+    await proceed.click();
+    assert.equal(await page.locator("#prompt").textContent(), "Какова плата?");
+    await page.locator("#preview").click();
+    await page.getByText(/Фраза встречается/).waitFor();
+    assert(!(await page.locator("#indicator").isVisible()));
+    await page.locator("#hide-viewer").click();
+    await file({ key: book.key, version: 1, answers: { "rko-1": "01000" } });
+    await page.getByText(/Не удалось открыть ответы/).waitFor();
+    await choices.nth(4).click();
+    await proceed.click();
+    await page.reload();
+    assert.equal(await status.innerText(), "Проверено 2 из 2");
+    const [output] = await Promise.all([
+      page.waitForEvent("download"),
+      page.locator("#export").click(),
+    ]);
+    assert.deepEqual(JSON.parse(await readFile(await output.path(), "utf8")), {
+      key: book.key,
+      version: 1,
+      answers: { "rko-0": "0", "rko-1": "4" },
+    });
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    );
+    assert.deepEqual(errors, []);
     await context.close();
-    console.log("Экспертиза Market Watch", width, "OK");
+    console.log("Экспертиза Market Watch и РКО", width, "OK");
   }
 } finally {
   await browser.close();

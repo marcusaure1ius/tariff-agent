@@ -10,8 +10,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 if __package__:
+    from .choices import digit_scores
     from .fetch import MODELS, ROOT
 else:
+    from choices import digit_scores
     from fetch import MODELS, ROOT
 
 PRODUCTS = ("rko", "savings", "deposit", "overnight", "tax")
@@ -75,29 +77,9 @@ def parse(scores):
 
 
 def classify(engine, tok, text, model):
-    import mlx.core as mx
-
-    ids = []
-    for option in OPTIONS:
-        (token,) = tok.encode(option, add_special_tokens=False)
-        if tok.decode([token]) != option:
-            raise ValueError("Категория не представлена одним токеном")
-        ids.append(token)
-    chat = question(text, model)
-    if not model.startswith("Qwen"):
-        chat = tok.apply_chat_template(
-            [dict(role="user", content=chat)],
-            tokenize=False,
-            enable_thinking=False,
-            add_generation_prompt=True,
-        )
-    ids_in = tok.encode(
-        chat,
-        add_special_tokens=tok.bos_token is None or not chat.startswith(tok.bos_token),
+    return digit_scores(
+        engine, tok, question(text, model), OPTIONS, chat=not model.startswith("Qwen")
     )
-    logits = engine(mx.array([ids_in]))[0, -1, :]
-    values = mx.softmax(logits[mx.array(ids)].astype(mx.float32))
-    return values.tolist()
 
 
 def verify_sources(folder, expected):
