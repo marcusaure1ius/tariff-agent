@@ -16,7 +16,14 @@ from bs4 import BeautifulSoup
 from . import link_order, official_pages, press_cards, publications, regions, supplement
 from .browser import Browser, installer, valid_url
 from .catalog import category, navigation
-from .collect import BrowserTimeout, error_text, fetch, trusted
+from .collect import (
+    BrowserTimeout,
+    document_error,
+    download_report,
+    error_text,
+    fetch,
+    trusted,
+)
 from .documents import clean
 from .sources import EXTRA, PRESS, inventory, registry
 
@@ -415,7 +422,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
             failed.append(url)
         progress(bank, msg)
 
-    def accept(u, body, title, method="HTTP", profile=None):
+    def accept(u, body, title, method="HTTP", profile=None, *, direct_failure=None):
         if not body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
             raise ValueError("Вместо документа получен ответ другого формата")
         scope = {
@@ -427,6 +434,8 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
         msg = save(bank, u, body, title, **scope)
         resolved.add(key)
         saved.add(u)
+        if direct_failure:
+            msg = download_report(direct_failure, msg)
         record(u, msg, method=method, profile=scope)
 
     def scan(html, u, kind, profile=None, *, listed=None):
@@ -654,6 +663,7 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                 for profile in scopes(u):
                     accept(u, body, profile.get("caption") or files[u], profile=profile)
             except Exception as e:
+                direct_failure = document_error(e)
                 on_step("file", "Chromium")
                 try:
                     html, final, attachments = browser.visit(u)
@@ -667,13 +677,16 @@ def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: N
                                 profile.get("caption") or files[u],
                                 "Chromium",
                                 profile,
+                                direct_failure=direct_failure,
                             )
                 except Exception as browser_error:
                     double_timeout = timed_out(e) and timed_out(browser_error)
                     for profile in scopes(u):
                         record(
                             u,
-                            error_text(e),
+                            download_report(
+                                direct_failure, document_error(browser_error)
+                            ),
                             True,
                             method="HTTP + Chromium",
                             profile=profile,

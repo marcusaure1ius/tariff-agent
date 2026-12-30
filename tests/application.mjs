@@ -944,7 +944,7 @@ try {
       assert.equal(await journal.locator("article").count(), 1);
       assert.match(
         await journal.innerText(),
-        /Вне реестра[\s\S]*expired.pdf[\s\S]*HTTP 404/,
+        /Вне реестра[\s\S]*expired.pdf[\s\S]*Прямой запрос · HTTP 404\. Браузер · Нет документа/,
       );
       const groups = bank.getByRole("group", { name: "Группа адресов" });
       await groups.getByRole("button", { name: "Реестр", exact: true }).click();

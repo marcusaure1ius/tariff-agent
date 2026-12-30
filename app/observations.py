@@ -391,6 +391,26 @@ CAUSES = {
         "На странице нет читаемого текста",
         "Адрес открылся, но прочитать содержимое не удалось. Сверьте страницу в журнале и проверьте, есть ли прямая ссылка на документ банка.",
     ),
+    "redirectOrigin": (
+        "Сайт перенаправил на другой адрес",
+        "Сверьте конечный адрес с реестром официальных источников банка.",
+    ),
+    "responseFormat": (
+        "По ссылке не получен документ",
+        "Проверьте, ведёт ли ссылка на тарифный сборник. Банк мог перенести документ в новый раздел.",
+    ),
+    "downloadLimit": (
+        "Загрузка превысила лимит Радара",
+        "Проверьте размер документа и журнал сборщика. Сайт мог быть доступен.",
+    ),
+    "network": (
+        "Нет соединения с сайтом",
+        "Проверьте доступность адреса из сети сборщика.",
+    ),
+    "server": (
+        "Сайт вернул ошибку сервера",
+        "Сверьте результат следующего обхода с журналом этого адреса.",
+    ),
     "transport": (
         "Ошибка при запросе к источнику",
         "Подробности запроса есть в журнале источника.",
@@ -419,7 +439,15 @@ def failure_cause(record):
         return "limit"
     if "http 404" in reason or "http 410" in reason:
         return "notFound"
-    if any(k in reason for k in ["http 401", "http 403", "ограничил доступ"]):
+    if any(
+        k in reason
+        for k in [
+            "http 401",
+            "http 403",
+            "ограничил доступ",
+            "проверка браузера на сайте",
+        ]
+    ):
         return "access"
     if "на странице нет доступного текста" in reason:
         return "emptyPage"
@@ -429,6 +457,24 @@ def failure_cause(record):
         return "timeout"
     if "много перенаправлений" in reason:
         return "redirect"
+    if "переадресация за пределы" in reason:
+        return "redirectOrigin"
+    if "превышен лимит" in reason:
+        return "downloadLimit"
+    if any(k in reason for k in ("нет документа", "ответ другого формата")):
+        return "responseFormat"
+    if any(
+        k in reason
+        for k in (
+            "сетевой адрес сайта",
+            "установить соединение",
+            "соединение прервано",
+            "err_name_not_resolved",
+        )
+    ):
+        return "network"
+    if any(k in reason for k in ("http 500", "http 502", "http 503", "http 504")):
+        return "server"
     return "transport"
 
 

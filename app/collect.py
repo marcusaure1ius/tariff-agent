@@ -1,5 +1,7 @@
 import os
 import re
+import socket
+import ssl
 import time
 from datetime import datetime, timezone
 from urllib.parse import urldefrag, urljoin, urlsplit
@@ -79,11 +81,59 @@ def error_text(e):
         return "Браузер не открыл страницу" + (" · " + code[1] if code else "")
     if isinstance(e, (httpx.TimeoutException, TimeoutError)):
         return "Тайм-аут"
+    if isinstance(e, socket.gaierror):
+        return "Не удалось определить сетевой адрес сайта"
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return "Не подтверждён сертификат сайта"
     if isinstance(e, httpx.RequestError):
         if "CERTIFICATE_VERIFY_FAILED" in str(e):
             return "Не подтверждён сертификат сайта"
+        if isinstance(e, httpx.ConnectError):
+            return "Не удалось установить соединение с сайтом"
+        if isinstance(e, httpx.RemoteProtocolError):
+            return "Соединение прервано при ответе сайта"
         return "Ошибка сети или TLS"
     return str(e)[:110] if isinstance(e, ValueError) else "Не удалось прочитать файл"
+
+
+# Only fixed diagnostics can become the text of a multi-transport report.
+# A browser exception can otherwise include a signed URL, cookies or body text.
+_DOCUMENT_MESSAGES = {
+    "Нужен публичный HTTPS-адрес",
+    "Установочные файлы исключены из сбора",
+    "Адрес исключён из сбора",
+    "Неизвестный домен",
+    "Домен вне списка источников",
+    "Переадресация за пределы разрешённых источников",
+    "Слишком много перенаправлений",
+    "Превышен лимит загрузки",
+    "Превышен лимит загрузки страницы",
+    "Превышен лимит вложений страницы",
+    "Превышен лимит памяти браузера при загрузке ресурса",
+    "Превышен лимит памяти браузера при чтении страницы",
+    "При загрузке изменилось содержимое документа",
+    "Вместо документа получен ответ другого формата",
+    "Нет документа",
+    "Проверка браузера на сайте",
+    "Сайт ограничил доступ к странице",
+    "Не удалось определить сетевой адрес сайта",
+    "Не подтверждён сертификат сайта",
+    "Не удалось установить соединение с сайтом",
+    "Соединение прервано при ответе сайта",
+    "Ошибка сети или TLS",
+}
+
+
+def document_error(error):
+    value = error_text(error)
+    if not isinstance(error, ValueError) or value in _DOCUMENT_MESSAGES:
+        return value
+    match = re.fullmatch(r"(?:Chromium )?(HTTP [1-5][0-9]{2})", value)
+    return match[1] if match else "Не удалось прочитать файл"
+
+
+def download_report(first, second):
+    return f"Прямой запрос · {first}. Браузер · {second}"
 
 
 def discover(body, url, domains):

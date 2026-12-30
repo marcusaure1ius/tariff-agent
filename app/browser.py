@@ -51,6 +51,13 @@ def _release_buffers():
             trim(0)
 
 
+def _main_request(request):
+    try:
+        return request.is_navigation_request() and request.frame.parent_frame is None
+    except (Error, AttributeError):  # An initial navigation may have no frame yet.
+        return False
+
+
 def _top_document(request, status, data):
     if (
         status != 200
@@ -60,10 +67,7 @@ def _top_document(request, status, data):
         )
     ):
         return False
-    try:
-        return request.is_navigation_request() and request.frame.parent_frame is None
-    except Error:  # An initial navigation may have no frame yet.
-        return False
+    return _main_request(request)
 
 
 def valid_url(url):
@@ -136,6 +140,7 @@ class Browser:
         self.direct = {}
         self.in_flight = 0
         self.reason = "Превышен лимит загрузки страницы"
+        self.navigation_failure = None
 
     def _exhausted(self):
         if time.monotonic() >= self.deadline or self.remaining < 0:
@@ -186,6 +191,10 @@ class Browser:
                 if response.is_redirect:
                     target = urljoin(request.url, response.headers.get("location", ""))
                     if not valid_url(target) or not trusted(target, self.domains):
+                        if _main_request(request):
+                            self.navigation_failure = ValueError(
+                                "Переадресация за пределы разрешённых источников"
+                            )
                         return route.abort()
                     public(target)
                 # A rejection is already a complete result. In particular, do
@@ -244,7 +253,17 @@ class Browser:
                     )
                 finally:
                     self.in_flight -= len(body)
-        except (httpx.HTTPError, ValueError, OSError):
+        except (httpx.HTTPError, ValueError, OSError) as exc:
+            if _main_request(request):
+                # Chromium reports a generic ERR_FAILED after route.abort().
+                # Keep the safe reason, never a traceback or request object.
+                from .collect import document_error
+
+                self.navigation_failure = (
+                    TimeoutError()
+                    if isinstance(exc, (httpx.TimeoutException, TimeoutError))
+                    else ValueError(document_error(exc))
+                )
             return route.abort()
 
     def start(self):
@@ -300,6 +319,9 @@ class Browser:
             except Error as exc:
                 if self.truncated:
                     raise ValueError(self.reason) from exc
+                if self.navigation_failure is not None:
+                    failure, self.navigation_failure = self.navigation_failure, None
+                    raise failure from exc
                 raise
             if self.truncated:
                 raise ValueError(self.reason)
