@@ -43,6 +43,8 @@ def compact(value):
 
 def save(path, raw):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("Нужен обычный файл без ссылок")
     if path.exists():
         if path.read_bytes() != raw:
             raise ValueError("Изменился оригинал")
@@ -51,10 +53,14 @@ def save(path, raw):
         stream.write(raw)
 
 
-def dump(path, obj):
-    raw = (
+def encoded(obj):
+    return (
         json.dumps(obj, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
     ).encode()
+
+
+def dump(path, obj):
+    raw = encoded(obj)
     save(path, raw)
     return digest(raw)
 

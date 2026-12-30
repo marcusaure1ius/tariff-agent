@@ -240,6 +240,8 @@ def timeline(entries):
     pairs = []
     for row in ordered:
         if previous:
+            if previous["end"] == date.max.isoformat():
+                continue
             following = date.fromisoformat(previous["end"]) + timedelta(days=1)
             begin = date.fromisoformat(row["start"])
             if following < begin:
@@ -307,9 +309,9 @@ def pin_registry(folder, report):
     save(dest, data)
 
 
-def replay(folder, reference):
+def replay(folder, reference, *, select=None):
     """Always select again with current exclusions, even when the archive is old."""
-    actual = frame(folder, reference["capture"])
+    actual = (select or frame)(folder, reference["capture"])
     if actual["blocked"] == reference["blocked"]:
         return actual
     path = root(folder) / EXCLUSIONS
@@ -333,6 +335,37 @@ def replay(folder, reference):
     # The caller compares the entire regenerated frame with the pinned hash.
     # If even one new exclusion affects this series, that comparison must fail.
     return {**actual, "blocked": reference["blocked"]}
+
+
+def prepare_observations(bank, entries, neighbours):
+    pending = {}
+    cases = []
+    for row in entries:
+        if row["review"] == "pending":
+            ref = quality.Source(
+                url=row["url"],
+                digest=row["digest"],
+                format="document",
+                locator="*",
+                region="",
+                segment="",
+                observed=instant(row["at"]).date(),
+            )
+            pending[row["position"]] = ref
+            cases.append(("terms", [ref]))
+    for i, j in neighbours:
+        if i in pending and j in pending and pending[i].observed <= pending[j].observed:
+            cases.append(("pair", [pending[i], pending[j]]))
+    # A single series is never counted as this many independent successes.
+    # Do not provide package names, observed prices or dates of effect to a model.
+    observations = []
+    for kind, materials in cases:
+        key = digest((".".join(ref.digest for ref in materials)).encode())
+        obs = quality.Observation(
+            id=key, bank=bank, product="rko", kind=kind, materials=materials
+        )
+        observations.append(obs.model_dump(mode="json"))
+    return observations, len(pending)
 
 
 def frame(folder, expected):
@@ -361,8 +394,6 @@ def frame(folder, expected):
             row["members"] = packages[sha]
             assets.update(row["members"])
     gaps, conflicts, neighbours = timeline(entries)
-    pending = {}
-    cases = []
     for row in entries:
         if "digest" not in row:
             row["review"] = "unresolved"
@@ -376,29 +407,7 @@ def frame(folder, expected):
             row["review"] = "bundle"
         else:
             row["review"] = "pending"
-            ref = quality.Source(
-                url=row["url"],
-                digest=row["digest"],
-                format="document",
-                locator="*",
-                region="",
-                segment="",
-                observed=instant(row["at"]).date(),
-            )
-            pending[row["position"]] = ref
-            cases.append(("terms", [ref]))
-    for i, j in neighbours:
-        if i in pending and j in pending and pending[i].observed <= pending[j].observed:
-            cases.append(("pair", [pending[i], pending[j]]))
-    # A single series is never counted as this many independent successes.
-    # Do not provide package names, observed prices or dates of effect to a model.
-    observations = []
-    for kind, materials in cases:
-        key = digest((".".join(ref.digest for ref in materials)).encode())
-        obs = quality.Observation(
-            id=key, bank=BANK, product="rko", kind=kind, materials=materials
-        )
-        observations.append(obs.model_dump(mode="json"))
+    observations, terms = prepare_observations(BANK, entries, neighbours)
     stats = dict(
         listed=len(entries),
         requests=len(visits),
@@ -411,8 +420,8 @@ def frame(folder, expected):
         states=dict(Counter(r["review"] for r in entries)),
         missingPeriods=len(gaps),
         neighbours=len(neighbours),
-        terms=len(pending),
-        pairs=len(cases) - len(pending),
+        terms=terms,
+        pairs=len(observations) - terms,
         expertVerified=0,
     )
     contents = dict(

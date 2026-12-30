@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>Архив УБРиР · Тарифный радар</title>
+<title>Архив {{bank}} · Тарифный радар</title>
 <style>
 *{box-sizing:border-box}
 :root{font:15px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#182230;background:#f3f5f8;--line:#dfe4ec;--gray:#526175;--ink:#122039}
@@ -42,7 +42,8 @@ tbody tr:hover{background:#f5f8fe}tr:target{background:#e4effd;scroll-margin-top
 td span{display:inline-block;position:relative;padding-left:16px}
 td span:before{content:"";width:7px;height:7px;border-radius:50%;background:#bd741b;position:absolute;left:0;top:.49em}
 .pending span:before{background:#5376a4}
-:is(.duplicate,.overlap,.unresolved) span:before{background:#d9231a}
+.repeatLink span:before{background:#788292}
+:is(.duplicate,.overlap,.unresolved,.container) span:before{background:#d9231a}
 td summary{font-family:ui-monospace,monospace;font-size:13px}
 code{display:block;font-size:12px;overflow-wrap:anywhere;color:var(--gray);margin:10px 0}
 footer{margin:22px auto 35px;color:var(--gray);font-size:13px}
@@ -66,14 +67,14 @@ section>div{padding:17px 16px}
 <body>
 <header><strong>Тарифный радар</strong><span>Сверка источников · {{date}}</span></header>
 <main>
-<h1>Рублёвые тарифы УБРиР</h1>
-<p>Периоды из <a href="{{index}}" rel="noreferrer">архива банка</a>. Исходные файлы сохранены для проверки. К проверке качества эти материалы пока не допущены.</p>
+<h1>{{title}}</h1>
+<p>Периоды из <a href="{{index}}" rel="noreferrer">архива банка</a>. Эти материалы ещё не вошли в независимую оценку качества.</p>
 <dl>{{numbers}}</dl>
 <aside>
 <div><h2>Пробелы в датах</h2><ul>{{gaps}}</ul>
-<p>Для этих дат в проверенной серии нет редакций. Сравнение через разрыв могло бы пропустить промежуточное изменение.</p></div>
+<p>{{gapNote}}</p></div>
 <div><h2>Какие редакции можно сопоставить</h2>
-<p>В пару входят разные PDF с соседними периодами. Повторы, пересечения дат и архивы требуют отдельной сверки. Одна пара может содержать несколько изменений или ни одного.</p>
+<p>{{comparison}} Одна пара может содержать несколько изменений или ни одного.</p>
 <p>У соседних пар может быть общий документ. При оценке качества такие пары учитываются вместе.</p></div>
 </aside>
 <section class="sheet">
