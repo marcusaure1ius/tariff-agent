@@ -715,6 +715,46 @@ function DepositGrid({ grid, selection }) {
   );
 }
 
+function TermSchedule({ rows, selection }) {
+  const index = selection?.row;
+  const selected = rows[index];
+  const days = (r) =>
+    r.start === r.end ? "1 день" : r.start + "–" + r.end + " дн.";
+  return (
+    <section className="plGrid plBalanceSheets plTermSchedule">
+      {selected && (
+        <>
+          <p>Ставки на сайте, % годовых · {days(selected)}</p>
+          <div className="plBaseRates">
+            <span>
+              Универсальный <b>{selected.standard}</b>
+            </span>
+            {selected.flexible && (
+              <span>
+                Универсальный+ <b>{selected.flexible}</b>
+              </span>
+            )}
+          </div>
+        </>
+      )}
+      {selection?.note && <p>{selection.note}</p>}
+      <details>
+        <summary>Все сроки и годовые ставки</summary>
+        <Table
+          stacked
+          headers={["Срок", "Универсальный", "Универсальный+"]}
+          rows={rows.map((r, i) => [
+            i === index ? <b>{days(r)}</b> : days(r),
+            ...[r.standard, r.flexible].map((v) =>
+              v == null ? "Нет ставки" : i === index ? <mark>{v}</mark> : v,
+            ),
+          ])}
+        />
+      </details>
+    </section>
+  );
+}
+
 function publishedRate(v) {
   return v == null ? "Без процентов" : rate(v);
 }
@@ -943,7 +983,7 @@ function BalanceSources({ proof }) {
       <dl>
         {items.map((p, i) => (
           <React.Fragment key={p.loc + "-" + i}>
-            <dt>{p.loc}</dt>
+            <dt>{p.heading || p.loc}</dt>
             <dd className={p.kind === "page" ? "plWebQuote" : undefined}>
               {readableQuote(p.quote)}
             </dd>
@@ -968,6 +1008,12 @@ export function PublicTerms({ notice, compact = false }) {
       </div>
       <p>{notice.summary}</p>
       {notice.eligibility && <p className="plCampaign">{notice.eligibility}</p>}
+      {notice.termTable && (
+        <TermSchedule
+          rows={notice.termTable}
+          selection={notice.termSelection}
+        />
+      )}
       {notice.grid && (
         <DepositGrid grid={notice.grid} selection={notice.selection} />
       )}

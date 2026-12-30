@@ -399,6 +399,10 @@ def public_terms(bank, name, notice, scenario):
         from . import placement_notices
 
         indication["eligibility"] = placement_notices.classic_eligibility(scenario)
+    if notice.get("termTable") and scenario.product == "deposit":
+        from . import tochka_grid
+
+        indication["termSelection"] = tochka_grid.selection(scenario)
     if grid := notice.get("grid"):
         indication["selection"] = deposit_grid.selection(
             grid, scenario.amount, scenario.days

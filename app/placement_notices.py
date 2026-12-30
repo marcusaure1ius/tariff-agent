@@ -9,7 +9,7 @@ import json
 import re
 from decimal import Decimal
 
-from . import deposit_grid
+from . import deposit_grid, tochka_grid
 from .source_map import PLACEMENTS, SOVCOM_SAVINGS_RULES, URAL_CLASSIC, URAL_CONDITIONS
 from .source_map import TOCHKA_AUTO_RULES as AUTO_RULES
 
@@ -276,6 +276,8 @@ def headline(pattern, text):
 
 
 def notice(bank, product, files, now, *, check=None):
+    if (bank, product) == ("tochka", "deposit"):
+        return tochka_grid.notice(recent(files, product, tochka_grid.URL, now, "page"))
     if (bank, product) == ("uralsib", "deposit"):
         return classic_deposit(
             recent(files, product, URAL_CLASSIC, now, "page"),
@@ -350,6 +352,11 @@ def notice(bank, product, files, now, *, check=None):
                 if clause:
                     proof.append(book.evidence("Стр. 1", clause[0]))
                     action = "По п. 1.9 ставку на день размещения нужно проверить в интернет-банке в разделе «Авторазмещение»."
-    return dict(
+    result = dict(
         title=title, summary=summary, action=action, proof=proof, observed=page.last
     )
+    if pattern is AUTO:
+        return tochka_grid.cross_check(
+            result, recent(files, product, tochka_grid.URL, now, "page"), raw
+        )
+    return result

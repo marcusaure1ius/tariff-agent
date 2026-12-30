@@ -120,6 +120,7 @@ SOVCOM_SAVINGS_RULES = "https://sovcombank.ru/document/18111"
 
 # Product help and individual product pages complement (never replace) the catalogue.
 PLACEMENT_PAGES = {
+    "tochka": {PLACEMENTS["tochka"]["deposit"]: ["overnight"]},
     "uralsib": {URAL_CLASSIC: ["deposit"]},
     "ubrr": {UBRR_DETAIL: ["deposit"]},
     "tbank": {

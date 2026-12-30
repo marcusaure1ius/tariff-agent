@@ -779,6 +779,9 @@
 .plGrid .plTable {
   min-width: 630px;
 }
+.plTermSchedule .plTable {
+  min-width: 0;
+}
 .plGrid mark {
   padding: 3px 6px;
   background: #dceafc;

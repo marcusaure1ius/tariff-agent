@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from . import bspb_rules, site_packages, store
+from . import bspb_rules, site_packages, store, tochka_grid
 from . import fingerprints as fp
 from .browser import valid_url
 from .collect import trusted
@@ -36,6 +36,8 @@ def sample(html, profile, final):
     if not valid_url(final) or EXCLUDED.search(urlsplit(final).path):
         return None
     doc = BeautifulSoup(html.replace("\x00", ""), "html.parser")
+    catalog = profile["url"] == final == tochka_grid.URL
+    table = tochka_grid.table(doc) if catalog and profile["kind"] == "page" else None
     registry_row = (
         bspb_rules.registry_entry(doc)
         if profile["url"] == final == bspb_rules.REGISTER and profile["kind"] == "terms"
@@ -78,6 +80,8 @@ def sample(html, profile, final):
         chosen = [line for line in chosen if line != bspb_rules.REGISTRY_ROW]
         if registry_row:
             chosen.insert(0, registry_row)
+    if tochka_grid.URL in (profile["url"], final):
+        chosen = tochka_grid.annotate(chosen, table)
     text = "\n".join(chosen)
     if len(text) < 24:
         return None
@@ -107,6 +111,28 @@ def capture_page(prior, page, profile, html):
         and not (page["region"] or page["segment"])
         and prior["text"].splitlines()[:1] == [bspb_rules.REGISTRY_ROW]
         and "__NEXT_DATA__" not in html
+    ):
+        return prior
+    if (
+        prior
+        and profile.get("kind") == "page"
+        and prior["source"]
+        == prior["url"]
+        == page["url"]
+        == page["source"]
+        == profile.get("url")
+        == tochka_grid.URL
+        and not any(
+            p.get(k)
+            for p in (prior, page, profile)
+            for k in ("clipped", "region", "segment")
+        )
+        and "self.__next_f.push(" not in html
+        and tochka_grid.read(prior["text"])
+        and [
+            x for x in prior["text"].splitlines() if not x.startswith(tochka_grid.MARK)
+        ]
+        == page["text"].splitlines()
     ):
         return prior
     return page
