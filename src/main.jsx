@@ -1,12 +1,7 @@
 import Dictation from "./Dictation";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import Research from "./Research";
-import Indices from "./Indices";
-import Tasks from "./Tasks";
 import Inbox, { useInbox } from "./Inbox";
-import { AccountPanel } from "./AccountPanel";
-import { Savings, CoveragePanel } from "./Savings";
 import TestBuild from "./TestBuild";
 import { PagePanel } from "./OfficialPages";
 import { SectionData } from "./SectionData";
@@ -47,18 +42,42 @@ import {
 import { Changes, News, Rate } from "./Overview";
 import { Documents, UploadPanel, DocumentPanel, Mapping } from "./Documents";
 import { Dashboard, Matrix, Manage, Archive, SourceForm } from "./Workspace";
-import { Review, ExtractionPanel } from "./Review";
 import "./styles.css";
 import "./workspace.css";
 import { Knowledge } from "./Insights";
-import { Profiles } from "./Portraits";
-import { Products, ProductPanel } from "./Products";
 import "./radar.css";
 import "./products.css";
 import "./portraits.css";
 import "./indices.css";
 
 import { Schedule } from "./RunSchedule";
+
+import { deferred } from "./deferred";
+
+const sections = {
+  research: () => import("./Research"),
+  indices: () => import("./Indices"),
+  tasks: () => import("./Tasks"),
+  savings: () => import("./Savings"),
+  profiles: () => import("./Portraits"),
+  products: () => import("./Products"),
+  review: () => import("./Review"),
+};
+const Research = deferred(sections.research);
+const Indices = deferred(sections.indices);
+const Tasks = deferred(sections.tasks);
+const Savings = deferred(sections.savings, "Savings");
+const Profiles = deferred(sections.profiles, "Profiles");
+const Review = deferred(sections.review, "Review");
+const Products = deferred(sections.products, "Products");
+const CoveragePanel = deferred(sections.savings, "CoveragePanel", true);
+const ProductPanel = deferred(sections.products, "ProductPanel", true);
+const ExtractionPanel = deferred(sections.review, "ExtractionPanel", true);
+const AccountPanel = deferred(
+  () => import("./AccountPanel"),
+  "AccountPanel",
+  true,
+);
 
 function Ask({ question = "" }) {
   const { db, bankName, go, close, show, submit, busy } = useApp();
@@ -642,10 +661,30 @@ function App() {
             ]
           }
         >
-          <Page key={route} />
+          <React.Suspense
+            key={route}
+            fallback={
+              <div className="empty" role="status">
+                Загружаю раздел…
+              </div>
+            }
+          >
+            <Page />
+          </React.Suspense>
         </SectionData>
       </main>
-      {Dialog && <Dialog {...panel} key={panel.type + panel.id} />}
+      {Dialog && (
+        <React.Suspense
+          key={panel.type + panel.id}
+          fallback={
+            <div className="notice" role="status">
+              Открываю…
+            </div>
+          }
+        >
+          <Dialog {...panel} />
+        </React.Suspense>
+      )}
       {notice && !panel && (
         <div className="notice" role="status">
           {notice}

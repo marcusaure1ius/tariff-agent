@@ -10,7 +10,7 @@
     "lint": "eslint src tests/*.mjs planning/board.js vite.config.js eslint.config.js && prettier --check \"src/**/*.{jsx,js,css}\" \"tests/*.mjs\" \"planning/*.{js,css}\" vite.config.js eslint.config.js",
     "board": "python3 planning/board.py serve",
     "board:build": "python3 planning/board.py build",
-    "test:board": "npm run board:build && node tests/board.mjs"
+    "test:board": "npm run board:build && node tests/board.mjs && node tests/news-review.mjs"
   },
   "dependencies": {
     "@alfalab/core-components-button": "^13.2.4",

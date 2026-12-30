@@ -266,9 +266,10 @@ def _execute(jid):
     ):
         update(jid, stage="Разбор тарифных условий")
         with store.LOCK:
-            s = store.load()
+            s = store.load("docs", "queue")
             extraction.enqueue(s)
             store.commit(s)
+        del s
         batch = int(os.getenv("MODEL_BATCH", "24"))
         if job["scheduled"]:
             batch = int(os.getenv("DAILY_BATCH", "240"))
@@ -344,7 +345,7 @@ def tick(dt):
         d["day"] == today and d.get("cutoff") for d in s["digests"]
     ):
         with store.LOCK:
-            current = store.load()
+            current = store.load("jobs", "digests")
             if any(d["day"] == today and d.get("cutoff") for d in current["digests"]):
                 return
             runs = [

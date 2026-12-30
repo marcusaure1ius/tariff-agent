@@ -20,6 +20,7 @@ import TaskEditor, {
   days,
   formats,
   conditions,
+  fees,
   notices,
   noticeOf,
 } from "./TaskEditor";
@@ -278,13 +279,23 @@ function Summary({ row, runId, busy, change, edit }) {
       {t.condition && (
         <p>
           {conditions[t.condition.kind]}
-          {t.condition.bank
+          {t.condition.fee
             ? " · " +
-              bankName(t.condition.bank) +
+              fees[t.condition.fee.service][0] +
               " · " +
-              t.condition.threshold +
-              (t.condition.kind === "rank" ? "" : " %")
-            : ""}
+              String(t.condition.threshold).replace(".", ",") +
+              " " +
+              fees[t.condition.fee.service][1] +
+              (t.condition.fee.plan
+                ? " · " + t.condition.fee.plan
+                : " · Все пакеты")
+            : t.condition.bank
+              ? " · " +
+                bankName(t.condition.bank) +
+                " · " +
+                t.condition.threshold +
+                (t.condition.kind === "rank" ? "" : " %")
+              : ""}
         </p>
       )}
       <small>
@@ -511,7 +522,13 @@ export default function Tasks() {
     fail("");
     tell("");
     try {
-      edit({ task: await api("tasks/draft", { text: prompt }) });
+      const task = await api("tasks/draft", { text: prompt });
+      // A missing location in a natural-language draft is not a choice
+      // of the example region in the visual calculator.
+      if (task.portfolio && !task.area) {
+        task.portfolio.terms.region = "";
+      }
+      edit({ task });
     } catch (e) {
       fail(e.message);
     } finally {

@@ -2,6 +2,8 @@
 
 from urllib.parse import quote
 
+from . import bspb_rules
+
 TOPIC = {
     "savings": r"накопительн\w*\s+сч[её]т\w*|сч[её]т-?копилк\w*",
     "deposit": r"(?<!\w)(?:депозит(?:ы|а|ам|ами|ах|е|ом|у|ов)?|депозитн\w+\s+сч[её]т\w*|срочн\w+\s+вклад\w*)(?!\w)",
@@ -96,7 +98,7 @@ PLACEMENTS = {
     },
     "bspb": {
         "deposit": "https://www.bspb.ru/business/deposits",
-        "tax": "https://www.bspb.ru/business/settlement-service/kopilka",
+        "tax": bspb_rules.SERVICE,
     },
     "fora": {"deposit": "https://www.forabank.ru/business/deposits/"},
     "hlynov": {
@@ -105,8 +107,15 @@ PLACEMENTS = {
     },
 }
 
+UBRR_DETAIL = "https://www.ubrr.ru/dlya-biznesa/depozity/bez-popolneniya-i-chastichnogo-izyatiya/idepozit"
+UBRR_PROMOTION = (
+    "https://www.ubrr.ru/sites/default/files/ue/akciya-svoi-v-pribyli-po-15.01.2027.pdf"
+)
+TOCHKA_AUTO_RULES = "https://tochka.com/links/autoplacement"
+
 # Product help and individual product pages complement (never replace) the catalogue.
 PLACEMENT_PAGES = {
+    "ubrr": {UBRR_DETAIL: ["deposit"]},
     "tbank": {
         "https://www.tbank.ru/business/deposit/rates/": ["deposit"],
         "https://www.tbank.ru/business/deposites/": ["deposit"],
@@ -118,6 +127,7 @@ PLACEMENT_PAGES = {
     },
     "modul": {"https://sup.modulbank.ru/deposit": ["deposit"]},
     "bspb": {
+        bspb_rules.REGISTER: ["tax"],
         "https://www.bspb.ru/business/deposits/classic": ["deposit"],
         "https://www.bspb.ru/business/deposits/classic-p": ["deposit"],
         "https://www.bspb.ru/business/deposits/universal": ["deposit"],
@@ -130,8 +140,12 @@ DELO_REFERENCE = "https://delo.ru/documents/" + quote(
     "Тарифный_справочник_ПАО_Банк_Синара.pdf"
 )
 PLACEMENT_FILES = {
+    "tochka": {
+        TOCHKA_AUTO_RULES: ["Правила автоматического размещения средств", ["overnight"]]
+    },
     "delo": {DELO_REFERENCE: ["Справочник Банка Синара · Приложение 12", ["savings"]]},
     "ubrr": {
+        UBRR_PROMOTION: ["Условия акции «Свои в прибыли»", ["deposit"]],
         "https://www.ubrr.ru/sites/default/files/ds_k_dbs_ezhednevn.pdf": [
             "Проценты на ежедневный остаток · соглашение к договору банковского счёта",
             ["savings"],
@@ -174,10 +188,14 @@ PLACEMENT_FILES = {
         ],
     },
     "bspb": {
-        "https://s3.ru-msk.k2.cloud/bucket-cms-prod/Usloviya_okazaniya_uslugi_Nalogovaya_kopilka_eb7063e584.pdf": [
+        bspb_rules.RULES: [
+            "Правила РКО · приложение 5 о налоговой копилке",
+            ["tax"],
+        ],
+        bspb_rules.APPENDIX: [
             "Условия услуги «Налоговая копилка»",
             ["tax"],
-        ]
+        ],
     },
     "uralsib": {
         "https://uralsib.ru/api/directory-engine/files/rates/uslovia-depozity_sayyu8ny.pdf": [

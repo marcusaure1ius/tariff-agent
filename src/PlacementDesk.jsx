@@ -1012,13 +1012,20 @@ function Evidence({ row, unit }) {
           {row.bankName} · {o.title}
         </h2>
         <span className="savMeta">
-          {o.validFrom
-            ? "С " +
-              day(o.validFrom) +
-              (o.validTo ? " по " + day(o.validTo) : "")
-            : o.editionAsOf
-              ? "Редакция на " + day(o.editionAsOf)
-              : "Без даты вступления"}
+          {o.transferFrom || o.rateSeen
+            ? [
+                o.transferFrom && "Отчисления с " + day(o.transferFrom),
+                o.rateSeen && "Шкала впервые замечена " + day(o.rateSeen),
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : o.validFrom
+              ? "С " +
+                day(o.validFrom) +
+                (o.validTo ? " по " + day(o.validTo) : "")
+              : o.editionAsOf
+                ? "Редакция на " + day(o.editionAsOf)
+                : "Без даты вступления"}
         </span>
       </div>
       <div className="plLocalTabs">

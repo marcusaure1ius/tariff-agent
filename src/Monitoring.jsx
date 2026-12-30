@@ -30,6 +30,30 @@ const agentLabel = {
 };
 const when = (v) => (v ? date(v, true) + " МСК" : "нет данных");
 
+const stepNames = {
+  terms: "Тарифы",
+  page: "Страница банка",
+  press: "Пресс-центр",
+  product: "Продукт",
+  file: "Документ",
+  catalog: "Каталог",
+  rss: "Новостная лента",
+};
+
+function CaptureStep({ action }) {
+  const step = action?.detail;
+  if (action?.phase !== "collecting" || !step || !stepNames[step.kind])
+    return null;
+  const mins = Math.floor(step.seconds / 60);
+  const duration = (mins ? mins + " мин " : "") + (step.seconds % 60) + " с";
+  return (
+    <small className="captureStep">
+      Шаг {step.step} · {stepNames[step.kind]} ·{" "}
+      {step.transport === "Chromium" ? "Браузер" : "HTTP"} · {duration}
+    </small>
+  );
+}
+
 export function Monitor() {
   const { db, go, show, activity } = useApp();
   const { desk, job, monitoring } = db;
@@ -80,7 +104,9 @@ export function Monitor() {
         {activity?.error
           ? "Последние данные · " + when(desk.asOf)
           : active && action?.since
-            ? "Текущий этап с " + when(action.since)
+            ? (action.phase === "collecting"
+                ? "Сбор начат "
+                : "Текущий этап с ") + when(action.since)
             : last?.finished
               ? when(last.finished)
               : "Состояние на " + when(desk.asOf)}
@@ -89,6 +115,7 @@ export function Monitor() {
           ? "Следующий обход " + when(monitoring.next)
           : "Расписание отключено"}
       </small>
+      {active && <CaptureStep action={action} />}
       <div className="monitorMetrics">
         {Object.entries(channels).map(([key, title]) => {
           const item = desk[key];
@@ -104,11 +131,14 @@ export function Monitor() {
               <small>
                 {item.errors
                   ? "Ошибок · " + item.errors
-                  : item.unknown === item.total
-                    ? "Ещё не проверяли"
-                    : item.old
-                      ? "Старше суток · " + item.old
-                      : "Без ошибок"}
+                  : item.withoutArticles
+                    ? "Без ссылок на новости\u00a0·\u00a0" +
+                      item.withoutArticles
+                    : item.unknown === item.total
+                      ? "Ещё не проверяли"
+                      : item.old
+                        ? "Старше суток · " + item.old
+                        : "Без ошибок"}
                 {item.deferred > 0 && " · Отложено " + item.deferred}
               </small>
             </button>
@@ -147,7 +177,9 @@ export function ChannelPanel({ channel }) {
       <p className="hint">
         {channel === "tariffs"
           ? "Успешный разбор файла или таблицы обновляет дату получения материалов. Ставки входят в матрицу только после сверки."
-          : "Успешная проверка источника учитывается и тогда, когда новых публикаций нет."}
+          : channel === "news"
+            ? "Если найдены только знакомые публикации, проверка успешна. Если страница открылась, но ссылок на новости нет, сохраняем дату последней успешной проверки."
+            : "Успешная проверка источника учитывается и тогда, когда новых публикаций нет."}
       </p>
       <p className="hint">
         При ошибке запрос завершился неудачно. Для отложенной ссылки запрос ещё
@@ -170,6 +202,11 @@ export function ChannelPanel({ channel }) {
           </span>
           <small>Попытка · {when(r.attemptedAt)}</small>
           <small>Успешная проверка · {when(r.lastSuccess)}</small>
+          {r.withoutArticles > 0 && (
+            <small className="channelCause">
+              Открылись без ссылок на новости · {r.withoutArticles}
+            </small>
+          )}
           {!!r.causes?.length && (
             <small className="channelCause">
               {r.causes.map((c) => c.label + " · " + c.count).join(" / ")}
@@ -223,6 +260,7 @@ export function RuntimePanel() {
         <div className="line" key={p.key}>
           <b>{db.banks[p.key]?.[0] || p.key}</b> · {phases[p.phase]}
           <small>С {when(p.since)}</small>
+          <CaptureStep action={p} />
         </div>
       ))}
       {job && (
@@ -273,6 +311,10 @@ const reasons = {
     "Нужны данные",
     "В источнике пока не подтверждены все параметры услуги.",
   ],
+  closedPlan: [
+    "План закрыт",
+    "По этому плану банк обслуживает прежних клиентов. Цены для нового подключения по выбранным условиям не подтверждены.",
+  ],
   scope: [
     "Нет привязки",
     "В найденных строках не подтверждён регион или сегмент.",
@@ -322,9 +364,13 @@ export function Gap({
 }) {
   const { db, show, bankName } = useApp();
   const check = db.checks[bank]?.freshness?.tariffs;
-  const list = references.some((x) => x.kind === "published");
+  const list = references.some(isBook);
   const kind =
-    list && !issue && !other ? "scope" : gapKey(counts, check, other);
+    list && !issue && !other
+      ? references.every((x) => x.kind === "closed")
+        ? "closedPlan"
+        : "scope"
+      : gapKey(counts, check, other);
   return (
     <button
       className="gapButton"
@@ -362,6 +408,9 @@ export function Gap({
     </button>
   );
 }
+function isBook(item) {
+  return ["published", "printed", "closed", "scan"].includes(item.kind);
+}
 function PackageList({ items }) {
   if (!items.length) return null;
   const title = items[0];
@@ -369,25 +418,64 @@ function PackageList({ items }) {
   return (
     <section className="publicPackages" aria-label="Цены из сборника">
       <h3>Цены из сборника</h3>
-      <p>
-        Банк указал цены для ИП и юридических лиц с расчётным счётом в рублях.
-        Регион действия не подтверждён. Сравнение и рейтинг эти цены не
-        учитывают.
-      </p>
+      {title.kind === "scan" ? (
+        <p>
+          Цены сверены с таблицей на первой странице от{" "}
+          {title.printedOn.split("-").reverse().join(".")}. Регион и начало
+          действия не подтверждены. Цены показаны для справки и не участвуют в
+          сравнении и рейтинге.
+        </p>
+      ) : title.kind === "closed" ? (
+        <p>
+          Подключение закрыто с{" "}
+          {title.closedSince.split("-").reverse().join(".")}. Годовую плату
+          показываем для справки. Она не участвует в сравнении и рейтинге.
+        </p>
+      ) : title.kind === "printed" ? (
+        <p>
+          Банк указал дату обновления документа. Начало действия и регион не
+          подтверждены. Цены видны для справки и не влияют на сравнение и
+          рейтинг.
+        </p>
+      ) : (
+        <p>
+          Банк указал цены для ИП и юридических лиц с расчётным счётом в рублях.
+          Регион действия не подтверждён. Сравнение и рейтинг эти цены не
+          учитывают.
+        </p>
+      )}
       <small>
-        <External href={title.index}>{title.indexQuote}</External> · Проверено{" "}
-        {date(title.observed, true)}
+        {title.index && (
+          <>
+            <External href={title.index}>{title.indexQuote}</External> ·{" "}
+          </>
+        )}
+        Проверено {date(title.observed, true)}
       </small>
       {items.map((x) => (
         <details key={x.plan} className="sourceContext">
           <summary>
-            {x.plan} · {Number(x.amount).toLocaleString("ru-RU")} {x.unit}
+            {x.plan} · {x.waiver ? x.waiver.amount + " или " : ""}
+            {Number(x.amount).toLocaleString("ru-RU")} {x.unit}
           </summary>
+          {x.publishedStart && (
+            <small>
+              Редакция от {x.publishedStart.split("-").reverse().join(".")}
+            </small>
+          )}
+          {x.updatedOn && (
+            <small>
+              Обновлено банком · {x.updatedOn.split("-").reverse().join(".")}
+            </small>
+          )}
           {x.limit != null && (
-            <p>Сверх {x.limit} включённых платежей в месяц</p>
+            <p>
+              Сверх {x.limit} включённых платежей{" "}
+              {x.kind === "scan" ? "за период обслуживания" : "в месяц"}
+            </p>
           )}
           <p>{x.note}</p>
-          {x.prepaid && (
+          {x.prepaid?.length > 0 && (
             <dl className="prepaidPrices">
               {x.prepaid.map((v) => (
                 <div key={v.months}>
@@ -403,7 +491,9 @@ function PackageList({ items }) {
             </dl>
           )}
           <details className="bookPassages">
-            <summary>Фрагменты документа</summary>
+            <summary>
+              {x.kind === "scan" ? "Как читать таблицу" : "Фрагменты документа"}
+            </summary>
             {[x, x.allowance, x.exclusions].filter(Boolean).map((y, i) => (
               <div key={i}>
                 <External href={fileTarget(x.doc, y.loc)}>{y.loc}</External>
@@ -436,8 +526,8 @@ export function GapPanel({
 }) {
   const { db, go, close, bankName, show } = useApp();
   const check = db.checks[bank]?.freshness?.tariffs;
-  const list = references.filter((x) => x.kind === "published");
-  const calculator = references.filter((x) => x.kind !== "published");
+  const list = references.filter(isBook);
+  const calculator = references.filter((x) => !isBook(x));
   return (
     <Panel title="Почему нет ставки">
       <div className="flex">

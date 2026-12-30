@@ -229,7 +229,9 @@ def fingerprint(item):
 def prioritize():
     if not config.key():
         return
-    s = store.load()
+    s = store.load(
+        "sources", "news", "products", "checks", "events", "briefing", "catalog_scans"
+    )
     today = date.fromisoformat(store.now()[:10])
     shortlist = candidates(s, matrix(s, today), today)[:18]
     signature = hashlib.sha256(
@@ -278,6 +280,6 @@ found означает только обнаружение ссылки. Воп�
             boost=15 if choice.priority == "high" else 4, question=q
         )
     with store.LOCK:
-        state = store.load()
+        state = store.load("briefing")
         state["briefing"] = dict(signature=signature, notes=notes, created=store.now())
         store.commit(state)

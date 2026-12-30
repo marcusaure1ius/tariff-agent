@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from . import rko_history as history
-from . import sources
+from . import sources, vtb_portfolio
 from . import tariff_bundles as bundles
 from .model_gateway import Strict
 
@@ -191,7 +191,11 @@ def selection(s, q, day, locked):
             locked[bank] = key(rows[0])
         if not rows:
             reasons = list(dict.fromkeys(x["reason"] for x in excluded[bank]))
-            gaps[bank] = ". ".join(reasons[:3]) or history.missing_bank(bank)
+            gaps[bank] = (
+                ". ".join(reasons[:3])
+                or record.get("issues", {}).get(q.profile, {}).get(bank)
+                or history.missing_bank(bank)
+            )
             continue
         if q.mode == "fixed":
             if bank not in locked:
@@ -246,29 +250,47 @@ def movements(before, after, on, options):
     return deltas
 
 
-def explain(point, first, moves):
+def explain(point, first, moves, *, initial):
     if not point["values"]:
         return ["Нет сопоставимой стоимости. Откройте причины пропусков по банкам."]
     notes = []
-    if point["joined"] or point["left"]:
+    market = point["market"]
+    common = market["components"]
+    if first and (point["joined"] or point["left"]):
         notes.append(
-            "Изменился состав выборки. Динамика рынка рассчитана только по общим конкурентам."
+            "Изменился состав выборки. В индекс входят только конкуренты с ценой на обе даты."
         )
-    index = point["market"]["index"]
-    if not point["market"]["components"]:
-        notes.append("Нет общих конкурентов на обе даты. Рыночная динамика неизвестна.")
-    elif index is None:
+    if initial:
         notes.append(
-            "Медиана на начало периода равна нулю. Используйте разницу в рублях."
+            "Это начало периода. Чтобы увидеть изменение цены, выберите более позднюю дату."
         )
-    elif dec(index) == 100:
-        notes.append("Медиана сопоставимых конкурентов сохранилась на прежнем уровне.")
-    else:
+    if len(common) == 1:
+        name = sources.BANKS[common[0]][0]
         notes.append(
-            "Медиана сопоставимых конкурентов изменилась на "
-            + point["market"]["delta"].replace(".", ",")
-            + " ₽."
+            f"В индексе один конкурент — {name}. По его цене нельзя судить обо всём рынке."
         )
+    if not common:
+        if first and not initial:
+            notes.append(
+                "Нет общих конкурентов на обе даты. Рыночная динамика неизвестна."
+            )
+        elif initial:
+            notes.append("Нет подтверждённых цен конкурентов для расчёта индекса.")
+    elif market["index"] is None:
+        notes.append(
+            "Начальная стоимость равна нулю. Процентное изменение рассчитать нельзя."
+        )
+    elif not initial and len(common) > 1:
+        if dec(market["delta"]) == 0:
+            notes.append(
+                "Медиана сопоставимых конкурентов сохранилась на прежнем уровне."
+            )
+        else:
+            notes.append(
+                "Медиана сопоставимых конкурентов изменилась на "
+                + market["delta"].replace(".", ",")
+                + " ₽."
+            )
     if "alfa" in point["values"] and len(point["values"]) == 1:
         notes.append("Для места Альфы в рейтинге нужна цена хотя бы одного конкурента.")
     elif "alfa" in point["values"]:
@@ -348,6 +370,14 @@ def analysis(s, q: Query):
                 quoted[bank] = dict(row, services=services)
             detail = dict(quotes=quoted, excluded=skipped, options=by)
         prior = rows
+    notes = explain(
+        chosen,
+        first,
+        [m for m in changes if m["day"] <= at.isoformat()],
+        initial=at == q.start,
+    )
+    if detail["quotes"].get("vtb", {}).get("registration"):
+        notes.append(vtb_portfolio.ASSUMPTION)
     return dict(
         query=q.model_dump(mode="json"),
         members=q.members,
@@ -359,7 +389,5 @@ def analysis(s, q: Query):
         changes=changes,
         selected=chosen,
         detail=detail,
-        notes=explain(
-            chosen, first, [m for m in changes if m["day"] <= at.isoformat()]
-        ),
+        notes=notes,
     )

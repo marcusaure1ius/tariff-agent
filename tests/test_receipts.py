@@ -32,7 +32,7 @@ def test_grouped_outcomes_include_every_required_risk_and_redact_parameters(tmp_
     assert (
         r.PYTHON
         | r.BROWSER
-        | {"collector_rollback", "db_restore", "github_actions"}
+        | {"collector_rollback", "db_restore", "github_actions", "runtime_load"}
         | {p + ".calculations" for p in quality.PRODUCTS}
     ) == quality.SUITES | quality.CRITICAL
     r.write_reports(tmp_path, REV, report, "python")
@@ -185,7 +185,7 @@ def test_board_projects_only_known_statuses_for_current_commit(tmp_path, monkeyp
     assert snapshot["revision"] == REV
     statuses = snapshot["statuses"]
     assert set(statuses) == quality.SUITES | quality.CRITICAL
-    assert len(statuses) == 28
+    assert len(statuses) == 29
     assert set(statuses.values()) == {"skip", "pass", "fail", "missing"}
     assert statuses["wrong_unit"] == "fail"
     assert statuses["early_effect"] == "skip"

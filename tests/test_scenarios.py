@@ -588,7 +588,10 @@ def test_portfolio_day_and_saved_profile_api():
             == 200
         )
         assert c.get("/api/profiles").json() == a
+        archive = {k: s[k] for k in ("rko_days", "rko_offers")}
         new = c.post("/api/profiles/save", json=payload).json()
+        current = store.load()
+        assert all(current[k] == v for k, v in archive.items())
         assert new["id"].startswith("user-")
         assert c.post("/api/profiles/save", json=payload).status_code == 422
         b = c.get("/api/profiles").json()
@@ -842,3 +845,13 @@ def test_minimum_excludes_free_cash_and_no_false_lead():
 
     assert fee(5000) == 0
     assert fee(5001) == 129
+
+
+def test_profile_projection_does_not_replace_postgres_index_collections():
+    from app import snapshots
+
+    s = state()
+    partial = {k: s[k] for k in snapshots.PROFILES if k in s}
+    knowledge.checkpoint(partial, "2026-12-30T10:40:00+03:00", update_index=False)
+    assert not {"rko_days", "rko_offers"} & partial.keys()
+    assert len(partial["profile_days"]["2026-12-30"]) > 0

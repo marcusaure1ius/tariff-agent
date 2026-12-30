@@ -179,6 +179,10 @@ def test_public_mirror_only_accepts_the_original_owner_and_repository(monkeypatc
 def test_sync_keeps_local_receipts_out_of_github():
     gh = Fake()
     snapshot = {"revision": "2" * 40, "statuses": {"unit": "pass"}}
-    cache = sync.synchronize(gh, setup_plan(), {"technical": snapshot}, "branch", True)
+    trial = {"build": "abcdef123456"}
+    cache = sync.synchronize(
+        gh, setup_plan(), {"technical": snapshot, "monitoring": trial}, "branch", True
+    )
+    assert cache["monitoring"] == trial and trial["build"] not in str(gh.issues)
     assert cache["technical"] == snapshot
     assert snapshot["revision"] not in str(gh.issues)

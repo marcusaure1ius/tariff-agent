@@ -66,6 +66,13 @@ with db.connect() as c:
         assert c.execute("select has_table_privilege(%s,%s,%s)",(role,table,access)).fetchone()[0] is expected
     assert not c.execute("select count(*) from pg_constraint where not convalidated").fetchone()[0]
     print("verified_role_rules",6)
+    for role,column,access,expected in [
+        ("radar_capture","progress","UPDATE",True),
+        ("radar_capture","request_id","UPDATE",False),
+        ("radar_reader","progress","SELECT",False),
+    ]:
+        assert c.execute("select has_column_privilege(%s,'public.capture_attempts',%s,%s)",(role,column,access)).fetchone()[0] is expected
+    print("verified_progress_permissions",3)
     if expected:=os.environ.get("HISTORY_SHA"):
         actual=c.execute(os.environ["HISTORY_SQL"]).fetchone()[0]
         assert expected==actual, "Restored history does not match the pre-backup digest"

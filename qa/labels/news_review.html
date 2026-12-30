@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; connect-src 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Market Watch · экспертная проверка</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light;
+        color: #172c3a;
+        font:
+          16px/1.45 -apple-system,
+          BlinkMacSystemFont,
+          system-ui,
+          sans-serif;
+        background: #f0f4f6;
+        --line: #d8e1e6;
+        --mint: #00685a;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 828px;
+        padding: 28px 24px;
+        margin: auto;
+      }
+      header,
+      nav,
+      footer,
+      .between {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .brand {
+        font-weight: 720;
+        letter-spacing: -0.02em;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        color: #102f42;
+      }
+      .brand::before {
+        content: "";
+        display: block;
+        width: 21px;
+        height: 21px;
+        border-radius: 100%;
+        background: repeating-radial-gradient(
+          circle,
+          #0c7062 0 2px,
+          transparent 3px 5px
+        );
+        border: 1px solid #0c7062;
+      }
+      header span,
+      footer,
+      .fine {
+        font-size: 13px;
+        color: #526778;
+      }
+      h1 {
+        font-size: clamp(23px, 3.3vw, 32px);
+        line-height: 1.15;
+        letter-spacing: -0.025em;
+        margin: 24px 0 8px;
+      }
+      p {
+        margin: 0;
+      }
+      progress {
+        width: 100%;
+        height: 9px;
+        accent-color: #007867;
+        display: block;
+        margin: 11px 0;
+      }
+      nav {
+        font-size: 14px;
+        margin: 20px 0 8px;
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: white;
+        padding: 25px;
+        border-radius: 18px;
+        box-shadow: 0 5px 18px #102f4205;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: #126359;
+        font-size: 14px;
+        text-underline-offset: 3px;
+      }
+      #bank {
+        font-weight: 650;
+        color: var(--mint);
+      }
+      article {
+        margin: 15px 0 20px;
+        white-space: pre-line;
+        font-size: 19px;
+        line-height: 1.45;
+        max-height: 30vh;
+        overflow: auto;
+      }
+      #prompt {
+        font-weight: 650;
+        margin-top: 10px;
+        padding-top: 17px;
+        border-top: 1px solid var(--line);
+      }
+      #choices {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin: 13px 0 16px;
+      }
+      button,
+      select {
+        font: inherit;
+        font-size: 14px;
+        border: 1px solid #ccd9df;
+        background: #fff;
+        border-radius: 10px;
+        min-height: 42px;
+        color: inherit;
+        padding: 8px 14px;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) {
+        background: #f2f8f8;
+        border-color: #749b9e;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #3082c8;
+        outline-offset: 3px;
+      }
+      #choices button {
+        text-align: left;
+        padding: 9px 11px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      #choices button::before {
+        content: "";
+        display: grid;
+        place-items: center;
+        border: 1px solid #99aebc;
+        border-radius: 5px;
+        height: 17px;
+        min-width: 17px;
+        font-size: 12px;
+        font-weight: bold;
+      }
+      #choices button[aria-pressed="true"] {
+        background: #e5f6f1;
+        border-color: var(--mint);
+        color: #004f45;
+      }
+      #choices button[aria-pressed="true"]::before {
+        content: "✓";
+        background: var(--mint);
+        border-color: var(--mint);
+        color: white;
+      }
+      #proceed {
+        background: #09675a;
+        color: white;
+        border: none;
+        font-weight: 600;
+      }
+      #proceed:hover:not(:disabled) {
+        background: #074f46;
+      }
+      .actions {
+        margin-top: 12px;
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .actions div {
+        flex: 1;
+      }
+      details {
+        margin: 13px 0 0;
+        font-size: 14px;
+        color: #476070;
+      }
+      details summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      details p {
+        padding-top: 9px;
+      }
+      button.plain {
+        background: transparent;
+        border: 0;
+        color: #215366;
+        padding: 4px;
+        font-weight: 500;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        padding: 14px 0;
+        margin-top: 19px;
+      }
+      #notice {
+        min-height: 21px;
+        color: #6a521b;
+        font-size: 14px;
+        font-weight: 500;
+        margin-top: 8px;
+      }
+      #trail {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        margin: 9px 0 16px;
+      }
+      #trail button {
+        min-height: 33px;
+        min-width: 34px;
+        padding: 5px 7px;
+        font-variant-numeric: tabular-nums;
+        background: transparent;
+        border: 1px solid transparent;
+      }
+      #trail .decided {
+        color: #00685a;
+        background: #d5ebe5;
+      }
+      #trail .later {
+        color: #7e4700;
+        background: #ffecd0;
+      }
+      #trail [aria-current="true"] {
+        border-color: #102f42;
+        color: #102f42;
+        font-weight: 650;
+        background: white;
+      }
+      @media (max-width: 510px) {
+        main {
+          padding: 17px 12px;
+        }
+        .panel {
+          padding: 16px 14px;
+        }
+        #choices {
+          grid-template-columns: 1fr;
+        }
+        #choices button {
+          min-height: 39px;
+          padding: 8px 10px;
+        }
+        article {
+          font-size: 17px;
+        }
+        #trail {
+          gap: 3px;
+        }
+        #trail button {
+          min-width: 25px;
+          font-size: 13px;
+          padding: 4px;
+        }
+        .actions div {
+          display: none;
+        }
+        #proceed {
+          flex: 1;
+        }
+        footer {
+          margin-top: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">Тарифный радар</div>
+        <span>Market Watch · локальная проверка</span>
+      </header>
+      <h1>Какие темы затрагивает новость?</h1>
+      <p class="fine">
+        Работайте по карточке. Выберите все подходящие темы. Решения моделей
+        скрыты.
+      </p>
+      <nav aria-label="Проверка">
+        <div>
+          <b id="status" aria-live="polite"></b> <span id="left"></span>
+        </div>
+        <select aria-label="Перейти к группе" id="chunk"></select>
+      </nav>
+      <progress id="bar" aria-label="Прогресс"></progress>
+      <div id="trail" role="group" aria-label="Карточки группы"></div>
+      <section class="panel">
+        <div class="between">
+          <span id="bank"></span
+          ><a target="_blank" rel="noreferrer noopener" id="url"
+            >Первоисточник ↗</a
+          >
+        </div>
+        <article tabindex="0" id="text"></article>
+        <p id="prompt">Темы публикации</p>
+        <div id="choices" role="group" aria-labelledby="prompt"></div>
+        <div class="actions">
+          <button id="back">Назад</button
+          ><button id="later">Есть вопрос</button>
+          <div></div>
+          <button id="proceed" disabled>Сохранить и дальше</button>
+        </div>
+        <p role="status" id="notice"></p>
+      </section>
+      <details>
+        <summary>Как принимать решение</summary>
+        <p>
+          Учитывайте материал о новом или изменившемся продукте, условиях,
+          тарифе, рынке или технологии, в том числе в розничном сегменте. Одного
+          названия банка недостаточно. Общие новости о кредитах, партнёрствах
+          или налогах можно оставить без темы из списка.
+        </p>
+        <p>
+          РКО включает банковские пакеты и комиссии за операции. Начисление на
+          свободный остаток относится к накопительным счетам. Размещение на срок
+          относится к депозитам. На одну ночь или с автоматическим размещением
+          учитывайте и овернайт. Копилка предполагает резервирование денег на
+          налоги.
+        </p>
+        <p>
+          Если текст противоречив, оборван или повторяет другой сюжет, нажмите
+          «Есть вопрос». Такую карточку можно найти по оранжевой отметке. Для
+          завершения нужно принять решение по каждой публикации. В каждой группе
+          до десяти карточек.
+        </p>
+      </details>
+      <footer>
+        <div>
+          <button id="export">Скачать решения</button>
+          <button class="plain" id="import">Загрузить из файла</button
+          ><input
+            type="file"
+            id="file"
+            accept=".json,application/json"
+            hidden
+          />
+        </div>
+        <span id="saved"></span>
+        <p>
+          Решения хранятся в этом браузере. Можно сохранить промежуточный файл.
+          Страница ничего не отправляет. До выпуска нужна отдельная проверка
+          подборки.
+        </p>
+      </footer>
+    </main>
+    <script id="packet" type="application/json">
+      /*BATCH*/
+    </script>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const batch = JSON.parse($("packet").textContent);
+      const rows = batch.articles;
+      const ids = new Set(rows.map((x) => x.id));
+      const storeKey = "radar:news:" + batch.key;
+      const valid = (v) => typeof v === "string" && /^[01]{5}$/.test(v);
+      const read = (data) => {
+        if (
+          !data ||
+          data.key !== batch.key ||
+          data.version !== 1 ||
+          !data.answers ||
+          typeof data.answers !== "object" ||
+          Array.isArray(data.answers)
+        )
+          throw Error();
+        if (
+          !Object.entries(data.answers).every(
+            ([k, v]) => ids.has(k) && (valid(v) || v === "?"),
+          )
+        )
+          throw Error();
+        return data.answers;
+      };
+      let answers = {};
+      try {
+        const data = localStorage.getItem(storeKey);
+        if (data) answers = read(JSON.parse(data));
+      } catch {
+        $("saved").textContent = "Сохраняйте решения файлом";
+      }
+      let idx = 0,
+        draft = "";
+      const snapshot = () =>
+        JSON.stringify({ key: batch.key, version: 1, answers }, null, 2);
+      const count = () => Object.values(answers).filter(valid).length;
+      function commit(value) {
+        answers[rows[idx].id] = value;
+        try {
+          localStorage.setItem(storeKey, snapshot());
+          $("saved").textContent = "Записано в этом браузере";
+        } catch {
+          $("saved").textContent = "Сохраните решения файлом";
+        }
+      }
+      function options() {
+        $("choices").replaceChildren();
+        [...batch.labels, "Ни одна из пяти"].forEach((s, i) => {
+          const button = document.createElement("button");
+          button.textContent = s;
+          button.setAttribute(
+            "aria-pressed",
+            String(i === 5 ? draft === "00000" : draft[i] === "1"),
+          );
+          button.onclick = () => {
+            if (i === 5) draft = "00000";
+            else {
+              let next = (draft || "00000").split("");
+              next[i] = next[i] === "1" ? "0" : "1";
+              draft = next.includes("1") ? next.join("") : "";
+            }
+            options();
+            $("choices").children[i].focus({ preventScroll: true });
+          };
+          $("choices").append(button);
+        });
+        $("proceed").disabled = !valid(draft);
+      }
+      const chunks = Math.ceil(rows.length / 10);
+      for (let n = 0; n < chunks; n++) {
+        const op = document.createElement("option");
+        op.value = String(n);
+        op.textContent = "Группа " + (n + 1) + " из " + chunks;
+        $("chunk").append(op);
+      }
+      function show(n, message = "") {
+        idx = Math.min(rows.length - 1, Math.max(n, 0));
+        const row = rows[idx];
+        draft = valid(answers[row.id]) ? answers[row.id] : "";
+        $("status").textContent = "Проверено " + count() + " из " + rows.length;
+        const issues = Object.values(answers).filter((x) => x === "?").length;
+        $("left").textContent = issues ? " · Вопросов " + issues : "";
+        $("back").disabled = idx === 0;
+        $("bar").max = rows.length;
+        $("bar").value = count();
+        $("bank").textContent = /[А-Яа-яЁё]/.test(row.bank)
+          ? row.bank
+          : new URL(row.url).hostname.replace(/^www\./, "");
+        $("url").href = row.url;
+        $("text").textContent = row.text.trim();
+        $("text").scrollTop = 0;
+        $("notice").textContent =
+          message || (answers[row.id] === "?" ? "Отмечено для уточнения" : "");
+        const group = Math.floor(idx / 10);
+        $("chunk").value = String(group);
+        $("trail").replaceChildren();
+        for (
+          let i = group * 10;
+          i < Math.min(group * 10 + 10, rows.length);
+          i++
+        ) {
+          const mark = document.createElement("button");
+          mark.textContent = i + 1;
+          const v = answers[rows[i].id];
+          mark.className = valid(v) ? "decided" : v === "?" ? "later" : "";
+          mark.setAttribute(
+            "aria-label",
+            "Карточка " +
+              (i + 1) +
+              (v === "?" ? ", вопрос" : v ? ", проверена" : ""),
+          );
+          mark.setAttribute("aria-current", String(i === idx));
+          mark.onclick = () => show(i);
+          $("trail").append(mark);
+        }
+        options();
+      }
+      function next() {
+        const others = Array.from(
+          { length: rows.length },
+          (_, i) => (idx + 1 + i) % rows.length,
+        );
+        const unvisited = others.find((i) => !answers[rows[i].id]);
+        const review = others.find((i) => answers[rows[i].id] === "?");
+        show(
+          unvisited ?? review ?? idx,
+          count() === rows.length
+            ? "Все решения записаны. Скачайте файл для проверки."
+            : "",
+        );
+      }
+      $("chunk").onchange = () => show(Number($("chunk").value) * 10);
+      $("back").onclick = () => show(idx - 1);
+      $("proceed").onclick = () => {
+        if (valid(draft)) {
+          commit(draft);
+          next();
+        }
+      };
+      $("later").onclick = () => {
+        commit("?");
+        next();
+      };
+      $("export").onclick = () => {
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(
+          new Blob([snapshot()], { type: "application/json" }),
+        );
+        link.href = url;
+        link.download = "market-watch-" + batch.key.slice(0, 12) + ".json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      $("import").onclick = () => $("file").click();
+      $("file").onchange = async () => {
+        try {
+          const file = $("file").files[0];
+          if (!file) return;
+          if (file.size > 2000000) throw Error();
+          const imported = read(JSON.parse(await file.text()));
+          if (
+            Object.entries(imported).some(
+              ([k, v]) => valid(answers[k]) && v !== answers[k],
+            )
+          ) {
+            $("notice").textContent =
+              "В файле есть другие ответы на уже проверенные карточки. Текущие решения сохранены.";
+            return;
+          }
+          answers = { ...answers, ...imported };
+          try {
+            localStorage.setItem(storeKey, snapshot());
+          } catch {
+            $("saved").textContent = "Сохраните решения файлом";
+          }
+          show(
+            Math.max(
+              0,
+              rows.findIndex((r) => !valid(answers[r.id])),
+            ),
+            "Решения загружены",
+          );
+        } catch {
+          $("notice").textContent =
+            "Не удалось открыть ответы. Проверьте файл и номер выборки.";
+        } finally {
+          $("file").value = "";
+        }
+      };
+      show(
+        Math.max(
+          0,
+          rows.findIndex((r) => !valid(answers[r.id])),
+        ),
+      );
+    </script>
+  </body>
+</html>

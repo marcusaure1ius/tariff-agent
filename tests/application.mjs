@@ -25,6 +25,56 @@ for (const clauseRef of [null, -1, 1, "0", 0.5])
     /не загрузилась/,
   );
 
+const originalRow = {
+  id: "row",
+  approved: true,
+  region: "Псков",
+  amount: 100,
+  clauseRef: 0,
+};
+const morning = {
+  rowLayout: "desk-v2",
+  alerts: ["актуально"],
+  digest: { history: [] },
+  clauses: [reference],
+  rows: [
+    {
+      ...originalRow,
+      doc: "f",
+      bank: "vtb",
+      digest: "sum",
+      observed: "when",
+      sourceType: "book",
+      source: "url",
+    },
+  ],
+  docs: [{ id: "f", rows: [0, { id: "extra" }] }],
+};
+const view = restoreEvidence(morning);
+assert.deepEqual(view.docs[0].rows, [
+  { id: "row", approved: true, region: "Псков", amount: 100, ...reference },
+  { id: "extra" },
+]);
+assert.ok(!("rowLayout" in view) && view.rows[0].bank === "vtb");
+assert.equal(morning.docs[0].rows[0], 0);
+assert.deepEqual(
+  restoreEvidence({
+    rowLayout: "desk-v2",
+    rows: [{ id: "b", approved: true, doc: "dd" }],
+    docs: [{ id: "dd", rows: [0] }],
+  }).docs[0].rows[0],
+  { id: "b", approved: true },
+);
+for (const wrong of [1, -1, 0.5, null, "0", false]) {
+  assert.throws(
+    () => restoreEvidence({ ...morning, docs: [{ id: "f", rows: [wrong] }] }),
+    /не загрузилась/,
+  );
+}
+assert.throws(
+  () => restoreEvidence({ ...morning, docs: [{ id: "g", rows: [0] }] }),
+  /не загрузилась/,
+);
 const url = process.env.RADAR_QA_URL;
 const local = url === "http://127.0.0.1:18731";
 const stage = url === "https://radar-test.aimolniya.ru";
@@ -35,11 +85,12 @@ if (fixture && !/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || undefined,
 });
-const page = await browser.newPage({
+const context = await browser.newContext({
   viewport: { width: 1440, height: 920 },
   locale: "ru-RU",
 });
-page.setDefaultTimeout(9500);
+context.setDefaultTimeout(9500);
+const page = await context.newPage();
 const errors = [];
 const screenshots = process.env.PREVIEW || fixture;
 page.on("pageerror", (error) => errors.push(error.message));
@@ -76,6 +127,99 @@ try {
   assert.equal((await request).status(), 200);
   await page.locator("h1").filter({ hasText: "Обзор рынка" }).waitFor();
   if (fixture) {
+    const bundles = await page
+      .locator('script[src^="/assets/"], link[href^="/assets/"]')
+      .evaluateAll((nodes) => nodes.map((node) => node.src || node.href));
+    assert.ok(bundles.length > 2);
+    for (const bundle of bundles) {
+      assert.equal(new URL(bundle).origin, url);
+      const asset = await page.request.head(bundle);
+      assert.equal(asset.status(), 200);
+      assert.match(
+        asset.headers()["cache-control"],
+        /^private, max-age=86400, immutable$/,
+      );
+      assert.match(asset.headers().vary, /Cookie/);
+    }
+    for (const path of ["/", "/api/build", "/api/state?view=desk"]) {
+      const res = await page.request.get(url + path);
+      assert.equal(res.status(), 200);
+      assert.match(res.headers()["cache-control"], /no-store/);
+    }
+    // The overview must work even if a section file disappears during a deploy.
+    const probe = await context.newPage();
+    const requests = [];
+    probe.on("request", (req) => requests.push(new URL(req.url()).pathname));
+    const failedPath = "**/assets/Savings-*.js";
+    await probe.route(failedPath, (route) => route.abort());
+    await probe.goto(url);
+    await probe.locator(".dailyFindings article").first().waitFor();
+    assert.ok(
+      !requests.some((path) =>
+        /\/assets\/(Savings|NewsFilters|Research|Tasks|Portraits|Review|Products|AccountPanel|Indices)-.*\.js$/.test(
+          path,
+        ),
+      ),
+    );
+    await probe.locator('a[href="#savings"]').click();
+    const problem = probe
+      .getByRole("alert")
+      .filter({ hasText: "Не удалось загрузить раздел" });
+    await problem.waitFor();
+    await probe.unroute(failedPath);
+    await probe.locator(".brand").click();
+    await probe.locator(".dailyFindings article").first().waitFor();
+    await probe.locator('a[href="#savings"]').click();
+    await problem.getByRole("button", { name: "Обновить страницу" }).click();
+    await probe.locator(".savTable").waitFor();
+    await probe.close();
+    // Show an operation that has not completed yet, independently of the last finished job.
+    const running = await context.newPage();
+    await running.setViewportSize({ width: 390, height: 840 });
+    await running.route("**/api/overview/activity", (route) =>
+      route.fulfill({
+        json: {
+          time: "2026-12-30T12:21:21+03:00",
+          running: true,
+          processor: { state: "ready" },
+          agent: "local",
+          pending: [
+            {
+              key: "tbank",
+              phase: "collecting",
+              since: "2026-12-30T12:06:35+03:00",
+              detail: {
+                step: 9,
+                kind: "press",
+                transport: "Chromium",
+                seconds: 713,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    await running.goto(url);
+    const step = running.locator(".monitor .captureStep");
+    const line = "Шаг 9 · Пресс-центр · Браузер · 11 мин 53 с";
+    await step.filter({ hasText: line }).waitFor();
+    assert.equal(await step.innerText(), line);
+    assert.match(await running.locator(".monitor h2").innerText(), /Т-Банк/);
+    assert.ok(
+      await running
+        .locator(".monitor")
+        .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+    );
+    if (screenshots)
+      await running
+        .locator(".monitor")
+        .screenshot({ path: ".local/reports/monitor-step.png" });
+    await running.getByRole("button", { name: "Работа агента" }).click();
+    await running
+      .locator("dialog[open] .captureStep")
+      .filter({ hasText: line })
+      .waitFor();
+    await running.close();
     const lead = page.locator(".dailyFindings article").first();
     await lead.waitFor();
     assert.equal(await lead.locator(".changeEditions a").count(), 2);
@@ -108,6 +252,14 @@ try {
     assert.match(await tochka.innerText(), /14 дек/);
     assert.match(await tochka.innerText(), /18 дек/);
     assert.match(await tochka.innerText(), /Сайт ограничил доступ · 1/);
+    await page.keyboard.press("Escape");
+    await monitor.getByText("Пресс-центры банков", { exact: true }).click();
+    await dialog.getByText(/найдены только знакомые публикации/).waitFor();
+    assert.match(
+      await tochka.innerText(),
+      /Открылись без ссылок на новости · 1/,
+    );
+    assert.match(await tochka.innerText(), /Без материалов/);
     await page.keyboard.press("Escape");
     await monitor.getByRole("button", { name: "Работа агента" }).click();
     await dialog.getByText("Фоновые проверки").waitFor();
@@ -436,6 +588,34 @@ try {
         .locator("dialog[open]")
         .getByText(/SHA-256/)
         .waitFor();
+      await page.keyboard.press("Escape");
+      const archive = page
+        .locator("main button.line")
+        .filter({ hasText: "Учебные приложения к договору" });
+      assert.match(await archive.innerText(), /прочитано 1 из 2/);
+      await archive.click();
+      const panel = page.locator("dialog[open] .archiveText");
+      await panel.getByText(/Пропущено · DOC × 1/).waitFor();
+      await panel
+        .getByRole("button", { name: "Читать текст вложений" })
+        .click();
+      await panel.getByText("Найдено фрагментов · 15").waitFor();
+      assert.equal(await panel.locator("details").count(), 12);
+      await panel.getByText("Ещё фрагменты · 3").click();
+      assert.equal(await panel.locator("details").count(), 15);
+      await panel.getByRole("searchbox").fill("РАСЧЕТНЫЙ период номер 14");
+      await panel
+        .getByText("Найдено фрагментов · 1", { exact: true })
+        .waitFor();
+      await panel.locator("summary").click();
+      assert.match(await panel.locator("pre").innerText(), /номер 14/);
+      assert.equal(
+        await page
+          .locator("dialog[open]")
+          .getByText("Сопоставление услуг")
+          .count(),
+        0,
+      );
       await page.keyboard.press("Escape");
     }
     if (section === "products") await page.locator(".rawCatalog").waitFor();

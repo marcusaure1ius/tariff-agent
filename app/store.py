@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import db, ocr, reading, resolution, terms
+from . import archive_reference, db, ocr, reading, resolution, terms, word
 from . import fingerprints as fp
 from .documents import SERVICES, extract, read_file
 from .sources import SUPPORT, placement_only, placement_topics
@@ -197,6 +197,12 @@ def prepare_rows(s, d, rows):
 def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=None):
     sha = hashlib.sha256(blob).hexdigest()
     series = source_key(url)
+    check_pack = (
+        capture is not None
+        and text is None
+        and archive_reference.candidate(bank, url, blob)
+    )
+    attachment = None
 
     scope = fp.context(plan, profile)
     audience = fp.audience(plan, profile)
@@ -237,6 +243,12 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                 and any(o["url"] == url for o in [d, *d.get("origins", [])])
                 for d in s["docs"]
             )
+        if check_pack and match.get("attachments"):
+            # A repeated digest is still an incomplete read. Never copy the
+            # previous receipt over the current capture's id, scope or timestamp.
+            for name in ("parseFailure", "bundleNote"):
+                if value := (match.get("capture") or {}).get(name):
+                    capture[name] = value
         public = url if url.startswith("https://") else ""
         if (match["key"], match["url"]) != (series, public) and not any(
             (o["key"], o["url"]) == (series, public) for o in match.get("origins", [])
@@ -248,7 +260,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         return True
 
     with LOCK:
-        if db.url():
+        if db.url() and not check_pack:
             for digest, stored, variant, fields in db.edition_headers(bank, series):
                 if fp.audience(variant, fields) != audience:
                     continue
@@ -263,7 +275,18 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         if already_known(s, previous(s)):
             return "Без изменений"
     del s
-    kind, content = ("txt", text) if text is not None else read_file(blob)
+    try:
+        kind, content = ("txt", text) if text is not None else read_file(blob)
+    except word.DocumentBundle:
+        attachment = (
+            archive_reference.reference(bank, url, blob) if check_pack else None
+        )
+        if not attachment or attachment.digest != sha:
+            raise
+        kind, content = "zip", attachment.text
+        capture["bundleNote"] = attachment.note
+        if attachment.partial:
+            capture["parseFailure"] = "DocumentBundle"
     content = {k: v.replace("\x00", "") for k, v in content.items()}
     scans = ocr.recognize(blob, content) if kind == "pdf" else {}
     if kind == "pdf" and not any(value.strip() for value in content.values()):
@@ -301,6 +324,9 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         # An existing revision may have in-flight work to transfer.
         s = load(*names)
         prev = previous(s)
+        if attachment and prev and not prev.get("referenceOnly"):
+            # An attachment cannot retire a previously priced standalone edition.
+            raise word.DocumentBundle("Нужен отдельный документ")
         if prev and "queue" not in s:
             s.update(load("queue"))
         if already_known(s, prev):
@@ -327,6 +353,8 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             plan=plan,
             ocr=scans,
         )
+        if attachment:
+            d["attachments"] = attachment.summary
         if placements:
             d["directions"] = list(placement_topics(bank, url))
         if capture:

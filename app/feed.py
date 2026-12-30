@@ -272,7 +272,7 @@ def merge(s, items):
 def enrich(limit=60):
     from concurrent.futures import ThreadPoolExecutor
 
-    s = store.load()
+    s = store.load("news", "sources")
     banks = registry(s)
     candidates = sorted(
         [n for n in s["news"] if not n.get("duplicate") and n.get("model") != "Jev"],
@@ -288,7 +288,7 @@ def enrich(limit=60):
     with ThreadPoolExecutor(2) as pool:
         results = dict(pool.map(polza.tracked(run), candidates))
     with store.LOCK:
-        s = store.load()
+        s = store.load("news")
         for n in s["news"]:
             if n["url"] in results:
                 n.update(results[n["url"]])

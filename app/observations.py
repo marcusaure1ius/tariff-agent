@@ -45,7 +45,17 @@ def sources(result, is_feed):
     """Collapse transports only for the same URL, scope and purpose."""
     records = {}
 
-    def add(url, kind, state, reason, region="", segment="", method="", time=None):
+    def add(
+        url,
+        kind,
+        state,
+        reason,
+        region="",
+        segment="",
+        method="",
+        time=None,
+        stories=None,
+    ):
         row = dict(
             url=url,
             kind=kind,
@@ -57,6 +67,8 @@ def sources(result, is_feed):
             method=method,
             at=time or result["date"],
         )
+        if kind == "press" and state == "ok" and type(stories) is int and stories >= 0:
+            row["storyLinks"] = stories
         records[(url, kind, region, segment)] = row
 
     for item in result.get("attempts", []):
@@ -69,6 +81,7 @@ def sources(result, is_feed):
             item.get("segment", ""),
             item.get("method", ""),
             item.get("at"),
+            item.get("storyLinks"),
         )
     logs = dict(result.get("logs", []))
     if is_feed and logs:
@@ -97,7 +110,7 @@ def sources(result, is_feed):
         region, segment = item.get("region", ""), item.get("segment", "")
         previous = records.get((url, "file", region, segment), {})
         failure = item.get("parseFailure")
-        message = "Документ получен"
+        message = item.get("bundleNote") or "Документ получен"
         if failure:
             scoped_failures.add((url, failure))
             message = item.get("bundleNote") or parse_reason(failure)
@@ -167,8 +180,12 @@ def update(result, previous, *, is_feed, tables):
         counts = Counter(r["state"] for r in group)
         prior = old.get(name, {})
         attempted = any(r["state"] != "deferred" for r in group)
-        success = latest(*(r["at"] for r in group if r["state"] == "ok"))
-        concrete = counts["ok"] > 0
+        # Old captures have no per-page article counter. Keep their semantics.
+        blank = sum(r.get("storyLinks") == 0 for r in group)
+        success = latest(
+            *(r["at"] for r in group if r["state"] == "ok" and r.get("storyLinks") != 0)
+        )
+        concrete = counts["ok"] > blank
         received = latest(
             *(
                 r["at"]
@@ -188,7 +205,8 @@ def update(result, previous, *, is_feed, tables):
                 received = received or stamp
                 attempted = True
         elif name == "news" and (
-            result.get("pressCount") or (is_feed and not result.get("failed"))
+            (result.get("pressCount") and not any("storyLinks" in r for r in group))
+            or (is_feed and not result.get("failed"))
         ):
             concrete = True
             success = stamp
@@ -210,7 +228,7 @@ def update(result, previous, *, is_feed, tables):
             errors += len(result.get("failed", []))
             pending += result.get("skipped", 0)
         state = (
-            ("partial" if errors or pending else "checked")
+            ("partial" if errors or pending or blank else "checked")
             if concrete
             else "failed"
             if errors
@@ -230,6 +248,8 @@ def update(result, previous, *, is_feed, tables):
             deferred=pending,
             parseErrors=counts["parse_error"],
         )
+        if blank:
+            entries[name]["withoutArticles"] = blank
     result["freshness"] = entries
     result["lastSuccess"] = entries["news" if is_feed else "tariffs"]["lastSuccess"]
     result["tableCount"] = tables

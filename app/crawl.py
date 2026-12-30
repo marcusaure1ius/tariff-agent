@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
+import httpx
 from bs4 import BeautifulSoup
 
 from . import official_pages, publications, regions, supplement
@@ -17,7 +18,24 @@ from .browser import Browser, valid_url
 from .catalog import category, navigation
 from .collect import error_text, fetch, trusted
 from .documents import clean
-from .sources import EXTRA, inventory, registry
+from .sources import EXTRA, PRESS, inventory, registry
+
+
+def fetch_retry(url, domains):
+    # After a full timeout go straight to the independent browser attempt.
+    # Keep one retry for short interruptions. Every URL is still checked.
+    start = time.monotonic()
+    try:
+        return fetch(url, domains)
+    except Exception as exc:
+        if "HTTP 4" in str(exc) or (
+            isinstance(exc, (httpx.TimeoutException, TimeoutError))
+            and time.monotonic() - start >= 12
+        ):
+            raise
+    time.sleep(0.5)
+    return fetch(url, domains)
+
 
 DOC = re.compile(
     r"/(?:documents?|file)/[a-f0-9-]{4,}$|\.(?:pdf|xlsx?|docx)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs",
@@ -148,6 +166,23 @@ def banking_links(html, base, domains, press=False, cards=None, *, file_captions
                     yield "product", href, title
 
 
+def complete_newsroom(bank, url, resolved, cards):
+    """The business journal publishes a fully dated list in its HTML.
+
+    Its separate business press centre needs JavaScript. Keep rendering it
+    and fall back to Chromium if the journal changes shape or redirects.
+    """
+    return (
+        bank == "tbank"
+        and url == resolved == PRESS["tbank"]
+        and len(cards) >= 10
+        and all(
+            c.get("title") and c.get("date") and c.get("dateSource") == "card"
+            for c in cards.values()
+        )
+    )
+
+
 def rko_edition(title):
     """A discovery hint only. Approval still checks the actual book and its provenance."""
     text = " ".join(title.casefold().split())
@@ -203,7 +238,7 @@ def file_queue(files, saved, priority, pending, scoped, origins, budget):
     )
 
 
-def collect(bank, state, save, progress=lambda *a: None):
+def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: None):
     label, roots = registry(state)[bank]
     configured = inventory(state, bank)
     domains = [urlsplit(u).hostname.removeprefix("www.") for u in roots] + EXTRA.get(
@@ -279,7 +314,9 @@ def collect(bank, state, save, progress=lambda *a: None):
     attempts = []
     resolved = set()
 
-    def record(url, msg, error=False, *, kind="file", method="", profile=None):
+    def record(
+        url, msg, error=False, *, kind="file", method="", profile=None, story_count=None
+    ):
         scope = profile or {}
         attempts.append(
             dict(
@@ -295,6 +332,8 @@ def collect(bank, state, save, progress=lambda *a: None):
                 ),
             )
         )
+        if story_count is not None:
+            attempts[-1]["storyLinks"] = story_count
         logs.append([url, msg])
         if error:
             failed.append(url)
@@ -313,15 +352,6 @@ def collect(bank, state, save, progress=lambda *a: None):
         resolved.add(key)
         saved.add(u)
         record(u, msg, method=method, profile=scope)
-
-    def data(u):
-        for attempt in range(2):
-            try:
-                return fetch(u, domains)
-            except Exception as e:
-                if attempt or "HTTP 4" in str(e):
-                    raise
-                time.sleep(0.5)
 
     def scan(html, u, kind, profile=None):
         if isinstance(html, bytes):
@@ -399,26 +429,36 @@ def collect(bank, state, save, progress=lambda *a: None):
                         ),
                     )
 
+        return cards
+
     def process(u, kind, render, profile=None):
+        stories = set()
         profile = profile or {}
         success = False
         message = ""
         method = "HTTP"
         scoped = bool(profile.get("region") or profile.get("segment"))
         if not scoped:
+            on_step(kind, "HTTP")
             try:
-                body, final = data(u)
+                body, final = fetch_retry(u, domains)
                 if body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
                     if kind == "press":
                         raise ValueError("Вместо пресс-центра получен файл")
                     accept(u, body, "Документ")
                     return
-                scan(body, final, kind, profile)
+                articles = scan(body, final, kind, profile)
+                del body
+                stories.update(articles)
+                if kind == "press" and complete_newsroom(bank, u, final, articles):
+                    render = False
+                    message = "HTTP · заголовки и даты получены из разметки"
                 success = True
             except Exception as e:
                 message = error_text(e)
         if render or not success or scoped:
             cause = message
+            on_step(kind, "Chromium")
             try:
                 html, final, attachments = browser.visit(
                     u, profile.get("region", ""), profile.get("segment", "")
@@ -426,7 +466,7 @@ def collect(bank, state, save, progress=lambda *a: None):
                 if kind == "press":
                     attachments = {}
                 if html or not attachments:
-                    scan(html, final, kind, profile)
+                    stories.update(scan(html, final, kind, profile))
                 for link, content in attachments.items():
                     accept(link, content, "Документ из браузера", "Chromium", profile)
                 method = "Chromium"
@@ -446,10 +486,21 @@ def collect(bank, state, save, progress=lambda *a: None):
             message += " " + " ".join(
                 filter(None, [profile.get("region"), profile.get("segment")])
             )
+        # Count distinct article URLs in this source across HTTP and Chromium.
+        # Previously seen articles still demonstrate that the listing is readable.
+        story_count = len(stories) if kind == "press" and success else None
+        if story_count is not None:
+            note = (
+                f"Ссылок на публикации · {story_count}"
+                if story_count
+                else "Страница открылась, ссылки на публикации не найдены"
+            )
+            message = " · ".join(filter(None, [message.strip(), note]))
         record(
             u,
             message.strip() or "HTTP · проверено",
             not success,
+            story_count=story_count,
             kind=kind,
             method=method,
             profile=profile,
@@ -506,11 +557,13 @@ def collect(bank, state, save, progress=lambda *a: None):
             if i >= maxfiles:
                 deferred.append(["file", u, files[u]])
                 continue
+            on_step("file", "HTTP")
             try:
-                body, _ = data(u)
+                body, _ = fetch_retry(u, domains)
                 for profile in scopes(u):
                     accept(u, body, profile.get("caption") or files[u], profile=profile)
             except Exception as e:
+                on_step("file", "Chromium")
                 try:
                     html, final, attachments = browser.visit(u)
                     if not attachments:

@@ -184,6 +184,7 @@ def logs():
     log = f"""test_recovery {IMAGES[0]} {before["backup"]} {LIVE}
 restored_members 21 restored_bytes 37000
 verified_role_rules 6
+verified_progress_permissions 3
 history_sha256 {HASH} OK
 documents 12 originals 10 events 2 news 1 index_days 1
 research 4 tasks 2

@@ -3,6 +3,25 @@ import { join } from "node:path";
 
 // Swagger loads no scripts, typefaces or validators from outside the radar.
 export default {
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "react",
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 10,
+            },
+            {
+              name: "controls",
+              test: /node_modules[\\/](?:@alfalab[\\/]core-components-select|downshift|react-virtuoso|lucide-react)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     proxy: { "/api": "http://127.0.0.1:8731", "/v1": "http://127.0.0.1:8731" },
   },

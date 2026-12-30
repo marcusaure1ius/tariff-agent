@@ -26,6 +26,7 @@ SUITES = {
     "regression",
     "db_restore",
     "collector_rollback",
+    "runtime_load",
     "github_actions",
     "agent",
 }

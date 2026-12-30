@@ -129,7 +129,8 @@ function technicalPanel() {
       wrong_region: "Регион",
       revoked_access: "Отзыв прав",
     },
-    "Восстановление и откат": {
+    "Устойчивость и восстановление": {
+      runtime_load: "Обход под нагрузкой",
       db_restore: "База, документы и индексы",
       collector_rollback: "Сборщик",
     },
@@ -193,6 +194,78 @@ function technicalPanel() {
   </section>`;
 }
 
+function monitoringPanel() {
+  const m = data.github?.monitoring;
+  if (!Array.isArray(m?.runs) || !m.stats || !/^\d{4}-\d{2}-\d{2}$/.test(m.day))
+    return "";
+  const completed = m.runs.filter((x) => x.build);
+  const digest = m.digest;
+  const seconds = (v) =>
+    Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+  const session = (x) =>
+    x.load
+      ? `<span class="loadResult">Семь одновременных действий до обхода заняли ${seconds(x.load.idle)} с, во время обхода · ${seconds(x.load.active)} с. В диктовке распознано ${esc(x.load.matched)} из ${esc(x.load.total)} фрагментов.</span>`
+      : "";
+  const label = m.day.split("-").reverse().join(".");
+  const legend = (item) =>
+    item.build
+      ? `<div class="runCaption"><span><strong>${esc(item.read)} из ${esc(item.total)}</strong> прочитано</span><span class="runError">Ошибок · ${esc(item.errors)}</span>${item.total > item.attempted ? `<span>Без попытки · ${esc(item.total - item.attempted)}</span>` : ""}</div>`
+      : "";
+  return `<section class="panel monitoring" aria-label="Плановые обходы тестового стенда">
+  <div class="split"><h2>Обходы на тесте</h2><span>${esc(label)} · МСК</span></div>
+  ${m.runs
+    .map(
+      (x) => `<div class="stageRun">
+    <b>${esc(x.slot)}</b>${
+      x.build
+        ? `<div class="runBar">${legend(x)}
+    <div class="runScale" aria-hidden="true"><i style="width:${(100 * x.read) / x.total}%"></i><i style="width:${(100 * x.errors) / x.total}%"></i></div>
+    </div><span class="runLength">${esc(x.minutes)} мин ${esc(x.seconds)} с</span>`
+        : `<span class="unseen">Пока нет отчёта</span>`
+    }</div>`,
+    )
+    .join("")}
+  ${completed
+    .filter((r) => r.collectorOom)
+    .map(
+      (r) =>
+        `<p class="runError memoryIncident"><b>Обход в ${esc(r.slot)}</b> · Из-за нехватки памяти остановлено процессов сборщика · ${esc(r.collectorOom)}. Проверка нагрузки не пройдена.</p>`,
+    )
+    .join("")}
+  ${completed
+    .filter((r) => r.processorRestart)
+    .map(
+      (r) =>
+        `<p class="runError processorIncident"><b>${esc(r.processorRestart)}</b> · Обработчик перезапустился во время обхода в ${esc(r.slot)}.</p>`,
+    )
+    .join("")}
+  <p class="runInfo">${m.changed ? "Состав реестра менялся. У каждого запуска свой список адресов. " : ""}Успешное чтение ещё не подтверждает ставку.</p>
+  <div class="runStats">${[
+    ["Документы", m.stats.activeDocs],
+    ["Условия на дату", m.stats.onDate],
+    ["Вопросы эксперту", m.stats.questions],
+  ]
+    .map(([k, v]) => `<div><b>${esc(v)}</b>${k}</div>`)
+    .join("")}</div>
+  ${m.stats.missingCitations ? `<p class="runError">Без полной ссылки на документ · ${esc(m.stats.missingCitations)}</p>` : ""}
+  <details data-rel="monitoring-summary"><summary>Что удалось проверить · ${completed.length} из ${m.runs.length} обходов</summary>
+   ${completed
+     .map(
+       (
+         x,
+       ) => `<div class="runMeta"><b>${esc(x.slot)} · ${esc(x.build)} · ${esc({ done: "Завершён", partial: "Частично", failed: "Прерван" }[x.status])}</b>
+   <span>Проверено адресов реестра · ${esc(x.attempted)} из ${esc(x.total)}. Отложено · ${esc(x.deferred)}. Нет записи · ${esc(x.missing)}.</span>
+   <span>Банков с материалами по тарифам · ${esc(x.tariffs)}, с новостями · ${esc(x.news)}. Прочитано лент · ${esc(x.feeds)}.</span>
+   <span>Отложено найденных ссылок · ${esc(x.avoided)}.</span>${session(x)}</div>`,
+     )
+     .join("")}
+   ${digest ? `<p class="runInfo digestResult">Сводка в ${esc(digest.clock)} · ${digest.partial ? "частичная" : "полная"}. Проверок в работе · ${esc(digest.outstanding)}.${digest.needsCheck != null ? ` Банков для повторной проверки · ${esc(digest.needsCheck)}.` : ""}</p>` : ""}
+   <p class="runInfo">Адреса реестра заданы до запуска. Найденные на страницах ссылки учитываются отдельно. Документы и условия отражают состояние базы на момент снимка.</p>
+  </details>
+  <small>Снимок от ${esc(date(m.at))}</small>
+  </section>`;
+}
+
 function overview() {
   const r =
     data.releases.find((x) => x.state === "active") || data.releases.at(-1);
@@ -229,6 +302,7 @@ function overview() {
   return `<section class="panel focus">${radar(ts)}<article><small>${esc(r.version)} · ${esc(r.title.toUpperCase())}</small><h2>${esc(focus?.title || "Приёмка версии")}</h2><p>${esc(focus?.blocker || focusNote || focus?.criteria[0] || r.scope)}</p><div class="line">${focus ? `<button class="link" data-id="${focus.id}">${focus.id} · Открыть задачу ${icon("arrow")}</button>` : ""}${data.releases.some((x) => x.test) ? stageLink : ""}</div></article></section>
  <section class="panel stats">${stats.map(([title, value], i) => `<div class="stat"><b>${value}</b><span>${title}</span>${i < 2 ? meter([data.tasks, first][i]) : ""}</div>`).join("")}</section>
  <div class="layout"><div>
+ ${monitoringPanel()}
  <section class="panel"><div class="split"><h2>Текущий этап</h2><button class="link" data-view="board" data-version="${r.version}">Канбан ${icon("arrow")}</button></div>
  ${[...ts]
    .sort(

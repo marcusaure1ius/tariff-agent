@@ -8,8 +8,8 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
+from . import bspb_rules, store
 from . import fingerprints as fp
-from . import store
 from .browser import valid_url
 from .collect import trusted
 from .documents import clean
@@ -36,6 +36,11 @@ def sample(html, profile, final):
     if not valid_url(final) or EXCLUDED.search(urlsplit(final).path):
         return None
     doc = BeautifulSoup(html.replace("\x00", ""), "html.parser")
+    registry_row = (
+        bspb_rules.registry_entry(doc)
+        if profile["url"] == final == bspb_rules.REGISTER and profile["kind"] == "terms"
+        else ""
+    )
     root = doc.select_one("main,[role=main]") or doc.body or doc
     for el in root.select(
         'script,style,noscript,template,iframe,form,nav,footer,button,svg,[hidden],[aria-hidden="true"],input,textarea,select'
@@ -67,6 +72,12 @@ def sample(html, profile, final):
         if not chosen or lines[i] != chosen[-1]:
             chosen.append(lines[i])
         last = i
+    # Only project a row parsed from the public document list. Text from
+    # the visible page must never impersonate this metadata.
+    if final == bspb_rules.REGISTER:
+        chosen = [line for line in chosen if line != bspb_rules.REGISTRY_ROW]
+        if registry_row:
+            chosen.insert(0, registry_row)
     text = "\n".join(chosen)
     if len(text) < 24:
         return None

@@ -41,10 +41,25 @@ export const noticeOf = (t) =>
       ? "condition"
       : "always";
 const metricOf = (kind) => ["rank", "rate_above", "rate_below"].includes(kind);
+export const fees = {
+  person: ["Перевод физлицу", "%"],
+  own: ["Перевод ИП себе", "%"],
+  cash: ["Внесение наличных", "%"],
+  withdraw: ["Снятие наличных", "%"],
+  payment: ["Платёж сверх лимита", "₽/платёж"],
+  monthly: ["Ведение счёта", "₽/мес."],
+  opening: ["Открытие счёта", "₽"],
+  notifications: ["Оповещения", "₽/мес."],
+  sbp: ["СБП", "%"],
+  acquiring: ["Торговый эквайринг", "%"],
+  online: ["Интернет-эквайринг", "%"],
+};
 export const conditions = {
   page_minimum: "Изменилась минимальная сумма на странице",
   page_rate: "Изменилась ставка на странице",
   changed: "Изменились материалы",
+  fee_above: "Комиссия РКО стала выше порога",
+  fee_below: "Комиссия РКО стала ниже порога",
   news: "Появилась публикация",
   rank: "Банк вышел из топа по доходу",
   rate_above: "Ставка стала выше порога",
@@ -220,6 +235,12 @@ export default function TaskEditor({
       value.goal,
     );
 
+  const unit = fees[c?.fee?.service]?.[1];
+  const wrongFeeProduct =
+    !!c?.fee &&
+    (value.products.length !== 1 ||
+      value.products[0] !== "rko" ||
+      value.portfolio != null);
   const placement = value.products.some((p) => p !== "rko");
   const currency = value.products.includes("tax");
   const mandatory =
@@ -230,16 +251,25 @@ export default function TaskEditor({
     Number(!!value.skill);
   const needs =
     value.sources.length +
-    (c?.kind === "news" && !value.sources.includes("news")
+    (c?.fee && !value.sources.includes("rates")
       ? 1
-      : c?.bank && !value.portfolio && !value.sources.includes("placement")
+      : c?.kind === "news" && !value.sources.includes("news")
         ? 1
-        : 0);
+        : c?.bank && !value.portfolio && !value.sources.includes("placement")
+          ? 1
+          : 0);
   const min = Math.max(1, mandatory + needs);
   function submit(e) {
     e.preventDefault();
     const action = e.nativeEvent.submitter?.value;
-    if (busy || voice || !action) return;
+    if (
+      busy ||
+      voice ||
+      !action ||
+      wrongFeeProduct ||
+      (value.portfolio && value.portfolio.terms.region.trim().length < 2)
+    )
+      return;
     if (
       action === "draft" &&
       seed.status === "active" &&
@@ -343,8 +373,8 @@ export default function TaskEditor({
       {unclearCondition && (
         <p className="rsNote" role="status">
           Проверьте условие. Сейчас агент сообщит о любом изменении материалов.
-          Для проверки места или ставки укажите продукт накоплений, банк и
-          порог.
+          Для наблюдения за комиссией РКО выберите услугу и порог. Для ставки
+          или места в рейтинге укажите продукт и банк.
         </p>
       )}
       <fieldset className="taskBlock">
@@ -458,13 +488,78 @@ export default function TaskEditor({
                 value={c.kind}
                 onChange={(kind) => {
                   const metric = metricOf(kind);
+                  const charge = kind.startsWith("fee_");
                   event({
                     kind,
                     bank: metric ? value.banks[0] || "alfa" : null,
-                    threshold: "3",
+                    fee: charge ? c.fee || { service: "", plan: "" } : null,
+                    threshold: charge ? (c.fee ? c.threshold : "") : "3",
                   });
                 }}
               />
+              {c.fee && (
+                <>
+                  <Menu
+                    label="Услуга РКО"
+                    choices={{
+                      "": "Выберите услугу",
+                      ...Object.fromEntries(
+                        Object.entries(fees).map(([k, [name]]) => [k, name]),
+                      ),
+                    }}
+                    value={c.fee.service}
+                    required
+                    onChange={(service) =>
+                      event({
+                        fee: { ...c.fee, service },
+                        threshold:
+                          fees[service]?.[1] === unit ? c.threshold : "",
+                      })
+                    }
+                  />
+                  <label>
+                    Порог комиссии{unit && ", " + unit}
+                    <input
+                      type="number"
+                      min={0}
+                      max={unit === "%" ? 100 : 999999.99}
+                      step={unit === "%" ? "0.0001" : "0.01"}
+                      value={c.threshold}
+                      disabled={!unit}
+                      required
+                      onChange={(e) => event({ threshold: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Тарифный пакет
+                    <input
+                      type="text"
+                      placeholder="Все пакеты"
+                      maxLength={150}
+                      value={c.fee.plan || ""}
+                      onChange={(e) =>
+                        event({ fee: { ...c.fee, plan: e.target.value } })
+                      }
+                    />
+                    <small>
+                      Для одного пакета укажите его точное название.
+                    </small>
+                  </label>
+                  <small className="taskWide">
+                    Сравним подтверждённые комиссии отдельно по банку, пакету,
+                    региону и сегменту. Для пакетов сравним указанную банком
+                    цену при тех же условиях. Личные скидки не рассчитываем.
+                    Первое наблюдение задаёт точку отсчёта. Уведомление придёт
+                    при пересечении порога.
+                  </small>
+                  {wrongFeeProduct && (
+                    <p role="alert" className="rsError taskWide">
+                      В разделе «Что сравнивать» выберите только РКО и отключите
+                      расчёт индекса.
+                    </p>
+                  )}
+                </>
+              )}
               {metricOf(c.kind) && (
                 <>
                   <Menu
@@ -558,7 +653,7 @@ export default function TaskEditor({
             <span>
               {value.banks.length
                 ? "Банки · " + value.banks.map((k) => bankNames[k]).join(", ")
-                : c?.kind === "rank"
+                : c?.kind === "rank" || c?.fee
                   ? "Все банки"
                   : "Все банки или выбор из вопроса"}
             </span>
@@ -651,6 +746,12 @@ export default function TaskEditor({
         )}
         {value.products.includes("overnight") && (
           <small>Базовый срок овернайта всегда один день.</small>
+        )}
+        {value.portfolio && !value.portfolio.terms.region.trim() && (
+          <p role="status">
+            Укажите город или регион для индекса. Для общих условий введите
+            «Россия».
+          </p>
         )}
         {value.products.length === 1 && value.products[0] === "rko" && (
           <PortfolioInput
@@ -843,7 +944,7 @@ export default function TaskEditor({
           <Btn
             type="submit"
             value="draft"
-            disabled={busy || voice}
+            disabled={busy || voice || wrongFeeProduct}
             view="outlined"
             icon={Save}
           >
@@ -852,7 +953,7 @@ export default function TaskEditor({
           <Btn
             type="submit"
             value="confirm"
-            disabled={busy || voice}
+            disabled={busy || voice || wrongFeeProduct}
             view="primary"
             icon={Play}
           >

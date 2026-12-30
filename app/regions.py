@@ -6,6 +6,7 @@ from itertools import chain
 from urllib.parse import urldefrag
 
 from . import fingerprints as fp
+from . import territories
 from .sources import placement_only
 
 NATIONAL = "Россия"
@@ -14,7 +15,11 @@ COMMON = (
     "Омск|Ростов-на-Дону|Воронеж|Волгоград|Уфа|Красноярск|Челябинск|Калининград|Псков|Тюмень|"
     "Владивосток|Хабаровск|Сочи|Иркутск|Ярославль|Тула|Белгород|Рязань|Чебоксары|Саратов|Архангельск"
 ).split("|")
-NAMES = {name.casefold(): name for name in COMMON}
+# These labels help select an explicit registration zone only. A known name
+# by itself never turns an undated or unscoped tariff into a local price.
+REGISTRATION = tuple(sorted(set(COMMON).union(territories.LABELS)))
+NAMES = {name.casefold(): name for name in REGISTRATION}
+NAMES.update(territories.ALIASES)
 NAMES.update(
     {
         k: NATIONAL
@@ -155,7 +160,7 @@ def matches_region(r, region):
         return False
     if region.casefold() in {x.casefold() for x in vtb_packages.AREA}:
         return r["region"] == vtb_packages.SOUTH
-    if region in COMMON:
+    if region in REGISTRATION:
         return r["region"] == vtb_packages.MAIN
     return False
 
@@ -351,26 +356,87 @@ def zones(rows):
     return list(grouped.values())
 
 
+def _common_words():
+    words = {
+        word.casefold(): name
+        for name in sorted(
+            set(REGISTRATION).union(territories.CITIES, territories.RAIF)
+        )
+        for word in territories.forms(name)
+    }
+    words.update(territories.ALIASES)
+    words.update(territories.MENTIONS)
+    for alias, target in tuple(words.items()):
+        words.setdefault(alias.replace("ё", "е"), target)
+    words.update({"щёлково": "Щелково", "щёлкове": "Щелково", "щёлкова": "Щелково"})
+    return words
+
+
+def _matcher(words):
+    return re.compile(
+        r"(?<!\w)(?:"
+        + "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
+        + r")(?!\w)",
+        re.I,
+    )
+
+
+_WORDS = _common_words()
+_MATCH = _matcher(_WORDS)
+
+
+def question_areas(text, state):
+    # A bank name is not a request for the city's rates.
+    query = re.sub(
+        r"(?:банк|пао)\s+[«\"“]?санкт-петербург(?!\w)",
+        " ",
+        text.casefold().replace("‑", "-"),
+        flags=re.I,
+    )
+    # Keep the clock zone separate from the region in a spoken assignment.
+    # Only strip the city when it directly qualifies an actual time.
+    query = re.sub(
+        r"(?<![\d.])(?:[01]?\d|2[0-3]):[0-5]\d\s+по\s+москве\b"
+        r"|\b(?:в|к)\s+(?:[01]?\d|2[0-3])(?:\s*час\w*(?:\s+[0-5]?\d\s*мин\w*)?)?"
+        r"(?:\s+(?:утра|вечера))?\s+по\s+москве\b",
+        " ",
+        query,
+    )
+    found = set()
+    for m in _MATCH.finditer(query):
+        place = _WORDS[m[0].casefold()]
+        if place in {
+            "Видное",
+            "Удельная",
+            "Железнодорожный",
+            "Юбилейный",
+        } and not re.search(
+            r"(?:\b(?:в|из|для|по|город|посёлок|поселок|регион)\s+|\bг\.\s*)$",
+            query[: m.start()],
+        ):
+            continue
+        found.add(place)
+    if re.search(
+        r"\b(?:по (?:всей )?россии|вся россия|всех регионах|все регионы|по (?:всей )?рф)\b",
+        query,
+    ):
+        found.add(NATIONAL)
+    seen = set()
+    for doc in state.get("docs", ()):
+        for row in doc.get("rows", ()):
+            area = canonical(row.get("region"))
+            if not area or area in seen or len(area) > 90:
+                continue
+            seen.add(area)
+            if area in REGISTRATION or area == NATIONAL:
+                continue
+            if _matcher(territories.forms(area)).search(query):
+                found.add(area)
+    return found
+
+
 def question_area(text, state):
-    areas = {r["region"] for d in state["docs"] for r in d["rows"] if r.get("region")}
-    areas.update(COMMON)
-    names = {
-        "Москве": "Москва",
-        "Москву": "Москва",
-        "Казани": "Казань",
-        "Санкт-Петербурге": "Санкт-Петербург",
-        "Петербурге": "Санкт-Петербург",
-        "Новосибирске": "Новосибирск",
-    }
-    for name in areas:
-        names[name] = name
-        if re.fullmatch(r"[А-ЯЁ][а-яё-]+[бвгджзклмнпрстфхцчшщ]", name):
-            names[name + "е"] = name
-    found = {
-        place
-        for word, place in names.items()
-        if re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text, re.I)
-    }
+    found = question_areas(text, state)
     return next(iter(found)) if len(found) == 1 else ""
 
 

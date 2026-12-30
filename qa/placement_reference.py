@@ -18,6 +18,7 @@ from qa import receipts
 from qa.parallel import STAGE
 
 SBER_DOC = "36d2fccf489655a5ef297ec1f526cb5618e53a2ff206f7fb5ff29736e4867f0d"
+BSPB_RULES = "2ee9d061b73d1e3ae9eca9f3dcccf2292723ac269c1bf78aea168cd7cd822c02"
 BSPB_DOC = "22be90d32d86892b4202526516b65d973d767cc8349ab16d500354b1bd8a70f0"
 OVERNIGHT_DOC = "ca0d1ed39be0d66ca0ecb48b163c0e2459cf0ada65eb55d3cdb088fa2a3691a6"
 CLASSIC_DOC = "e1a317d7ed92cf5cc5a81baa53ede35530f4535a51327e22d93b2b179b610d9e"
@@ -363,6 +364,73 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
             and missing["rank"] is None,
         )
     if balances:
+        meta = saved["offer"]
+        add(
+            "tax",
+            "БСПБ · даты правил и ставки разделены",
+            meta["transferFrom"] == "2026-11-05"
+            and meta["rateSeen"] == "2026-12-29"
+            and meta["rateFrom"] is None
+            and meta["validFrom"] is None
+            and not meta["verified"]
+            and not meta["comparable"]
+            and saved["rank"] is None,
+        )
+        add(
+            "tax",
+            "БСПБ · три страницы приложения и дата из реестра",
+            {p["loc"] for p in meta["proof"] if p["hash"] == BSPB_RULES}
+            == {"Стр. 37", "Стр. 38", "Стр. 39"}
+            and any(
+                p["url"] == "https://www.bspb.ru/business/settlement-service/tariffs"
+                and "2026-11-05" in p["quote"]
+                for p in meta["proof"]
+            ),
+        )
+        for start in ("2026-11-05", "2026-12-28"):
+            reserve_only = quote(
+                "tax",
+                "bspb-tax",
+                BSPB_RULES,
+                BSPB_DOC,
+                start=start,
+                amount=0,
+                days=33,
+                share=6,
+                flows=[dict(day=start, kind="sales", amount=2000000)],
+            )
+            add(
+                "tax",
+                f"БСПБ · до получения таблицы ставок {start}",
+                Decimal(reserve_only["result"]["transferred"]) == 120000
+                and reserve_only["result"]["income"] is None
+                and reserve_only["offer"]["rateSeen"] is None
+                and reserve_only["rank"] is None
+                and not any(
+                    p["url"].endswith("/kopilka")
+                    for p in reserve_only["offer"]["proof"]
+                ),
+            )
+        earlier = (
+            page.post(
+                "/api/placements/compare",
+                json={
+                    "banks": ["bspb"],
+                    "scenario": dict(
+                        product="tax", start="2026-11-04", amount=0, days=33, share=6
+                    ),
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        add(
+            "tax",
+            "БСПБ · до действия редакции",
+            not earlier["rows"]
+            and not earlier["compared"]
+            and any(x["bank"] == "bspb" for x in earlier["gaps"]),
+        )
         add(
             "savings",
             "Два источника для базы начисления",

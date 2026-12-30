@@ -36,6 +36,7 @@ def validate(rev, before, log, roll):
     ):
         raise ValueError("Копия, история и сборка не совпадают")
     one(log, r"verified_role_rules 6")
+    one(log, r"verified_progress_permissions 3")
     one(log, r"restored_members [1-9]\d* restored_bytes [1-9]\d*")
     one(log, r"research \d+ tasks \d+")
     docs, originals, events, days = one(
@@ -75,7 +76,7 @@ def validate(rev, before, log, roll):
                 f"Восстановлено {docs} документов, {originals} оригиналов, {events} изменений. Дней индекса · {days}"
             ),
             case(
-                "Контрольная сумма истории и шесть правил доступа для двух ролей проверены"
+                "Сверены история, шесть правил доступа к таблицам и три права на поля хода сбора"
             ),
             case(
                 "БСПБ · ставки и цены до и после смены года с подтверждением оригиналов"

@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from . import exchange, indices
+from . import exchange, fee_watch, indices
 from . import model_gateway as gateway
 from . import research_tools as tools
 from .public_http import RemoteFailure
@@ -28,6 +28,7 @@ class Request(gateway.Strict):
     ] = Field(default_factory=list, max_length=6)
     scenario: Scenario | None = None
     portfolio: indices.Window | None = None
+    fee: fee_watch.Selection | None = None
     published: exchange.Published | None = None
     group: str = Field(default="", max_length=90)
     steps: int = Field(default=3, ge=1, le=6, strict=True)
@@ -51,6 +52,13 @@ class Request(gateway.Strict):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.fee and (
+            self.published
+            or self.portfolio
+            or self.product != "rko"
+            or "rates" not in self.readers
+        ):
+            raise ValueError("Нужны подтверждённые ставки РКО")
         if self.published:
             selected = {
                 key
@@ -123,7 +131,10 @@ def prepare(req: Request, profile):
         + (["skill"] if req.skill else [])
         + (["mcp"] if req.connector else [])
         + (["browser"] if req.browser else [])
+        + (["rates"] if req.fee else [])
     )
+    if req.fee:
+        order = [name for name in order if name != "rates"]
     return dict(
         plan=forced + order,
         forced=forced,
@@ -215,6 +226,7 @@ def read_request(req, state, tool):
         page=req.page if tool == "page" else "",
         scenario=req.scenario,
         portfolio=req.portfolio if tool == "indices" else None,
+        fee=req.fee if tool == "rates" else None,
         published=req.published,
         group=req.group,
     )
@@ -227,7 +239,13 @@ def compact(step, tool, output, active, now):
         name=tools.TOOLS[tool],
         count=output["count"],
         summary=output["summary"],
-        sources=len({i["url"] for i in output["items"] if i["url"]}),
+        sources=len(
+            {
+                i["url"]
+                for i in [*output["items"], *output.get("feeMore", ())]
+                if i["url"]
+            }
+        ),
         at=now,
         started=active["started"],
         attempts=active["attempts"],
@@ -258,6 +276,7 @@ def report(outputs):
     for step, res in enumerate(outputs, 1):
         tool = res["tool"]
         rows = res["items"]
+        evidence.update(i["url"] for i in res.get("feeMore", ()) if i.get("url"))
         taken = 0
         for i, x in enumerate(rows):
             if not x["url"] and tool != "mcp":

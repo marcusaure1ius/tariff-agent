@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
-from . import observations, placement_data
+from . import bspb_rules, observations, placement_data, store
 from .operating_days import DAY
 from .savings import Rules, Scale, Tier, flat
 
@@ -66,6 +66,10 @@ class Offer:
     # Restrict the calculation window without backdating the undated service.
     rate_from: date | None = None
     balance_difference: tuple = ()
+    # The transfer procedure can be dated even when the bank publishes
+    # the rate grid separately, with no effective date for interest.
+    transfer_from: date | None = None
+    rate_seen: date | None = None
 
     @property
     def product(self):
@@ -81,6 +85,8 @@ class Offer:
             and (not self.end or dt <= self.end)
             and (not self.edition_as_of or self.edition_as_of <= dt)
             and (not self.rate_from or self.rate_from <= dt)
+            and (not self.transfer_from or self.transfer_from <= dt)
+            and (not self.rate_seen or self.rate_seen <= dt)
         )
 
     def quality(self, now):
@@ -94,7 +100,11 @@ class Offer:
                 "undated",
                 f"Ставка действует с {self.rate_from:%d.%m.%Y}. Банк не указал, с какой даты доступны эти условия автопополнения.",
             )
-        if not self.start and not self.edition_as_of:
+        if (
+            not self.start
+            and not self.edition_as_of
+            and not (self.transfer_from or self.rate_seen)
+        ):
             return (
                 "undated",
                 "В документе нет даты начала действия. Нужна сверка редакции.",
@@ -118,6 +128,18 @@ class Offer:
                 )
             if not visit.get("at") or observations.age(visit["at"], now):
                 return "stale", "Документ проверяли больше суток назад."
+        if self.transfer_from or self.rate_seen:
+            procedure = (
+                f"Порядок отчислений действует с {self.transfer_from:%d.%m.%Y}."
+                if self.transfer_from
+                else "Начало действия порядка отчислений не установлено."
+            )
+            grid = (
+                f"Шкалу впервые увидели {self.rate_seen:%d.%m.%Y}. Банк не указал дату начала действия ставок. Доход дан для оценки."
+                if self.rate_seen
+                else "На выбранную дату нет подтверждённой шкалы. Можно рассчитать сумму резерва."
+            )
+            return "undated", f"{procedure} {grid}"
         if not self.start and self.edition_as_of:
             return (
                 "estimate",
@@ -146,6 +168,8 @@ class Offer:
             caution=self.caution,
             balanceDifference=self.balance_difference,
             rateFrom=self.rate_from,
+            transferFrom=self.transfer_from,
+            rateSeen=self.rate_seen,
             status=state,
             reason=reason,
             rules=self.rules.model_dump(mode="json"),
@@ -332,6 +356,13 @@ def bspb_grid(page):
         page,
         r"Процентные ставки на минимальный остаток по счету\s+до 100 000 ₽\s+Не начисляется\s+100 000 [–—-] 500 000 ₽\s+\d{1,2}(?:,\d{1,2})?% годовых\s+500 000 [–—-] 2 000 000 ₽\s+\d{1,2}(?:,\d{1,2})?% годовых\s+от 2 000 000 ₽\s+Не начисляется",
     )
+    if (
+        page.blocks["На сайте банка"].count(
+            "Процентные ставки на минимальный остаток по счету"
+        )
+        != 1
+    ):
+        raise ValueError("Неоднозначная таблица ставок")
     low, high = re.findall(r"(\d{1,2}(?:,\d{1,2})?)% годовых", row["quote"])
     scale = Scale(
         tiers=tuple(
@@ -351,8 +382,16 @@ def with_bspb_grid(offer, page):
     """The terms refer to the public grid. Neither an old page nor an FAQ can supply a missing bracket."""
     if page.attempt.get("state") != "ok" or page.attempt.get("deferredAt"):
         return offer
+    if (
+        page.item["url"] != bspb_rules.SERVICE
+        or page.attempt.get("url") != bspb_rules.SERVICE
+    ):
+        return offer
     row, scale = bspb_grid(page)
     m = offer.sources[0]
+    observed = observations.instant(page.first)
+    if not observed:
+        raise ValueError("Нет даты наблюдения шкалы")
     proof = (
         row,
         required(m, r"фактический минимальный входящий\s+ежедневный остаток", 2),
@@ -383,7 +422,8 @@ def with_bspb_grid(offer, page):
     return replace(
         offer,
         rules=rules,
-        sources=(m, page),
+        sources=offer.sources + (page,),
+        rate_seen=observed.astimezone(store.TZ).date(),
         proof=offer.proof + proof,
         caution=offer.caution.split(" Для дохода")[0]
         + " По минимальному входящему остатку за месяц применяем шкалу сайта. Для сценария считаем выплату на третий рабочий день, а окончание периода — закрытием счёта. За неполный последний месяц при закрытии дохода нет.",
@@ -519,6 +559,8 @@ def extract(materials, *, now=None):
     pages = []
     wb_docs = []
     tax_pages = []
+    tax_registers = []
+    tax_collections = []
     moneyboxes = []
     contracts = []
     wb_rates = []
@@ -574,13 +616,13 @@ def extract(materials, *, now=None):
                 offers.append(sber(m))
             elif m.kind == "book" and m.bank == "bspb" and key == BSPB:
                 offers.append(bspb(m))
-            elif (
-                m.kind == "page"
-                and m.bank == "bspb"
-                and "tax" in m.topics
-                and m.item["active"]
-            ):
-                tax_pages.append(m)
+            elif m.bank == "bspb" and "tax" in m.topics and m.item["active"]:
+                if m.kind == "page" and m.url == bspb_rules.REGISTER:
+                    tax_registers.append(m)
+                elif m.kind == "book" and m.url == bspb_rules.RULES:
+                    tax_collections.append(m)
+                elif m.kind == "page" and m.url == bspb_rules.SERVICE:
+                    tax_pages.append(m)
             elif (
                 m.kind == "page"
                 and m.bank == "modul"
@@ -644,14 +686,33 @@ def extract(materials, *, now=None):
                         offers.append(business_balances.sber_reserve(offers[i], page))
                     except (ValueError, KeyError, ArithmeticError):
                         issues.append(page)
-    if len(tax_pages) == 1:
-        for i, o in enumerate(offers):
-            if o.code == "bspb-tax" and o.sources[0].item["active"]:
-                try:
-                    offers[i] = with_bspb_grid(o, tax_pages[0])
-                except (ValueError, KeyError, ArithmeticError):
-                    issues.append(tax_pages[0])
+    for i, o in enumerate(tuple(offers)):
+        if o.code != "bspb-tax" or not o.sources[0].item["active"]:
+            continue
+        procedure = bspb_rules.attach(o, tax_registers, tax_collections, now)
+        offers[i] = procedure
+        if len(tax_pages) == 1:
+            try:
+                joined = with_bspb_grid(procedure, tax_pages[0])
+                if joined.rate_seen:
+                    offers.append(joined)
+            except (ValueError, KeyError, ArithmeticError):
+                issues.append(tax_pages[0])
     return offers, issues
+
+
+def edition_count(offers):
+    identities = set()
+    for offer in offers:
+        sources = offer.sources
+        if (
+            offer.code == "bspb-tax"
+            and offer.rate_seen
+            and sources[-1].url == bspb_rules.SERVICE
+        ):
+            sources = sources[:-1]
+        identities.add((offer.code, tuple(m.item["hash"] for m in sources)))
+    return len(identities)
 
 
 def group_offers(offers):
@@ -666,6 +727,14 @@ def choose(versions, dt):
     pool = [o for o in versions if o.applies(dt)]
     if not pool:
         return None, False
+    # A grid first observed later must never leak into a historical
+    # projection. When present, it extends the same appendix, not a
+    # competing contract. Keep genuinely competing appendices visible.
+    extended = {o.sources[0].item["id"] for o in pool if o.rate_seen}
+    if extended:
+        pool = [
+            o for o in pool if o.rate_seen or o.sources[0].item["id"] not in extended
+        ]
     current = [o for o in pool if all(m.item["active"] for m in o.sources)]
     pool = current or pool
     priority = max((bool(o.end), o.start or date.min) for o in pool)

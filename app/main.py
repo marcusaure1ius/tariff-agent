@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from datetime import date
@@ -169,6 +170,28 @@ async def local(request, call_next):
         )
 
 
+_BUNDLE = re.compile(r"/(?:login/)?assets/[A-Za-z0-9_-]+-[a-zA-Z0-9_-]{8}\.(js|css)")
+
+
+def browser_cache(response, method, path):
+    # Only fingerprinted, static UI code may outlive the request. Account data,
+    # documents, the entry page, auth failures and every API response stay fresh.
+    response.headers["Cache-Control"] = "private, no-store"
+    if method not in {"GET", "HEAD"} or response.status_code != 200:
+        return
+    match = _BUNDLE.fullmatch(path)
+    if not match or "set-cookie" in response.headers:
+        return
+    expected = {
+        "js": {"text/javascript", "application/javascript"},
+        "css": {"text/css"},
+    }
+    mime = response.headers.get("content-type", "").partition(";")[0]
+    if mime in expected[match[1]]:
+        response.headers["Cache-Control"] = "private, max-age=86400, immutable"
+        response.headers.add_vary_header("Cookie")
+
+
 async def dispatch(request, call_next):
     path = request.scope["path"]
     if path.startswith("/v1/"):
@@ -228,7 +251,7 @@ async def dispatch(request, call_next):
         finally:
             identity.current.reset(ctx)
     if auth.required():
-        response.headers["Cache-Control"] = "private, no-store"
+        browser_cache(response, request.method, path)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -351,6 +374,8 @@ def read_state(
         result = state(compact=view == "desk")
         if view == "desk" and x_radar_layout == "clauses-v1":
             result = desk.pack_evidence(result)
+        elif view == "desk" and x_radar_layout == "desk-v2":
+            result = desk.pack_dashboard(result)
     return Response(
         to_json(result),
         media_type="application/json",
@@ -496,7 +521,7 @@ def save_portrait(q: SavedPortrait):
     with store.LOCK:
         s = store.load(*snapshots.PROFILES)
         item = add(s)
-        knowledge.checkpoint(s, store.now())
+        knowledge.checkpoint(s, store.now(), update_index=False)
         store.commit(s)
     return item
 

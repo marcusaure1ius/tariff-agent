@@ -47,6 +47,8 @@ def test_load_timings_keep_speech_failures_without_exposing_phrases():
         "access",
         "status",
         "date",
+        "duration",
+        "boolean",
     ],
 )
 def test_reject_load_comparison_without_matching_evidence(broken):
@@ -67,6 +69,10 @@ def test_reject_load_comparison_without_matching_evidence(broken):
         b["results"][3]["denied"] = [401]
     if broken == "status":
         b["results"][-1]["collecting"] = False
+    if broken == "duration":
+        b["elapsed"] = 12
+    if broken == "boolean":
+        b["results"][0]["seconds"] = True
     if broken == "date":
         b["started"] = a["started"]
     with pytest.raises(ValueError):

@@ -20,15 +20,23 @@ def timings(item, active):
     start, end = [datetime.fromisoformat(item[k]) for k in ("started", "ended")]
     if not start.tzinfo or not end.tzinfo or end <= start:
         raise ValueError("Нет периода наблюдения с часовым поясом")
+    elapsed = item["elapsed"]
+    # The API records whole-second times around both the setup and the run.
+    if (
+        type(elapsed) not in (int, float)
+        or not isfinite(elapsed)
+        or not 0 < elapsed <= (end - start).total_seconds() + 1
+    ):
+        raise ValueError("Длительность не совпадает с отметками времени")
     rows = {r["name"]: r for r in item["results"]}
     if set(rows) != set(ACTIONS) or len(item["results"]) != len(ACTIONS):
         raise ValueError("Нужны семь разных сценариев")
     for row in rows.values():
         if not (
-            0 <= row["start"]
+            all(type(row[k]) in (float, int) for k in ("start", "seconds"))
+            and 0 <= row["start"]
             and row["seconds"] > 0
-            and isfinite(item["elapsed"])
-            and row["start"] + row["seconds"] <= item["elapsed"] + 0.002
+            and row["start"] + row["seconds"] <= elapsed + 0.002
         ):
             raise ValueError("Время операции за границами измерения")
     if max(row["start"] for row in rows.values()) >= min(

@@ -67,9 +67,20 @@ try {
     const response = await compact;
     assert.equal(
       await response.request().headerValue("x-radar-layout"),
-      "clauses-v1",
+      "desk-v2",
     );
     const data = await response.json();
+    assert.equal(data.rowLayout, "desk-v2");
+    let restored = 0;
+    for (const doc of data.docs)
+      for (const row of doc.rows) {
+        if (!Number.isInteger(row)) continue;
+        assert.equal(data.rows[row].doc, doc.id);
+        assert(data.rows[row].approved);
+        restored++;
+      }
+    assert(restored > 0);
+    console.log("Ссылок на уже полученные строки ·", restored);
     const rows = data.rows.filter((r) => r.bank === "raif");
     assert.equal(rows.length, 345);
     // Two pairs of plan prices share their evidence. Group by clause text
@@ -383,6 +394,161 @@ try {
       "УБРиР · 4 пакета и 3 платежа показаны отдельно от региональных ставок",
     );
   }
+  if (process.argv.includes("--sber-table")) {
+    const today = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Moscow",
+    }).format(new Date());
+    await choose(page, "Банки в матрице", "Все банки");
+    await choose(page, "Все регионы", "Казань");
+    await input.fill(today);
+    const grid = page.locator(
+      'table.matrix[aria-busy="false"][data-as-of="' + today + '"]',
+    );
+    for (const [service, fee, tag] of [
+      ["Ведение счёта", "0или490₽/мес.", "monthly"],
+      ["Платёж в другой банк", "199₽/платёж", "payment"],
+    ]) {
+      const gap = grid
+        .locator('button.gapButton[aria-label^="Сбер · ' + service + '"]')
+        .filter({ hasText: "В сборнике · 6" });
+      await gap.click();
+      const d = page.locator("dialog[open] .publicPackages");
+      await d.getByText(/Регион и начало действия не подтверждены/).waitFor();
+      const plans = d.locator("details.sourceContext");
+      assert.equal(await plans.count(), 6);
+      const item = plans.filter({ hasText: "Лёгкий старт" });
+      await item.locator(":scope > summary").click();
+      await item.getByText("Как читать таблицу").click();
+      const text = (await item.innerText()).replace(/\s+/g, "");
+      assert(text.includes(fee));
+      assert(
+        text.includes(
+          tag === "monthly"
+            ? "50000₽"
+            : "5включённыхплатежейзапериодобслуживания",
+        ),
+      );
+      assert.equal(
+        await item
+          .locator(
+            'a[href="https://www.sberbank.ru/common/img/uploaded/mmb/tariffs/package.pdf"]',
+          )
+          .count(),
+        1,
+      );
+      assert((await item.locator('a[href^="/api/file/"]').count()) >= 3);
+      await expectFit();
+      await shot("sber-" + tag);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expectFit();
+      await shot("sber-" + tag + "-phone");
+      await page.setViewportSize({ width: 1480, height: 940 });
+      await page.keyboard.press("Escape");
+      await d.waitFor({ state: "hidden" });
+    }
+    await choose(page, "Все регионы", "Все регионы");
+    console.log(
+      "Сбер · шесть справочных пакетов, льгота за поступления и общий лимит переводов с переходом в оригинал",
+    );
+  }
+  if (process.argv.includes("--fora")) {
+    const today = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Moscow",
+    }).format(new Date());
+    await choose(page, "Банки в матрице", "Все банки");
+    await choose(page, "Все регионы", "Казань");
+    await input.fill(today);
+    const ready = page.locator(
+      'table.matrix[aria-busy="false"][data-as-of="' + today + '"]',
+    );
+    await ready
+      .locator('button.gapButton[aria-label^="ФОРА-БАНК"]')
+      .filter({ hasText: "В сборнике · 2" })
+      .click();
+    const popup = page.locator("dialog[open] .publicPackages");
+    const details = popup.locator("details.sourceContext");
+    await details.first().waitFor();
+    assert.equal(await details.count(), 2);
+    for (const [plan, fee, stamp] of [
+      ["Фора-Всё включено", "7900₽/мес.", "01.11.2026"],
+      ["Удачный", "990₽/мес.", "01.12.2026"],
+    ]) {
+      const item = details.filter({ hasText: plan });
+      await item.locator(":scope > summary").click();
+      await item.locator(".bookPassages > summary").click();
+      const text = (await item.innerText()).replace(/\s+/g, "");
+      assert(text.includes(fee) && text.includes(stamp));
+      assert.equal(
+        await item
+          .locator('a[href^="https://www.forabank.ru/user-upload/rko-fayly/"]')
+          .count(),
+        1,
+      );
+    }
+    assert.match(
+      await popup.innerText(),
+      /Начало действия и регион не подтверждены/,
+    );
+    await expectFit();
+    await shot("fora");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectFit();
+    await shot("fora-phone");
+    await page.setViewportSize({ width: 1480, height: 940 });
+    await page.keyboard.press("Escape");
+    await popup.waitFor({ state: "hidden" });
+    await choose(page, "Все регионы", "Все регионы");
+    console.log(
+      "Фора · две справочные цены с датами обновления и условиями в оригиналах",
+    );
+  }
+  if (process.argv.includes("--closed")) {
+    const today = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Moscow",
+    }).format(new Date());
+    await choose(page, "Банки в матрице", "Все банки");
+    await input.fill(today);
+    const ready = page.locator(
+      'table.matrix[aria-busy="false"][data-as-of="' + today + '"]',
+    );
+    const gap = ready
+      .locator('button.gapButton[aria-label^="Совкомбанк"]')
+      .filter({ hasText: "План закрыт" });
+    assert.equal(await gap.count(), 1);
+    await gap.click();
+    const popup = page.locator("dialog[open] .publicPackages");
+    await popup.locator("details.sourceContext > summary").click();
+    await popup.locator(".bookPassages > summary").click();
+    const text = (await popup.innerText()).replace(/\s+/g, "");
+    for (const fragment of [
+      "03.02.2025",
+      "02.03.2026",
+      "16900₽/год",
+      "16900рублейежегодно",
+      "16900рублейвгод",
+      "Корпоративный",
+    ]) {
+      assert(text.includes(fragment), fragment);
+    }
+    assert(!text.includes("₽/мес."));
+    assert.equal(
+      await popup
+        .locator('a[href="https://sovcombank.ru/document/17708"]')
+        .count(),
+      1,
+    );
+    await expectFit();
+    await shot("closed");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectFit();
+    await shot("closed-phone");
+    await page.setViewportSize({ width: 1480, height: 940 });
+    await page.keyboard.press("Escape");
+    await popup.waitFor({ state: "hidden" });
+    console.log(
+      "Совкомбанк · закрытое подключение и годовая плата по двум фрагментам",
+    );
+  }
   if (process.argv.includes("--deposits")) {
     await page.locator('a[href="#savings"]').click();
     const tab = async (name) =>
@@ -554,6 +720,17 @@ try {
           .count()) >= 2,
         true,
       );
+      if (process.argv.includes("--auto-rules")) {
+        assert.match(await auto.innerText(), /п\. 1\.9/);
+        assert.equal(
+          await auto
+            .locator(
+              '.plProof a[href="https://tochka.com/links/autoplacement"]',
+            )
+            .count(),
+          1,
+        );
+      }
       await auto.scrollIntoViewIfNeeded();
       await expectFit();
       await shot("notices");
@@ -635,6 +812,46 @@ try {
       await page.setViewportSize({ width: 1480, height: 940 });
       console.log(
         "Сбер · 1,15 ₽ по вкладу и 0,38 ₽ по минимуму, обе ссылки проверены",
+      );
+    }
+    if (process.argv.includes("--bspb-tax")) {
+      if (!process.argv.includes("--sber")) await tab("Налоговая копилка");
+      const transfer = page
+        .locator(".plOffer")
+        .filter({ hasText: "Налоговая копилка" })
+        .filter({ hasText: "Санкт-Петербург" });
+      await transfer.waitFor();
+      await transfer.click();
+      await detail
+        .getByRole("button", { name: "Источники", exact: true })
+        .click();
+      const proof = detail.locator(".plProof");
+      const collected = await detail.innerText();
+      assert.match(collected, /05\.11\.2026/);
+      assert.match(collected, /впервые увидели 29\.12\.2026/);
+      assert.match(collected, /дату начала действия ставок/);
+      assert.equal(
+        await proof
+          .locator(
+            'a[href="https://www.bspb.ru/business/settlement-service/tariffs"]',
+          )
+          .count(),
+        1,
+      );
+      for (const pageNumber of [37, 38, 39]) {
+        assert.equal(
+          await proof.locator('a[href$="#page=' + pageNumber + '"]').count(),
+          1,
+        );
+      }
+      await expectFit();
+      await shot("bspb-tax");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expectFit();
+      await shot("bspb-tax-phone");
+      await page.setViewportSize({ width: 1480, height: 940 });
+      console.log(
+        "БСПБ · отдельно проверены даты отчислений и наблюдения шкалы, ссылки на три страницы",
       );
     }
     console.log(

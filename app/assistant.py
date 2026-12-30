@@ -599,7 +599,12 @@ def fallback(q, s, *, intent=None):
             when = terms.parse_day(m[1])
         except ValueError:
             return dict(text="Уточните дату сравнения, например 19.01.2027.")
-    area = regions.question_area(q, s)
+    areas = regions.question_areas(q, s)
+    if len(areas) > 1:
+        return dict(
+            text="В вопросе несколько регионов. Уточните один регион, чтобы я сравнил ставки для него."
+        )
+    area = next(iter(areas), "")
     segment = (
         "ИП"
         if re.search(r"\bип\b", q, re.I)

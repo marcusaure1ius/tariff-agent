@@ -4,11 +4,11 @@ import re
 from datetime import date
 from decimal import Decimal
 
+from .source_map import UBRR_DETAIL, UBRR_PROMOTION
+
+DETAIL, PROMOTION = UBRR_DETAIL, UBRR_PROMOTION
+
 SITE = "На сайте банка"
-DETAIL = "https://www.ubrr.ru/dlya-biznesa/depozity/bez-popolneniya-i-chastichnogo-izyatiya/idepozit"
-PROMOTION = (
-    "https://www.ubrr.ru/sites/default/files/ue/akciya-svoi-v-pribyli-po-15.01.2027.pdf"
-)
 PROMO_HASH = "76a660442abced7dad915eae0a543682a8b69f1bc6398e056318c3af9f370f5d"
 BOUNDS = (100000, 500000, 1000000, 10000000, 30000000)
 HEADERS = ("100–500 тыс.", "500 тыс. – 1 млн", "1–10 млн", "10–30 млн", "От 30 млн")

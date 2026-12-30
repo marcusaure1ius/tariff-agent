@@ -3,6 +3,7 @@
 from collections import defaultdict
 from decimal import Decimal
 
+from . import fee_watch
 from .fingerprints import digest
 
 
@@ -150,6 +151,8 @@ def page_metric(key, old, steps):
 
 
 def evaluate(condition, old, steps):
+    if condition.kind in fee_watch.KINDS:
+        return fee_watch.observe(condition, old, steps)
     if condition.kind in ("page_minimum", "page_rate"):
         return page_metric(condition.kind.removeprefix("page_"), old, steps)
     if condition.kind in ("rank", "rate_above", "rate_below"):

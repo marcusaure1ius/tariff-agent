@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 
-from . import observations, published_packages, scenarios, store
+from . import observations, published_packages, reference_fees, scenarios, store
 
 
 def quote(bank, plan, service, row, pages, segment):
@@ -53,6 +53,7 @@ def quote(bank, plan, service, row, pages, segment):
 def offers(state, day, q):
     result = calculator(state, day, q)
     published_packages.add_offers(result, state, day, q)
+    reference_fees.add_offers(result, state, day, q)
     return result
 
 

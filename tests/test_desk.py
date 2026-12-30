@@ -170,6 +170,27 @@ def test_compact_view_lazy_loads_supporting_data_without_losing_evidence():
         assert result["docs"][0]["rowCount"] == len(data["docs"][0]["rows"])
         assert not result["docs"][0]["rows"]
         assert result["docs"][1]["rows"][0]["approved"]
+        v2 = client.get("/api/state?view=desk", headers={"X-Radar-Layout": "desk-v2"})
+        assert v2.status_code == 200 and "X-Radar-Layout" in v2.headers["vary"]
+        assert "private" in v2.headers["cache-control"]
+        small = v2.json()
+        assert small["rowLayout"] == "desk-v2"
+        # A missing update produces a warning on the selected rate only.
+        # Keep the original document row intact, without copying the warning.
+        assert "warning" in small["rows"][0]
+        assert "warning" not in result["docs"][1]["rows"][0]
+        assert small["docs"][1]["rows"] == result["docs"][1]["rows"]
+        assert small["rows"][0]["doc"] == result["docs"][1]["id"]
+        for key in ("rows", "checks", "review", "alerts"):
+            assert small[key] == result[key]
+        legacy = client.get(
+            "/api/state?view=desk", headers={"X-Radar-Layout": "clauses-v1"}
+        ).json()
+        assert legacy["docs"] == result["docs"] and "rowLayout" not in legacy
+        output = client.get(
+            "/api/state?view=records", headers={"X-Radar-Layout": "desk-v2"}
+        ).json()
+        assert output["docs"] == data["docs"] and "rowLayout" not in output
         assert client.get("/api/state?view=records").json()["docs"] == data["docs"]
         assert client.get("/api/state?view=sources").json()["checks"] == data["checks"]
         assert (
@@ -210,3 +231,34 @@ def test_display_cache_invalidates_on_day_evidence_ruling_and_decisions(monkeypa
     desk.review_snapshot(s, "2027-02-10")
     desk.review_snapshot(s, "2027-02-11")
     assert len(calls) == 5
+
+
+def test_step_details_are_server_timed_and_do_not_expose_payloads():
+    value = dict(
+        at="2026-12-18T04:48:07+00:00",
+        kind="press",
+        transport="Chromium",
+        step=9,
+        url="untrusted",
+        body="ignored",
+    )
+    expect = dict(step=9, kind="press", transport="Chromium", seconds=713)
+    assert desk.capture_progress(value, AT) == expect
+    assert desk.capture_progress(value, AT - timedelta(days=1)) == dict(
+        expect, seconds=0
+    )
+    for invalid in (
+        None,
+        "text",
+        {},
+        dict(value, step=True),
+        dict(value, step=-1),
+        dict(value, step=1.5),
+        dict(value, kind="malformed"),
+        dict(value, kind=["x"]),
+        dict(value, transport="ssh"),
+        dict(value, at="unavailable"),
+        dict(value, at="2026-12-18T04:48:07"),
+        dict(value, at=1),
+    ):
+        assert desk.capture_progress(invalid, AT) is None

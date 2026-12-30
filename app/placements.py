@@ -48,7 +48,9 @@ def overview(s, now=None):
             if (row["bank"], row["product"]) == (fact["bank"], fact["product"]):
                 row["proof"].extend(fact["proof"])
     data["profiles"] = list(preset_choices())
-    data["editions"] = len(offers)
+    # A later observation of an undated tax grid enriches the same appendix.
+    # Count the contractual edition once, including when both views are present.
+    data["editions"] = terms.edition_count(offers)
     return data
 
 

@@ -97,6 +97,19 @@ def test_a_manual_run_is_not_a_scheduled_day_or_a_cutoff(monkeypatch):
     assert not data["scheduledSlotsMet"]
     assert data["scenario"]["simulation"]
     assert data["scheduledSummary"]["created"] is None
+    assert data["scheduledSummary"]["needsCheck"] is None
+    state["digests"] = [
+        dict(
+            day="2026-12-29",
+            cutoff="09:00",
+            created="2026-12-29T09:00:17+03:00",
+            partial=True,
+            outstanding=[],
+            missing=["A", "B"],
+        )
+    ]
+    summary = qa.report(state, "2026-12-29")["scheduledSummary"]
+    assert summary["needsCheck"] == 2 and summary["outstanding"] == 0
     assert data["modelCost"] == "0.3" and data["seconds"] == 5400
     for job in state["jobs"]:
         job["scheduled"] = job["started"][:16]

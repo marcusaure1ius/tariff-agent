@@ -371,6 +371,76 @@ try {
     if (r.url() === url + "/api/audio/transcriptions") audioCount++;
   });
   const prompt = guest.locator("#taskPrompt");
+  await prompt.fill(
+    "Следи за тарифами РКО у Альфа-Банка и Сбера. Сообщи, если комиссия за перевод физическому лицу превысит 0,2%.",
+  );
+  await taskAction("Заполнить из текста");
+  const feeForm = guest.locator(".taskEditor");
+  const feeKind = feeForm.getByLabel("Условие", { exact: true });
+  const service = feeForm.getByLabel("Услуга РКО", { exact: true });
+  assert.equal(await feeKind.inputValue(), "fee_above");
+  assert.equal(await service.inputValue(), "person");
+  assert.equal(
+    await feeForm.getByLabel("Порог комиссии, %").inputValue(),
+    "0.2",
+  );
+  await feeKind.selectOption("fee_below");
+  assert.equal(
+    await feeForm.getByLabel("Порог комиссии, %").inputValue(),
+    "0.2",
+  );
+  await service.selectOption("monthly");
+  const feeAmount = feeForm.getByLabel("Порог комиссии, ₽/мес.");
+  assert.equal(await feeAmount.inputValue(), "");
+  await feeAmount.fill("790");
+  await feeForm
+    .getByLabel("Тарифный пакет", { exact: false })
+    .fill("Для бизнеса");
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await capture(guest, "task-fees");
+  await feeForm.getByRole("button", { name: "Отменить", exact: true }).click();
+  await prompt.fill("Каждое утро сравни индекс РКО для Москвы и Казани");
+  await taskAction("Заполнить из текста");
+  await guest.getByText(/Выберите один регион для РКО/).waitFor();
+  assert.equal(await guest.locator(".taskEditor").count(), 0);
+  await prompt.fill("Индекс РКО в Нефтеюганске каждое утро");
+  await taskAction("Заполнить из текста");
+  const unallocated = guest.locator(".taskEditor");
+  await unallocated.getByText(/Укажите город или регион для индекса/).waitFor();
+  const locale = unallocated.getByLabel("Регион сравнения");
+  assert.equal(await locale.inputValue(), "");
+  assert.equal(await locale.evaluate((field) => field.checkValidity()), false);
+  await locale.fill("Нефтеюганск");
+  assert.equal(await locale.evaluate((field) => field.checkValidity()), true);
+  await unallocated
+    .getByText(/Укажите город или регион для индекса/)
+    .waitFor({ state: "detached" });
+  await unallocated
+    .getByRole("button", { name: "Отменить", exact: true })
+    .click();
+  await prompt.fill(
+    "Каждое утро сравни индекс РКО в Севастополе для действующего клиента",
+  );
+  await taskAction("Заполнить из текста");
+  const regional = guest.locator(".taskEditor");
+  assert.equal(
+    await regional.getByLabel("Регион сравнения").inputValue(),
+    "Севастополь",
+  );
+  assert.equal(
+    await regional.getByLabel("Клиент", { exact: true }).inputValue(),
+    "existing",
+  );
+  assert.equal(
+    (await (await guest.request.get(url + "/api/tasks")).json()).items.length,
+    0,
+  );
+  await regional.getByRole("button", { name: "Отменить", exact: true }).click();
   let voiceExample =
     "Каждый будний день в 9 часов 30 минут, сравнивая вернейт на 50 миллионов рублей у основных конкурентов. Сообщай, если Альфа выпадет из стройки.";
   assert.equal(

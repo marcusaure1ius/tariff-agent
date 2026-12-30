@@ -339,15 +339,18 @@ def insights(s, prices):
     )
 
 
-def checkpoint(s, stamp):
+def checkpoint(s, stamp, *, update_index=True):
     """Persist daily observations and log transitions. An unavailable edition must never cause a zero quote."""
     last = s.setdefault("profile_prices", {})
     events = s.setdefault("profile_history", [])
     seen = set()
     snapshot = {}
-    capture = rko_history.Capture(s, stamp)
+    # Saving a custom portrait loads only the profile projection. Rebuilding
+    # the market index from it would replace the PG archive with a single day.
+    capture = rko_history.Capture(s, stamp) if update_index else None
     prices = list(costs(s, capture=capture))
-    capture.finish()
+    if capture is not None:
+        capture.finish()
     s["profile_insights"] = dict(insights(s, prices), date=stamp)
     for r in prices:
         key = identity(r)

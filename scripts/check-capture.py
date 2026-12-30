@@ -5,6 +5,7 @@ import tempfile
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import openpyxl
 import psycopg
@@ -37,7 +38,15 @@ def test_cycle():
     first, second = workbook(100), workbook(195)
     for i, blob in enumerate([first, first, second, second]):
 
-        def local(bank, context, save):
+        def local(bank, context, save, *, on_step):
+            on_step("page", "HTTP")
+            on_step("press", "Chromium")
+            observed = desk.activity()["pending"][0]
+            assert observed["phase"] == "collecting"
+            detail = observed["detail"]
+            if detail:
+                assert detail["step"] == 2 and detail["transport"] == "Chromium"
+                assert detail["kind"] == "press" and detail["seconds"] >= 0
             save(bank, "https://alfabank.ru/sme/sample.xlsx", blob, "Тестовый сборник")
             return dict(count=1, logs=[], failed=[])
 
@@ -88,7 +97,17 @@ def test_cycle():
             restarted.autocommit = True
             assert collector.serve_one(restarted)
             assert not collector.serve_one(restarted)
-        assert desk.activity()["pending"][0]["phase"] == "processing"
+        active = desk.activity()["pending"][0]
+        assert active["phase"] == "processing" and active["detail"] is None
+        with database.connect() as c:
+            last = c.execute(
+                "SELECT progress FROM capture_attempts WHERE request_id=%s ORDER BY id DESC LIMIT 1",
+                (request.id,),
+            ).fetchone()[0]
+            assert (
+                set(last) == {"step", "kind", "transport", "at"} and last["step"] == 2
+            )
+            assert desk.capture_progress(last, collector.now())["kind"] == "press"
         with database.connect() as processor:
             processor.autocommit = True
             if i == 3:
@@ -175,8 +194,162 @@ def test_cycle():
         == "Загружен сборник"
     )
     assert store.load()["preserve"] == {"marker": "external"}
+    check_profile_archive()
+    check_resume_and_digests()
     check_projections()
     check_anonymous_counts()
+    check_reference_pack()
+
+
+def check_reference_pack():
+    """Index a large reference edition once and preserve the failed portion on retry."""
+
+    def packet(entries):
+        data = BytesIO()
+        with ZipFile(data, "w", compression=ZIP_DEFLATED) as out:
+            for name, body in entries.items():
+                out.writestr(name, body)
+        return data.getvalue()
+
+    doc = packet(
+        {
+            "word/document.xml": '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+            + "".join(
+                f"<w:p><w:r><w:t>{'период расчёта ' * 15}{idx} {'окончание' if idx == 3999 else ''}</w:t></w:r></w:p>"
+                for idx in range(4000)
+            )
+            + "</w:body></w:document>"
+        }
+    )
+    mixed = packet(
+        {
+            "internal/test.docx": doc,
+            "forms.xlsx": workbook(299),
+            "legacy.doc": b"legacy",
+        }
+    )
+    url = "https://www.raiffeisen.ru/static/common/corporate/deposit/docs/Pril_Condition_042026.zip"
+    for n in range(2):
+        capture = {"observed": store.now(), "id": str(n)}
+        result = store.ingest("raif", url, mixed, "Приложения", capture=capture)
+        assert result == ("Без изменений" if n else "Загружен сборник")
+        assert (
+            capture["parseFailure"] == "DocumentBundle"
+            and "2 из 3" in capture["bundleNote"]
+        )
+        assert capture["id"] == str(n)
+    rows = store.load("docs")["docs"]
+    (stored,) = [row for row in rows if row.get("url") == url]
+    assert stored["referenceOnly"] and not stored["rows"]
+    assert stored["attachments"]["formats"] == {"DOCX": 1, "XLSX": 1}
+    assert len(store.pages(stored)) == 4001
+    with database.connect() as c:
+        assert c.execute(
+            "SELECT count(*) FROM fragments WHERE doc=%s", (stored["id"],)
+        ).fetchone() == (4001,)
+    ((key, location, _),) = database.search("окончание", [stored["id"]])
+    assert key == stored["id"] and location == "Вложение 1 · DOCX · Абзац 4000"
+
+
+def check_profile_archive():
+    """A profile-only transaction cannot publish or erase an index checkpoint."""
+    from app import main, rko_history
+
+    archived = {
+        rko_history.CALENDAR: {
+            "2026-12-03": {"refs": {"ip0": ["old"]}},
+            "2026-12-04": {"refs": {"ip0": ["old"]}},
+        },
+        rko_history.OFFERS: {"old": {"bank": "vtb", "total": "1000"}},
+    }
+    with store.LOCK:
+        store.commit(archived)
+    assert store.load(*archived) == archived
+    request = main.SavedPortrait(
+        name="Проверка индексов", profile=next(profiles.presets())["profile"]
+    )
+    new = main.save_portrait(request)
+    assert new["id"].startswith("user-")
+    actual = store.load(*archived, "custom_profiles")
+    assert actual.pop("custom_profiles")[-1]["id"] == new["id"]
+    assert actual == archived
+    print("Portrait saved without replacing the index archive OK")
+
+
+def check_resume_and_digests():
+    """Finish a paused sweep without re-fetching its 23 sources or losing older prices."""
+    from unittest.mock import patch
+
+    from app import config, jobs, publications, rko_history
+
+    old = store.load(rko_history.CALENDAR, rko_history.OFFERS)
+    marker = store.load("preserve", "audit", "notifications", "check_history")
+    latest = jobs.enqueue("all")
+    keys = next(j for j in store.load("jobs")["jobs"] if j["id"] == latest)["keys"]
+    assert len(keys) >= 23
+    jobs.update(latest, status="running", done=keys)
+    link = "https://alfabank.ru/press/regression-test"
+    stamp = store.now()
+    with store.LOCK:
+        state = store.load("news")
+        state["news"].append(
+            dict(
+                id="test-item",
+                bank="alfa",
+                date=stamp,
+                undated=True,
+                url=link,
+                title="Изменения в тарифах для бизнеса",
+                topic="tariff",
+            )
+        )
+        store.commit(state)
+
+    def read_news(url, domains):
+        assert url == link
+        return b"missing", url
+
+    real_load = store.load
+    reads = []
+
+    def narrow(*keys):
+        assert keys, "A full snapshot in the processor can exhaust the memory limit"
+        reads.append(keys)
+        return real_load(*keys)
+
+    with (
+        patch.object(config, "key", return_value=None),
+        patch.object(publications, "fetch", side_effect=read_news),
+        patch.object(
+            publications, "article", return_value=dict(date=stamp, undated=False)
+        ),
+        patch.object(store, "load", side_effect=narrow),
+        patch.object(jobs.process_capture, "run", side_effect=AssertionError),
+        patch.object(jobs, "run_one", side_effect=AssertionError),
+    ):
+        jobs.execute(latest)
+    after = store.load()
+    item = next(n for n in after["news"] if n["url"] == link)
+    assert not item["undated"] and item["date"] == stamp
+    assert (
+        ("news", "sources") in reads
+        and ("news",) in reads
+        and ("docs", "queue") in reads
+    )
+    job = next(j for j in after["jobs"] if j["id"] == latest)
+    assert (
+        job["datesChecked"]
+        and job["classified"]
+        and job["extracted"]
+        and not job["errors"]
+    )
+    assert job["finished"] and job["done"] == keys and job["cost"] == 0
+    assert after["digests"][0]["day"] == after["digests"][0]["created"][:10]
+    assert after["digests"][0]["day"] in after[rko_history.CALENDAR]
+    for name, rows in old.items():
+        assert all(after[name][key] == value for key, value in rows.items())
+    assert store.load(*marker) == marker
+    print("Resumed test processor, limited news reads, index history and digest OK")
 
 
 def check_projections():

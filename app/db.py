@@ -1,6 +1,7 @@
 """Transactional collection store. Local fallback uses the same snapshot format."""
 
 import fcntl
+import hashlib
 import json
 import os
 import threading
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS capture_attempts (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     request_id text NOT NULL REFERENCES capture_requests(id), started_at timestamptz DEFAULT now(),
     finished_at timestamptz, error text);
+ALTER TABLE capture_attempts ADD COLUMN IF NOT EXISTS progress jsonb;
 CREATE INDEX IF NOT EXISTS capture_attempts_request ON capture_attempts(request_id);
 CREATE TABLE IF NOT EXISTS capture_blobs (
     digest text PRIMARY KEY, content bytea NOT NULL CHECK (octet_length(content) BETWEEN 1 AND 25000000),
@@ -131,6 +133,12 @@ def path():
     return store.ROOT
 
 
+def _snapshot_id(text):
+    # Keep equality checks for nested transactions without retaining a
+    # second Python string for every decoded multi-megabyte collection.
+    return hashlib.sha256(text.encode("utf-8")).digest()
+
+
 class Transaction:
     def __init__(self):
         self._local = threading.local()
@@ -186,7 +194,10 @@ class Transaction:
                 return dict(c.execute(query, params).fetchall())
         data = dict(local.conn.execute(query, params).fetchall())
         local.before.update(
-            {k: json.dumps(v, ensure_ascii=False) for k, v in data.items()}
+            {
+                k: _snapshot_id(json.dumps(v, ensure_ascii=False))
+                for k, v in data.items()
+            }
         )
         return data
 
@@ -196,12 +207,14 @@ class Transaction:
         if url():
             for k, v in data.items():
                 value = json.dumps(v, ensure_ascii=False, allow_nan=False)
-                if self._local.before.get(k) != value:
+                fingerprint = _snapshot_id(value)
+                if self._local.before.get(k) != fingerprint:
                     self._local.conn.execute(
                         "insert into radar values(%s,%s::jsonb) on conflict(collection) do update set payload=excluded.payload",
                         (k, value),
                     )
-                    self._local.before[k] = value
+                    self._local.before[k] = fingerprint
+                del value
         else:
             tmp = path() / "state.tmp"
             tmp.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False))

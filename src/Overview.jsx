@@ -21,7 +21,10 @@ import {
 
 import { Evidence, fileTarget } from "./Evidence";
 import { MarketBrief } from "./MarketBrief";
-import { NewsFilters, useNewsFilters, adjacentEvents } from "./NewsFilters";
+import { useNewsFilters, adjacentEvents } from "./useNewsFilters";
+import { deferred } from "./deferred";
+
+const NewsFilters = deferred(() => import("./NewsFilters"), "NewsFilters");
 
 function PackageDiscount({ price }) {
   const terms = price.priorMonth;

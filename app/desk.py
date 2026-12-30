@@ -47,6 +47,7 @@ def channel(s, keys, name, at):
         waiting = entry.get("deferred", 0)
         stats["fresh"] += int(fresh)
         stats["partial"] += int(fresh and status == "partial")
+        stats["withoutArticles"] += entry.get("withoutArticles", 0)
         stats["errors"] += unresolved
         stats["deferred"] += waiting
         stats["unknown"] += int(not attempted)
@@ -63,12 +64,22 @@ def channel(s, keys, name, at):
                 errors=unresolved,
                 deferred=waiting,
                 causes=observations.causes(check, name),
+                **(
+                    {"withoutArticles": entry["withoutArticles"]}
+                    if entry.get("withoutArticles")
+                    else {}
+                ),
             )
         )
     return dict(
         total=len(rows),
         fresh=stats["fresh"],
         partial=stats["partial"],
+        **(
+            {"withoutArticles": stats["withoutArticles"]}
+            if stats["withoutArticles"]
+            else {}
+        ),
         failed=stats["failed"],
         errors=stats["errors"],
         deferred=stats["deferred"],
@@ -178,6 +189,28 @@ def agent_state():
     return "unavailable"
 
 
+def capture_progress(value, now):
+    """Only render known operation codes, including during rolling upgrades."""
+    if not isinstance(value, dict):
+        return None
+    step, kind, transport = value.get("step"), value.get("kind"), value.get("transport")
+    if (
+        type(step) is not int
+        or not 0 < step < 1_000_000
+        or kind not in ("page", "press", "terms", "file", "catalog", "product", "rss")
+        or transport not in ("HTTP", "Chromium")
+    ):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value["at"])
+        if not stamp.tzinfo:
+            return None
+        elapsed = max(0, int((now - stamp).total_seconds()))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return dict(step=step, kind=kind, transport=transport, seconds=elapsed)
+
+
 def activity():
     """Poll just the job and collector phase. Never read the document corpus for a heartbeat."""
     at = observations.instant(store.now())
@@ -193,6 +226,9 @@ def activity():
                 pending = [
                     dict(
                         key=source,
+                        detail=capture_progress(progress, at)
+                        if started and not received
+                        else None,
                         phase="processing"
                         if received
                         else "collecting"
@@ -202,13 +238,13 @@ def activity():
                         .astimezone(store.TZ)
                         .isoformat(timespec="seconds"),
                     )
-                    for source, queued, started, received in c.execute(
+                    for source, queued, started, received, progress in c.execute(
                         """
-                    SELECT q.payload->>'source',q.created_at,a.started_at,r.received_at
+                    SELECT q.payload->>'source',q.created_at,a.started_at,r.received_at,a.progress
                     FROM capture_requests q LEFT JOIN capture_results r ON r.request_id=q.id
                     LEFT JOIN capture_receipts p ON p.request_id=q.id
                     LEFT JOIN LATERAL (
-                      SELECT started_at FROM capture_attempts a WHERE a.request_id=q.id
+                      SELECT started_at,progress FROM capture_attempts a WHERE a.request_id=q.id
                         AND a.finished_at IS NULL ORDER BY a.id DESC LIMIT 1
                     ) a ON true
                     WHERE q.payload->>'job'=%s AND p.request_id IS NULL
@@ -252,6 +288,10 @@ def compact(payload):
         areas.update(r["region"] for r in rows if r.get("region"))
         for r in rows:
             if r.get("approved") and r.get("regionSource") == "registration":
+                if r.get("bank") == "vtb" and "registration" in (
+                    r.get("proof") or {}
+                ).get("checked", ()):
+                    areas.update(regions.REGISTRATION)
                 areas.update(
                     (r.get("packagePrice") or {})
                     .get("registration", {})
@@ -267,6 +307,7 @@ def compact(payload):
             kind=d["kind"],
             active=d["active"],
             referenceOnly=d.get("referenceOnly", False),
+            attachments=d.get("attachments"),
             previous=d.get("previous"),
             changeType=d.get("changeType"),
             changeCount=len(d.get("changed", [])),
@@ -345,4 +386,41 @@ def pack_evidence(payload):
         ]
     if clauses:
         data["clauses"] = clauses
+    return data
+
+
+# Only the browser's desk view opts in. These keys are added by resolution
+# after projection. Never fold a decision, a changed amount, or different proof.
+DERIVED = frozenset({"observed", "bank", "sourceType", "digest", "source", "doc"})
+
+
+def pack_dashboard(payload):
+    packed = pack_evidence(payload)
+    if "rowLayout" in packed or "clauses" in payload:
+        return packed
+    positions = {}
+    for i, row in enumerate(packed["rows"]):
+        if row.get("approved") and row.get("id") and row.get("doc"):
+            key = (row["doc"], row["id"])
+            # Ambiguous identity must stay inline.
+            positions[key] = None if key in positions else i
+
+    def ref(doc, row):
+        if not row.get("approved") or not row.get("id"):
+            return row
+        index = positions.get((doc["id"], row["id"]))
+        if index is None:
+            return row
+        resolved = packed["rows"][index]
+        original = {k: v for k, v in resolved.items() if k not in DERIVED}
+        return index if to_json(row) == to_json(original) else row
+
+    # The dashboard renders live alerts. The complete historical digest
+    # including its frozen alerts is available via /api/digests.
+    data = dict(packed, rowLayout="desk-v2")
+    if isinstance(packed.get("digest"), dict):
+        data["digest"] = {k: v for k, v in packed["digest"].items() if k != "alerts"}
+    data["docs"] = [
+        dict(doc, rows=[ref(doc, row) for row in doc["rows"]]) for doc in packed["docs"]
+    ]
     return data

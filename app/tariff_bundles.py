@@ -133,6 +133,11 @@ def composition(row, terms, day):
         ] == "existing" else "Доступно только при открытии счёта"
     if terms.opened and terms.opened > day:
         return None, "Счёт ещё не открыт"
+    if row.get("registration") and terms.opened:
+        if terms.opened < date(2024, 4, 15):
+            return None, "Для ранней даты открытия нужна проверка льготы по карте ВТБ"
+        if periods(terms.opened, day) == 1:
+            return None, "В первом месяце ВТБ учитывает дату подключения пакета"
     if row["bank"] == "raif" and terms.opened and terms.opened < date(2022, 4, 6):
         return None, "Нужны условия для договора до 6 апреля 2022 года"
     code = next(

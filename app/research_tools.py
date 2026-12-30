@@ -1,7 +1,7 @@
 """Read-only tools shared by interactive, scheduled and background research."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -14,6 +14,7 @@ from . import (
     browser_grants,
     change_notes,
     exchange,
+    fee_watch,
     feed,
     indices,
     indices_api,
@@ -83,6 +84,7 @@ class Read(BaseModel):
     page: task_page.Page = ""
     scenario: Scenario | None = None
     portfolio: indices.Window | None = None
+    fee: fee_watch.Selection | None = None
     published: exchange.Published | None = None
     group: str = Field(default="", max_length=90)
 
@@ -462,7 +464,18 @@ def execute(request: Read):
             "Цены РКО исключены из исследования накоплений. Смотрите редакции условий выбранного продукта.",
         )
     service = agent.route(query, local=True).service
-    area = request.area or regions.question_area(query, data)
+    areas = (
+        {regions.canonical(request.area)}
+        if request.area
+        else regions.question_areas(query, data)
+    )
+    if len(areas) > 1:
+        return result(
+            [],
+            "",
+            "В запросе несколько регионов. Для сравнения РКО укажите один регион.",
+        )
+    area = next(iter(areas), "")
     segment = request.segment or (
         "ИП"
         if re.search(r"\bип\b", query, re.I)
@@ -481,7 +494,12 @@ def execute(request: Read):
         ]
         rows = change_notes.annotate(data, regions.group_events(scoped))
     else:
-        rows = store.active_rows(data, region=area, segment=segment)
+        day = store.now()[:10]
+        rows = store.active_rows(data, day, region=area, segment=segment)
+        if request.fee:
+            return fee_watch.read(
+                request.fee, selected, rows, banks, date.fromisoformat(day), cite
+            )
     for r in rows:
         if (
             r.get("bank") not in selected

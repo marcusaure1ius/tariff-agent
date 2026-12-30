@@ -102,6 +102,13 @@ def project(check, read):
                 message = evidence["bundleNote"] = exc.summary
             else:
                 message = "Файл получен, не разобран · " + type(exc).__name__
+        else:
+            if evidence.get("bundleNote"):
+                message = evidence["bundleNote"]
+                if failure := evidence.get("parseFailure"):
+                    result.setdefault("processingErrors", []).append(
+                        [item.url, failure]
+                    )
         result["files"].append(dict(url=item.url, **scope, **evidence))
         result["logs"].append([item.url, message])
     if check.catalog:

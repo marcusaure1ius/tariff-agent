@@ -552,6 +552,7 @@ function Scenario({ data }) {
 }
 
 function Timeline({ row }) {
+  const { bankName } = useApp();
   return (
     <section className="rsLog">
       <h3>Ход исследования</h3>
@@ -594,7 +595,23 @@ function Timeline({ row }) {
             {data.items.map((x, j) => (
               <Evidence key={j} item={x} />
             ))}
-            {data.count > data.items.length && (
+            {!!data.feeMore?.length && (
+              <details>
+                <summary>
+                  Остальные проверенные комиссии · {data.feeMore.length}
+                </summary>
+                {data.feeMore.map((item) => (
+                  <Evidence key={item.series} item={item} />
+                ))}
+              </details>
+            )}
+            {!!data.missingBanks?.length && (
+              <p>
+                Нет сопоставимых комиссий ·{" "}
+                {data.missingBanks.map(bankName).join(", ")}
+              </p>
+            )}
+            {data.count > data.items.length && !data.feeMore?.length && (
               <p>
                 Показаны первые {data.items.length} из {count(data.count)}. Для
                 более точной выборки укажите банк и продукт.

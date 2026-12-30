@@ -226,3 +226,82 @@ def test_follow_up_counts_old_requests_not_successes_and_preserves_queue_on_fail
     assert result["followUp"] == dict(
         previous=4, requested=2, retained=1, removed=1, added=1, waiting=2
     )
+
+
+@pytest.mark.parametrize(
+    "first, rendered, expected",
+    [([], [], 0), ([], [1], 1), ([1], [1], 1), ([1], [2], 2)],
+)
+def test_press_article_count_is_per_page_across_both_transports(
+    monkeypatch, first, rendered, expected
+):
+    def listing(numbers):
+        return (
+            "<main>Пресс-центр"
+            + "".join(
+                f'<a href="/news/{n}">Изменения в тарифах на ведение счёта для малого бизнеса {n}</a>'
+                for n in numbers
+            )
+            + "</main>"
+        )
+
+    url = "https://example.org/news/"
+    monkeypatch.setattr(crawl, "fetch", lambda u, d: (listing(first).encode(), u))
+    monkeypatch.setattr(
+        crawl.Browser, "visit", lambda self, u, *a: (listing(rendered), u, {})
+    )
+    state = dict(sources=[dict(bank="demo", name="Demo", kind="press", url=url)])
+    data = crawl.collect("demo", state, lambda *args: pytest.fail("file"))
+    assert len(data["press"]) == expected
+    assert not data["failed"]
+    [attempt] = data["attempts"]
+    assert attempt["storyLinks"] == expected
+    assert attempt["state"] == "ok"
+    data.update(date=NOW, pressCount=expected, attempts=[dict(attempt, at=NOW)])
+    previous = dict(freshness={"news": dict(lastSuccess=BEFORE)})
+    result = observations.update(data, previous, is_feed=False, tables=0)["news"]
+    assert result["status"] == ("checked" if expected else "empty")
+    assert result["lastSuccess"] == (NOW if expected else BEFORE)
+    assert result.get("withoutArticles", 0) == int(not expected)
+    assert not result["errors"]
+
+
+def test_navigation_cannot_make_an_empty_press_page_fresh():
+    from app import desk
+
+    data = dict(
+        date=NOW,
+        count=0,
+        pressCount=17,
+        attempts=[
+            dict(
+                url="https://example.org/press", kind="press", state="ok", storyLinks=0
+            ),
+        ],
+    )
+    previous = dict(freshness={"news": dict(lastSuccess=BEFORE)})
+
+    def check():
+        observations.update(data, previous, is_feed=False, tables=0)
+        return desk.channel(
+            dict(checks=dict(demo=data)), ["demo"], "news", datetime.fromisoformat(NOW)
+        )
+
+    result = check()
+    assert result["fresh"] == 0 and result["rows"][0]["lastSuccess"] == BEFORE
+    assert result["withoutArticles"] == 1 and result["errors"] == 0
+    data["attempts"].append(
+        dict(
+            url="https://example.org/business/news",
+            kind="press",
+            state="ok",
+            storyLinks=1,
+            at=NOW,
+        )
+    )
+    result = check()
+    assert result["fresh"] == result["partial"] == result["withoutArticles"] == 1
+    assert (
+        result["rows"][0]["withoutArticles"] == 1
+        and result["rows"][0]["lastSuccess"] == NOW
+    )

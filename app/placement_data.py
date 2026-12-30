@@ -512,8 +512,12 @@ def coverage(s, *, at=None, offers=(), evidence=None):
                     candidates=clues,
                     proof=[x["proof"] for x in signals],
                     materials=available,
+                    # The public summary has its own freshness and scope checks.
+                    # A missing annex suppresses the annex, never certifies the pair.
                     notice=placement_notices.notice(bank, product, by_bank[bank], now)
-                    if not terms and not signals and status == "review"
+                    if not terms
+                    and not signals
+                    and status in {"review", "waiting", "partial"}
                     else None,
                 )
             )

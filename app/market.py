@@ -397,7 +397,32 @@ def digest(s, at=None, partial=False):
 
 def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
     with store.LOCK:
-        s = store.load()
+        # Never retain the entire archive while calculating today's digest.
+        # The two index collections and prior checks are required to append
+        # observations and preserve warnings on editions seen in earlier runs.
+        from . import rko_history
+
+        s = store.load(
+            "sources",
+            "checks",
+            "check_history",
+            "docs",
+            "products",
+            "events",
+            "history",
+            "news",
+            "rulings",
+            "watch",
+            "queue",
+            "digests",
+            "custom_profiles",
+            "profile_prices",
+            "profile_history",
+            "profile_days",
+            "profile_insights",
+            rko_history.CALENDAR,
+            rko_history.OFFERS,
+        )
         data = digest(s, at, partial)
         if cutoff:
             data.update(cutoff=cutoff, outstanding=outstanding)

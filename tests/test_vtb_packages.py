@@ -5,8 +5,17 @@ from copy import deepcopy
 
 import pytest
 
-from app import official_pages, reading, resolution, store, verification
+from app import (
+    indices,
+    official_pages,
+    reading,
+    resolution,
+    rko_history,
+    store,
+    verification,
+)
 from app import vtb_packages as bank
+from app import vtb_portfolio as portfolio
 from app.capture_contract import identity
 
 DAY = "2026-12-28"
@@ -320,3 +329,180 @@ def test_blind_candidate_needs_both_a_link_and_the_matching_effective_date(
     )
     rows = list(editions.rko_rows("vtb", ref, b"test book", tmp_path))
     assert sum(f.auto for f in rows) == expected
+
+
+@pytest.fixture
+def approved(source, monkeypatch):
+    state, doc, pages = source
+    doc["title"] = "Учебное издание"
+    assert verification.reconcile(state, "vtb") == 12
+    monkeypatch.setattr(portfolio, "EDITIONS", {DAY: KEY})
+    monkeypatch.setattr(portfolio, "SECTIONS", portfolio.sections(pages))
+    return state, doc, pages
+
+
+def quote_at(state, region="Москва", profile="ip0", customer="existing", **terms):
+    q = indices.Query(
+        start=DAY,
+        end=DAY,
+        banks=["vtb"],
+        profile=profile,
+        terms=dict(region=region, customer=customer, **terms),
+    )
+    return indices.analysis(state, q)
+
+
+def test_index_enforces_full_month_and_two_separate_registration_groups(approved):
+    state, doc, _ = approved
+    rko_history.Capture(state, AT).finish()
+    ordinary = quote_at(state)
+    row = ordinary["detail"]["quotes"]["vtb"]
+    assert row["costs"]["cash"] == "805.00"  # card, tax and ATM minimum
+    assert row["total"] == "1812.00"
+    assert row["plan"] == "Самое важное"
+    assert len(ordinary["detail"]["options"]["vtb"]) == 3
+    assert len(row["evidence"]) == 1
+    proof = row["evidence"][0]
+    assert proof["start"] == DAY and proof["hash"] == doc["hash"]
+    assert "Москва" in proof["areas"] and "Севастополь" not in proof["areas"]
+    assert "регистрации" in proof["scopeNote"]
+    assert "Titl · B36" in proof["locs"]
+    assert "адрес" not in ordinary["selected"]["gaps"].get("vtb", "")
+    assert any("регистрация совпадает" in note for note in ordinary["notes"])
+    south = quote_at(state, "Севастополь")["detail"]["quotes"]["vtb"]
+    assert south["total"] == "4442.00"
+    assert south["costs"]["cash"] == "435.00"  # card, tax, and 1% of 13,000
+    assert south["plan"].endswith(". Юг")
+    assert south["evidence"][0]["areas"] == list(bank.AREA)
+    for unknown in ["Случайный город", "Россия"]:
+        assert "vtb" not in quote_at(state, unknown)["selected"]["values"]
+    for terms in [
+        dict(customer="new"),
+        dict(opened="2023-01-01"),
+        dict(opened="2026-12-08"),
+    ]:
+        assert "vtb" not in quote_at(state, **terms)["selected"]["values"]
+
+
+def test_all_portraits_keep_uncertain_person_transfers_out_of_the_rank(approved):
+    state, _, _ = approved
+    rko_history.Capture(state, AT).finish()
+    all_profiles = rko_history.BUILTINS
+    assert len(all_profiles) == 12
+    for code, profile in all_profiles.items():
+        result = quote_at(state, profile=code)
+        if profile["person"] > 150000:
+            assert "vtb" not in result["selected"]["values"]
+            assert result["selected"]["gaps"]["vtb"] == portfolio.ABOVE
+        else:
+            row = result["detail"]["quotes"]["vtb"]
+            assert row["costs"]["credit"] == "0"
+            assert len(row["costs"]) == len(result["labels"])
+    # 13 orders consume all 7 free payments in the synthetic tariff.
+    row = quote_at(state, profile="org1")["detail"]["quotes"]["vtb"]
+    assert row["costs"]["transfers"] == str(6 * 33)
+    assert row["costs"]["person"] == "33"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "date",
+        "future",
+        "amended",
+        "unreviewed",
+        "changed_text",
+        "lost_link",
+        "removed_proof",
+        "contradiction",
+        "inactive",
+    ],
+)
+def test_workbook_fails_closed_for_unproved_costs(approved, case):
+    state, doc, pages = approved
+    if case == "date":
+        doc["start"] = "2026-12-15"
+    elif case == "future":
+        doc["date"] = "2026-12-29"
+    elif case == "amended":
+        doc["hash"] = "2" * 64
+    elif case == "unreviewed":
+        doc["rows"][0]["status"] = "rejected"
+    elif case == "changed_text":
+        pages["1_4 · строка 200"] = "Иная стоимость карты"
+    elif case == "lost_link":
+        state["checks"]["vtb"]["pageIds"] = []
+    elif case == "removed_proof":
+        for row in doc["rows"]:
+            row.pop("proof", None)
+    elif case == "contradiction":
+        state["docs"].append(dict(doc, id="6" * 32, hash="7" * 64))
+    else:
+        doc["active"] = False
+    assert portfolio.edition(state, DAY) is None
+    rko_history.Capture(state, AT).finish()
+    assert not state[rko_history.OFFERS]
+
+
+def test_approved_pair_must_match_stored_cells_and_original_decision(approved):
+    state, doc, _ = approved
+    row = next(r for r in doc["rows"] if r.get("cell") == "E168")
+    row["amount"] += 1
+    _, _, packages = portfolio.edition(state, DAY)
+    assert len(packages) == 5 and all(n != 140 for n, _, _ in packages)
+    rko_history.Capture(state, AT).finish()
+    assert quote_at(state)["detail"]["quotes"]["vtb"]["plan"] == "Всё включено"
+    state["checks"]["vtb"]["pageIds"] = []
+    # The historical observation still has its evidence, including the start.
+    assert quote_at(state)["detail"]["quotes"]["vtb"]["starts"] == DAY
+
+
+def test_registration_catalogue_selects_exactly_one_zone_in_matrix_and_index(approved):
+    from app import indices_api, regions, territories
+
+    state, _, _ = approved
+    rko_history.Capture(state, AT).finish()
+    labels = set(territories.LABELS)
+    listed = indices_api.catalogue()["regions"]
+    assert len(labels) == 89 and set(bank.AREA) < labels <= set(listed)
+    assert "Ненецкий автономный округ" in labels and "Архангельская область" in labels
+    for name in sorted(labels):
+        zone = bank.SOUTH if name in bank.AREA else bank.MAIN
+        assert regions.canonical(name.upper()) == name
+        assert regions.question_areas("Регион " + name, {}) == {name}
+        quotes = quote_at(state, name)["detail"]["options"]["vtb"]
+        assert len(quotes) == 3 and {q["registration"]["zone"] for q in quotes} == {
+            zone
+        }
+        rows, _ = resolution.view(state, DAY, name)
+        assert len(rows) == 6 and {row["region"] for row in rows} == {zone}
+    assert portfolio.registration_scope({"zone": "unknown"}) == []
+    for url in ("Россия", "Регион неизвестен", "Крымская область"):
+        assert not resolution.view(state, DAY, url)[0]
+        assert not quote_at(state, url)["detail"]["quotes"]
+
+
+@pytest.mark.parametrize(
+    ("text", "place"),
+    [
+        ("в Московской области", "Московская область"),
+        ("Банк «Санкт-Петербург» в Севастополе", "Севастополь"),
+        ("в Ярославле", "Ярославль"),
+        ("в Краснодарском крае", "Краснодарский край"),
+        ("в Ханты-Мансийском автономном округе", "Ханты-Мансийский автономный округ"),
+        ("по всей России", "Россия"),
+        ("в Ненецком автономном округе", "Ненецкий автономный округ"),
+        ("г. Нижний Новгород", "Нижний Новгород"),
+        ("в Удмуртии", "Удмуртская Республика"),
+        ("в Татарстане", "Республика Татарстан"),
+        ("в Крыму", "Республика Крым"),
+        ("выбор между Москвой и Казанью", ""),
+        ("для Москвы и Казани", ""),
+        ("Банк Санкт-Петербург", ""),
+        ("в городе Московский", ""),
+    ],
+)
+def test_prompt_keeps_regions_distinct_from_bank_names_and_cities(text, place):
+    from app import regions
+
+    assert regions.question_area(text, {}) == place

@@ -122,13 +122,14 @@ def links(bank, html, source):
     return {k: v for k, v in result.items() if market.product_ok(v)}
 
 
-def collect(bank, browser):
+def collect(bank, browser, *, on_step=lambda *a: None):
     base = CATALOGS[bank].rstrip("/") + "/"
     urls = [MAPS[bank], *(base + slug for slug in HUBS[bank])]
     pages = {}
     logs = []
     failures = []
     for url in urls:
+        on_step("catalog", "Chromium")
         try:
             html, final, _ = browser.visit(url)
             found = links(bank, html, final)
@@ -158,9 +159,9 @@ def collect(bank, browser):
     )
 
 
-def fetch_catalog(bank):
+def fetch_catalog(bank, *, on_step=lambda *a: None):
     with Browser([urlsplit(CATALOGS[bank]).hostname.removeprefix("www.")]) as browser:
-        return collect(bank, browser)
+        return collect(bank, browser, on_step=on_step)
 
 
 def refresh(bank):

@@ -52,18 +52,54 @@ export function regionLabel(row) {
 }
 
 export function restoreEvidence(data) {
-  if (!data?.clauses) return data;
+  const desk = data?.rowLayout === "desk-v2";
+  if (!data?.clauses && !desk) return data;
   const { clauses, ...out } = data;
+  if (desk) delete out.rowLayout;
   function expand(row) {
     if (!Object.hasOwn(row, "clauseRef")) return row;
     const { clauseRef, ...item } = row;
-    if (!Number.isInteger(clauseRef) || clauseRef < 0 || !clauses[clauseRef]) {
+    if (
+      !Number.isInteger(clauseRef) ||
+      clauseRef < 0 ||
+      !clauses?.[clauseRef]
+    ) {
       throw Error("Часть условий не загрузилась. Обновите страницу.");
     }
     return { ...clauses[clauseRef], ...item };
   }
   out.rows = data.rows.map(expand);
   if (data.docs)
-    out.docs = data.docs.map((d) => ({ ...d, rows: d.rows.map(expand) }));
+    out.docs = data.docs.map((d) => ({
+      ...d,
+      rows: d.rows.map((r) => {
+        if (!desk || (r && typeof r === "object" && !Array.isArray(r)))
+          return expand(r);
+        const source = out.rows[r];
+        if (
+          !Number.isInteger(r) ||
+          r < 0 ||
+          !d.id ||
+          !source?.approved ||
+          !source.id ||
+          source.doc !== d.id
+        ) {
+          throw Error(
+            "Часть условий документа не загрузилась. Обновите страницу.",
+          );
+        }
+        const original = { ...source };
+        for (const k of [
+          "observed",
+          "bank",
+          "sourceType",
+          "digest",
+          "source",
+          "doc",
+        ])
+          delete original[k];
+        return original;
+      }),
+    }));
   return out;
 }

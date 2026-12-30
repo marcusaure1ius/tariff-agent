@@ -67,7 +67,9 @@ export async function api(path, body, signal) {
   const binding = accountId ? { "X-Radar-Account": accountId } : {};
   const compact =
     path === "state?view=desk" || (path === "compare" && body?.detail);
-  if (compact) binding["X-Radar-Layout"] = "clauses-v1";
+  if (compact)
+    binding["X-Radar-Layout"] =
+      path === "state?view=desk" ? "desk-v2" : "clauses-v1";
   const isForm = body instanceof FormData || body instanceof Blob;
   const resp = await fetch(
     "/api/" + path,

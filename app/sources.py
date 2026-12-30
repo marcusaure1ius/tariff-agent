@@ -184,7 +184,8 @@ COLLECTIONS.update(
         "https://uralsib.ru/api/directory-engine/files/rates/102-661_1_pdvo7qc3.xlsx": "Тарифы РКО ЮЛ и ИП с 30.11.2026"
     },
     fora={
-        "https://www.forabank.ru/user-upload/rko-fayly/tarif-fora-vse-vklyucheno.pdf": "Фора · Всё включено"
+        "https://www.forabank.ru/user-upload/rko-fayly/tarif-fora-vse-vklyucheno.pdf": "Фора · Всё включено",
+        "https://www.forabank.ru/user-upload/rko-fayly/tarif-fora-udachny.pdf": "Фора · Удачный",
     },
     sovcom={"https://sovcombank.ru/document/17708": "Тарифный план Базовый"},
 )

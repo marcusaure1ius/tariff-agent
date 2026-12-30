@@ -732,3 +732,32 @@ textarea {
     display: none;
   }
 }
+
+.archiveText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.archiveText label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.archiveText input {
+  min-width: 0;
+  max-width: 100%;
+}
+.archiveText details {
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+.archiveText summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.archiveText > small {
+  margin-bottom: 12px;
+}
+.archiveText .hint {
+  margin: 6px 0 12px;
+}

@@ -1,9 +1,96 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM || undefined,
 });
+// A clean CI checkout has no private monitoring reports. Render an isolated
+// fixture in memory as well as checking the operator's unchanged dashboard.
+const fixture = async (width, height) => {
+  const doc = await readFile("planning/index.html", "utf8");
+  const marker =
+    /<script id="snapshot" type="application\/json">([\s\S]*?)<\/script>/;
+  const [, json] = doc.match(marker);
+  const data = JSON.parse(json);
+  data.github = {
+    monitoring: {
+      day: "2026-12-30",
+      at: "2026-12-30T09:30:00+03:00",
+      changed: true,
+      stats: {
+        activeDocs: 348,
+        onDate: 456,
+        questions: 2,
+        missingCitations: 3,
+      },
+      digest: {
+        partial: true,
+        clock: "09:00:24",
+        outstanding: 0,
+        needsCheck: 14,
+      },
+      runs: [
+        {
+          slot: "06:00",
+          minutes: 43,
+          seconds: 42,
+          build: "a".repeat(12),
+          status: "partial",
+          errors: 56,
+          collectorOom: 1,
+          processorRestart: "06:42:39",
+          attempted: 169,
+          total: 170,
+          read: 113,
+          missing: 0,
+          deferred: 1,
+          tariffs: 14,
+          news: 12,
+          feeds: 3,
+          avoided: 1743,
+          load: { idle: 10.157, active: 12.105, matched: 5, total: 5 },
+        },
+        { slot: "12:00" },
+      ],
+    },
+  };
+  const test = await browser.newPage({ viewport: { width, height } });
+  test.setDefaultTimeout(3500);
+  test.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await test.setContent(
+      doc.replace(marker, (tag) =>
+        tag.replace(json, () =>
+          JSON.stringify(data).replaceAll("<", "\\u003c"),
+        ),
+      ),
+    );
+    const trial = test.locator(".monitoring");
+    assert.equal(await trial.locator(".stageRun").count(), 2);
+    assert.equal(await trial.locator(".unseen").innerText(), "Пока нет отчёта");
+    assert.match(await trial.innerText(), /Ошибок · 56/);
+    assert.match(
+      await trial.locator(".processorIncident").innerText(),
+      /06:42:39.+перезапустился.+06:00/,
+    );
+    assert.match(await trial.innerText(), /Без попытки · 1/);
+    assert.match(
+      await trial.locator(".memoryIncident").innerText(),
+      /06:00.+памяти.+не пройдена/,
+    );
+    assert.equal(await trial.locator(".loadResult:visible").count(), 0);
+    await trial.locator("summary").click();
+    assert.match(await trial.locator(".loadResult").innerText(), /5 из 5/);
+    assert.match(
+      await trial.locator(".digestResult").innerText(),
+      /в работе · 0.+повторной проверки · 14/,
+    );
+    assert.ok(await trial.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  } finally {
+    await test.close();
+  }
+};
 const page = await browser.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
@@ -13,6 +100,7 @@ try {
     [1400, 920],
     [390, 840],
   ]) {
+    await fixture(width, height);
     await page.setViewportSize({ width, height });
     await page.goto(
       process.env.BOARD_URL || pathToFileURL("planning/index.html").href,
@@ -28,10 +116,10 @@ try {
     }
     const tech = page.locator(".technical");
     if (await tech.count()) {
-      assert.equal(await tech.locator(".grade").count(), 28);
+      assert.equal(await tech.locator(".grade").count(), 29);
       assert.equal(
         await tech.locator(".score").innerText(),
-        (await tech.locator(".grade.ok").count()) + " / 28",
+        (await tech.locator(".grade.ok").count()) + " / 29",
       );
       assert.equal(await tech.locator("tbody tr").count(), 5);
       await tech.locator("summary").first().click();
@@ -41,8 +129,30 @@ try {
       );
       await tech.locator("summary").first().click();
     }
-    if (process.env.PREVIEW)
+    const trial = page.locator(".monitoring");
+    if (await trial.count()) {
+      assert.ok(await trial.locator(".stageRun").count());
+      assert.equal(await trial.locator(".runMeta:visible").count(), 0);
+      const toggle = trial.locator("summary");
+      await toggle.click();
+      assert.equal(
+        await trial.locator(".runMeta:visible").count(),
+        await trial.locator(".runScale").count(),
+      );
+      assert.equal(
+        await trial.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        true,
+      );
+      if (process.env.PREVIEW)
+        await trial.screenshot({
+          path: ".local/reports/trial-" + width + ".png",
+        });
+      await toggle.click();
+    }
+    if (process.env.PREVIEW) {
+      await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: ".local/reports/board-" + width + ".png" });
+    }
     for (const view of ["map", "board", "releases", "overview"]) {
       await page.locator("nav [data-view=" + view + "]").click();
       assert.ok(
@@ -75,10 +185,10 @@ try {
         }
         const tech = page.locator(".technical");
         if (await tech.count()) {
-          assert.equal(await tech.locator(".grade").count(), 28);
+          assert.equal(await tech.locator(".grade").count(), 29);
           assert.equal(
             await tech.locator(".score").innerText(),
-            (await tech.locator(".grade.ok").count()) + " / 28",
+            (await tech.locator(".grade.ok").count()) + " / 29",
           );
           assert.equal(await tech.locator("tbody tr").count(), 5);
           await tech.locator("summary").first().click();

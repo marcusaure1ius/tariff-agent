@@ -1,9 +1,11 @@
 """Public HTTP(S) pages only. Keep page state isolated between banks."""
 
+import gc
 import ipaddress
 import os
 import re
 import socket
+import time
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -47,15 +49,36 @@ class Browser:
         self.domains = domains
         self.manager = None
         self.bank_client = None
+        self._begin_page()
+
+    def _begin_page(self):
+        self.deadline = time.monotonic() + 40
+        self.remaining = 2 * MAX_BYTES
+        self.truncated = False
+
+    def _exhausted(self):
+        if time.monotonic() >= self.deadline or self.remaining < 0:
+            self.truncated = True
+        return self.truncated
 
     def __enter__(self):
         return self
 
+    def _retire(self):
+        # Playwright keeps network bodies and JS state in its driver beyond
+        # page.close(). Drop the driver between independent public pages.
+        manager, self.manager = self.manager, None
+        self.browser = self.ctx = None
+        if manager:
+            manager.stop()
+
     def __exit__(self, *args):
-        if self.manager:
-            self.manager.stop()
-        if self.bank_client:
-            self.bank_client.close()
+        try:
+            self._retire()
+        finally:
+            if self.bank_client:
+                self.bank_client.close()
+                self.bank_client = None
 
     def verified(self, route):
         """Fetch bank resources through the same checked TLS client as direct downloads."""
@@ -64,6 +87,8 @@ class Browser:
         from .collect import trusted
 
         request = route.request
+        if self._exhausted():
+            return route.abort()
         if not self.bank_client:
             self.bank_client = httpx.Client(
                 verify=bank_tls.context(True), follow_redirects=False, timeout=10
@@ -82,11 +107,17 @@ class Browser:
                     if not valid_url(target) or not trusted(target, self.domains):
                         return route.abort()
                     public(target)
+                # A rejection is already a complete result. In particular, do
+                # not retain or execute a large HTML error page in the driver.
+                if response.status_code >= 400:
+                    return route.fulfill(status=response.status_code, body=b"")
                 body = bytearray()
                 for chunk in response.iter_bytes(65536):
-                    body.extend(chunk)
-                    if len(body) > MAX_BYTES:
+                    self.remaining -= len(chunk)
+                    if self._exhausted() or len(body) + len(chunk) > MAX_BYTES:
+                        self.truncated = True
                         return route.abort()
+                    body.extend(chunk)
                 fields = {
                     k: v
                     for k, v in response.headers.items()
@@ -134,7 +165,8 @@ class Browser:
         def guard(route):
             r = route.request
             if (
-                r.method not in ("GET", "HEAD")
+                self._exhausted()
+                or r.method not in ("GET", "HEAD")
                 or r.resource_type in ("font", "image", "media", "websocket")
                 or not valid_url(r.url)
                 or not permitted(urlsplit(r.url).hostname)
@@ -148,6 +180,20 @@ class Browser:
         self.ctx.route("**/*", guard)
 
     def visit(self, url, region="", segment=""):
+        # Reclaim cycles left by the HTML parsers before starting Chromium.
+        gc.collect()
+        self._begin_page()
+        try:
+            result = self._visit(url, region, segment)
+            if self.truncated:
+                raise ValueError("Превышен лимит загрузки страницы")
+            return result
+        finally:
+            self._retire()
+            if self.bank_client:
+                self.bank_client.cookies.clear()
+
+    def _visit(self, url, region, segment):
         from .collect import trusted
 
         public(url)
@@ -249,24 +295,34 @@ class Browser:
                     pass
             p.wait_for_timeout(700)
             files = {}
+            left = MAX_BYTES
             for d in downloads:
                 if (
-                    trusted(d.url, self.domains)
+                    d.url not in files
+                    and trusted(d.url, self.domains)
                     and (path := d.path())
-                    and path.stat().st_size <= MAX_BYTES
                 ):
+                    if path.stat().st_size > left:
+                        raise ValueError("Превышен лимит вложений страницы")
                     files[d.url] = path.read_bytes()
+                    left -= len(files[d.url])
             for r in captures:
+                if r.status != 200 or r.url in files:
+                    continue
                 try:
-                    if (
-                        int(r.headers.get("content-length", "0")) <= MAX_BYTES
-                        and r.status == 200
-                    ):
-                        content = r.body()
-                        if len(content) <= MAX_BYTES:
-                            files[r.url] = content
-                except (ValueError, Error):
-                    pass
+                    size = int(r.headers.get("content-length", "0"))
+                except ValueError:
+                    continue
+                if size > left:
+                    raise ValueError("Превышен лимит вложений страницы")
+                try:
+                    content = r.body()
+                except Error:
+                    continue
+                if len(content) > left:
+                    raise ValueError("Превышен лимит вложений страницы")
+                files[r.url] = content
+                left -= len(content)
             return p.content(), p.url, files
         finally:
             p.close()

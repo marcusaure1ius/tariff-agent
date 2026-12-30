@@ -334,3 +334,36 @@ def test_previews_are_reproducible_until_the_daily_observation_is_published(
     assert published.preview is None
     assert published.series[-1].observed == DAY2 + "T09:30:00+03:00"
     assert published.series[-1].values["alfa"].total == "1170.00"
+
+
+@pytest.mark.parametrize("mode", ["fixed", "best"])
+def test_single_competitor_is_not_presented_as_market_or_history_on_base_day(mode):
+    s = data()
+    add(s, DAY1, "vtb", 1250)
+    add(s, DAY2, "vtb", 1500)
+    initial = indices.analysis(s, query(on=DAY1, mode=mode))
+    assert initial["selected"]["market"]["index"] == "100.00"
+    note = " ".join(initial["notes"])
+    assert "начало периода" in note and "один конкурент — ВТБ" in note
+    assert "сохранилась" not in note and "обе даты" not in note
+    final = indices.analysis(s, query(mode=mode))
+    assert final["selected"]["market"]["index"] == "120.00"
+    assert final["selected"]["market"]["delta"] == "250.00"
+    assert "один конкурент — ВТБ" in " ".join(final["notes"])
+    assert "Медиана" not in " ".join(final["notes"])
+
+
+def test_unrounded_movement_survives_rounded_index_and_missing_base():
+    s = data()
+    for bank in ("sber", "vtb"):
+        add(s, DAY2, bank, 100001)
+    gaps = indices.analysis(s, query())
+    assert "Нет исходной точки" in " ".join(gaps["notes"])
+    assert "Изменился состав" not in " ".join(gaps["notes"])
+    for bank in ("sber", "vtb"):
+        add(s, DAY1, bank, 100000)
+    report = indices.analysis(s, query())
+    assert report["selected"]["market"]["index"] == "100.00"
+    assert "изменилась на 1,00 ₽" in " ".join(report["notes"])
+    only = indices.analysis(s, query(end=DAY1))
+    assert "сохранилась" not in " ".join(only["notes"])

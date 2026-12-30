@@ -32,6 +32,13 @@
 .monitorActive {
   color: var(--positive);
 }
+.captureStep {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
 .monitorMetrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

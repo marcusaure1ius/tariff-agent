@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 
-from . import comparison_groups, indices, regions, research_tools, sources
+from . import comparison_groups, fee_watch, indices, regions, research_tools, sources
 from .model_gateway import Strict
 from .research_plan import Request
 from .savings import Amount, Clock, Currency, DayCount, Rate, Scenario
@@ -88,14 +88,17 @@ class Condition(Strict):
         "rank",
         "rate_above",
         "rate_below",
+        "fee_above",
+        "fee_below",
         "page_minimum",
         "page_rate",
     ] = "changed"
     bank: Bank | None = None
+    fee: fee_watch.Selection | None = None
     threshold: Decimal = Field(
         default=Decimal(3),
         ge=0,
-        le=10000,
+        lt=1000000,
         max_digits=10,
         decimal_places=4,
         allow_inf_nan=False,
@@ -103,6 +106,13 @@ class Condition(Strict):
 
     @model_validator(mode="after")
     def coherent(self):
+        if self.kind in fee_watch.KINDS:
+            if not self.fee or self.bank or not self.fee.valid(self.threshold):
+                raise ValueError(
+                    "Укажите услугу РКО и порог в её единицах. Банки выбираются в составе сравнения."
+                )
+        elif self.fee or self.threshold > 10000:
+            raise ValueError("Проверьте вид и порог наблюдения")
         if self.kind in {"rank", "rate_below", "rate_above"} and not self.bank:
             raise ValueError("Укажите банк для наблюдения")
         if self.kind == "rank" and not (
@@ -166,6 +176,11 @@ class Task(Strict):
         if self.portfolio:
             if self.products != ["rko"] or self.portfolio.through:
                 raise ValueError("В заданиях выберите РКО и окно на дату запуска")
+            if (
+                self.area
+                and regions.canonical(self.area) != self.portfolio.terms.region
+            ):
+                raise ValueError("Регион задания расходится с регионом расчёта")
             self.portfolio.query(self.banks, self.group, date.today())
         if self.browser and len(self.banks) != 1:
             raise ValueError("Для поиска в браузере выберите один банк")
@@ -186,6 +201,8 @@ class Task(Strict):
                 raise ValueError("Для наблюдения нужны повторные проверки")
             if c.kind in {"page_minimum", "page_rate"} and not self.page:
                 raise ValueError("Укажите страницу для наблюдения за условием")
+            if c.fee and (self.products != ["rko"] or self.portfolio):
+                raise ValueError("Для порога комиссии выберите только РКО без индекса")
             if c.bank and self.banks and c.bank not in self.banks:
                 raise ValueError("Добавьте отслеживаемый банк в выборку")
             if c.kind in {"rank", "rate_above", "rate_below"}:
@@ -209,6 +226,8 @@ class Task(Strict):
     def required(self, product):
         chosen = list(self.sources)
         if self.condition:
+            if self.condition.fee:
+                chosen.insert(0, "rates")
             if not self.portfolio and self.condition.kind in (
                 "rank",
                 "rate_above",
@@ -262,6 +281,7 @@ class Task(Strict):
                 area=self.area,
                 segment=self.segment,
                 readers=self.required(product),
+                fee=self.condition.fee if self.condition else None,
                 scenario=scenario,
                 group=self.group,
                 portfolio=self.portfolio.model_copy(
@@ -283,9 +303,15 @@ class Task(Strict):
                 skill=self.skill or "",
                 independent=True,
                 market=bool(
-                    self.condition and self.condition.kind == "rank" and not self.banks
+                    self.condition
+                    and (self.condition.kind == "rank" or self.condition.fee)
+                    and not self.banks
                 ),
             )
+
+
+class AreaError(ValueError):
+    """Safe regional guidance, without the original user text."""
 
 
 class Prompt(Strict):
@@ -301,6 +327,9 @@ def interpret(text, now):
         r"\bрко\b|тариф\w* (?:по |на )?(?:сняти|перевод|платеж)|расчетн\w+ счет", q
     ):
         products.insert(0, "rko")
+    bound = fee_watch.parse(q, text)
+    if bound and not products:
+        products = ["rko"]
     banks = research_tools.banks_for(q, sources.BANKS)
     group, cohort = comparison_groups.match(q)
     terms = {}
@@ -360,7 +389,8 @@ def interpret(text, now):
     elif m := re.search(r"\bв ([01]?\d|2[0-3])\s*час\w*\s+([0-5]?\d)\s*мин\w*\b", q):
         when["clock"] = f"{int(m[1]):02d}:{int(m[2]):02d}"
     elif m := re.search(
-        r"\bв ([01]?\d|2[0-3])(?:\s*час\w*|\s+утра|\s+вечера|\s+мск)(?!\w)", q
+        r"\bв ([01]?\d|2[0-3])(?:\s*час\w*|\s+утра|\s+вечера|\s+мск|\s+по москве)(?!\w)",
+        q,
     ):
         hour = int(m[1])
         when["clock"] = (
@@ -374,13 +404,28 @@ def interpret(text, now):
             when["day"] = date(int(m[3]), int(m[2]), int(m[1]))
         elif "завтра" in q or "сегодня" in q or "clock" in when:
             when["day"] = today + timedelta(days=int("завтра" in q))
+    areas = regions.question_areas(text, {"docs": []})
+    area = next(iter(areas)) if len(areas) == 1 else ""
+    if "rko" in products and len(areas) > 1:
+        raise AreaError(
+            "Выберите один регион для РКО или создайте отдельное задание для каждого региона"
+        )
     portfolio = None
     if products == ["rko"] and re.search(
         r"индекс|стоимость (?:обслуживания|месяца)|место в рейтинг", q
     ):
+        if not area and re.search(
+            r"\b(?:регион|город|области|крае|округе|республике|регионам|россии)\b", q
+        ):
+            raise AreaError("Уточните регион индекса в редакторе задания")
         portfolio = indices.Window(
             profile="org0" if terms.get("eligible") == "company" else "ip0",
-            terms={"region": regions.question_area(text, {"docs": []}) or "Москва"},
+            terms={
+                "region": area or "Москва",
+                "customer": "new"
+                if re.search(r"\bнов\w+ клиент|при открытии", q)
+                else "existing",
+            },
             mode="fixed" if "фиксирован" in q else "best",
             days=30,
         )
@@ -392,7 +437,10 @@ def interpret(text, now):
         if not when.get("kind"):
             when = {"kind": "event"}
         condition = {"kind": "news" if "новост" in q else "changed"}
-        if portfolio or (len(products) == 1 and products[0] in sources.DIRECTIONS):
+        if bound and products == ["rko"] and not portfolio and not page:
+            condition = bound
+            terms = {}
+        elif portfolio or (len(products) == 1 and products[0] in sources.DIRECTIONS):
             if m := re.search(r"(?:топ[ -]?(\d+)|тройк|пятерк|десятк)", q):
                 condition = dict(
                     kind="rank",
@@ -444,7 +492,7 @@ def interpret(text, now):
         when=when,
         condition=condition,
         page=page,
-        area=regions.question_area(text, {"docs": []}),
+        area=area,
         segment="ИП"
         if re.search(r"\bип\b", q)
         else "ЮЛ"

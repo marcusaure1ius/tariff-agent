@@ -99,18 +99,27 @@ export function Documents() {
             </b>
             <small>
               {date(d.date, true)} · {d.kind.toUpperCase()} ·{" "}
-              {d.active
-                ? "Подтверждено " +
-                  d.rows.filter((r) => r.approved).length +
-                  " из " +
-                  (d.rowCount ?? d.rows.length)
-                : "Архив"}
-              {d.changeType === "layout"
-                ? " · Содержание совпадает"
-                : d.previous
-                  ? " · На перепроверке страниц или строк " +
-                    (d.changeCount ?? d.changed?.length ?? 0)
-                  : ""}
+              {d.active && d.kind === "zip"
+                ? d.attachments
+                  ? "Для справки · прочитано " +
+                    d.attachments.read +
+                    " из " +
+                    d.attachments.total
+                  : "Справочные материалы"
+                : d.active
+                  ? "Подтверждено " +
+                    d.rows.filter((r) => r.approved).length +
+                    " из " +
+                    (d.rowCount ?? d.rows.length)
+                  : "Архив"}
+              {d.kind === "zip"
+                ? ""
+                : d.changeType === "layout"
+                  ? " · Содержание совпадает"
+                  : d.previous
+                    ? " · На перепроверке страниц или строк " +
+                      (d.changeCount ?? d.changed?.length ?? 0)
+                    : ""}
             </small>
           </span>
           <ChevronRight size={18} />
@@ -166,6 +175,100 @@ export function UploadPanel({ bank: initial }) {
     </Panel>
   );
 }
+function ArchiveText({ doc }) {
+  const [status, setStatus] = useState("");
+  const [parts, setParts] = useState(null);
+  const [query, search] = useState("");
+  const [limit, more] = useState(12);
+  const norm = (s) =>
+    s.toLowerCase().replaceAll("ё", "е").replace(/\s+/g, " ").trim();
+  const needle = norm(query);
+  const visible = parts?.filter(
+    ([loc, text]) => !needle || norm(loc + " " + text).includes(needle),
+  );
+  const summary = doc.attachments;
+  async function open() {
+    setStatus("Загружаю текст…");
+    try {
+      const pages = await api("text/" + encodeURIComponent(doc.id));
+      setParts(Object.entries(pages));
+      setStatus("");
+    } catch {
+      setStatus("Текст пока недоступен. Повторите попытку.");
+    }
+  }
+  return (
+    <section className="archiveText" aria-label="Содержимое архива">
+      <h3>Справочные материалы</h3>
+      {summary && (
+        <p>
+          Прочитано {summary.read} из {summary.total} ·{" "}
+          {Object.entries(summary.formats)
+            .map(([fmt, n]) => fmt + " × " + n)
+            .join(", ")}
+        </p>
+      )}
+      {summary?.total > summary?.read && (
+        <p className="hint">
+          Пропущено ·{" "}
+          {Object.entries(summary.skipped)
+            .map(([kind, n]) => kind + " × " + n)
+            .join(", ")}
+        </p>
+      )}
+      <p className="hint">
+        У вложений могут отличаться сроки и условия. Для расчётов нужен
+        отдельный подтверждённый сборник.
+      </p>
+      {!parts && (
+        <button
+          type="button"
+          className="link"
+          onClick={open}
+          disabled={status === "Загружаю текст…"}
+        >
+          Читать текст вложений
+        </button>
+      )}
+      <span role="status">{status}</span>
+      {parts && (
+        <>
+          <label>
+            Поиск по вложениям
+            <input
+              type="search"
+              value={query}
+              placeholder="Слово или фраза"
+              onChange={(e) => {
+                search(e.target.value);
+                more(12);
+              }}
+            />
+          </label>
+          <small aria-live="polite">
+            Найдено фрагментов · {visible.length}
+          </small>
+          {visible.slice(0, limit).map(([loc, text]) => (
+            <details key={loc}>
+              <summary>{loc}</summary>
+              <pre>{text}</pre>
+            </details>
+          ))}
+          {visible.length > limit && (
+            <button
+              className="link"
+              type="button"
+              onClick={() => more(limit + 12)}
+            >
+              Ещё фрагменты · {Math.min(12, visible.length - limit)}
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function DocumentPanel({ id }) {
   const { db, bankName, show } = useApp();
   const [detail, setDetail] = useState(null);
@@ -204,7 +307,9 @@ export function DocumentPanel({ id }) {
       </div>
       <div className="flex">
         <External href={"/api/file/" + id}>
-          Открыть {d.kind.toUpperCase()}
+          {d.kind === "zip"
+            ? "Скачать исходный ZIP"
+            : "Открыть " + d.kind.toUpperCase()}
         </External>
         {d.url && <External href={d.url}>Сайт банка</External>}
         {d.origins
@@ -215,12 +320,7 @@ export function DocumentPanel({ id }) {
             </External>
           ))}
       </div>
-      {d.kind === "zip" && (
-        <p className="hint">
-          PDF из архива сохранены по отдельности в тексте. У каждого документа
-          свои сроки и условия. Для проверки ставки нужен отдельный сборник.
-        </p>
-      )}
+      {d.kind === "zip" && <ArchiveText doc={d} key={d.id} />}
       {d.directions && (
         <p className="hint">
           Материал по накоплениям. Комиссии РКО по этому документу не
@@ -244,7 +344,7 @@ export function DocumentPanel({ id }) {
           <External href={"/api/file/" + d.previous}>
             Предыдущая версия
           </External>
-          {d.changeType === "layout" ? (
+          {d.kind === "zip" ? null : d.changeType === "layout" ? (
             <p>Файл обновился. Содержание совпадает с предыдущей версией.</p>
           ) : (
             <p>Требуют сверки · {d.changed.join(", ") || "нет"}</p>
@@ -263,43 +363,45 @@ export function DocumentPanel({ id }) {
             Добавить условие из текста
           </Btn>
         )}
-      <div>
-        <h3>{d.active ? "Сопоставление услуг" : "Архивная версия"}</h3>
-        {d.rows
-          .filter((r) => r.status !== "rejected")
-          .map((r) => (
-            <button
-              className="line flex"
-              key={r.id}
-              onClick={() =>
-                show(
-                  r.approved || !d.active
-                    ? { type: "rate", row: { ...r, bank: d.bank, doc: id } }
-                    : { type: "map", id, row: r },
-                )
-              }
-            >
-              <span className="grow">
-                <b>
-                  {db.services[r.service][0]} ·{" "}
-                  {r.amount === null
-                    ? "Уточнить"
-                    : money(r.amount, r.service, r.unit)}
-                </b>
-                <small>
-                  {r.plan || "Пакет не определён"} · {r.loc}
-                </small>
-                <span className="excerpt">{r.quote}</span>
-              </span>
-              {r.approved ? (
-                <Check size={18} color="green" />
-              ) : (
-                <ChevronRight size={18} />
-              )}
-            </button>
-          ))}
-        {!d.rows.length && <Empty>Условия не распознаны автоматически</Empty>}
-      </div>
+      {d.kind !== "zip" && (
+        <div>
+          <h3>{d.active ? "Сопоставление услуг" : "Архивная версия"}</h3>
+          {d.rows
+            .filter((r) => r.status !== "rejected")
+            .map((r) => (
+              <button
+                className="line flex"
+                key={r.id}
+                onClick={() =>
+                  show(
+                    r.approved || !d.active
+                      ? { type: "rate", row: { ...r, bank: d.bank, doc: id } }
+                      : { type: "map", id, row: r },
+                  )
+                }
+              >
+                <span className="grow">
+                  <b>
+                    {db.services[r.service][0]} ·{" "}
+                    {r.amount === null
+                      ? "Уточнить"
+                      : money(r.amount, r.service, r.unit)}
+                  </b>
+                  <small>
+                    {r.plan || "Пакет не определён"} · {r.loc}
+                  </small>
+                  <span className="excerpt">{r.quote}</span>
+                </span>
+                {r.approved ? (
+                  <Check size={18} color="green" />
+                ) : (
+                  <ChevronRight size={18} />
+                )}
+              </button>
+            ))}
+          {!d.rows.length && <Empty>Условия не распознаны автоматически</Empty>}
+        </div>
+      )}
     </Panel>
   );
 }

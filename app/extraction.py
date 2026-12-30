@@ -505,7 +505,19 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
         ident = task["doc"]
         rows, discard, more, error, text = out
         with store.LOCK:
-            current = store.load()
+            current = store.load(
+                "docs",
+                "queue",
+                "aliases",
+                "rulings",
+                "notifications",
+                "audit",
+                "history",
+                "sources",
+                "checks",
+                "official_pages",
+                "custom_services",
+            )
             if task not in current["queue"]:
                 return False
             current["queue"].remove(task)
@@ -558,7 +570,7 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
             if day != polza.day():
                 reason = "Завершились бюджетные сутки"
                 break
-            state = store.load()
+            state = store.load("docs", "queue")
             park_reference_tasks(state)
             by_id = {d["id"]: d for d in state["docs"] if d["active"]}
 

@@ -19,7 +19,7 @@ from . import (
 )
 from . import identity_db as repo
 from .model_gateway import Strict
-from .task_spec import Key, Prompt, Task, interpret
+from .task_spec import AreaError, Key, Prompt, Task, interpret
 
 router = APIRouter(prefix="/api/tasks", tags=["Поручения"])
 Team = Annotated[str, Field(min_length=1, max_length=64)]
@@ -316,6 +316,8 @@ def get(key: Key, run: Key | None = None):
 def draft(request: Prompt):
     try:
         return interpret(request.text, identity.now())
+    except AreaError as exc:
+        raise identity.AccessError(str(exc), 422) from None
     except ValueError:
         raise identity.AccessError(
             "Не удалось распознать дату, сумму или условие. Уточните запрос или заполните форму.",

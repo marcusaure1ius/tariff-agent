@@ -192,6 +192,7 @@ def session(client, revision, idle):
             started=first["time"],
             ended=after["time"],
             same_run=not idle,
+            job=first["checkpoint"][0] if not idle else None,
             elapsed=round(now() - t0, 3),
             results=results,
         )

@@ -701,3 +701,112 @@ def test_cohorts_dont_substitute_a_different_bank_for_the_target():
             "Отслеживай ставки ВТБ по депозиту выше 10% у банков маркетплейсов",
             at("2027-01-05 07:15"),
         )
+
+
+def test_personal_index_job_does_not_silently_replace_two_regions_or_the_customer():
+    now = at("2027-01-01 21:15")
+    task = interpret(
+        "Каждое утро покажи индекс стоимости РКО для ИП в Севастополе", now
+    )
+    req = next(task.requests(now))
+    assert req.area == req.portfolio.terms.region == "Севастополь"
+    assert req.portfolio.terms.customer == "existing"
+    explicit = interpret(
+        "Проверь индекс РКО для нового клиента в Московской области", now
+    )
+    assert explicit.area == explicit.portfolio.terms.region == "Московская область"
+    assert explicit.portfolio.terms.customer == "new"
+    national = interpret("Сравни индекс РКО по всей России", now)
+    assert national.area == national.portfolio.terms.region == "Россия"
+    for prompt in (
+        "индекс РКО для Москвы и Казани",
+        "тарифы РКО в Севастополе и в Краснодарском крае",
+    ):
+        with pytest.raises(ValueError, match="один регион"):
+            interpret(prompt, now)
+    with pytest.raises(identity.AccessError, match="один регион") as feedback:
+        tasks.draft(tasks.Prompt(text="Сравни индекс РКО между Москвой и Казанью"))
+    assert feedback.value.status == 422
+    with pytest.raises(ValueError, match="регион индекса"):
+        interpret("Сравни индекс РКО в несуществующей области", now)
+    with pytest.raises(ValueError, match="Регион задания"):
+        Task.model_validate(task.model_dump() | {"area": "Москва"})
+
+
+@pytest.mark.parametrize(
+    ("clock", "expected"),
+    [
+        ("09:30", "09:30"),
+        ("8 часов 10 минут", "08:10"),
+        ("11", "11:00"),
+        ("7 вечера", "19:00"),
+    ],
+)
+def test_moscow_time_does_not_change_a_requested_city(clock, expected):
+    now = at("2027-01-02 21:15")
+    task = interpret(
+        f"Каждый день в {clock} по Москве проверь индекс РКО в Казани", now
+    )
+    assert task.when.clock == expected and task.when.zone == "Europe/Moscow"
+    assert task.area == task.portfolio.terms.region == "Казань"
+    assert interpret("Сравни индекс РКО по Москве в 08:10", now).area == "Москва"
+    assert not interpret(f"Каждый день в {clock} по Москве сравни овернайт", now).area
+
+
+def test_fee_watch_scheduled_delivery_keeps_last_quote_and_requires_explicit_confirmation(
+    users, monkeypatch
+):
+    from app import inbox, research_tools, task_runner
+
+    stamp = at("2027-01-04 09:00")
+    monkeypatch.setattr(identity, "now", lambda: stamp)
+    spec = tasks.draft(
+        tasks.Prompt(
+            text="Сообщи, если комиссия ВТБ за перевод физическому лицу в Москве превысит 0,2%."
+        )
+    )
+    assert spec.banks == ["vtb"] and spec.area == "Москва"
+    key = tasks.update(tasks.Save(action="draft", task=spec))["id"]
+    assert not task_runner.dispatch()
+    tasks.update(tasks.Save(action="confirm", task=spec, id=key, version=1))
+    monkeypatch.setattr(
+        research_tools.store, "now", lambda: "2027-01-04T09:00:00+03:00"
+    )
+    price = None
+
+    def active(s, day, region, segment):
+        assert region == "Москва" and day == "2027-01-04"
+        if price is None:
+            return []
+        return [
+            dict(
+                bank="vtb",
+                sourceType="book",
+                source="https://example.org/terms.pdf",
+                plan="Старт",
+                region=region,
+                variant="Обычный",
+                segment="ИП",
+                period="операция",
+                currency="RUB",
+                service="person",
+                amount=price,
+                approved=True,
+                quote=f"Условия · {price} %",
+                loc="Стр. 1",
+                unit="%",
+                start="2026-12-01",
+            )
+        ]
+
+    monkeypatch.setattr(research_tools.store, "active_rows", active)
+    for i, price in enumerate(["0.1", None, "0.3", "0.3"]):
+        stamp = at("2027-01-04 09:00") + i * 3600
+        assert task_runner.dispatch()
+        drain()
+    runs = list(reversed(tasks.get(key)["history"]))
+    assert [r["alert"] for r in runs] == [False, False, True, False]
+    assert runs[1]["status"] == "partial" and "комиссий" in runs[1]["message"]
+    assert "0,1 → 0,3 %" in runs[2]["message"] and "ВТБ" in runs[2]["message"]
+    notices = [i for i in inbox.view()["items"] if i["kind"] == "task"]
+    assert len(notices) == 1 and notices[0]["run"] == runs[2]["id"]

@@ -268,7 +268,7 @@ export function CostDetail({ data, bank, update }) {
   );
 }
 
-export function Benchmarks({ point, benchmark, setBenchmark, group }) {
+export function Benchmarks({ point, benchmark, setBenchmark, group, initial }) {
   const { bankName } = useApp();
   const alternatives = [
     ["median", "Медиана"],
@@ -278,6 +278,8 @@ export function Benchmarks({ point, benchmark, setBenchmark, group }) {
   ];
   const base = point.benchmarks[benchmark];
   const value = point.values.alfa;
+  const components = point.market.components;
+  const solo = components.length === 1 ? bankName(components[0]) : null;
   return (
     <div className="ixStats">
       <div>
@@ -289,7 +291,11 @@ export function Benchmarks({ point, benchmark, setBenchmark, group }) {
         <small>Индекс Альфы</small>
         <strong>{number(value?.index)}</strong>
         <span>
-          {value?.delta == null ? "Нет базы" : diff(value.delta) + " к началу"}
+          {value?.delta == null
+            ? "Нет базы"
+            : initial
+              ? "Начало периода"
+              : diff(value.delta) + " к началу"}
         </span>
       </div>
       <div>
@@ -311,11 +317,22 @@ export function Benchmarks({ point, benchmark, setBenchmark, group }) {
         </span>
       </div>
       <div>
-        <small>Рынок · база 100</small>
+        <small>
+          {solo
+            ? "Один конкурент"
+            : components.length
+              ? "Рынок · база 100"
+              : "Индекс рынка"}
+        </small>
         <strong>{number(point.market.index)}</strong>
         <span>
-          {diff(point.market.delta)} · общих банков{" "}
-          {point.market.components.length}
+          {solo
+            ? solo
+            : components.length
+              ? "Общих банков " + components.length
+              : "Нет общей базы"}
+          {components.length > 0 &&
+            (initial ? " · начало периода" : " · " + diff(point.market.delta))}
         </span>
       </div>
       <div>
@@ -419,7 +436,10 @@ export function PortfolioReport({ result }) {
           Минимум <b>{rub(p.benchmarks.best.value)}</b>
         </span>
         <span>
-          Индекс рынка <b>{number(p.market.index)}</b>
+          {p.market.components.length === 1
+            ? "Индекс одного банка · " + bankName(p.market.components[0])
+            : "Индекс рынка"}{" "}
+          <b>{number(p.market.index)}</b>
         </span>
       </div>
       {rivals > 0 && (

@@ -162,7 +162,7 @@ def sort_news(items):
 
 def apply_updates(updates):
     with store.LOCK:
-        state = store.load()
+        state = store.load("news")
         for item in state["news"]:
             if item["url"] in updates and item.get("undated"):
                 item.update(updates[item["url"]])
@@ -171,7 +171,7 @@ def apply_updates(updates):
 
 
 def fill_missing(limit=36, bank=None):
-    state = store.load()
+    state = store.load("news", "sources")
     banks = registry(state)
     rss = feeds(state)
     candidates = sorted(

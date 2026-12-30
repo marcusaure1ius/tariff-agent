@@ -9,9 +9,9 @@ from decimal import Decimal
 
 from . import deposit_grid, observations
 from .source_map import PLACEMENTS
+from .source_map import TOCHKA_AUTO_RULES as AUTO_RULES
 
 SITE = "На сайте банка"
-AUTO_RULES = "https://tochka.com/links/autoplacement"
 AUTO_DIGEST = "3e82f91592fa4f0186bb8b96cfe0e2b04cef63e0ea8af31d3a7630d9b5445b6d"
 RATE = r"(0|[1-9]\d?(?:[,.]\d{1,3})?|0[,.]\d{1,3})"
 AUTO = re.compile(

@@ -156,6 +156,7 @@ def seed():
                 dict(
                     url="https://example.org/qa/news",
                     kind="press",
+                    storyLinks=0,
                     state="ok",
                     method="HTTP",
                 )
@@ -181,6 +182,36 @@ def seed():
         ]
         store.commit(s)
     market.publish()
+    seed_bundle()
+
+
+def seed_bundle():
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    def pack(content):
+        buf = BytesIO()
+        with ZipFile(buf, "w") as out:
+            for name, body in content.items():
+                out.writestr(name, body)
+        return buf.getvalue()
+
+    text = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        + "".join(
+            f"<w:p><w:r><w:t>Расчётный период номер {i}. Проверка вложения.</w:t></w:r></w:p>"
+            for i in range(1, 16)
+        )
+        + "</w:body></w:document>"
+    )
+    docx = pack({"word/document.xml": text})
+    store.ingest(
+        "rshb",
+        "https://www.rshb.ru/api/v1/storage/12121212-1212-1212-1212-121212121212/attachment",
+        pack({"docs/contact.docx": docx, "skip.doc": b"unused"}),
+        "Учебные приложения к договору",
+        capture={"observed": store.now()},
+    )
 
 
 def seed_portfolios():

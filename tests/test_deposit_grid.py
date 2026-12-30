@@ -238,3 +238,37 @@ def test_never_carry_promotion_forward_without_readable_matching_document():
         else:
             book.item["ocr"] = True
         assert "campaign" not in notice(files)
+
+
+@pytest.mark.parametrize("state", ["deferred", "error", "parse_error"])
+def test_unavailable_annex_removes_only_that_annex_and_never_confirms_the_product(
+    state,
+):
+    s = store.defaults({})
+    s["checks"]["ubrr"] = dict(
+        attempts=[
+            source("ubrr"),
+            dict(source("ubrr"), url=grid.PROMOTION, kind="file", state=state),
+        ]
+    )
+    page(s, PROMO + "\n" + CATALOG, bank="ubrr")
+    item = next(
+        row
+        for row in placement_data.coverage(s, at=NOW)["items"]
+        if (row["bank"], row["product"]) == ("ubrr", "deposit")
+    )
+    assert item["status"] in {"partial", "waiting"}
+    assert not item["comparable"] and not item["complete"] and not item["terms"]
+    assert (
+        item["notice"]
+        and "campaign" not in item["notice"]
+        and "grid" not in item["notice"]
+    )
+    assert len(item["notice"]["proof"]) == 1
+    s["checks"]["ubrr"]["attempts"][0]["state"] = "error"
+    item = next(
+        row
+        for row in placement_data.coverage(s, at=NOW)["items"]
+        if (row["bank"], row["product"]) == ("ubrr", "deposit")
+    )
+    assert not item["notice"]
