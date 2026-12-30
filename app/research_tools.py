@@ -261,6 +261,13 @@ def site_report(request, data, *, offer=False):
     try:
         since, until, period = site_query.interval(request.question, now)
         area, segment, phrase = site_query.criteria(request, banks_for, banks)
+        if (
+            not request.independent
+            and not request.query
+            and selected == ["tochka"]
+            and (request.product or product_for(request.question)) == "deposit"
+        ):
+            phrase = site_query.term_filter(request.question, phrase)
     except site_query.Clarify as exc:
         return result([], "", str(exc), unavailable=True)
     if not (

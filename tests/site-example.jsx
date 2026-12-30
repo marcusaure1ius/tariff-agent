@@ -1,0 +1,105 @@
+// Two unrelated text pages and a synthetic market update. No server or user session.
+import React, { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Context } from "../src/ui";
+import Sites from "../src/SiteChanges";
+import { PagePanel } from "../src/OfficialPages";
+import "../src/styles.css";
+import "../src/workspace.css";
+import "../src/radar.css";
+const id = "8".repeat(32),
+  previous = "5".repeat(32);
+const base = {
+  id,
+  title: "Депозиты для бизнеса",
+  bank: "demo",
+  region: "",
+  segment: "",
+  url: "https://example.invalid/demo",
+  first: "2026-12-04T12:30:00+03:00",
+  last: "2026-12-05T12:30:00+03:00",
+  previousDate: "2026-12-03T12:30:00+03:00",
+  hash: "a".repeat(64),
+  text: "Копия страницы депозитов",
+  added: ["11,25%"],
+  removed: ["11,32%"],
+  previous,
+};
+
+base.termChanges = [
+  {
+    plan: "Универсальный",
+    start: 14,
+    end: 44,
+    before: "12,03%",
+    after: "11,02%",
+  },
+  {
+    plan: "Универсальный+",
+    start: 14,
+    end: 44,
+    before: "11,02%",
+    after: "12,03%",
+  },
+  {
+    plan: "Универсальный+",
+    start: 45,
+    end: 89,
+    before: "11,32%",
+    after: "11,25%",
+  },
+];
+const old = {
+  ...base,
+  id: previous,
+  hash: "7".repeat(64),
+  text: "Учебный пример 11,02%",
+  termChanges: [],
+  added: [],
+  removed: [],
+  previous: null,
+  first: base.previousDate,
+  last: base.previousDate,
+};
+const entry = {
+  id: "d".repeat(64),
+  kind: "site",
+  title: "Депозит «Универсальный» · 14–44 дня",
+  body: "12,03% → 11,02% годовых. Ещё 2 изменения.",
+  termChanges: base.termChanges,
+  previous,
+  bank: "demo",
+  url: base.url,
+  page: id,
+  at: Date.parse(base.first) / 1000,
+};
+const db = { banks: { demo: ["Тестовый банк"] }, history: [] };
+window.fetch = async (r) => {
+  const key = String(r).replace("/api/sources/pages/", "");
+  if (![id, previous].includes(key)) throw new Error("unexpected request");
+  return { ok: true, json: async () => (key === id ? base : old) };
+};
+
+db.siteChanges = [entry];
+db.siteTotal = 1;
+function Fixture() {
+  const [panel, show] = useState(null),
+    [compact, display] = useState(true);
+  return (
+    <Context.Provider
+      value={{
+        db,
+        show,
+        close: () => show(null),
+        go: (s) => display(s !== "history?tab=sites"),
+        bankName: (b) => db.banks[b][0],
+      }}
+    >
+      <main style={{ maxWidth: 990, padding: 8 }}>
+        {compact ? <Sites compact /> : <Sites />}
+        {panel?.type === "official" && <PagePanel {...panel} />}
+      </main>
+    </Context.Provider>
+  );
+}
+createRoot(document.getElementById("root")).render(<Fixture />);

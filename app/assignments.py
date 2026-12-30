@@ -19,6 +19,7 @@ from . import (
 )
 from . import identity_db as repo
 from .model_gateway import Strict
+from .site_query import Clarify
 from .task_spec import AreaError, Key, Prompt, Task, interpret
 
 router = APIRouter(prefix="/api/tasks", tags=["Поручения"])
@@ -316,7 +317,7 @@ def get(key: Key, run: Key | None = None):
 def draft(request: Prompt):
     try:
         return interpret(request.text, identity.now())
-    except AreaError as exc:
+    except (AreaError, Clarify) as exc:
         raise identity.AccessError(str(exc), 422) from None
     except ValueError:
         raise identity.AccessError(

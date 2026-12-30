@@ -24,6 +24,7 @@ import TaskEditor, {
   fees,
   notices,
   noticeOf,
+  sitesOnly,
 } from "./TaskEditor";
 import { studyLink } from "./ResearchSpace";
 import { Evidence, SiteCompare } from "./Research";
@@ -269,7 +270,10 @@ function Summary({ row, runId, busy, change, edit }) {
           </strong>
         </div>
       </div>
-      {t.products.some((x) => x !== "rko") && (
+      {t.sources?.includes("sites") && (
+        <p>Изменения на сайте · {t.query || "Все подходящие условия"}</p>
+      )}
+      {!sitesOnly(t) && t.products.some((x) => x !== "rko") && (
         <p>
           {Number(t.terms.amount).toLocaleString("ru-RU")} {t.terms.currency} ·{" "}
           {t.products.every((x) => x === "overnight") ? 1 : t.terms.days} дн. ·{" "}

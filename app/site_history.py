@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 from functools import lru_cache
 
-from . import page_alerts, regions, site_packages, sources, store
+from . import page_alerts, regions, site_packages, sources, store, tochka_grid
 from .fingerprints import digest
 
 LIMIT = 100
@@ -75,6 +75,35 @@ def selected_text(note, phrase):
     return None
 
 
+def deposit_match(row, phrase):
+    """Do not subscribe an «Универсальный» watcher to the plus variant."""
+    if phrase in ("универсальный", "универсальный+"):
+        return row["plan"].casefold() == phrase
+    days = re.fullmatch(
+        r"(?:(универсальный\+?) )?(?:на )?(\d{1,3}) (?:день|дня|дней|дн\.?)",
+        phrase.strip("«»").replace("»", "").replace("«", ""),
+    )
+    if days:
+        return (not days[1] or days[1] == row["plan"].casefold()) and row[
+            "start"
+        ] <= int(days[2]) <= row["end"]
+    text = normalized(" ".join(tochka_grid.summary([row])))
+    return phrase.replace("–", "-").replace(".", ",") in text.replace("–", "-")
+
+
+def site_text(note, phrase):
+    if (note["bank"], note["url"]) == ("tochka", tochka_grid.URL):
+        rows = tochka_grid.validated(note.get("termChanges"))
+        if phrase:
+            rows = [r for r in rows if deposit_match(r, phrase)]
+        if not rows:
+            return None
+        title, body = tochka_grid.summary(rows)
+        return title, body, rows
+    match = selected_text(note, phrase)
+    return (*match, None) if match else None
+
+
 def site_changes(
     s,
     *,
@@ -130,20 +159,22 @@ def site_changes(
             or not (at := moment(note.get("date")))
             or (since is not None and at < since)
             or (until is not None and at >= until)
-            or not (match := selected_text(note, phrase))
+            or not (match := site_text(note, phrase))
         ):
             continue
         entry = item(
             "site",
             note["id"],
             at,
-            *match,
+            *match[:2],
             bank=bank,
             url=url,
             page=page,
             previous=previous,
             scope=" · ".join(filter(None, [note.get("region"), note.get("segment")])),
         )
+        if match[2]:
+            entry["termChanges"] = match[2]
         reviewed.add(page)
         ranked = (at, entry["id"], entry)
         if len(newest) == size:

@@ -52,6 +52,16 @@
 .pagePrices article {
   margin: 14px 0;
 }
+.pageSearchHit {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  background: #eaf3ff;
+  color: #18467a;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+}
 .pagePair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

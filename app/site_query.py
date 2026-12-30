@@ -97,6 +97,27 @@ def interval(text, now):
     )
 
 
+def term_filter(question, phrase):
+    """Keep the requested deposit duration distinct from the observation period."""
+    if phrase and phrase.casefold() not in ("универсальный", "универсальный+"):
+        return phrase
+    found = re.findall(
+        r"\b(?:на(?: срок)?|сроком|срок)\s+(\d+)\s*(?:день|дня|дней|дн|суток)\b",
+        QUOTED.sub(" ", question),
+        re.I,
+    )
+    names = set(re.findall(r"\bуниверсальный\+?(?![\w+])", question.casefold()))
+    if len(names) > 1 or len(found) > 1:
+        raise Clarify("Укажите один депозит и один срок в днях.")
+    plan = phrase or next(iter(names), "").capitalize()
+    if not found:
+        return plan
+    if len(found[0]) > 3 or not 1 <= int(found[0]) <= 365:
+        raise Clarify("В таблице Точки нужен срок от 1 до 365 дней.")
+    days = int(found[0])
+    return f"{plan} на {days} дн.".strip()
+
+
 def criteria(request, banks_for, banks):
     if request.independent:
         # A saved task's editor fields remain authoritative after a user edit.

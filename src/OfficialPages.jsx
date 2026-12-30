@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, date, External, Panel, useApp } from "./ui";
+import { termLabel } from "./noticeSearch";
 import "./official-pages.css";
 
 export function PageVersions({ bank }) {
@@ -35,17 +36,34 @@ export function PageVersions({ bank }) {
   );
 }
 
-function PackageChanges({ rows }) {
+function PublishedChanges({ page, selectedTerms = [] }) {
+  const deposits = !!page.termChanges?.length;
+  const rows = deposits
+    ? page.termChanges
+        .map((row) => ({
+          plan: row.plan,
+          service: termLabel(row),
+          selected: selectedTerms.includes(row.plan + " · " + termLabel(row)),
+          before: [row.before],
+          after: [row.after],
+        }))
+        .sort((a, b) => Number(b.selected) - Number(a.selected))
+    : page.packageChanges;
   return (
-    <section className="pagePrices" aria-label="По пакетам РКО">
+    <section
+      className="pagePrices"
+      aria-label={deposits ? "По срокам депозита" : "По пакетам РКО"}
+    >
       <p>
-        Банк изменил данные на странице. Для расчёта сверьте тарифный сборник и
-        регион.
+        {deposits
+          ? "Изменились годовые ставки на сайте. Точные условия банк покажет в заявке."
+          : "Банк изменил данные на странице. Для расчёта сверьте тарифный сборник и регион."}
       </p>
-      {rows.map(({ plan, service, before, after }) => (
+      {rows.map(({ plan, service, before, after, selected }) => (
         <article key={plan + " · " + service}>
           <b>
             {plan} · {service}
+            {selected && <span className="pageSearchHit">По запросу</span>}
           </b>
           <div
             className={
@@ -79,7 +97,7 @@ function PackageChanges({ rows }) {
   );
 }
 
-export function PagePanel({ id, onDismiss }) {
+export function PagePanel({ id, onDismiss, selectedTerms }) {
   const { bankName } = useApp();
   const [history, visit] = useState([id]);
   const current = history[history.length - 1];
@@ -141,9 +159,12 @@ export function PagePanel({ id, onDismiss }) {
                 >
                   Предыдущая редакция от {date(p.previousDate, true)}
                 </button>
-                {p.packageChanges?.length > 0 ? (
+                {p.packageChanges?.length > 0 || p.termChanges?.length > 0 ? (
                   <>
-                    <PackageChanges rows={p.packageChanges} />
+                    <PublishedChanges
+                      page={p}
+                      selectedTerms={id === p.id ? selectedTerms : undefined}
+                    />
                     <details>
                       <summary>Разница в тексте страницы</summary>
                       <TextChanges p={p} />

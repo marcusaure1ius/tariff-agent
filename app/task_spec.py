@@ -14,6 +14,7 @@ from . import (
     indices,
     regions,
     research_tools,
+    site_query,
     sources,
     task_alerts,
 )
@@ -488,21 +489,23 @@ def interpret(text, now):
             raise ValueError("Условие не подходит для выбранной группы")
         banks = cohort
     quote = re.search(r'[«"]([^»"]{2,150})[»"]', text)
+    website = (
+        research_tools.wants_sites(q)
+        and not page
+        and not portfolio
+        and not bound
+        and (not condition or condition["kind"] == "changed")
+    )
+    phrase = quote[1] if quote else ""
+    if website and banks == ["tochka"] and products == ["deposit"]:
+        phrase = site_query.term_filter(text, phrase)
     return Task(
         title=text[:110],
         goal=text,
         products=products,
         banks=banks,
         group=group,
-        sources=["sites"]
-        if (
-            research_tools.wants_sites(q)
-            and not page
-            and not portfolio
-            and not bound
-            and (not condition or condition["kind"] == "changed")
-        )
-        else [],
+        sources=["sites"] if website else [],
         portfolio=portfolio,
         terms=terms,
         when=when,
@@ -514,7 +517,7 @@ def interpret(text, now):
         else "ЮЛ"
         if terms.get("eligible") == "company"
         else "",
-        query=quote[1] if quote else "",
+        query=phrase,
         format="table"
         if "таблиц" in q
         else "brief"

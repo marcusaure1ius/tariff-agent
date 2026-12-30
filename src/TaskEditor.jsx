@@ -44,6 +44,18 @@ export const rankOf = (kind) => kind === "rank" || kind === "rank_enter";
 const rateOf = (kind) =>
   ["rate_above", "rate_below", "rate_at_least", "rate_at_most"].includes(kind);
 const metricOf = (kind) => rankOf(kind) || rateOf(kind);
+export function sitesOnly(task) {
+  return (
+    task.sources?.length === 1 &&
+    task.sources[0] === "sites" &&
+    (!task.condition || task.condition.kind === "changed") &&
+    !task.page &&
+    !task.portfolio &&
+    !task.skill &&
+    !task.browser &&
+    !task.connector
+  );
+}
 export const fees = {
   person: ["Перевод физлицу", "%"],
   own: ["Перевод ИП себе", "%"],
@@ -741,7 +753,7 @@ export default function TaskEditor({
             Сбросить выбор
           </button>
         </details>
-        {placement && (
+        {placement && !sitesOnly(value) && (
           <div className="taskFields">
             <label>
               Сумма размещения
@@ -812,7 +824,7 @@ export default function TaskEditor({
             />
           </div>
         )}
-        {value.products.includes("overnight") && (
+        {value.products.includes("overnight") && !sitesOnly(value) && (
           <small>Базовый срок овернайта всегда один день.</small>
         )}
         {value.portfolio && !value.portfolio.terms.region.trim() && (
@@ -887,8 +899,12 @@ export default function TaskEditor({
         </small>
         {value.sources.includes("sites") && (
           <p className="rsNote">
-            Агент сверит архив наблюдений за страницами банков. Укажите пакет
-            или услугу в поле ниже. Срок действия тарифа проверяйте в сборнике.
+            Агент сверит архив наблюдений за страницами банков. В поле ниже
+            укажите пакет или услугу.
+            {value.banks.includes("tochka") &&
+              value.products.includes("deposit") &&
+              " Для депозитов Точки можно указать название и срок, например «Универсальный+ на 30 дней»."}{" "}
+            Срок действия тарифа проверяйте в сборнике.
           </p>
         )}
         <div className="taskFields">

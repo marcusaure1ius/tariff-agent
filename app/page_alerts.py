@@ -3,7 +3,7 @@
 import re
 from decimal import Decimal
 
-from . import official_pages, roster, site_packages, sources
+from . import official_pages, roster, site_packages, sources, tochka_grid
 from . import placement_notices as terms
 from .source_map import PLACEMENTS, URAL_CLASSIC
 
@@ -26,7 +26,11 @@ HEADLINES = {
 def product(bank, url):
     """Label the observed section, even when a URL also sells another product."""
     key = bank, url
-    if key in {("sber", PLACEMENTS["sber"]["deposit"]), ("uralsib", URAL_CLASSIC)}:
+    if key in {
+        ("sber", PLACEMENTS["sber"]["deposit"]),
+        ("uralsib", URAL_CLASSIC),
+        ("tochka", tochka_grid.URL),
+    }:
         return "deposit"
     if key == ("tochka", PLACEMENTS["tochka"]["overnight"]):
         return "overnight"
@@ -84,6 +88,13 @@ def fee_rows(text):
 
 
 def describe(bank, url, older, newer, *, complete, detail=None):
+    if (bank, url) == ("tochka", tochka_grid.URL):
+        changes = tochka_grid.edits(older, newer, complete=complete)
+        if not changes:
+            return None
+        if detail is not None:
+            detail["termChanges"] = changes
+        return tochka_grid.summary(changes)
     if site_packages.OUTSIDE.search(older) or site_packages.OUTSIDE.search(newer):
         return None
     if sources.placement_topics(bank, url):

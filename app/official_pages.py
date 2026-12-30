@@ -241,11 +241,19 @@ def details(item, versions):
     added = list((now - prior).elements()) if before else []
     removed = list((prior - now).elements())
     changes = []
+    terms = []
     if site_packages.same_scope(before, item):
+        if (item["bank"], item["url"]) == ("tochka", tochka_grid.URL):
+            terms = tochka_grid.edits(
+                old,
+                current,
+                complete=not (before.get("clipped") or item.get("clipped")),
+            )
         changes = site_packages.edits(item["bank"], item["url"], old, current)
     return dict(
         **item,
         packageChanges=changes,
+        termChanges=terms,
         text=current,
         previousDate=before["last"] if before else None,
         limited=(len(added) > 30 or len(removed) > 30),

@@ -10,6 +10,7 @@ import json
 import re
 from decimal import Decimal
 
+from . import site_packages
 from .source_map import PLACEMENTS
 
 URL = PLACEMENTS["tochka"]["deposit"]
@@ -213,9 +214,10 @@ def context(lines):
 
 
 def read(text):
-    if not text or UNSAFE.search(
-        text.replace("предназначены не для физлиц, а для ИП и компаний.", "", 1)
-    ):
+    if not text:
+        return None
+    audience = text.replace("предназначены не для физлиц, а для ИП и компаний.", "", 1)
+    if UNSAFE.search(audience) or site_packages.OUTSIDE.search(audience):
         return None
     lines = text.splitlines()
     if (
@@ -359,3 +361,68 @@ def cross_check(notice, page, raw):
             " Вручную можно разместить от 100 тыс. ₽. Для этого варианта ставку нужно проверять отдельно."
         )
     return notice
+
+
+def edits(older, newer, *, complete):
+    """Only term-deposit rows. The automatic overnight has its own source."""
+    if not complete:
+        return []
+    left, right = read(older), read(newer)
+    if not left or not right:
+        return []
+    result = []
+    for i, (_, name, bands) in enumerate(TABS[:2]):
+        for j, (start, end) in enumerate(bands):
+            before, after = left[0][i][j], right[0][i][j]
+            if shown(before) != shown(after):
+                result.append(
+                    dict(plan=name, start=start, end=end, before=before, after=after)
+                )
+    return result
+
+
+def validated(changes):
+    """Whitelist only observed deposit terms for search and personal tasks."""
+    allowed = {(name, a, b) for _, name, bands in TABS[:2] for a, b in bands}
+    if not isinstance(changes, list) or not 0 < len(changes) <= len(allowed):
+        return []
+    result = []
+    for row in changes:
+        if not isinstance(row, dict):
+            return []
+        key = row.get("plan"), row.get("start"), row.get("end")
+        if (
+            not isinstance(key[0], str)
+            or type(key[1]) is not int
+            or type(key[2]) is not int
+            or key not in allowed
+            or not all(
+                isinstance(row.get(k), str) and shown(row[k])
+                for k in ("before", "after")
+            )
+            or shown(row["before"]) == shown(row["after"])
+        ):
+            return []
+        allowed.remove(key)
+        result.append({k: row[k] for k in ("plan", "start", "end", "before", "after")})
+    return result
+
+
+def summary(changes):
+    first = changes[0]
+    days = term((first["start"], first["end"]))
+    end = first["end"]
+    unit = "дней"
+    if end % 100 not in range(11, 15):
+        if end % 10 == 1:
+            unit = "день"
+        elif end % 10 in (2, 3, 4):
+            unit = "дня"
+    label = f"{days} {unit}"
+    other = len(changes) - 1
+    noun = "изменение" if other == 1 else ("изменения" if other < 5 else "изменений")
+    tail = f". Ещё {other} {noun}." if other else ""
+    return (
+        f"Депозит «{first['plan']}» · {label}",
+        f"{first['before']} → {first['after']} годовых{tail}",
+    )

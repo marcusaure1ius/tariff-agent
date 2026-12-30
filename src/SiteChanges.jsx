@@ -3,7 +3,7 @@ import { ArrowRight, ChevronRight, Search } from "lucide-react";
 import { useApp, date, Btn, Logo } from "./ui";
 import "./site-changes.css";
 
-import { normalizeSearch } from "./noticeSearch";
+import { filterSite, normalizeSearch } from "./noticeSearch";
 
 export function RevisionChoices({ sites }) {
   const { db, go } = useApp();
@@ -25,12 +25,9 @@ export default function SiteChanges({ compact = false }) {
   const [limit, more] = useState(20);
   const terms = normalizeSearch(q).split(/\s+/).filter(Boolean);
   const all = db.siteChanges || [];
-  const rows = all.filter((r) => {
-    const value = normalizeSearch(
-      [bankName(r.bank), r.title, r.body, r.scope].filter(Boolean).join(" "),
-    );
-    return terms.every((x) => value.includes(x));
-  });
+  const rows = all
+    .map((r) => filterSite(r, bankName(r.bank), q))
+    .filter(Boolean);
   const shown = rows.slice(0, compact ? 3 : limit);
   if (compact && !shown.length) return null;
   return (
@@ -56,7 +53,7 @@ export default function SiteChanges({ compact = false }) {
               <input
                 type="search"
                 aria-label="Поиск по изменениям сайтов"
-                placeholder="Банк, пакет, услуга или сумма"
+                placeholder="Банк, пакет, срок или сумма"
                 value={q}
                 onChange={(event) => {
                   query(event.target.value);
@@ -92,7 +89,13 @@ export default function SiteChanges({ compact = false }) {
             <button
               className="webNote line"
               key={r.id}
-              onClick={() => show({ type: "official", id: r.page })}
+              onClick={() =>
+                show({
+                  type: "official",
+                  id: r.page,
+                  selectedTerms: r.selectedTerms,
+                })
+              }
             >
               <Logo bank={r.bank} />
               <span className="webFact">

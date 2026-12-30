@@ -1,0 +1,115 @@
+// Build only the synthetic fixture and run it in an offline browser.
+import { build } from "vite";
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+const result = await build({
+  configFile: false,
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  logLevel: "error",
+  publicDir: false,
+  build: {
+    write: false,
+    lib: {
+      entry: resolve("tests/site-example.jsx"),
+      name: "Office",
+      formats: ["iife"],
+    },
+  },
+});
+const output = (Array.isArray(result) ? result : [result]).flatMap(
+  (res) => res.output,
+);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM,
+  headless: true,
+});
+try {
+  for (const width of [390, 320, 1440]) {
+    const ctx = await browser.newContext({
+      viewport: { width, height: 860 },
+      offline: true,
+    });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(1800);
+    const issues = [];
+    page.on("pageerror", (e) => {
+      console.log(e.message);
+      issues.push(e.message);
+    });
+    page.on("request", (req) =>
+      issues.push("network: " + req.url().slice(0, 30)),
+    );
+    await page.setContent(
+      '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="connect-src \'none\';img-src data:;font-src data:;"></head><body><div id="root"></div></body></html>',
+    );
+    for (const e of output)
+      if (e.fileName.endsWith(".css"))
+        await page.addStyleTag({ content: e.source });
+    await page.addScriptTag({
+      content: output.find((e) => e.type === "chunk").code,
+    });
+
+    await page.locator(".webNote").first().waitFor();
+    await page
+      .getByRole("button", { name: "Все изменения на сайтах банков" })
+      .click();
+    const q = page.getByLabel("Поиск по изменениям сайтов");
+    for (const [phrase, part] of [
+      ["«Универсальный» 30 дней", "12,03% → 11,02%"],
+      ["Универсальный+ на 30 дней", "11,02% → 12,03%"],
+      ["Универсальный 45 дней", ""],
+      ["Универсальный+ 90 дней", ""],
+      ["банк 45-89", "11,32% → 11,25%"],
+      ["Универсальный+ 11.25", "11,32% → 11,25%"],
+    ]) {
+      await q.fill(phrase);
+      assert.equal(await page.locator(".webNote").count(), part ? 1 : 0);
+      if (part)
+        assert.ok(
+          (await page.locator(".webAmounts").innerText()).includes(part),
+        );
+    }
+    await page.locator(".webNote").click();
+    const grid = page.getByLabel("По срокам депозита");
+    await grid.waitFor();
+    assert.equal(await grid.locator("article").count(), 3);
+    assert.equal(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth > innerWidth + 1,
+      ),
+      false,
+    );
+    await page.locator("dialog").evaluate((e) =>
+      Promise.all(
+        e
+          .getAnimations({ subtree: true })
+          .filter((x) => x.effect.getTiming().iterations !== Infinity)
+          .map((a) => a.finished),
+      ),
+    );
+    const first = grid.locator("article").first();
+    await first.locator(".pageSearchHit").waitFor();
+    assert.match(await first.innerText(), /Универсальный\+ · 45–89 дней/);
+    assert.equal(await grid.locator(".pageSearchHit").count(), 1);
+    assert.equal(
+      await page
+        .locator("dialog")
+        .evaluate((e) => e.scrollWidth > e.clientWidth + 2),
+      false,
+    );
+    await page.getByRole("button", { name: /Предыдущая редакция/ }).click();
+    await page.getByText("Учебный пример 11,02%").waitFor();
+    await page.getByRole("button", { name: "К новой редакции" }).click();
+    await grid.waitFor();
+    await page
+      .locator("dialog")
+      .getByRole("button", { name: "Закрыть" })
+      .click();
+    assert.deepEqual(issues, []);
+    console.log(width, "passed without network");
+    await ctx.close();
+  }
+} finally {
+  await browser.close();
+}
