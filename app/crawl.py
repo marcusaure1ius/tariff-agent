@@ -38,6 +38,45 @@ PRODUCT = re.compile(
 )
 
 
+def page_tables(doc, u, profile=None):
+    """Extract each public tariff table with adjacent labels and footnotes."""
+    htmltables = []
+    for i, t in enumerate(doc.select("table")):
+        content = "\n".join(
+            " | ".join(clean(td.get_text(" ", strip=True)) for td in tr.select("th,td"))
+            for tr in t.select("tr")
+        )
+        if (
+            re.search("₽|%|руб", content)
+            and TERMS.search(content)
+            and len(content) > 80
+        ):
+            scope = profile or {}
+            labels = []
+            if t.caption:
+                labels.append(clean(t.caption.get_text(" ", strip=True)))
+            intro = t.find_previous_sibling(["h2", "h3", "h4"])
+            if intro:
+                labels.append(clean(intro.get_text(" ", strip=True)))
+            for sibling in t.find_next_siblings(limit=3):
+                note = clean(sibling.get_text(" ", strip=True))
+                if not re.match(r"^(?:\*|\(\d+\)|лимит)", note, re.I):
+                    break
+                content += "\n" + note[:1600]
+            if labels:
+                content = "\n".join([*labels, content])
+            htmltables.append(
+                (
+                    u,
+                    i,
+                    content[:120000],
+                    scope.get("region", ""),
+                    scope.get("segment", ""),
+                )
+            )
+    return htmltables
+
+
 def banking_links(html, base, domains, press=False, cards=None):
     # HTMLParser otherwise decodes the "&reg" prefix in raw "&regionID=" as ®.
     if isinstance(html, bytes):
@@ -278,41 +317,7 @@ def collect(bank, state, save, progress=lambda *a: None):
         if kind != "press" and (item := supplement.extract(bank, u, html)):
             references[item["url"]] = item
         if kind in ("terms", "page") and "<table" in html.lower():
-            for i, t in enumerate(doc.select("table")):
-                content = "\n".join(
-                    " | ".join(
-                        clean(td.get_text(" ", strip=True)) for td in tr.select("th,td")
-                    )
-                    for tr in t.select("tr")
-                )
-                if (
-                    re.search("₽|%|руб", content)
-                    and TERMS.search(content)
-                    and len(content) > 80
-                ):
-                    scope = profile or {}
-                    labels = []
-                    if t.caption:
-                        labels.append(clean(t.caption.get_text(" ", strip=True)))
-                    intro = t.find_previous_sibling(["h2", "h3", "h4"])
-                    if intro:
-                        labels.append(clean(intro.get_text(" ", strip=True)))
-                    for sibling in t.find_next_siblings(limit=3):
-                        note = clean(sibling.get_text(" ", strip=True))
-                        if not re.match(r"^(?:\*|\(\d+\)|лимит)", note, re.I):
-                            break
-                        content += "\n" + note[:1600]
-                    if labels:
-                        content = "\n".join([*labels, content])
-                    htmltables.append(
-                        (
-                            u,
-                            i,
-                            content[:120000],
-                            scope.get("region", ""),
-                            scope.get("segment", ""),
-                        )
-                    )
+            htmltables.extend(page_tables(doc, u, profile))
         cards = {}
         for typ, link, title in banking_links(html, u, domains, kind == "press", cards):
             if typ == "news":

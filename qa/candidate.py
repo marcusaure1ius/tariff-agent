@@ -1,12 +1,15 @@
 """Offline, one-shot inference. Receives only immutable public inputs on stdin."""
 
+import argparse
 import json
 import subprocess
 import sys
 from decimal import Decimal
+from pathlib import Path
 
 from app import documents, feed, placement_data, placement_terms, sources, terms
 from app.collect import SIGNAL_TOPICS
+from qa import editions
 from qa.quality import Change, Fact, Observation, Result, unique
 
 
@@ -147,10 +150,17 @@ def placement_result(obs):
     return Result(changes=changes)
 
 
-def infer(obs):
+def infer(obs, originals=None):
     source = obs.materials[-1]
+    if source.format != "excerpt" and obs.kind != "news":
+        return editions.replay(obs, originals)
     if obs.kind == "news":
-        title, _, summary = source.text.partition("\n")
+        text = (
+            editions.original(originals, source.digest).decode("utf-8")
+            if source.format == "publication"
+            else source.text
+        )
+        title, _, summary = text.partition("\n")
         state = {"news": []}
         feed.merge(
             state,
@@ -192,6 +202,9 @@ def infer(obs):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--originals", type=Path)
+    args = parser.parse_args()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     batch = json.load(sys.stdin, object_pairs_hook=unique)
     results = {}
@@ -199,7 +212,11 @@ def main():
         obs = Observation.model_validate(record)
         if obs.id in results:
             raise ValueError("Повторный идентификатор")
-        results[obs.id] = infer(obs).model_dump(mode="json")
+        if args.originals is not None and any(
+            r.format == "excerpt" for r in obs.materials
+        ):
+            raise ValueError("Фрагмент не подтверждает полную приёмку")
+        results[obs.id] = infer(obs, args.originals).model_dump(mode="json")
     print(
         json.dumps(
             dict(

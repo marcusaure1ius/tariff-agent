@@ -8,7 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from qa.quality import Evidence, run, unique
+from pydantic import TypeAdapter
+
+from qa.quality import Digest, Evidence, run, unique
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -17,14 +19,23 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
-def execute(payload):
+def execute(payload, originals=None):
     env = {
         k: os.environ[k]
         for k in ("PATH", "LANG", "LC_ALL", "SYSTEMROOT")
         if k in os.environ
     }
+    command = [sys.executable, "-m", "qa.candidate"]
+    if originals is not None:
+        if any(
+            src.get("format", "excerpt") == "excerpt"
+            for row in payload["inputs"]
+            for src in row["materials"]
+        ):
+            raise ValueError("Для приёмки нужны полные оригиналы всех редакций")
+        command.extend(["--originals", str(originals.absolute())])
     proc = subprocess.run(
-        [sys.executable, "-m", "qa.candidate"],
+        command,
         cwd=ROOT,
         env=env,
         input=json.dumps(payload),
@@ -65,6 +76,15 @@ def checks(folder):
     return output
 
 
+def known_editions():
+    digests = TypeAdapter(list[Digest]).validate_json(
+        (ROOT / "qa/tuning_digests.json").read_bytes()
+    )
+    if not digests or len(digests) != len(set(digests)):
+        raise ValueError("Не заполнен реестр контрольных редакций")
+    return set(digests)
+
+
 def assess(folder, revision):
     if revision != git("rev-parse", "HEAD") or git(
         "status", "--porcelain", "--untracked-files=normal"
@@ -77,7 +97,14 @@ def assess(folder, revision):
         raise ValueError("Независимый эталон ещё не утверждён")
     data = (folder / "acceptance.json").read_bytes()
     evidence = checks(folder / "checks")
-    report = run(data, locked["sha256"], revision, execute, evidence)
+    report = run(
+        data,
+        locked["sha256"],
+        revision,
+        lambda payload: execute(payload, folder / "originals"),
+        evidence,
+        excluded_editions=known_editions(),
+    )
     if revision != git("rev-parse", "HEAD") or git(
         "status", "--porcelain", "--untracked-files=normal"
     ):

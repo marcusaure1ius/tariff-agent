@@ -324,3 +324,34 @@ def test_archives_reject_ambiguous_unsupported_and_nested_members(names):
             z.writestr(name, pdf_bytes(False))
     with pytest.raises(DocumentBundle):
         documents.read_file(data.getvalue())
+
+
+def test_raw_replay_reads_original_scan_but_cannot_auto_approve(tmp_path, monkeypatch):
+    import hashlib
+
+    from qa import candidate, editions, quality
+
+    raw = pdf_bytes(True)
+    key = hashlib.sha256(raw).hexdigest()
+    (tmp_path / key).write_bytes(raw)
+    source = quality.Source(
+        url="https://cdn.tbank.ru/static/documents/business-tariffs-all.pdf",
+        digest=key,
+        format="document",
+        observed="2026-12-30",
+        locator="*",
+        region="",
+        segment="",
+    )
+    obs = quality.Observation(
+        id="scan", bank="tbank", product="rko", kind="terms", materials=[source]
+    )
+    result = candidate.infer(obs, tmp_path)
+    assert any(
+        str(f.number) == "0.2" and f.unit == "%" and f.anchor == "Стр. 1"
+        for f in result.facts
+    )
+    assert not any(f.auto for f in result.facts)
+    monkeypatch.setattr(ocr, "ready", lambda: False)
+    with pytest.raises(editions.MissingInput, match="OCR"):
+        candidate.infer(obs, tmp_path)
