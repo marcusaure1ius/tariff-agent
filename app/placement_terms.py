@@ -62,6 +62,10 @@ class Offer:
     conditional: bool = False
     variant: dict | None = None
     edition_as_of: date | None = None
+    # Some scenarios combine a dated rate with a service whose start is unknown.
+    # Restrict the calculation window without backdating the undated service.
+    rate_from: date | None = None
+    balance_difference: tuple = ()
 
     @property
     def product(self):
@@ -76,6 +80,7 @@ class Offer:
             (not self.start or self.start <= dt)
             and (not self.end or dt <= self.end)
             and (not self.edition_as_of or self.edition_as_of <= dt)
+            and (not self.rate_from or self.rate_from <= dt)
         )
 
     def quality(self, now):
@@ -83,6 +88,11 @@ class Offer:
             return (
                 "example",
                 "Пример из описания продукта. Актуальная тарифная шкала не подтверждена.",
+            )
+        if self.rate_from and not self.start:
+            return (
+                "undated",
+                f"Ставка действует с {self.rate_from:%d.%m.%Y}. Банк не указал, с какой даты доступны эти условия автопополнения.",
             )
         if not self.start and not self.edition_as_of:
             return (
@@ -134,6 +144,8 @@ class Offer:
             proof=self.proof,
             description=self.description,
             caution=self.caution,
+            balanceDifference=self.balance_difference,
+            rateFrom=self.rate_from,
             status=state,
             reason=reason,
             rules=self.rules.model_dump(mode="json"),
@@ -507,12 +519,21 @@ def extract(materials, *, now=None):
     pages = []
     wb_docs = []
     tax_pages = []
+    moneyboxes = []
     contracts = []
     wb_rates = []
     issues = []
     for m in materials:
         key = m.item["hash"]
         try:
+            if (
+                m.bank == "sber"
+                and m.kind == "page"
+                and m.url.rstrip("/") == business_balances.MONEYBOX
+                and m.item["active"]
+            ):
+                moneyboxes.append(m)
+                continue
             if m.bank == "tbank" and m.url == business_deposits.BUSINESS:
                 if m.item["active"]:
                     contracts.append(m)
@@ -604,6 +625,25 @@ def extract(materials, *, now=None):
                     offers.append(offer)
             except (ValueError, KeyError, ArithmeticError):
                 issues.append(doc)
+    if len(moneyboxes) == 1:
+        page = moneyboxes[0]
+        current = [
+            i
+            for i, o in enumerate(offers)
+            if o.code == "sber-demand" and o.sources[0].item["active"]
+        ]
+        if len(current) == 1:
+            i = current[0]
+            book = offers[i]
+            if business_balances.current_pair(book, page, now):
+                difference = business_balances.balance_difference(book, page)
+                if difference:
+                    offers[i] = replace(book, balance_difference=difference)
+                if "tax" in page.topics and "tax" in book.sources[0].topics:
+                    try:
+                        offers.append(business_balances.sber_reserve(offers[i], page))
+                    except (ValueError, KeyError, ArithmeticError):
+                        issues.append(page)
     if len(tax_pages) == 1:
         for i, o in enumerate(offers):
             if o.code == "bspb-tax" and o.sources[0].item["active"]:

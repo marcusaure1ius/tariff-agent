@@ -531,6 +531,52 @@ try {
       await shot("friday");
       await expectFit();
     }
+    if (process.argv.includes("--sber")) {
+      await tab("Налоговая копилка");
+      const tax = page.locator(".plOffer").filter({ hasText: "Счёт-копилка" });
+      await tax.waitFor();
+      const fill = (label, v) =>
+        page.getByLabel(label, { exact: true }).fill(v);
+      await fill("Начало периода", "2026-12-29");
+      await fill("Срок", "1");
+      await fill("Сумма операции 1", "100000");
+      await fill("Дата операции 1", "2026-12-29");
+      await page.getByRole("button", { name: "Добавить операцию" }).click();
+      await choose(page, "Тип операции 2", "Возврат из резерва");
+      await fill("Сумма операции 2", "4000");
+      await fill("Дата операции 2", "2026-12-30");
+      await calculate();
+      await tax.click();
+      const diff = detail.locator(".plBalanceDiff");
+      const proof = diff.locator(".plProof");
+      await diff.getByText("0,77", { exact: false }).first().waitFor();
+      const summary = (await detail.innerText()).replace(/\s/g, "");
+      for (const n of [
+        "6000",
+        "98000",
+        "1,15",
+        "0,38",
+        "0,77",
+        "Напрямуюзаплатить",
+      ])
+        assert(summary.includes(n), n);
+      await diff.locator("summary").click();
+      assert.equal(await proof.count(), 2);
+      assert.match(await proof.first().innerText(), /входящий остаток/);
+      assert.match(await proof.last().innerText(), /минимальная сумма/);
+      await diff.scrollIntoViewIfNeeded();
+      await expectFit();
+      await shot("sber");
+      await detail.getByRole("button", { name: "Расчёт", exact: true }).click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await diff.scrollIntoViewIfNeeded();
+      await expectFit();
+      await shot("sber-phone");
+      await page.setViewportSize({ width: 1480, height: 940 });
+      console.log(
+        "Сбер · 1,15 ₽ по вкладу и 0,38 ₽ по минимуму, обе ссылки проверены",
+      );
+    }
     console.log(
       "Депозит · 8 вариантов и 2 группы пакетов. Овернайт · 3 пакета OK",
     );

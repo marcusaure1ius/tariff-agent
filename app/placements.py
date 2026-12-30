@@ -195,6 +195,10 @@ def explain(o, s, calc, changes, reason, eligible):
         action = "Проверьте исключённые поступления и переводы, которые ожидают следующего рабочего дня."
         if calc["unfunded"]:
             summary += f" Из-за нехватки средств пропущено {money_label(calc['unfunded'])} {unit}."
+        if o.code == "sber-reserve":
+            action = "Заложите до одного рабочего дня на возврат денег из копилки. Напрямую заплатить из неё налог нельзя."
+            if income is not None:
+                summary += f" Доход по копилке за период составит {money_label(income)} {unit}."
         if income is None:
             action += " " + (
                 calc.get("incomeIssue") or "Для дохода нужна отдельная шкала ставок."
@@ -227,6 +231,21 @@ def explain(o, s, calc, changes, reason, eligible):
     if not eligible:
         summary = "Предварительная оценка. " + summary + " " + reason
     return dict(summary=summary, action=action, changes=deltas)
+
+
+def balance_effect(offer, scenario, result):
+    """Isolate the effect of the published balance definitions on identical flows."""
+    if not offer.balance_difference or result.get("income") is None:
+        return None
+    changed = offer.rules.model_copy(update={"method": "daily_min"})
+    other = calculate(scenario, changed)
+    if other.get("income") is None:
+        return None
+    return dict(
+        opening=result["income"],
+        dailyMinimum=other["income"],
+        difference=result["income"] - other["income"],
+    )
 
 
 def evaluate(o, versions, conflict, issues, query, now, group_status):
@@ -282,6 +301,7 @@ def evaluate(o, versions, conflict, issues, query, now, group_status):
         history=periods,
         observations=observation_log(versions),
         alternative=sensitivity(o, s, calculation),
+        balanceEffect=balance_effect(o, s, calculation),
         insight=explain(o, s, calculation, periods, caution, permitted),
         rank=None,
     )

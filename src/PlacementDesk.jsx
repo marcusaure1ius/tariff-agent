@@ -686,6 +686,42 @@ export function PublicTerms({ notice, compact = false }) {
   );
 }
 
+function BalanceDifference({ row, unit }) {
+  const sources = row.offer.balanceDifference;
+  if (!sources?.length) return null;
+  const effect = row.balanceEffect;
+  return (
+    <section className="plBalanceDiff" aria-label="Расхождение в условиях">
+      <strong>Какой остаток берёт банк</strong>
+      <p>
+        Радар использует входящий остаток по условиям вклада. На странице
+        сервиса банк указывает минимальный остаток за день.
+      </p>
+      {effect && (
+        <p>
+          По документу доход составит <b>{value(effect.opening, unit)}</b>.
+          {+effect.difference === 0 ? (
+            " В этом сценарии оба способа дают одинаковый доход."
+          ) : (
+            <>
+              {" "}
+              Если изменить только способ определения остатка, получится{" "}
+              <b>{value(effect.dailyMinimum, unit)}</b>. Разница за период ·{" "}
+              <b>{value(effect.difference, unit)}</b>.
+            </>
+          )}
+        </p>
+      )}
+      <details>
+        <summary>Сопоставить две формулировки</summary>
+        {sources.map((p) => (
+          <Proof key={p.id} p={p} />
+        ))}
+      </details>
+    </section>
+  );
+}
+
 function Proof({ p, excerpt = true }) {
   const { show } = useApp();
   const book = p.kind === "book";
@@ -938,6 +974,7 @@ function Evidence({ row, unit }) {
       {tab === "analysis" && (
         <>
           <p className="plThesis">{insight.summary}</p>
+          <BalanceDifference row={row} unit={unit} />
           <p>{o.description}</p>
           <p className="savMeta">{o.caution}</p>
           {insight.changes?.map((x) => (
@@ -963,6 +1000,7 @@ function Evidence({ row, unit }) {
             <p className="plWarn">{o.reason}</p>
           )}
           <Statement r={r} unit={unit} />
+          <BalanceDifference row={row} unit={unit} />
           {rules.base && (
             <>
               <h3>

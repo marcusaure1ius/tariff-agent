@@ -3,6 +3,7 @@
 import re
 from decimal import Decimal
 
+from . import observations, source_map
 from .placement_terms import Offer, required
 from .savings import Rules, Scale
 
@@ -15,6 +16,84 @@ UBRR = {
     "https://www.ubrr.ru/sites/default/files/ds_k_dkbo_ezhednevn_.pdf": "27d5a18763ea9852aeee49a2fdb4b766d42003967c966d2ccbf4d24a712a83ae",
 }
 UBRR_SOURCE = "https://www.ubrr.ru/dlya-biznesa/rasschetno-kassovoe-obsluzhivanie/nachislenie-procentov-na-ostatki-na-schetah"
+
+
+MONEYBOX = source_map.PLACEMENTS["sber"]["tax"]
+
+
+def current_pair(book, page, now):
+    if now is not None and not book.applies(now.date()):
+        return False
+    return all(
+        m.item["active"]
+        and not m.item.get("clipped")
+        and m.attempt.get("state") == "ok"
+        and not m.attempt.get("deferredAt")
+        and m.attempt.get("at")
+        and (now is None or not observations.age(m.attempt["at"], now))
+        for m in (*book.sources, page)
+    )
+
+
+def balance_difference(book, page):
+    """The service page describes another balance, without superseding the book."""
+    try:
+        required(page, r"Счёт-копилка для предпринимателей")
+        site = required(page, r"Учитывается минимальная сумма остатка в течение дня\.")
+        document = required(
+            book.sources[0], r"ежедневный\s+входящий остаток на счете по вкладу"
+        )
+    except ValueError:
+        return ()
+    return document, site
+
+
+def sber_reserve(book, page):
+    if not book.balance_difference:
+        raise ValueError("Проверьте редакцию условий счёта и способ начисления")
+    service = (
+        required(page, r"Счёт-копилка для предпринимателей"),
+        required(page, r"автопополнение от 1% с каждого поступления"),
+        required(page, r"Минимум 1% от входящих операций\."),
+        required(page, r"Выводите средства без комиссии в любое время"),
+        required(
+            page,
+            r"Напрямую оплатить налоги или перевести деньги контрагенту со счёта-копилки не получится\.",
+        ),
+        required(
+            page, r"В редких случаях может потребоваться до одного рабочего дня\."
+        ),
+        required(
+            page,
+            r"Проценты начисляются на ежедневный остаток в первый рабочий день месяца за предыдущий месяц\.",
+        ),
+        required(
+            page,
+            r"Счёт в рублях может открыть физлицо, занимающееся частной практикой, ИП и юрлицо — резидент РФ\.",
+        ),
+    )
+    return Offer(
+        "sber-reserve",
+        "sber",
+        "Счёт-копилка · цель «Налоги»",
+        Rules(
+            product="tax",
+            transfer="each",
+            share_min=Decimal("1"),
+            base=book.rules.base,
+            compound=True,
+            payment="monthly",
+            unclear_receipts=("credit", "refund", "cash", "own", "interest"),
+        ),
+        None,
+        None,
+        (*book.proof, *service, book.balance_difference[1]),
+        "В резерв уходит от 1% каждого поступления выручки. Чтобы заплатить налог, сначала верните деньги на расчётный счёт. Перевод без комиссии может занять до одного рабочего дня.",
+        (*book.sources, page),
+        "Сумму налога не рассчитываем. Возврат отражён в день зачисления. Модель предполагает капитализацию в конце месяца и закрытие в последний день сценария. Для резидентов РФ, кроме кредитных организаций.",
+        rate_from=book.start,
+        balance_difference=book.balance_difference,
+    )
 
 
 def reserve(m):

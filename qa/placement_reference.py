@@ -363,6 +363,70 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
             and missing["rank"] is None,
         )
     if balances:
+        add(
+            "savings",
+            "Два источника для базы начисления",
+            [p["kind"] for p in savings["offer"]["balanceDifference"]]
+            == ["book", "page"]
+            and Decimal(savings["balanceEffect"]["difference"]) == 0,
+        )
+
+        def moneybox(percent, source="sales", *, withdraw=False):
+            flows = [dict(day="2026-12-29", kind=source, amount="100000")]
+            if withdraw:
+                flows.append(dict(day="2026-12-30", kind="release", amount="4000"))
+            return quote(
+                "tax",
+                "sber-reserve",
+                SBER_DOC,
+                amount=0,
+                share=percent,
+                days=1,
+                flows=flows,
+            )
+
+        box = moneybox(6, withdraw=True)
+        result, offer = box["result"], box["offer"]
+        add(
+            "tax",
+            "Сбер · основание отчисления и ставка имеют разную датировку",
+            not offer["comparable"]
+            and offer["validFrom"] is None
+            and offer["rateFrom"] == "2026-04-10"
+            and box["rank"] is None
+            and not box["history"]
+            and any(
+                "автопополнение от 1%" in p["quote"]
+                and p["url"]
+                == "https://www.sberbank.ru/ru/s_m_business/deposits/moneybox"
+                for p in offer["proof"]
+            ),
+        )
+        add(
+            "tax",
+            "Сбер · резерв, возврат и остаток на расчётном счёте",
+            Decimal(result["transferred"]) == 6000
+            and Decimal(result["released"]) == 4000
+            and Decimal(result["available"]) == 98000,
+        )
+        add(
+            "tax",
+            "Сбер · применяется входящий остаток за день снятия",
+            Decimal(result["income"]) == projected(6000, 700, 1)
+            and Decimal(box["balanceEffect"]["dailyMinimum"]) == projected(2000, 700, 1)
+            and Decimal(box["balanceEffect"]["difference"]) == Decimal("0.77"),
+        )
+        add(
+            "tax",
+            "Сбер · отчисления от одного процента",
+            Decimal(moneybox(1)["result"]["transferred"]) == 1000
+            and not moneybox("0.99")["result"]["availableForPlacement"],
+        )
+        add(
+            "tax",
+            "Сбер · неподтверждённое поступление",
+            not moneybox(6, "credit")["result"]["availableForPlacement"],
+        )
         for code, url in [
             ("tbank-reserve", "https://www.tbank.ru/business/cashbox"),
             ("raif-reserve", "https://www.raiffeisen.ru/business/dist/piggy-bank"),

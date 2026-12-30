@@ -335,6 +335,21 @@
   color: #784400;
   background: #fff5db;
 }
+.plBalanceDiff {
+  border-left: 3px solid #bc7416;
+  padding: 2px 0 2px 14px;
+  margin: 18px 0;
+  overflow-wrap: anywhere;
+}
+.plBalanceDiff p {
+  margin: 5px 0;
+}
+.plBalanceDiff summary {
+  color: #734209;
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
 .plNext p {
   margin: 5px 0 0;
 }
