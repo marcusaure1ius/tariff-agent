@@ -385,12 +385,20 @@ _WORDS = _common_words()
 _MATCH = _matcher(_WORDS)
 
 
+# Share the exact span with the bank filter. Another bank's name followed
+# by a city (e.g. «Т-Банк Санкт-Петербург») has no second bank in it.
+BSPB_NAME = (
+    r"(?<![\w-])(?<!\bт )(?<!\bвб )(?<!\bфора )(?<!\bальфа )"
+    r"(?:банк(?:а|е|у|ом)?|пао)\s+[«\"“„]?санкт[- ]петербург(?!\w)"
+)
+
+
 def question_areas(text, state):
     # A bank name is not a request for the city's rates.
     query = re.sub(
-        r"(?:банк|пао)\s+[«\"“]?санкт-петербург(?!\w)",
+        BSPB_NAME,
         " ",
-        text.casefold().replace("‑", "-"),
+        text.casefold().replace("‑", "-").replace("–", "-"),
         flags=re.I,
     )
     # Keep the clock zone separate from the region in a spoken assignment.

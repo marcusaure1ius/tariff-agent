@@ -19,6 +19,7 @@ from . import (
     site_query,
     sources,
     task_alerts,
+    tax_draft,
 )
 from .model_gateway import Strict
 from .research_plan import Request
@@ -423,12 +424,20 @@ def interpret(text, now):
     text = " ".join(text.split())
     q = text.casefold().replace("ё", "е").replace("‑", "-").replace("–", "-")
     products = [k for k, v in TOPIC.items() if re.search(v, q)]
+    tax_inputs = tax_draft.parse(q) if "tax" in products else None
     if "deposit" not in products and re.search(r"\bай[ -]?депозит", q):
         products.append("deposit")
     if re.search(
-        r"\bрко\b|тариф\w* (?:по |на )?(?:сняти|перевод|платеж)|расчетн\w+ счет", q
+        r"\bрко\b|тариф\w* (?:по |на )?(?:сняти|перевод|платеж)|расчетн\w+ счет",
+        q if not tax_inputs else q.replace("на расчетном счете", ""),
     ):
         products.insert(0, "rko")
+    if tax_inputs and (
+        products != ["tax"] or re.search(r"\b(?:доллар|евро|юан)|[$€¥]", q)
+    ):
+        raise tax_draft.Clarify(
+            "Сначала задайте операции налоговой копилки в рублях. Другие продукты можно добавить в редакторе."
+        )
     bound = fee_watch.parse(q, text)
     if bound and not products:
         products = ["rko"]
@@ -469,6 +478,8 @@ def interpret(text, now):
         m := re.search(r"(?:отчисл\w*|резерв\w*)\s*(\d+(?:[.,]\d+)?)\s*%", q)
     ):
         terms["share"] = m[1].replace(",", ".")
+    if tax_inputs:
+        terms.update(tax_inputs)
     weekdays = []
     for i, day in enumerate(
         ["понедельник", "вторник", "сред", "четверг", "пятниц", "суббот", "воскресень"]
@@ -618,6 +629,10 @@ def interpret(text, now):
         and (not condition or condition["kind"] == "changed")
     )
     phrase = quote[1] if quote else ""
+    if tax_inputs and (website or page or condition and condition["kind"] != "changed"):
+        raise tax_draft.Clarify(
+            "Создайте расчёт резерва отдельно от проверки сайта, новостей или порога ставки."
+        )
     if website and minimum:
         phrase = sber_overnight.audience(text, phrase)
     if website and banks == ["tochka"] and products == ["deposit"]:

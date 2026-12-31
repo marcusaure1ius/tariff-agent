@@ -58,6 +58,52 @@ try {
     const choices = page.locator("#choices button");
     const status = page.locator("#status");
     const proceed = page.locator("#proceed");
+    // Check the confirmation and an independent reopen, then reload the
+    // original tab too. Never write to browser storage from the test.
+    async function persisted(file, packet, expected, count) {
+      const label = "Проверено " + count;
+      const prefix = path.basename(file) + " · " + width;
+      assert.equal(
+        await status.innerText(),
+        label,
+        prefix + " · до обновления",
+      );
+      assert.equal(
+        await page.locator("#saved").textContent(),
+        "Записано в этом браузере",
+        prefix + " · подтверждение записи",
+      );
+      const check = await context.newPage();
+      const failures = [];
+      check.on("pageerror", (error) => failures.push(error.message));
+      try {
+        await check.goto(pathToFileURL(file).href);
+        assert.equal(
+          await check.locator("#status").innerText(),
+          label,
+          prefix + " · новая вкладка",
+        );
+        const [exported] = await Promise.all([
+          check.waitForEvent("download"),
+          check.locator("#export").click(),
+        ]);
+        assert.deepEqual(
+          JSON.parse(await readFile(await exported.path(), "utf8")),
+          { key: packet.key, version: 1, answers: expected },
+          prefix + " · ответы из новой вкладки",
+        );
+        assert.deepEqual(failures, []);
+      } finally {
+        await check.close();
+      }
+      await page.bringToFront();
+      await page.reload();
+      assert.equal(
+        await status.innerText(),
+        label,
+        prefix + " · после обновления",
+      );
+    }
     assert.equal(await choices.count(), 6);
     assert.equal(await page.locator("img").count(), 0);
     assert.equal(await page.locator("#trail button").count(), 10);
@@ -71,8 +117,16 @@ try {
     assert.equal(await page.locator("#trail button").count(), 1);
     await choices.last().click();
     await proceed.click();
-    await page.reload();
-    assert.equal(await status.innerText(), "Проверено 2 из 11");
+    await persisted(
+      filename,
+      packet,
+      {
+        [packet.articles[0].id]: "01001",
+        [packet.articles[1].id]: "?",
+        [packet.articles[10].id]: "00000",
+      },
+      "2 из 11",
+    );
     assert.equal(
       await page
         .locator("#left")
@@ -178,8 +232,7 @@ try {
     await page.getByText(/Не удалось открыть ответы/).waitFor();
     await choices.nth(4).click();
     await proceed.click();
-    await page.reload();
-    assert.equal(await status.innerText(), "Проверено 2 из 2");
+    await persisted(bookFile, book, { "rko-0": "0", "rko-1": "4" }, "2 из 2");
     const [output] = await Promise.all([
       page.waitForEvent("download"),
       page.locator("#export").click(),
@@ -265,8 +318,12 @@ try {
     assert.equal(await page.locator("#text .context").count(), 0);
     await choices.last().click();
     await proceed.click();
-    await page.reload();
-    assert.equal(await status.innerText(), "Проверено 2 из 2");
+    await persisted(
+      sheetFile,
+      rows,
+      { "sheet-row-0": "0", "sheet-row-1": "4" },
+      "2 из 2",
+    );
     const [exported] = await Promise.all([
       page.waitForEvent("download"),
       page.locator("#export").click(),

@@ -61,7 +61,7 @@ ALIASES = {
     "tbank": r"\bт[- ]?банк|\bтинькоф",
     "tochka": r"\bточк[еиау]",
     "sber": r"\bсбер",
-    "bspb": r"\bбспб\b|банк .?санкт[- ]петербург",
+    "bspb": r"\bбспб\b|" + regions.BSPB_NAME,
     "modul": r"\bмодульбанк",
     "ozon": r"\b(?:озон|ozon)",
     "wb": r"\bвб банк|\bwb[- ]?банк",
