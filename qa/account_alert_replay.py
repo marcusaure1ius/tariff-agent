@@ -8,8 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from app import account_archive, db, inbox, market, store
 from app import account_editions as editions
-from app import db, inbox, market, store
 from qa.account_replay import inputs, require
 from qa.balance_replay import fixture
 
@@ -69,6 +69,13 @@ def run(folder):
                     and not state.get("document_events")
                     and not state["news"]
                 )
+            verified = account_archive.verify(state)
+            require(
+                verified
+                == dict(
+                    alerts=3, documents=2, banks=1, published=1, waiting=1, effective=1
+                )
+            )
             feed = list(inbox.public_changes(state))
             require(len({n["id"] for n in feed}) == len(feed) == 3)
             require(len(state["check_history"]) == 6)

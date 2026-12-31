@@ -61,7 +61,7 @@ print("restored_members",n,"restored_bytes",total)
 VERIFY = r"""
 import os,hashlib,json,re
 from pathlib import Path
-from app import store,db,identity_db,snapshots,exchange,page_archive
+from app import store,db,identity_db,snapshots,exchange,page_archive,account_archive
 from psycopg.conninfo import conninfo_to_dict
 cfg=conninfo_to_dict(db.url())
 assert cfg["dbname"]=="radar_recovery" and cfg["host"]=="127.0.0.1"
@@ -109,7 +109,10 @@ with db.connect() as c:
         print("history_sha256",actual,"OK")
 summary=page_archive.verify(snapshots.read("official_pages","notifications"))
 print("web_history_v2 editions",summary["editions"],"texts",summary["texts"],"series",summary["series"],"alerts",summary["alerts"])
-s=snapshots.read("docs","history","news","rko_days")
+s=snapshots.read("docs","history","news","rko_days","notifications")
+with db.connect() as c:
+    account_summary=account_archive.restored(c,s)
+print("account_history_v1 alerts",account_summary["alerts"],"documents",account_summary["documents"],"banks",account_summary["banks"],"published",account_summary["published"],"waiting",account_summary["waiting"],"effective",account_summary["effective"])
 originals=set()
 for d in s["docs"]:
     sha=d["hash"]

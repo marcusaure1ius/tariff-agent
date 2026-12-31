@@ -4,6 +4,7 @@ A newly applicable schedule need not change the bytes at a URL. Compare two
 complete editions in a single visit, then require a fresh visit for activation.
 """
 
+import re
 from datetime import timedelta
 from decimal import Decimal
 
@@ -119,6 +120,15 @@ def read_pair(bank, check, docs, at):
         if m.url not in urls or m.bank != bank or not m.item.get("active"):
             continue
         require(m.kind == "book" and m.url not in books)
+        require(
+            m.item["active"] is True and re.fullmatch("[0-9a-f]{64}", m.item["hash"])
+        )
+        require(
+            re.fullmatch(
+                m.item["hash"] + r"(?:\.[0-9a-f]{64})?",
+                m.item.get("textKey", m.item["hash"]),
+            )
+        )
         require(
             m.current_at(m.url, at)
             and not m.item.get("clipped")

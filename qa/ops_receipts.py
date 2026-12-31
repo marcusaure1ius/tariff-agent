@@ -48,6 +48,19 @@ def validate(rev, before, log, roll):
         and alerts <= editions - series
     ):
         raise ValueError("Счётчики истории страниц не согласованы")
+    account = one(
+        log,
+        r"account_history_v1 alerts (\d{1,9}) documents (\d{1,9}) banks (\d{1,9}) published (\d{1,9}) waiting (\d{1,9}) effective (\d{1,9})",
+    )
+    notices, books, banks, published, waiting, effective = map(int, account)
+    if not (
+        max(published, waiting, effective) <= banks <= notices
+        and notices == published + waiting + effective
+        and 2 * max(published, effective, banks - waiting)
+        <= books
+        <= 2 * (published + effective)
+    ):
+        raise ValueError("Счётчики редакций накопительных счетов не согласованы")
     one(log, r"verified_role_rules 6")
     one(log, r"journal_checks [1-9]\d* digests [1-9]\d* verified_permissions 6")
     one(log, r"verified_progress_permissions 3")
@@ -58,6 +71,8 @@ def validate(rev, before, log, roll):
         log,
         r"documents ([1-9]\d*) originals ([1-9]\d*) events ([1-9]\d*) news (\d+) index_days ([1-9]\d*)",
     )
+    if books > int(docs):
+        raise ValueError("Счётчики редакций накопительных счетов не согласованы")
     if news != articles:
         raise ValueError("Число публикаций в базе и в приложении различается")
     for day, rate, price in (
@@ -96,6 +111,11 @@ def validate(rev, before, log, roll):
                 f"Страницы банков · редакций {editions}, текстов {texts}, цепочек {series}, сообщений {alerts}"
                 if editions
                 else "В копии отсутствуют редакции страниц банков"
+            ),
+            case(
+                f"Накопительные счета · банков {banks}, документов {books}, публикаций {published}, предупреждений {waiting}, сверок {effective}"
+                if notices
+                else "В копии нет уведомлений о смене редакций накопительных счетов"
             ),
             case(
                 "Сверены история, шесть правил доступа к таблицам и три права на поля хода сбора"

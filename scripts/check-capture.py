@@ -573,7 +573,7 @@ def check_edition_notice():
     """The alert and its check must share a transaction, without loading every book."""
     from datetime import datetime
 
-    from app import account_editions, inbox, market
+    from app import account_archive, account_editions, inbox, market
 
     store.initialize()
     first, following = account_editions.PAIRS["psb"]
@@ -618,6 +618,12 @@ def check_edition_notice():
         market.save_check("psb", dict(check))
     saved = store.load("notifications", "check_history", "docs")
     assert len(saved["docs"]) == 5 and len(saved["check_history"]) == 1
+    with database.connect() as connection:
+        connection.execute("SET TRANSACTION READ ONLY")
+        report = account_archive.restored(connection, saved)
+    assert report == dict(
+        alerts=1, documents=0, banks=1, published=0, waiting=1, effective=0
+    )
     (note,) = saved["notifications"]
     assert saved["check_history"][0]["captureId"] == note["visit"] == check["captureId"]
     (item,) = inbox.common()

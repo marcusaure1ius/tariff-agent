@@ -174,6 +174,57 @@ def test_preflight_checks_scheduler_mounts_network_ports_and_pending_captures(
             c.snapshot(LIVE, LIVE, IMAGES[0])
 
 
+@pytest.mark.parametrize(
+    "counts",
+    [
+        (0, 0, 0, 0, 0, 0, True),
+        (1, 0, 1, 0, 1, 0, True),
+        (1, 2, 1, 1, 0, 0, True),
+        (2, 2, 1, 1, 0, 1, True),
+        (3, 3, 1, 1, 1, 1, True),
+        (3, 4, 1, 1, 1, 1, True),
+        (6, 4, 2, 2, 2, 2, True),
+        (0, 2, 0, 0, 0, 0, False),
+        (0, 0, 1, 0, 0, 0, False),
+        (1, 0, 1, 1, 0, 0, False),
+        (1, 2, 1, 0, 1, 0, False),
+        (1, 2, 1, 0, 1, 1, False),
+        (2, 4, 1, 2, 0, 0, False),
+        (2, 2, 2, 2, 0, 0, False),
+        (2, 6, 1, 1, 0, 1, False),
+        (2, 0, 2, 1, 1, 0, False),
+        (7, 14, 7, 7, 0, 0, False),
+    ],
+)
+def test_event_stage_totals_must_match_document_and_bank_counts(counts):
+    before, log, roll = logs()
+    alerts, docs, banks, published, waiting, effective, valid = counts
+    statement = f"account_history_v1 alerts {alerts} documents {docs} banks {banks} published {published} waiting {waiting} effective {effective}"
+    log = log.replace(
+        "account_history_v1 alerts 3 documents 2 banks 1 published 1 waiting 1 effective 1",
+        statement,
+    )
+    if valid:
+        result = op.validate(REV, before, log, roll)
+        assert result["db_restore"]
+    else:
+        with pytest.raises(ValueError, match="не согласованы"):
+            op.validate(REV, before, log, roll)
+
+
+def test_repeated_or_unversioned_account_history_cannot_be_accepted():
+    before, log, roll = logs()
+    for variant in (
+        log.replace("account_history_v1", "account_history"),
+        log.replace(
+            "account_history_v1",
+            "account_history_v1 alerts 0 documents 0 banks 0 published 0 waiting 0 effective 0\naccount_history_v1",
+        ),
+    ):
+        with pytest.raises(ValueError):
+            op.validate(REV, before, variant, roll)
+
+
 def logs():
     before = dict(
         revision=LIVE,
@@ -190,6 +241,7 @@ news_rows 1 verified_permissions 6
 verified_progress_permissions 3
 history_sha256 {HASH} OK
 web_history_v2 editions 5 texts 3 series 2 alerts 2
+account_history_v1 alerts 3 documents 2 banks 1 published 1 waiting 1 effective 1
 documents 12 originals 10 events 2 news 1 index_days 1
 research 4 tasks 2
 F31 2026-12-31 1.8 OK
