@@ -1,3 +1,4 @@
+import { isRateChange, RateText } from "./RateMovement";
 import { EditionLinks, isNewTransition, TransitionIntro } from "./ChangeNotes";
 import { PortfolioReport } from "./CostDetail";
 import Dictation from "./Dictation";
@@ -159,13 +160,14 @@ export function Delivered({ run, format, team }) {
         const r = data[i]?.id === s.study ? data[i] : null;
         const placement = r?.outputs.find((x) => x.tool === "placement");
         const all =
-          r?.outputs.flatMap((x) =>
-            x.tool === "placement"
-              ? x.items.concat(x.quoteMore || [])
-              : x.tool === "changes"
-                ? x.items.concat(x.transitionMore || [])
-                : x.items,
-          ) || [];
+          r?.outputs.flatMap((x) => {
+            if (x.tool === "placement")
+              return x.items.concat(x.quoteMore || []);
+            if (x.tool === "changes")
+              return x.items.concat(x.transitionMore || []);
+            if (x.tool === "rates") return x.items.concat(x.rateMore || []);
+            return x.items;
+          }) || [];
         const fresh = all.filter(isNewPublication);
         const total = Math.max(
           fresh.length,
@@ -182,18 +184,24 @@ export function Delivered({ run, format, team }) {
           amendments.length,
           feeChanges?.newTransitions || 0,
         );
+        const activeFees = r?.outputs.find((row) => row.tool === "rates");
+        const updated = all.filter(isRateChange);
+        const rateTotal = Math.max(
+          updated.length,
+          activeFees?.rateChanges || 0,
+        );
         const selection = filters[s.study];
-        const news = !!fresh.length && selection === "news";
-        const quotes = !!changes.length && selection === "quotes";
-        const rko = !!amendments.length && selection === "changes";
-        const filtered = news || quotes || rko;
-        const matches = news
-          ? fresh
-          : quotes
-            ? changes
-            : rko
-              ? amendments
-              : all;
+        const options = {
+          news: fresh,
+          quotes: changes,
+          changes: amendments,
+          rates: updated,
+        };
+        const filtered = !!options[selection]?.length;
+        const matches = filtered ? options[selection] : all;
+        const news = selection === "news";
+        const quotes = selection === "quotes";
+        const rko = selection === "changes";
         const toggle = (type) =>
           setFilters((before) => ({
             ...before,
@@ -224,6 +232,35 @@ export function Delivered({ run, format, team }) {
                     Изменений РКО на сверке · {feeChanges.unverifiedTransitions}
                     . Они не учитываются в уведомлениях.
                   </p>
+                )}
+                {!!activeFees?.unconfirmedBanks?.length && (
+                  <p className="rsNote">
+                    Нет подтверждённых условий РКО ·{" "}
+                    {activeFees.unconfirmedBanks
+                      .map((code) => bankName(code))
+                      .join(", ")}
+                  </p>
+                )}
+                {!!activeFees?.missingRates && (
+                  <p className="rsNote">
+                    Не удалось повторно проверить · {activeFees.missingRates}.
+                    Сохранили предыдущие значения.
+                  </p>
+                )}
+                {!!updated.length && (
+                  <SelectionPanel
+                    active={selection === "rates"}
+                    onChange={() => toggle("rates")}
+                    label="Только изменения действующих условий"
+                    total={rateTotal}
+                    size={updated.length}
+                    description="Новых и изменившихся условий РКО"
+                  >
+                    Сравниваем с последней успешной проверкой каждого условия в
+                    этом задании.
+                    {rateTotal > updated.length &&
+                      " Чтобы увидеть остальные, уточните банк, регион или услугу."}
+                  </SelectionPanel>
                 )}
                 {!!amendments.length && (
                   <SelectionPanel
@@ -306,7 +343,7 @@ export function Delivered({ run, format, team }) {
                             <td>
                               <TransitionIntro item={x} hideDate />
                               <QuoteMovement item={x} />
-                              {x.text}
+                              <RateText item={x} />
                               {isNewTransition(x) && (
                                 <EditionLinks note={x.analysis} />
                               )}
@@ -356,7 +393,7 @@ export function Delivered({ run, format, team }) {
                         ) : (
                           x.title
                         )}{" "}
-                        · {x.text} <SiteCompare item={x} />
+                        · <RateText item={x} /> <SiteCompare item={x} />
                         <TransitionIntro item={x} />
                         {isNewTransition(x) && (
                           <EditionLinks note={x.analysis} />

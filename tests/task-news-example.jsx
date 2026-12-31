@@ -61,6 +61,57 @@ window.fetch = async (url) => {
   if (!url.startsWith("/api/research/")) throw Error("Unexpected call");
   const result = mock(url.endsWith("seen"));
   result.id = url.split("/").pop();
+  if (result.id.startsWith("active-")) {
+    const price = (number) => ({
+      kind: "rate",
+      bank: "sber",
+      title: "Платёж в другой банк",
+      url: "https://example.invalid/fees/" + number,
+      date: "2026-12-31",
+      text: "Пакет " + number + " · Москва · 25 ₽",
+      rateChange: {
+        kind: number === 2 ? "terms" : number === 3 ? "new" : "price",
+        before:
+          number === 3
+            ? null
+            : {
+                doc: "c".repeat(32),
+                value: number === 2 ? "25 ₽" : "20 ₽",
+                location: "Стр. 19",
+              },
+        after: { doc: "d".repeat(32), value: "25 ₽", location: "Стр. 42" },
+      },
+    });
+    const rates = Array.from({ length: 15 }, (_, i) => price(i + 1));
+    result.outputs[1] = {
+      tool: "rates",
+      items: rates.slice(0, 12),
+      rateMore: rates.slice(12),
+      count: 38,
+      rateChanges: 15,
+      missingRates: 2,
+      unconfirmedBanks: ["sber2"],
+    };
+    result.outputs.push({
+      tool: "documents",
+      items: [
+        {
+          ...price(16),
+          warning: true,
+          title: "Предварительный расчёт",
+        },
+        { ...price(17), kind: "fragment", title: "Другой фрагмент" },
+        {
+          ...price(18),
+          rateChange: {
+            ...price(18).rateChange,
+            after: { value: "25 ₽", doc: "../invalid", location: "Стр. 1" },
+          },
+        },
+      ],
+    });
+    result.report.title = "Действующие условия РКО";
+  }
   if (result.id.startsWith("rko-")) {
     const revision = (i) => ({
       bank: "sber",
@@ -181,7 +232,7 @@ window.fetch = async (url) => {
   return { ok: true, status: 200, json: async () => result };
 };
 const db = { banks: { sber: ["Сбер"] } };
-const bankName = () => "Сбер";
+const bankName = (name) => (name === "sber2" ? "Второй банк" : "Сбер");
 
 function Example() {
   return (
@@ -221,6 +272,25 @@ function Example() {
                     product: "overnight",
                     status: "done",
                   },
+                ],
+              }}
+            />
+          </article>
+        ))}
+        {["brief", "report", "table"].map((kind) => (
+          <article
+            className="taskSurface"
+            key={"active-" + kind}
+            data-mode={"active-" + kind}
+          >
+            <h2>Условия на сегодня</h2>
+            <Delivered
+              team={null}
+              format={kind}
+              run={{
+                status: "done",
+                studies: [
+                  { study: "active-" + kind, product: "rko", status: "done" },
                 ],
               }}
             />

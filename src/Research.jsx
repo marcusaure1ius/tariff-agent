@@ -1,3 +1,4 @@
+import { RateText } from "./RateMovement";
 import { QuoteMovement } from "./QuoteMovement";
 import { PortfolioReport } from "./CostDetail";
 import { useDirectory } from "./ComparisonGroups";
@@ -518,7 +519,9 @@ export function Evidence({ item: x, readOnly = false }) {
       )}
       <TransitionIntro item={x} />
       <QuoteMovement item={x} />
-      <p>{x.text}</p>
+      <p>
+        <RateText item={x} />
+      </p>
       {x.kind === "site" && (
         <>
           <small>Условия и дату действия проверьте в тарифном сборнике.</small>
@@ -659,6 +662,17 @@ function Timeline({ row }) {
                 ))}
               </details>
             )}
+            {!!data.rateMore?.length && (
+              <details>
+                <summary>
+                  Остальные изменения действующих условий ·{" "}
+                  {data.rateMore.length}
+                </summary>
+                {data.rateMore.map((x, j) => (
+                  <Evidence item={x} key={j} />
+                ))}
+              </details>
+            )}
             {!!data.transitionMore?.length && (
               <details>
                 <summary>
@@ -694,6 +708,7 @@ function Timeline({ row }) {
             {data.count > data.items.length &&
               !data.feeMore?.length &&
               !data.quoteMore?.length &&
+              !data.rateMore?.length &&
               !data.transitionMore?.length && (
                 <p>
                   Показаны первые {data.items.length} из {count(data.count)}.

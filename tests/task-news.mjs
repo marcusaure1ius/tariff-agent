@@ -154,6 +154,61 @@ await offlineFixture(
       assert.equal(await urls.count(), 0);
       await fits();
     }
+    for (const kind of ["active-brief", "active-table", "active-report"]) {
+      const box = mode(kind);
+      const toggle = box.getByRole("button", {
+        name: "Только изменения действующих условий",
+      });
+      await toggle.waitFor();
+      const rows = box.locator(".rateMovement");
+      assert.equal(await rows.count(), kind === "active-table" ? 15 : 1);
+      assert.equal(
+        await box
+          .locator('a[href*="invalid/../"],a[href*="/api/file/.."]')
+          .count(),
+        0,
+      );
+      assert.match(
+        await box.innerText(),
+        /Нет подтверждённых условий РКО · Второй банк/,
+      );
+      assert.match(await box.innerText(), /Не удалось повторно проверить · 2/);
+      await toggle.focus();
+      await page.keyboard.press("Space");
+      assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+      assert.equal(await rows.count(), 15);
+      assert.equal(await rows.locator("a").count(), 29);
+      assert.match(await rows.first().innerText(), /20 ₽/);
+      assert.match(await rows.first().innerText(), /25 ₽/);
+      assert.match(
+        await rows.nth(1).innerText(),
+        /Ставка прежняя, условия изменились/,
+      );
+      assert.equal(await rows.nth(2).locator("a").count(), 1);
+      assert.match(await rows.nth(2).innerText(), /Впервые в задании/);
+      assert.match(await rows.last().innerText(), /Пакет 15/);
+      assert.doesNotMatch(
+        await box.innerText(),
+        /Уже знакомая|Предварительный расчёт|Другой фрагмент|Пакет 18/,
+      );
+      assert.equal(
+        await rows.first().locator("a").first().getAttribute("href"),
+        "/api/file/" + "c".repeat(32) + "#page=19",
+      );
+      assert.equal(
+        await rows.first().locator("a").last().getAttribute("href"),
+        "/api/file/" + "d".repeat(32) + "#page=42",
+      );
+      if (process.env.PREVIEW && kind === "active-report")
+        await box
+          .locator(".rsSource")
+          .first()
+          .screenshot({ path: ".local/reports/active-rate-" + width + ".png" });
+      await fits();
+      await button(kind).click();
+      assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+      assert.equal(await rows.count(), 0);
+    }
     const bulk = mode("quote-bulk");
     await bulk.getByText(/Нет подтверждённого расчёта · Сбер/).waitFor();
     await bulk

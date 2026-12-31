@@ -1,0 +1,38 @@
+.rateMovement {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.rateMovement .rsDiscovery {
+  justify-self: start;
+  white-space: normal;
+  background: #edf3fc;
+  color: #204b8f;
+}
+.rateProofs {
+  max-width: 630px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 9px 16px;
+}
+.rateMovement .rateProof {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  line-height: 1.4;
+}
+.rateProof > span {
+  color: #57657c;
+  font-size: 13px;
+}
+.rateMovement .rateProof > strong {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 600;
+}
+.rateMovement .rateProof > a {
+  font-size: 13px;
+  white-space: normal;
+}
