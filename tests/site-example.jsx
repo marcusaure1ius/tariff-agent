@@ -177,6 +177,27 @@ function Fixture() {
       <main style={{ maxWidth: 990, padding: 8 }}>
         {compact ? <Sites compact /> : <Sites />}
         <PublicTerms compact notice={notice} />
+        <PublicTerms
+          compact
+          notice={{
+            title: "Учебный овернайт",
+            summary: "Время размещения зависит от филиала.",
+            conditions: [
+              {
+                heading: "Филиал",
+                text: "Проверочный пример для отделения с особым временем расчёта.",
+              },
+              {
+                heading: "Сумма",
+                text: "Согласованная доля доступного остатка.",
+              },
+            ],
+            editionNote: "В реестре и в тексте документа указаны разные даты.",
+            action: "Проверьте индивидуальные условия.",
+            observed: notice.observed,
+            proof: [],
+          }}
+        />
         <button onClick={() => show({ type: "ask" })}>Задать вопрос</button>
         {path && <p>{path}</p>}
         {panel?.type === "ask" && <Ask />}

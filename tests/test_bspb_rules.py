@@ -63,7 +63,11 @@ def test_only_an_exact_active_row_from_rules_tab_is_projected():
     assert b.REGISTRY_ROW not in projection([entry()], tab_name="Акции")
     assert b.REGISTRY_ROW not in projection([entry()], url=b.SERVICE)
     profile = next(x for x in sources.inventory({}, "bspb") if x["url"] == b.REGISTER)
-    assert profile["kind"] == "terms" and profile["directions"] == ["tax"]
+    assert profile["kind"] == "terms" and profile["directions"] == [
+        "tax",
+        "deposit",
+        "overnight",
+    ]
     assert not sources.placement_only({"bank": "bspb", "url": b.REGISTER})
     assert sources.placement_only({"bank": "bspb", "url": b.RULES})
 

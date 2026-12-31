@@ -5,15 +5,13 @@ regular rate or infer same-day execution from a time printed in a form.
 """
 
 import hashlib
-import json
 import re
 from contextlib import closing
 
-from . import fingerprints, store
-from .capture_contract import identity
 from .documents import PDF_LOCK, clean, pypdfium2
+from .placement_original import digest
+from .placement_original import original as publication
 from .raif_register import REGISTER, RULES, TIMES
-from .reference_fees import current_receipt
 
 INDEX = "18a59ee2bc75dd2882bc4106df654bcb2c4c1a154b0327e99db36b3457c28024"
 SITE = "На сайте банка"
@@ -34,48 +32,10 @@ MATRIX = "c954d1f1dfe10c689710e4962c6eb44397e1b7110949798770b61ec6ed0c3eb8"
 # measured from the top left corner of the single landscape page.
 X = (15, 324, 475, 534, 596, 650, 712, 770, 828)
 Y = (22, 122, 134, 155, 167, 178, 201, 224)
-MAX_BYTES = 1_000_000
-
-
-def digest(data):
-    plain = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(plain.encode()).hexdigest()
 
 
 def original(book, url, check):
-    if not book or book.bank != "raif" or book.kind != "book" or book.url != url:
-        return None
-    key, text_key = DOCUMENTS[url]
-    item = book.item
-    if (
-        item.get("kind") != "pdf"
-        or item.get("ocr")
-        or item.get("clipped")
-        or item.get("url") != url
-        or item.get("hash") != key
-        or item.get("textKey", key) != key
-        or (item.get("capture") or {}).get("revision")
-        != identity("revision.v1", "raif", url, "", "", key)
-        or any(r.get("status") == "rejected" for r in item.get("rows", ()))
-        or not current_receipt(item, check, url)
-    ):
-        return None
-    path = store.ROOT / "files" / (key + ".pdf")
-    if (
-        path.is_symlink()
-        or not path.is_file()
-        or not 0 < path.stat().st_size <= MAX_BYTES
-    ):
-        return None
-    with path.open("rb") as file:
-        data = file.read(MAX_BYTES + 1)
-    if (
-        hashlib.sha256(data).hexdigest() != key
-        or digest(book.blocks) != text_key
-        or not fingerprints.matches_manifest(store.ROOT, item, book.blocks)
-    ):
-        return None
-    return data
+    return publication(book, "raif", url, check, DOCUMENTS[url])
 
 
 def groups(matrix):

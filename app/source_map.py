@@ -137,7 +137,7 @@ PLACEMENT_PAGES = {
     },
     "modul": {"https://sup.modulbank.ru/deposit": ["deposit"]},
     "bspb": {
-        bspb_rules.REGISTER: ["tax"],
+        bspb_rules.REGISTER: ["tax", "deposit", "overnight"],
         "https://www.bspb.ru/business/deposits/classic": ["deposit"],
         "https://www.bspb.ru/business/deposits/classic-p": ["deposit"],
         "https://www.bspb.ru/business/deposits/universal": ["deposit"],
@@ -227,6 +227,10 @@ PLACEMENT_FILES = {
         ],
     },
     "bspb": {
+        bspb_rules.DEPOSITS: [
+            "Правила депозитных операций и автоовернайта",
+            ["deposit", "overnight"],
+        ],
         bspb_rules.RULES: [
             "Правила РКО · приложение 5 о налоговой копилке",
             ["tax"],

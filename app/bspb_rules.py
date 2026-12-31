@@ -1,4 +1,4 @@
-"""Join the bank's active settlement rules to the standalone tax appendix.
+"""Recognize two active business entries and join settlement rules to the tax appendix.
 
 Only the three public fields of a known active registry entry are retained.
 Never infer effectiveness from an upload time or from the filename.
@@ -20,6 +20,15 @@ LABEL = "Приложение 1 к Правилам КБО Правила рас
 EFFECTIVE = date(2026, 11, 5)
 REGISTRY_ROW = f"{LABEL} · {EFFECTIVE.isoformat()} · {RULES}"
 PANEL = "На сайте банка"
+DEPOSITS = "https://s3.ru-msk.k2.cloud/bucket-cms-prod/pravila_provedeniye_depozity_operatsiy_7d9ece0e5f.pdf"
+DEPOSIT_LABEL = (
+    "Приложение 2 к Правилам КБО Правила проведения депозитных операций юридических лиц"
+)
+# This is the date of the registry entry. The attached PDF has a later
+# effective date. Never assign the earlier day to the PDF or its rates.
+DEPOSIT_LISTED = date(2025, 6, 1)
+DEPOSIT_ROW = f"{DEPOSIT_LABEL} · {DEPOSIT_LISTED.isoformat()} · {DEPOSITS}"
+KNOWN = (REGISTRY_ROW, DEPOSIT_ROW)
 
 
 def _distinct(pairs):
@@ -29,7 +38,28 @@ def _distinct(pairs):
     return data
 
 
-def registry_entry(soup):
+def _active(rows, label, listed, url):
+    # Reject two current entries even if just one has the expected URL,
+    # or the second one is listed by its older, shorter title.
+    name = label.split("к Правилам КБО ")[-1].casefold()
+    try:
+        (entry,) = (
+            row
+            for row in rows
+            if " ".join(row["label"].split()).casefold().endswith(name)
+        )
+        return (
+            entry["label"].strip() == label
+            and entry.get("startDate") == listed.isoformat()
+            and entry["endDate"] is None
+            and entry.get("url") is None
+            and entry["file"].get("url") == url
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def registry_rows(soup):
     """Inspect the public 'Правила и условия' tab, without evaluating scripts."""
     try:
         (node,) = soup.select('script#__NEXT_DATA__[type="application/json"]')
@@ -42,24 +72,24 @@ def registry_entry(soup):
             if t.get("name") == "Правила и условия"
         )
         if tab.get("url") != "rules":
-            return ""
-        (entry,) = (
+            return []
+        active = [
             row
             for section in tab["contentSections"]
             if section.get("__component") == "sections.document-list-section"
             for row in section["list"]
-            if row["label"].strip() == LABEL and row.get("status") == "ACTIVE"
-        )
-        if (
-            entry.get("startDate") == EFFECTIVE.isoformat()
-            and entry["endDate"] is None
-            and entry.get("url") is None
-            and entry["file"].get("url") == RULES
-        ):
-            return REGISTRY_ROW
+            if row.get("status") == "ACTIVE"
+        ]
+        return [
+            token
+            for token, label, listed, url in (
+                (REGISTRY_ROW, LABEL, EFFECTIVE, RULES),
+                (DEPOSIT_ROW, DEPOSIT_LABEL, DEPOSIT_LISTED, DEPOSITS),
+            )
+            if _active(active, label, listed, url)
+        ]
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
-        pass
-    return ""
+        return []
 
 
 def _text(value):

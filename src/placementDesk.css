@@ -771,6 +771,34 @@
   font-size: 13px;
   cursor: pointer;
 }
+.plConditions {
+  container-type: inline-size;
+}
+.plConditions dl {
+  max-width: 86ch;
+  margin: 8px 0;
+  font-size: 14px;
+}
+.plConditions dl > div {
+  padding: 10px 0;
+  border-top: 1px solid #e5e7ec;
+}
+.plConditions dt {
+  font-weight: 600;
+}
+.plConditions dd {
+  margin: 4px 0 0;
+}
+@container (min-width: 480px) {
+  .plConditions dl > div {
+    display: grid;
+    grid-template-columns: minmax(10em, 24%) 1fr;
+    gap: 16px;
+  }
+  .plConditions dd {
+    margin: 0;
+  }
+}
 .plNotice .plProof > div {
   display: flex;
   align-items: center;

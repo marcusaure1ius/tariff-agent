@@ -1071,6 +1071,20 @@ export function PublicTerms({ notice, compact = false }) {
         <strong>{notice.title}</strong>
       </div>
       <p>{notice.summary}</p>
+      {notice.editionNote && <p className="plCampaign">{notice.editionNote}</p>}
+      {notice.conditions?.length > 0 && (
+        <details className="plConditions">
+          <summary>Как работает размещение</summary>
+          <dl>
+            {notice.conditions.map(({ heading, text }) => (
+              <div key={heading}>
+                <dt>{heading}</dt>
+                <dd>{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
       {notice.eligibility && <p className="plCampaign">{notice.eligibility}</p>}
       {notice.submissionNote && (
         <p className="plCampaign">{notice.submissionNote}</p>

@@ -5,7 +5,6 @@ active database, account, real service or changes to acceptance receipts.
 """
 
 import argparse
-import hashlib
 import json
 import tempfile
 from copy import deepcopy
@@ -15,17 +14,15 @@ from unittest.mock import patch
 
 from app import (
     deposit_answers,
-    fingerprints,
     official_pages,
     placements,
     raif_deposits,
     store,
 )
-from app.capture_contract import identity
-from app.documents import read_file
 from app.raif_register import REGISTER, RULES, TIMES
 from app.savings import Scenario
 from qa import editions
+from qa.placement_public import add_pdf
 
 INDEX_ORIGINAL = "45fa4dfb9b849e1f0f420bfa7fd1e51da46715ffd82a65c6c0b2947f5de4b875"
 AT = datetime.fromisoformat("2026-12-31T02:32:13+03:00")
@@ -36,36 +33,6 @@ def require(condition):
         raise ValueError(
             "Проверьте контрольную копию депозитных условий и время подачи заявок"
         )
-
-
-def add_pdf(state, role, url, data, at):
-    key = hashlib.sha256(data).hexdigest()
-    kind, body = read_file(data)
-    require(kind == "pdf")
-    receipt = dict(
-        id=role,
-        url=url,
-        observed=at,
-        revision=identity("revision.v1", "raif", url, "", "", key),
-    )
-    item = dict(
-        id=store.uid(),
-        kind=kind,
-        url=url,
-        hash=key,
-        bank="raif",
-        date=at,
-        capture=receipt,
-        rows=[],
-        active=True,
-        title="Формы банка",
-    )
-    (store.ROOT / "files").mkdir(exist_ok=True)
-    store.save_text(key, body)
-    (store.ROOT / "files" / (key + ".pdf")).write_bytes(data)
-    fingerprints.describe(item, fingerprints.manifest(store.ROOT, item, body, data))
-    state["docs"].append(item)
-    return receipt
 
 
 def fixture(folder):
@@ -83,7 +50,9 @@ def fixture(folder):
     files = []
     for url, (key, text) in raif_deposits.DOCUMENTS.items():
         require(key in used and text in used)
-        files.append(add_pdf(state, role, url, editions.original(folder, key), stamp))
+        files.append(
+            add_pdf(state, "raif", role, url, editions.original(folder, key), stamp)
+        )
     state["checks"]["raif"] = dict(
         key="raif",
         date=stamp,

@@ -57,10 +57,10 @@ def sample(html, profile, final):
         )
     catalog = profile["url"] == final == tochka_grid.URL
     table = tochka_grid.table(doc) if catalog and profile["kind"] == "page" else None
-    registry_row = (
-        bspb_rules.registry_entry(doc)
+    registry_rows = (
+        bspb_rules.registry_rows(doc)
         if profile["url"] == final == bspb_rules.REGISTER and profile["kind"] == "terms"
-        else ""
+        else []
     )
     root = doc.select_one("main,[role=main]") or doc.body or doc
     for el in root.select(
@@ -96,9 +96,9 @@ def sample(html, profile, final):
     # Only project a row parsed from the public document list. Text from
     # the visible page must never impersonate this metadata.
     if final == bspb_rules.REGISTER:
-        chosen = [line for line in chosen if line != bspb_rules.REGISTRY_ROW]
-        if registry_row:
-            chosen.insert(0, registry_row)
+        chosen = registry_rows + [
+            line for line in chosen if line not in bspb_rules.KNOWN
+        ]
     if tochka_grid.URL in (profile["url"], final):
         chosen = tochka_grid.annotate(chosen, table)
     text = "\n".join(chosen)
@@ -128,7 +128,9 @@ def capture_page(prior, page, profile, html):
         and profile.get("kind") == "terms"
         and prior["url"] == page["url"] == page["source"] == bspb_rules.REGISTER
         and not (page["region"] or page["segment"])
-        and prior["text"].splitlines()[:1] == [bspb_rules.REGISTRY_ROW]
+        and prior["source"] == profile.get("url") == bspb_rules.REGISTER
+        and not any(p.get(k) for p in (profile, prior) for k in ("region", "segment"))
+        and prior["text"].partition("\n")[0] in bspb_rules.KNOWN
         and "__NEXT_DATA__" not in html
     ):
         return prior

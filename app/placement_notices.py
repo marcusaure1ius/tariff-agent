@@ -276,6 +276,16 @@ def headline(pattern, text):
 
 
 def notice(bank, product, files, now, *, check=None):
+    if bank == "bspb" and product in ("deposit", "overnight"):
+        from . import bspb_deposits, bspb_rules
+
+        return bspb_deposits.notice(
+            product,
+            recent(files, product, bspb_rules.REGISTER, now, "page"),
+            recent(files, product, bspb_rules.DEPOSITS, now, "book"),
+            check or {},
+            now,
+        )
     if (bank, product) == ("raif", "deposit"):
         from . import raif_deposits as raif
 

@@ -125,6 +125,21 @@ try {
       .getByRole("button", { name: "Закрыть" })
       .click();
     await page.getByText(/Сроки подачи заявки по городам/).click();
+    const rules = page.locator(".plConditions");
+    await page.getByText(/в тексте документа указаны разные даты/).waitFor();
+    assert.equal(await rules.locator("dl").isVisible(), false);
+    await rules.getByText("Как работает размещение").click();
+    await rules.getByText(/особым временем расчёта/).waitFor();
+    assert.deepEqual(await rules.locator("dt").allTextContents(), [
+      "Филиал",
+      "Сумма",
+    ]);
+    assert.equal(
+      await rules.evaluate((el) => el.scrollWidth > el.clientWidth + 2),
+      false,
+    );
+    await rules.getByText("Как работает размещение").click();
+    assert.equal(await rules.locator("dl").isVisible(), false);
     const search = page.getByLabel("Город подачи заявки");
     const rows = page.locator(".plSubmission tbody tr");
     assert.equal(await rows.count(), 8);

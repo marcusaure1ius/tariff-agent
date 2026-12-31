@@ -9,6 +9,7 @@ from test_placement_data import NOW, find
 
 from app import (
     crawl,
+    fingerprints,
     official_pages,
     placements,
     raif_deposits,
@@ -224,9 +225,7 @@ def state(monkeypatch, directory):
             for url in URLS
         ],
     )
-    monkeypatch.setattr(
-        raif_deposits.fingerprints, "matches_manifest", lambda *args: True
-    )
+    monkeypatch.setattr(fingerprints, "matches_manifest", lambda *args: True)
     monkeypatch.setattr(
         raif_deposits,
         "clock_table",
@@ -330,7 +329,5 @@ def test_cannot_use_an_unconfirmed_index_or_an_unverified_manifest(
     elif case == "failed":
         state["checks"]["raif"]["attempts"][0]["state"] = "error"
     else:
-        monkeypatch.setattr(
-            raif_deposits.fingerprints, "matches_manifest", lambda *args: False
-        )
+        monkeypatch.setattr(fingerprints, "matches_manifest", lambda *args: False)
     assert not find(state, bank="raif")["notice"]
