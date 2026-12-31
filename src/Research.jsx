@@ -472,6 +472,15 @@ export function SiteCompare({ item }) {
   );
 }
 
+export function isNewPublication(x) {
+  return x.kind === "news" && x.newPublication === true;
+}
+
+export function PublicationMarker({ item }) {
+  if (!isNewPublication(item)) return null;
+  return <span className="rsDiscovery">Новое для задания</span>;
+}
+
 export function Evidence({ item: x, readOnly = false }) {
   const { db, submit, busy } = useApp();
   const [added, setAdded] = useState(false);
@@ -479,12 +488,17 @@ export function Evidence({ item: x, readOnly = false }) {
   return (
     <div className="rsSource">
       <div className="rsMeta">
+        <PublicationMarker item={x} />
         {[
           category[x.kind] || x.kind,
           bank !== x.title && bank,
           x.observedAt
             ? date(x.observedAt * 1000, true) + " МСК"
-            : x.date && dayLabel(x.date + "T12:00:00+03:00"),
+            : x.kind === "news" && !x.date
+              ? "Дата публикации неизвестна"
+              : x.date &&
+                (x.kind === "news" ? "Опубликовано " : "") +
+                  dayLabel(x.date + "T12:00:00+03:00"),
           x.kind === "site" && x.scope,
         ]
           .filter(Boolean)

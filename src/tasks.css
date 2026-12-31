@@ -322,3 +322,52 @@
     flex-direction: column;
   }
 }
+
+.taskNews {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 13px;
+  margin-block: 8px;
+}
+.taskNews button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid #c8ced9;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font: inherit;
+  font-weight: 500;
+  color: #193345;
+  background: #fff;
+  cursor: pointer;
+}
+.taskNews button:hover {
+  background: #f4f6f9;
+}
+.taskNews button[aria-pressed="true"] {
+  background: #eaf1ff;
+  color: #1047a2;
+  border-color: #91acea;
+}
+.taskNews button:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 3px;
+}
+.taskNews span {
+  font-variant-numeric: tabular-nums;
+  color: #424955;
+}
+.taskNews small {
+  color: #59616e;
+  flex-basis: 100%;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.taskDelivery p,
+.taskDelivery .rsSource {
+  overflow-wrap: anywhere;
+}

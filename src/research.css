@@ -431,3 +431,15 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+.rsDiscovery {
+  display: inline-block;
+  padding: 3px 7px;
+  margin: 0 7px 3px 0;
+  background: #e5f3ec;
+  color: #126547;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}

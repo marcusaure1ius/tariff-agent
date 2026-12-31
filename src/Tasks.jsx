@@ -6,6 +6,8 @@ import {
   Archive,
   ArrowRight,
   CalendarClock,
+  Check,
+  ListFilter,
   ChevronDown,
   CirclePause,
   FilePlus2,
@@ -30,7 +32,12 @@ import TaskEditor, {
   sitesOnly,
 } from "./TaskEditor";
 import { studyLink } from "./ResearchSpace";
-import { Evidence, SiteCompare } from "./Research";
+import {
+  Evidence,
+  SiteCompare,
+  isNewPublication,
+  PublicationMarker,
+} from "./Research";
 import "./tasks.css";
 
 const states = {
@@ -85,7 +92,8 @@ function Status({ value }) {
   return <span className={"taskState " + value}>{states[value] || value}</span>;
 }
 
-function Delivered({ run, format, team }) {
+export function Delivered({ run, format, team }) {
+  const [onlyNews, filterNews] = useState({});
   const [data, read] = useState([]);
   const [error, fail] = useState("");
   const { bankName } = useApp();
@@ -118,7 +126,14 @@ function Delivered({ run, format, team }) {
       )}
       {run.studies.map((s, i) => {
         const r = data[i];
-        const matches = r?.outputs.flatMap((x) => x.items) || [];
+        const all = r?.outputs.flatMap((x) => x.items) || [];
+        const fresh = all.filter(isNewPublication);
+        const total = Math.max(
+          fresh.length,
+          r?.outputs.find((o) => o.tool === "news")?.newPublications || 0,
+        );
+        const filtered = !!fresh.length && !!onlyNews[s.study];
+        const matches = filtered ? fresh : all;
         return (
           <section key={s.study}>
             <div className="taskHeading">
@@ -131,11 +146,45 @@ function Delivered({ run, format, team }) {
             {r?.report ? (
               <>
                 <p>{r.report.title}</p>
-                {r.outputs
-                  .filter((x) => x.portfolio)
-                  .map((o) => (
-                    <PortfolioReport key={o.tool} result={o.portfolio} />
-                  ))}
+                {!!fresh.length && (
+                  <div className="taskNews">
+                    <button
+                      type="button"
+                      aria-pressed={filtered}
+                      onClick={() =>
+                        filterNews((prev) => ({
+                          ...prev,
+                          [s.study]: !filtered,
+                        }))
+                      }
+                    >
+                      {filtered ? (
+                        <Check size={16} aria-hidden />
+                      ) : (
+                        <ListFilter size={16} aria-hidden />
+                      )}
+                      Только новые публикации
+                    </button>
+                    <span role="status">
+                      {filtered ? "Показаны новые" : "Новые в отчёте"} ·{" "}
+                      {fresh.length}
+                      {total > fresh.length ? " из " + total : ""}
+                    </span>
+                    <small>
+                      Агент впервые нашёл эти материалы или их обновления при
+                      этой проверке. Источник мог опубликовать их раньше.
+                    </small>
+                  </div>
+                )}
+                {filtered &&
+                  format !== "table" &&
+                  matches.map((x, j) => <Evidence item={x} key={j} readOnly />)}
+                {!filtered &&
+                  r.outputs
+                    .filter((x) => x.portfolio)
+                    .map((o) => (
+                      <PortfolioReport key={o.tool} result={o.portfolio} />
+                    ))}
                 {format === "table" && !!matches.length && (
                   <div className="taskTableWrap">
                     <table>
@@ -152,6 +201,7 @@ function Delivered({ run, format, team }) {
                           <tr key={k}>
                             <td>{x.bank ? bankName(x.bank) : "—"}</td>
                             <td>
+                              <PublicationMarker item={x} />
                               {x.url ? (
                                 <a
                                   href={x.url}
@@ -180,7 +230,8 @@ function Delivered({ run, format, team }) {
                     </table>
                   </div>
                 )}
-                {format === "report" &&
+                {!filtered &&
+                  format === "report" &&
                   r.report.highlights.map((x) => (
                     <Evidence
                       key={x.step + "." + x.item}
@@ -188,11 +239,13 @@ function Delivered({ run, format, team }) {
                       readOnly
                     />
                   ))}
-                {format === "brief" &&
+                {!filtered &&
+                  format === "brief" &&
                   r.report.highlights.slice(0, 2).map((h) => {
                     const x = r.outputs[h.step - 1].items[h.item];
                     return (
                       <p key={h.step + "." + h.item}>
+                        <PublicationMarker item={x} />
                         {x.url ? (
                           <a href={x.url} target="_blank" rel="noreferrer">
                             {x.title}
