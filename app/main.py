@@ -312,6 +312,11 @@ def overview(s, intelligence=None, *, rates=None, listed=None):
         running=bool(job),
         monitoring=cadence.timeline(s, processor=worker),
         extractionWorker=worker,
+        lastExtraction=max(
+            (j["extractionSummary"] for j in s["jobs"] if j.get("extractionSummary")),
+            key=lambda x: x.get("at", ""),
+            default=None,
+        ),
         budget=cost,
         extractionQueue=metrics.stages(),
         coverage=market.live_coverage(s, rates=rates, listed=listed),

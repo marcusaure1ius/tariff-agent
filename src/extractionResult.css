@@ -1,0 +1,17 @@
+.extractionResult {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  color: #4b515d;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.extractionResult small {
+  font-size: 13px;
+  line-height: 1.45;
+}
+.queueState .extractionResult {
+  margin-top: 16px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}

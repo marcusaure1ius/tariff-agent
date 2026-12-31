@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Btn, Panel, Select, date, useApp } from "./ui";
+import ExtractionResult from "./ExtractionResult";
 import "./run-schedule.css";
 
 const rssChoices = {
@@ -263,6 +264,7 @@ export function RunSchedule() {
                   {r.roster.missing > 0 && " · без отчёта " + r.roster.missing}
                 </small>
               )}
+              <ExtractionResult summary={r.extractionSummary} />
               <small>
                 Расходы на модели ·{" "}
                 {r.cost?.toLocaleString("ru-RU", {

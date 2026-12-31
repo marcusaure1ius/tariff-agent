@@ -446,11 +446,13 @@ def portrait_task(d, t):
     return t["loc"] in {f"Стр. {i}" for i in pages[bank]}
 
 
-def process(limit=12, *, day=None, progress=None, portraits=False):
+def process(limit=12, *, day=None, progress=None, portraits=False, report=None):
     """Run bounded parallel reads, committing each result once via a single writer.
     limit=None drains all new subranges and retries until the budget fence.
     """
     if not config.key():
+        if report is not None:
+            report.stop = "disabled"
         if progress:
             progress(0, "Ключ не настроен")
         return 0
@@ -532,18 +534,19 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 or error == "Неполный ответ модели"
                 else []
             )
+            appended = []
             if parts and target:
                 current["queue"].extend(parts)
-            if error and not parts:
+            if error and not parts and target:
                 current["queue"].append(
                     dict(task, error=error, attempts=task.get("attempts", 0) + 1)
                 )
             elif target:
                 existing = {fp.row_key(x) for x in target["rows"]}
-                appended = []
                 for r in rows:
                     # Cache is shared between identical PDFs. Recheck the current validation rules.
                     if not terms.verified_numbers(r, r["quote"]):
+                        discard = True
                         continue
                     label = terms.mapped(current, target["bank"], r)
                     if label in SERVICES:
@@ -562,6 +565,15 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                     if task["loc"] not in target.setdefault("incomplete", []):
                         target["incomplete"].append(task["loc"])
             store.commit(current)
+            if report is not None:
+                report.record(
+                    current=target is not None,
+                    divided=bool(parts),
+                    error=bool(error),
+                    attempts=task.get("attempts", 0),
+                    incomplete=bool(discard or more),
+                    added=appended,
+                )
         return True
 
     reason = ""
@@ -569,6 +581,8 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
         while limit is None or done < limit:
             if day != polza.day():
                 reason = "Завершились бюджетные сутки"
+                if report is not None:
+                    report.stop = "day"
                 break
             state = store.load("docs", "queue")
             park_reference_tasks(state)
@@ -600,6 +614,8 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                     for t in state["queue"]
                 ):
                     reason = "Повторные ошибки разбора"
+                    if report is not None:
+                        report.stop = "errors"
                 break
             size = workers if limit is None else min(workers, limit - done)
             futures = {}
@@ -621,6 +637,8 @@ def process(limit=12, *, day=None, progress=None, portraits=False):
                 if save(futures[future], result):
                     done += 1
             if blocked and before == done:
+                if report is not None:
+                    report.stop = "day" if day != polza.day() else "budget"
                 break
             reason = ""
             if progress:

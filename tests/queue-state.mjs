@@ -12,9 +12,12 @@ await offlineFixture(
       assert.doesNotMatch(await text(dialog), /undefined|null|NaN|Infinity/);
       assert.ok(
         await dialog.evaluate((e) =>
-          [e, ...e.querySelectorAll(".sheet,.queueState,.extractStats")].every(
-            (x) => x.scrollWidth <= x.clientWidth + 1,
-          ),
+          [
+            e,
+            ...e.querySelectorAll(
+              ".sheet,.queueState,.extractStats,.extractionResult",
+            ),
+          ].every((x) => x.scrollWidth <= x.clientWidth + 1),
         ),
       );
     };
@@ -58,9 +61,30 @@ await offlineFixture(
       await show(name);
       await size();
       assert.match(await text(status), expected);
+      assert.equal(await status.locator(".extractionResult").count(), 0);
       await cost.click();
       await dialog.getByText("Остаток лимита").waitFor();
       await size();
+      const report = dialog.locator(".extractionResult");
+      if (name === "Включено") {
+        const data = await text(report);
+        assert.match(data, /Последний разбор документов.*09:37 МСК/);
+        assert.match(data, /Остались задания с повторными ошибками/);
+        assert.match(data, /до разбора · 3. После · 1 \(отложено 1\)/);
+        assert.match(
+          data,
+          /Попыток с учётом повторов · 5. Завершено полностью · 1/,
+        );
+        assert.match(
+          data,
+          /Новых строк с условиями · 2. Из них подтверждено автоматически · 1/,
+        );
+        assert.match(
+          data,
+          /Отправлено на повтор · 2.*Отложено после ошибок · 1.*Разобрано не полностью · 1/,
+        );
+        assert.doesNotMatch(data, /Разделено|Пропущено/);
+      } else assert.equal(await report.count(), 0);
       if (allowed === null) assert.equal(await run.count(), 0);
       else assert.equal(await run.isEnabled(), allowed);
     }

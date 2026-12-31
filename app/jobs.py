@@ -16,6 +16,7 @@ from . import (
     crawl,
     db,
     extraction,
+    extraction_stats,
     feed,
     market,
     polza,
@@ -335,6 +336,7 @@ def _execute(jid):
             s = store.load("docs", "queue")
             extraction.enqueue(s)
             store.commit(s)
+            report = extraction_stats.Pass(len(s["queue"]))
         del s
         batch = processor_signal.batch(bool(job["scheduled"]))
         if job["target"] in ("drain", "portraits"):
@@ -355,24 +357,44 @@ def _execute(jid):
                 day=job["created"][:10],
                 progress=progress,
                 portraits=job["target"] == "portraits",
+                report=report,
             ) + previous.get("processed", 0)
         else:
-            count = extraction.process(batch)
-        update(jid, extracted=True, processed=count)
+            count = extraction.process(batch, report=report)
+        # Keep the final pass separate from the cumulative restart counter.
+        details = report.summary(
+            store.load("queue")["queue"],
+            None if job["target"] in ("drain", "portraits") else batch,
+            portraits=job["target"] == "portraits",
+        )
+        details["at"] = store.now()
+        update(jid, extracted=True, processed=count, extractionSummary=details)
     final = update(jid, stage="Формирование обзора", current=None)
+    # Even if the split queue is now empty, the last reader may have
+    # identified an incomplete clause it could not split again.
+    summary = final.get("extractionSummary") or {}
+    incomplete = bool(summary.get("incomplete"))
+    # For a fresh pass we already read the queue just before publication.
+    # On resuming after an interruption we must check the live queue again.
+    pending = bool(
+        summary["after"]
+        if not job.get("extracted") and "after" in summary
+        else store.load("queue")["queue"]
+    )
     if (
         not job["scheduled"]
         or job["scheduled"][:10] < store.now()[:10]
         or store.now()[11:16] >= store.load("schedule")["schedule"]["publish"]
     ):
-        market.publish(partial=bool(final["errors"] or store.load("queue")["queue"]))
+        market.publish(partial=bool(final["errors"] or incomplete or pending))
     partial = bool(
         final["errors"]
-        or store.load("queue")["queue"]
+        or incomplete
+        or pending
         or any(r["pending"] for r in final.get("results", {}).values())
     )
     if job["target"] == "portraits":
-        partial = bool(final["errors"] or final.get("pause"))
+        partial = bool(final["errors"] or incomplete or final.get("pause"))
     update(
         jid,
         status="partial" if partial else "done",

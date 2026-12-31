@@ -1,4 +1,5 @@
 import React from "react";
+import ExtractionResult from "./ExtractionResult";
 import "./queueState.css";
 
 const count = (v) => Number(v).toLocaleString("ru-RU");
@@ -114,6 +115,12 @@ export default function QueueState({ db, activity, compact = false }) {
             </p>
           )}
         </>
+      )}
+      {!compact && (
+        <ExtractionResult
+          summary={db.lastExtraction ?? db.job?.extractionSummary}
+          latest
+        />
       )}
     </section>
   );

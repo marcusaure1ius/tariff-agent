@@ -39,6 +39,26 @@ function Example() {
   };
   const db = {
     model: index !== 8,
+    job: { target: "news" },
+    lastExtraction:
+      index === 1
+        ? {
+            at: "2027-01-04T09:37:20+03:00",
+            before: 3,
+            after: 1,
+            held: 1,
+            handled: 5,
+            completed: 1,
+            incomplete: 1,
+            divided: 0,
+            retries: 2,
+            deferred: 1,
+            obsolete: 0,
+            added: 2,
+            approved: 1,
+            reason: "errors",
+          }
+        : null,
     account: { admin: index !== 6 },
     desk: { revisions: 12, newArticles: 9 },
     review: { total: 3 },
