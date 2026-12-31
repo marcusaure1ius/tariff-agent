@@ -162,23 +162,26 @@ def read(
     cache = db.shared_reads
     rest = " FROM radar WHERE collection = ANY(%s)"
     conn = db.connect() if _connection is None else nullcontext(_connection)
+    cached = cache is not None and not read_cache.PUBLIC.isdisjoint(collections)
+    known = (
+        cache.known(collections, calculator, desk=queue_counts or facts)
+        if cached
+        else {}
+    )
+    books = None
+    if "docs" in collections and not calculator:
+        # libpq retains its largest input buffer per connection. Return one book
+        # per wire row, in the same snapshot as every other collection.
+        books = read_cache.Books(cache, known, decode)
+        params[0] = [k for k in params[0] if k != "docs"]
+        tail = " UNION ALL " + desk_sql.BOOKS + tail
+        params.append(known.get("docs", (None,))[0])
     with conn as connection, connection.cursor() as cursor:
         entries = journal.Rows()
         result = {}
-        if cache is None or not read_cache.PUBLIC.intersection(collections):
-            set_json_loads(bytes if news_bytes else decode, cursor)
-            query = "SELECT collection, NULL::text, " + projection + rest + tail
-            for name, pos, value in cursor.stream(query, params):
-                if news_bytes and name != "news":
-                    value = decode(value)
-                if name in journal.NAMES:
-                    entries.add(name, pos, value)
-                else:
-                    result[name] = value
-            return store.defaults(entries.finish(result))
-        known = cache.known(collections, calculator, desk=queue_counts or facts)
         if (
-            queue_counts
+            cached
+            and queue_counts
             and "queue" in collections
             and (counts := cache.known_metrics())
         ):
@@ -191,6 +194,10 @@ def read(
         )
         set_json_loads(bytes, cursor)
         for name, revision, data in cursor.stream(statement + tail, params):
+            if name == "docs" and books is not None:
+                books.add(revision, data)
+                del data
+                continue
             if name in journal.NAMES:
                 entries.add(
                     name,
@@ -199,7 +206,7 @@ def read(
                 )
                 del data
                 continue
-            if queue_counts and name == "queue":
+            if cached and queue_counts and name == "queue":
                 if data is not None:
                     metrics = queue_metrics.summarize(decode(data))
                     cache.remember_metrics(revision, metrics)
@@ -211,11 +218,17 @@ def read(
                 result[name] = metrics
                 del data
                 continue
-            raw = cache.resolve(
-                known, calculator, name, revision, data, desk=queue_counts or facts
+            raw = (
+                cache.resolve(
+                    known, calculator, name, revision, data, desk=queue_counts or facts
+                )
+                if cached
+                else data
             )
             result[name] = decode(raw)
             del raw, data
+        if books is not None:
+            result["docs"] = books.finish()
         return store.defaults(entries.finish(result))
 
 

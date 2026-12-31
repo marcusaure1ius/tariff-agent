@@ -54,6 +54,61 @@ def test_eviction_does_not_break_an_already_pinned_query():
     assert cache.resolve(known, False, "docs", "v1", None) == payload
 
 
+def test_book_stream_preserves_order_across_chunks_and_eviction(monkeypatch):
+    now = [1000]
+    monkeypatch.setattr(read_cache.time, "monotonic", lambda: now[0])
+    cache = read_cache.SharedReads()
+    revision = "started 19:05:12/123/(0,2)"
+    original = [
+        dict(id=i, rows=[{"name": "Российский рубль " * 5000}]) for i in range(9)
+    ]
+    stream = read_cache.Books(cache, {}, json.loads)
+    for i, doc in enumerate(original, 1):
+        stream.add(f"{i}:{revision}", json.dumps(doc, ensure_ascii=False).encode())
+    cold = stream.finish()
+    assert cold == original
+    cold[0]["rows"].clear()
+    pinned = cache.known(["docs"], False)
+    assert len(pinned["docs"][1]) > 1
+    assert not cache.known(["docs"], True)
+    assert cache.size <= cache.budget
+    # Expiration while the database is checking the version cannot
+    # invalidate a read that already pinned its immutable chunks.
+    now[0] += read_cache.TTL
+    assert not cache.known(["docs"], False) and not cache.size
+    hit = read_cache.Books(cache, pinned, json.loads)
+    hit.add(f"0:{revision}", None)
+    assert hit.finish() == original
+    raw = cache.resolve(pinned, False, "docs", revision, None)
+    assert json.loads(raw) == original
+    empty = read_cache.Books(cache, pinned, json.loads)
+    empty.add("0:new", None)
+    assert empty.finish() == []
+    assert read_cache.Books(cache, pinned, json.loads).finish() == []
+
+
+@pytest.mark.parametrize("budget", [1, 1024, None])
+def test_book_stream_cold_reads_never_drop_or_reorder_records(budget):
+    cache = read_cache.SharedReads(budget) if budget is not None else None
+    for order in ((2, 3, 1), (1, 2, 3)):
+        stream = read_cache.Books(cache, {}, json.loads)
+        for pos in order:
+            stream.add(f"{pos}:new", json.dumps({"n": pos}).encode())
+        assert stream.finish() == [{"n": i} for i in (1, 2, 3)]
+        if cache:
+            assert cache.size <= budget
+            assert bool(cache.entries) == (budget == 1024 and order[0] == 1)
+
+
+def test_book_stream_must_not_cache_mixed_revisions_or_partial_results():
+    cache = read_cache.SharedReads()
+    partial = read_cache.Books(cache, {}, json.loads)
+    partial.add("1:earlier", b'{"id":"first"}')
+    with pytest.raises(RuntimeError):
+        partial.add("2:later", b'{"id":"second"}')
+    assert not cache.entries and not cache.size
+
+
 def test_shared_evidence_roundtrips_without_collapsing_decisions_or_columns():
     rows = [
         dict(

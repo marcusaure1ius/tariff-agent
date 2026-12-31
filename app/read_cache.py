@@ -26,6 +26,75 @@ VERSION = (
 )
 
 
+def _cost(value):
+    if isinstance(value, tuple):
+        # Compressed books, plus bytes headers and the tuple's references.
+        return 48 + sum(48 + len(book) for book in value)
+    return len(value)
+
+
+class Books:
+    """Read a large registry in order without pinning a copy per SQL connection.
+
+    The DB returns each ordinal explicitly. Cache small JSON arrays, so a
+    warm read also never needs a buffer the size of the complete directory.
+    """
+
+    def __init__(self, cache, known, decode):
+        self.cache = cache
+        self.known = known.get("docs")
+        self.decode = decode
+        self.revision = None
+        self.records = {}
+        self.pending = []
+        self.length = 0
+        self.size = 48
+        self.blocks = [] if cache is not None else None
+
+    def add(self, label, data):
+        index, revision = label.split(":", 1)
+        pos = int(index)
+        if self.revision is not None and self.revision != revision:
+            raise RuntimeError("Разные версии реестра в одном снимке")
+        self.revision = revision
+        if pos == 0:
+            # LEFT JOIN emits a sentinel for a cache hit or an empty array.
+            return
+        self.records[pos] = self.decode(data)
+        if self.blocks is not None:
+            if len(data) > MAX_COLLECTION or pos != len(self.records):
+                self.blocks = None
+                self.pending.clear()
+                return
+            self.pending.append(data)
+            self.length += len(data)
+            if self.length >= 256 * 1024:
+                self.flush()
+
+    def flush(self):
+        if self.pending:
+            block = zlib.compress(b"[" + b",".join(self.pending) + b"]", 1)
+            self.pending.clear()
+            self.length = 0
+            self.size += 48 + len(block)
+            if self.size <= self.cache.budget:
+                self.blocks.append(block)
+            else:
+                self.blocks = None
+
+    def finish(self):
+        if self.known and self.known[0] == self.revision and not self.records:
+            blocks = self.known[1]
+            if isinstance(blocks, bytes):
+                return self.decode(zlib.decompress(blocks))
+            return [doc for b in blocks for doc in self.decode(zlib.decompress(b))]
+        self.flush()
+        result = [self.records[i] for i in range(1, len(self.records) + 1)]
+        if self.blocks:
+            self.cache.save_books(self.revision, tuple(self.blocks))
+        return result
+
+
 class RuleLabels:
     """Bounded public news projections. A shared label may cover many articles.
 
@@ -101,7 +170,7 @@ class SharedReads:
         with self.lock:
             for key, (_, data, until) in tuple(self.entries.items()):
                 if until <= now:
-                    self.size -= len(data)
+                    self.size -= _cost(data)
                     del self.entries[key]
             for name in collections:
                 key = self.key(name, calculator, desk=desk)
@@ -114,18 +183,25 @@ class SharedReads:
         if name not in PUBLIC or not (512 <= len(data) <= MAX_COLLECTION):
             return
         compressed = zlib.compress(data, 1)
-        if len(compressed) > self.budget:
-            return
         key = self.key(name, calculator, desk=desk)
+        self._remember(key, revision, compressed)
+
+    def save_books(self, revision, blocks):
+        self._remember(self.key("docs", False), revision, blocks)
+
+    def _remember(self, key, revision, compressed):
+        size = _cost(compressed)
+        if size > self.budget:
+            return
         with self.lock:
             prior = self.entries.pop(key, None)
             if prior:
-                self.size -= len(prior[1])
-            while self.size + len(compressed) > self.budget:
+                self.size -= _cost(prior[1])
+            while self.size + size > self.budget:
                 _, (_, removed, _) = self.entries.popitem(last=False)
-                self.size -= len(removed)
+                self.size -= _cost(removed)
             self.entries[key] = (revision, compressed, time.monotonic() + TTL)
-            self.size += len(compressed)
+            self.size += size
 
     def resolve(self, known, calculator, name, revision, data, *, desk=False):
         if data is not None:
@@ -134,4 +210,7 @@ class SharedReads:
         saved = known.get(name)
         if not saved or saved[0] != revision:
             raise RuntimeError("Нет сохранённой редакции для ответа базы")
+        if isinstance(saved[1], tuple):
+            # Only callers of the generic byte API need to join the arrays.
+            return b"[" + b",".join(zlib.decompress(b)[1:-1] for b in saved[1]) + b"]"
         return zlib.decompress(saved[1])

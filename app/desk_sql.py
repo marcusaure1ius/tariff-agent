@@ -1,6 +1,19 @@
 """Read only the journal fields each view uses. No array aggregates."""
 
+from . import read_cache
 from .journal import HISTORY
+
+# A cache hit and an empty registry both yield ordinal zero. The client
+# distinguishes the two by the version from this same snapshot.
+BOOKS = f"""
+SELECT 'docs', coalesce(part.pos, 0)::text || ':' || r.rev, part.book
+FROM (
+    SELECT {read_cache.VERSION} AS rev, payload FROM radar WHERE collection='docs'
+) AS r
+LEFT JOIN LATERAL jsonb_array_elements(
+    CASE WHEN r.rev IS DISTINCT FROM %s THEN r.payload END
+) WITH ORDINALITY AS part(book, pos) ON true
+"""
 
 LATEST = (
     "position = (SELECT max(position) FROM radar_journal WHERE collection='digests')"

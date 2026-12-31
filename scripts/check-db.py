@@ -443,6 +443,31 @@ def check_document_projection():
         data["docs"] = [first, unrelated, current]
         store.commit(data)
     try:
+        original = [first, unrelated, current]
+        assert snapshots.read("docs")["docs"] == original
+        with db.web_connections():
+
+            def directory():
+                return snapshots.read("docs", "check_history", facts=True)["docs"]
+
+            cold = directory()
+            assert cold == original
+            cold[2]["rows"].clear()
+            assert directory() == original
+            with store.LOCK:
+                store.commit({"docs": list(reversed(original))})
+                assert (
+                    directory() == original
+                )  # a second session sees the committed array
+            assert directory() == list(reversed(original))
+            with store.LOCK:
+                store.commit({"docs": []})
+            assert directory() == []
+            with store.LOCK:
+                store.commit({"docs": original})
+            assert directory() == original
+            assert snapshots.profiles()["docs"] == []
+            assert directory() == original
         assert snapshots.document("unknown") == (None, [])
         assert snapshots.document(current["id"]) == (current, [])
         assert snapshots.document(first["id"], compare=True) == (first, [])
