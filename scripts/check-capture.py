@@ -634,6 +634,55 @@ def check_edition_notice():
     )
 
 
+def check_partial_pdf():
+    """Exercise the SQL match shortcut and page reindex in the same transaction."""
+    from unittest.mock import patch
+
+    from PIL import Image
+
+    from app import extraction, ocr
+
+    store.initialize()
+    output = BytesIO()
+    page = Image.new("RGB", (110, 95), "white")
+    page.save(output, "PDF", save_all=True, append_images=[page])
+    raw = output.getvalue()
+    url = "https://alfabank.ru/sme/sample.pdf"
+
+    def submit(seq):
+        receipt = dict(id=f"sample-{seq}", observed=store.now(), revision="one-edition")
+        store.ingest("alfa", url, raw, "Тест", capture=receipt)
+        with store.LOCK:
+            s = store.load("docs", "queue")
+            extraction.enqueue(s)
+            store.commit(s)
+        return receipt, s["docs"][0]
+
+    first = "Проверяем первую страницу сборника с условиями обслуживания клиентов"
+    second = "Ведение счёта 800 рублей"
+    with (
+        patch.dict(os.environ, RADAR_OCR_PAGES="1"),
+        patch.object(ocr, "scan", side_effect=[(first, 92), (second, 90)]) as scan,
+    ):
+        report, before = submit(1)
+        assert report["pendingOcr"] == {"deferred": 1}
+        assert submit(1)[0]["pendingOcr"] == {"deferred": 1} and scan.call_count == 1
+        report, after = submit(2)
+        assert "pendingOcr" not in report and scan.call_count == 2
+        report, again = submit(3)
+        assert "pendingOcr" not in report and again == after and scan.call_count == 2
+    assert before["id"] == after["id"] and before["textKey"] != after["textKey"]
+    assert store.pages(before)["Стр. 2"] == ""
+    assert store.pages(after) == {"Стр. 1": first, "Стр. 2": second}
+    with database.connect() as conn:
+        assert conn.execute(
+            "SELECT loc,content FROM fragments WHERE doc=%s ORDER BY loc",
+            (after["id"],),
+        ).fetchall() == [("Стр. 1", first), ("Стр. 2", second)]
+    assert len(store.load("docs")["docs"]) == 1
+    assert all(not r["approved"] for r in after["rows"]) and after["rows"]
+
+
 def check(case=test_cycle):
     url = os.environ["TEST_DATABASE_URL"]
     params = conninfo_to_dict(url)
@@ -662,3 +711,4 @@ if __name__ == "__main__":
     check()
     check(check_legacy_receipt)
     check(check_edition_notice)
+    check(check_partial_pdf)

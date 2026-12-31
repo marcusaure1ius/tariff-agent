@@ -88,5 +88,22 @@ await offlineFixture(
       if (allowed === null) assert.equal(await run.count(), 0);
       else assert.equal(await run.isEnabled(), allowed);
     }
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Страницы документа" }).click();
+    const evidence = page.getByRole("region", { name: "Чтение PDF" });
+    assert.match(await text(evidence), /Разобрано · 1\. Частично · 1 PDF/);
+    await evidence
+      .getByRole("button", { name: "Частично прочитано · 1" })
+      .click();
+    assert.equal(await evidence.locator("article").count(), 1);
+    assert.match(await text(evidence), /Прочитано частично · Документ/);
+    assert.match(await text(evidence), /до следующей проверки — 24/);
+    assert.doesNotMatch(
+      await text(evidence),
+      /Нет разобранных документов|Не загружено|Не разобрано/,
+    );
+    assert.ok(
+      await evidence.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
   },
 );

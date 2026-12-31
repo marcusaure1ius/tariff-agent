@@ -125,6 +125,17 @@ export function CheckResult({ check, feed }) {
       (check.tableCount || 0) -
       (check.processingErrors?.length || 0),
   );
+  const partial =
+    !feed &&
+    check.processingErrors?.filter((entry) => entry[1] === "PdfOcrPartial")
+      .length;
+  if (partial)
+    return (
+      <span className="tag amber">
+        {parsed ? "Разобрано · " + parsed + ". " : ""}
+        Частично · {partial} PDF
+      </span>
+    );
   const caption = feed
     ? failed
       ? "Лента недоступна"

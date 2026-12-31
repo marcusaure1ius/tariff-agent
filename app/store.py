@@ -271,6 +271,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                 and any(o["url"] == url for o in [d, *d.get("origins", [])])
                 for d in s["docs"]
             )
+        ocr.report_pending(capture, match.get("ocr"))
         if check_pack and match.get("attachments"):
             # A repeated digest is still an incomplete read. Never copy the
             # previous receipt over the current capture's id, scope or timestamp.
@@ -289,23 +290,48 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
 
     with LOCK:
         if db.url() and not check_pack:
-            for digest, stored, variant, fields, observed in db.edition_headers(
-                bank, series
-            ):
+            for (
+                digest,
+                stored,
+                variant,
+                fields,
+                observed,
+                prior_scans,
+            ) in db.edition_headers(bank, series):
                 if fp.audience(variant, fields) != audience:
                     continue
                 if (
                     digest == sha
-                    and (not capture or observed)
+                    and (not capture or observed and not ocr.outstanding(prior_scans))
                     and fp.context(variant, fields) == scope
                     and stored == (url if url.startswith("https://") else "")
                 ):
                     return "Без изменений"
                 break
         s = load("docs")
-        if already_known(s, previous(s)):
-            return "Без изменений"
+        prev = previous(s)
+        if already_known(s, prev):
+            if not (
+                capture
+                and capture.get("pendingOcr")
+                and capture.get("id")
+                and prev
+                and prev.get("kind") == "pdf"
+                and prev.get("url") == url
+                and prev["hash"] == sha
+                and prev.get("capture")
+                and capture["id"]
+                not in (prev["capture"].get("id"), prev.get("ocrCheckId"))
+            ):
+                return "Без изменений"
+        else:
+            prev = None
     del s
+    if prev:
+        # Recognition must not hold the transaction during a long scan.
+        from .recheck import resume_ocr
+
+        return resume_ocr(prev, capture)
     try:
         kind, content = ("txt", text) if text is not None else read_file(blob)
     except word.DocumentBundle:
@@ -503,6 +529,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                     remember(s, d, r, True)
         db.index(d["id"], content)
         commit(s)
+    ocr.report_pending(capture, scans)
     if first_receipt:
         return "Первая автоматическая проверка"
     return "Новая версия" if prev else "Загружен сборник"

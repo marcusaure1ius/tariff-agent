@@ -130,6 +130,8 @@ def sources(result, is_feed):
         if failure:
             scoped_failures.add((url, failure))
             message = item.get("bundleNote") or parse_reason(failure)
+            if failure == "PdfOcrPartial" and item.get("pendingOcr"):
+                message = ocr.pending_message(item["pendingOcr"])
         elif previous.get("state") == "parse_error":
             # Multiple editions from one scoped address in the same run.
             # A readable file must not erase a different failed revision.
@@ -252,6 +254,8 @@ def update(result, previous, *, is_feed, tables):
         state = (
             ("partial" if errors or pending or blank else "checked")
             if concrete
+            else "partial"
+            if any(r.get("parseCode") == "PdfOcrPartial" for r in group)
             else "failed"
             if errors
             else "empty"

@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { Context } from "../src/ui";
 import { RuntimePanel } from "../src/Monitoring";
 import { ExtractionPanel } from "../src/Review";
+import { CheckResult } from "../src/SourceStatus";
+import { SourceJournal } from "../src/SourceJournal";
 import "../src/styles.css";
 import "../src/workspace.css";
 import "../src/radar.css";
@@ -20,6 +22,32 @@ const examples = [
   ["Агент без модели", {}],
   ["Пустая очередь", {}],
 ];
+function Reading() {
+  const url = "https://example.org/partial.pdf";
+  const check = {
+    count: 2,
+    processingErrors: [[url, "PdfOcrPartial"]],
+    freshness: { tariffs: { status: "partial", parseErrors: 1 } },
+    attempts: [
+      { state: "ok", kind: "file", url: "https://example.org/read.pdf" },
+      {
+        state: "parse_error",
+        kind: "file",
+        url,
+        parseCode: "PdfOcrPartial",
+        reason:
+          "PDF прочитан частично. Осталось распознать страниц — 24. Отложено до следующей проверки — 24.",
+      },
+    ],
+  };
+  return (
+    <section className="card" aria-label="Чтение PDF">
+      <CheckResult check={check} />
+      <SourceJournal check={check} />
+    </section>
+  );
+}
+
 function Example() {
   const [index, choose] = useState(0);
   const [open, select] = useState("runtime");
@@ -121,6 +149,8 @@ function Example() {
           {key}
         </button>
       ))}
+      <button onClick={() => select("pdf")}>Страницы документа</button>
+      {open === "pdf" && <Reading />}
       {open === "runtime" && <RuntimePanel />}
       {open === "extraction" && <ExtractionPanel />}
     </Context.Provider>

@@ -109,6 +109,14 @@ export function SourceJournal({ check, children }) {
     };
   };
   const outcomes = [["", "Все"], ...Object.entries(states)];
+  if (group.some((row) => row.parseCode === "PdfOcrPartial")) {
+    const label = group.some(
+      (row) => row.state === "parse_error" && row.parseCode !== "PdfOcrPartial",
+    )
+      ? "Разбор не завершён"
+      : "Частично прочитано";
+    outcomes.find(([key]) => key === "parse_error")[1] = label;
+  }
   if (
     group.some((row) => row.state === "parse_error") &&
     group.some((row) => row.state === "error")
@@ -211,7 +219,9 @@ export function SourceJournal({ check, children }) {
               <article key={i} data-state={row.state}>
                 <b>
                   {[
-                    states[row.state],
+                    row.parseCode === "PdfOcrPartial"
+                      ? "Прочитано частично"
+                      : states[row.state],
                     row.origin &&
                       (row.origin === "registered" ? "Реестр" : "Вне реестра"),
                     kinds[row.kind],

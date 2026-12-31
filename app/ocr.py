@@ -16,7 +16,47 @@ SHA = "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225"
 
 # These stable reasons are safe to put in the source log. Do not pass
 # through arbitrary parser messages, which can include paths or input text.
+PENDING = frozenset({"deferred", "unavailable", "error"})
+
+
+def outstanding(scans):
+    return {
+        k: v["status"] for k, v in (scans or {}).items() if v.get("status") in PENDING
+    }
+
+
+def report_pending(capture, scans, locked=()):
+    if not capture:
+        return
+    capture.pop("pendingOcr", None)
+    remaining = [
+        "protected" if loc in locked else status
+        for loc, status in outstanding(scans).items()
+    ]
+    if remaining:
+        capture["pendingOcr"] = {s: remaining.count(s) for s in sorted(set(remaining))}
+
+
+def pending_message(counts):
+    details = [f"Осталось распознать страниц — {sum(counts.values())}."]
+    if counts.get("deferred"):
+        details.append(f"Отложено до следующей проверки — {counts['deferred']}.")
+    if counts.get("protected"):
+        details.append(
+            f"Страницы с принятыми решениями сверьте по оригиналу. Их число — {counts['protected']}."
+        )
+    if counts.get("error"):
+        details.append(f"Ошибки распознавания — {counts['error']}.")
+    if counts.get("unavailable"):
+        details.append("Проверьте установку русской языковой модели.")
+    return " ".join(["PDF прочитан частично.", *details])
+
+
 PDF_ISSUES = {
+    "PdfOcrPartial": (
+        "PDF прочитан частично",
+        "При следующем получении этой редакции Радар продолжит разбор. Страницы, на которые опираются принятые решения, требуют отдельной сверки.",
+    ),
     "PdfTextMissing": (
         "В PDF нет читаемого текста",
         "Откройте оригинал. Если страницы пусты, проверьте другую публикацию банка.",
@@ -136,11 +176,9 @@ def recognize(blob, pages, *, skip=()):
             path=str(ROOT), lang="rus", psm=tesserocr.PSM.AUTO
         ) as engine,
     ):
-        for count, i in enumerate(missing):
+        attempted = 0
+        for i in missing:
             key = f"Стр. {i + 1}"
-            if count >= max_pages:
-                report[key] = dict(status="deferred")
-                continue
             try:
                 with closing(doc[i]) as page:
                     if not broken_layer(pages[key]) and not any(
@@ -156,6 +194,10 @@ def recognize(blob, pages, *, skip=()):
                         for obj in page.get_objects()
                     ):
                         continue
+                    if attempted >= max_pages:
+                        report[key] = dict(status="deferred")
+                        continue
+                    attempted += 1
                     text, score = scan(page, engine)
                 plain = "\n".join(
                     clean(line) for line in text.splitlines() if clean(line)

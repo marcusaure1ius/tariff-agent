@@ -57,7 +57,18 @@ def save_previous(doc):
     return digest
 
 
-def reread(doc):
+def protected_pages(doc):
+    locked = set()
+    for row in doc["rows"]:
+        if not protected(row):
+            continue
+        locked.add(row["loc"])
+        for key in ("context", "footnotes", "supplements"):
+            locked.update(v["loc"] for v in row.get(key, []) if v.get("loc"))
+    return locked
+
+
+def reread(doc, *, pending_only=False):
     sha = doc["hash"]
     if doc["kind"] not in ("pdf", "xlsx", "xls", "txt", "docx"):
         raise ValueError("Неизвестный формат файла")
@@ -86,26 +97,98 @@ def reread(doc):
             raise ValueError("Текст отличается от оригинала")
     changed = {}
     if doc["kind"] == "pdf":
-        locked = {r["loc"] for r in doc["rows"] if protected(r)}
-        locked.update(
-            v["loc"]
-            for r in doc["rows"]
-            if protected(r)
-            for k in ("context", "footnotes", "supplements")
-            for v in r.get(k, [])
-            if v.get("loc")
-        )
-        locked.update(k for k, v in scans.items() if v["status"] == "read")
-        locked.update(
-            k for k, v in pages.items() if v.strip() and not ocr.broken_layer(v)
-        )
+        locked = protected_pages(doc)
+        if pending_only:
+            pending = ocr.outstanding(scans)
+            # Attempt never-processed pages first. A failing cover must not
+            # consume the per-pass budget ahead of the rest of the book.
+            deferred = {k for k, v in pending.items() if v == "deferred"} - locked
+            locked.update(set(pages) - (deferred or set(pending)))
+        else:
+            locked.update(k for k, v in scans.items() if v["status"] == "read")
+            locked.update(
+                k for k, v in pages.items() if v.strip() and not ocr.broken_layer(v)
+            )
         draft = dict(pages)
-        for loc, info in ocr.recognize(raw, draft, skip=locked).items():
+        attempted = ocr.recognize(raw, draft, skip=locked)
+        for loc, info in attempted.items():
+            if loc in locked:
+                raise ValueError(
+                    "Закреплённая страница не подлежит повторному распознаванию"
+                )
             scans[loc] = info
             if info["status"] == "read":
                 changed[loc] = draft[loc]
+        if pending_only:
+            for loc in set(pending) - locked - set(attempted):
+                scans.pop(loc)
         pages.update(changed)
     return pages, scans, changed
+
+
+def resume_ocr(doc, capture):
+    """Finish a previously captured PDF without inventing a bank revision or price."""
+    from .sources import placement_only
+
+    prior = fp.digest(doc)
+    pages, scans, changed = reread(doc, pending_only=True)
+    fresh = []
+    if changed and not placement_only(doc) and not doc.get("referenceOnly"):
+        bank, plan = doc["bank"], doc.get("plan", "")
+        fresh = [
+            row
+            for row in reading.enrich(
+                bank,
+                pages,
+                documents.extract(bank, pages, plan),
+                plan,
+                scans,
+                doc.get("profile"),
+            )
+            if row["loc"] in changed
+        ]
+        # Specialized table readers can add their rows after normal OCR tagging.
+        for row in fresh:
+            row.update(
+                method="ocr",
+                ocr=scans[row["loc"]],
+                approved=False,
+                needsContext="Проверьте число по изображению скана",
+            )
+    with store.LOCK:
+        live = store.load("docs", "queue", "audit", "aliases")
+        current = next((d for d in live["docs"] if d["id"] == doc["id"]), None)
+        if current is None or fp.digest(current) != prior:
+            raise ValueError("Карточка документа изменилась во время распознавания")
+        if scans != current.get("ocr"):
+            archive = save_previous(current)
+            current["ocr"] = scans
+            if changed:
+                batches.remap_ocr(live, current, store.pages(current), pages, changed)
+                current["textKey"] = store.save_text(current["hash"], pages)
+                fp.describe(current, fp.manifest(store.ROOT, current, pages))
+                db.replace_fragments(current["id"], changed)
+                # reread() locks all pages cited by previous decisions. Keep
+                # unrelated rows, references and task histories intact.
+                store.prepare_rows(live, current, fresh)
+                current["rows"] = [
+                    r for r in current["rows"] if r["loc"] not in changed
+                ] + fresh
+            live["audit"].append(
+                dict(
+                    action="ocr_resume",
+                    doc=doc["id"],
+                    date=store.now(),
+                    capture=capture["id"],
+                    pages=list(changed),
+                    archive=archive,
+                    pending=len(ocr.outstanding(scans)),
+                )
+            )
+        current["ocrCheckId"] = capture["id"]
+        store.commit(live)
+    ocr.report_pending(capture, scans, protected_pages(doc))
+    return "Распознавание продолжено" if changed else "Без изменений"
 
 
 def protected(r):

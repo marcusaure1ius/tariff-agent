@@ -143,7 +143,13 @@ def project(check, read):
             else:
                 message = observations.parse_reason(code)
         else:
-            if evidence.get("bundleNote"):
+            if pending := evidence.get("pendingOcr"):
+                message = ocr.pending_message(pending)
+                evidence["parseFailure"] = "PdfOcrPartial"
+                result.setdefault("processingErrors", []).append(
+                    [item.url, "PdfOcrPartial"]
+                )
+            elif evidence.get("bundleNote"):
                 message = evidence["bundleNote"]
                 if failure := evidence.get("parseFailure"):
                     result.setdefault("processingErrors", []).append(

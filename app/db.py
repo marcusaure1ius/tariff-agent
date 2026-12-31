@@ -351,7 +351,8 @@ def edition_headers(bank, series):
         raise RuntimeError("Header lookup requires an active transaction")
     return local.conn.execute(
         """SELECT d->>'hash',d->>'url',d->>'plan',d->'profile',
-                  jsonb_typeof(d->'capture') = 'object' AND d->'capture' <> '{}'::jsonb
+                  jsonb_typeof(d->'capture') = 'object' AND d->'capture' <> '{}'::jsonb,
+                  d->'ocr'
            FROM jsonb_array_elements((SELECT payload FROM radar WHERE collection='docs')) WITH ORDINALITY AS doc(d,pos)
            WHERE d->>'bank'=%s AND d->>'key'=%s AND d->'active'='true'::jsonb
            ORDER BY pos""",
