@@ -34,7 +34,7 @@ from app import (
     verification,
 )
 from app.capture_contract import identity
-from qa import account_originals
+from qa import account_originals, deposit_pages
 from qa.quality import Change, Fact, Result
 
 
@@ -301,7 +301,9 @@ def placement_input(bank, ref, blob):
         )
         if not sample:
             return None
-        item.update(hash=sample["hash"], clipped=sample["clipped"])
+        item.update(
+            hash=sample["hash"], clipped=sample["clipped"], source=sample["source"]
+        )
         blocks = {"На сайте банка": sample["text"]}
         kind = "page"
     else:
@@ -429,6 +431,8 @@ def read_facts(obs, ref, directory):
     if not materials or not any(m.item["id"] == ref.digest for m in materials):
         return []
     now = datetime.fromisoformat(stamp(ref)).astimezone(ZoneInfo("Europe/Moscow"))
+    if obs.product == "deposit" and obs.bank in {"tochka", "ubrr"}:
+        return deposit_pages.facts(obs.bank, ref, materials, now)
     found, issues = placement_terms.extract(materials, now=now)
     return [
         f
