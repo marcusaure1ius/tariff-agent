@@ -7,10 +7,21 @@ import {
   Globe2,
   Search,
 } from "lucide-react";
-import { api, Btn, date, External, Logo, Panel, Select, useApp } from "./ui";
+import {
+  api,
+  Btn,
+  date,
+  dayLabel,
+  External,
+  Logo,
+  Panel,
+  Select,
+  useApp,
+} from "./ui";
 import "./savings.css";
 import { ArchivedTerms, PlacementDesk, PublicTerms } from "./PlacementDesk";
 import { titles } from "./placementModel";
+import { blankCoverage, coverageFilters, coverageView } from "./coverage";
 
 const labels = {
   verified: "Подтверждено",
@@ -42,6 +53,30 @@ const productNames = {
 };
 const statusLabel = (r) =>
   r.status === "verified" ? r.terms + " подтв." : labels[r.status];
+
+const year = new Intl.DateTimeFormat("ru-RU", {
+  timeZone: "Europe/Moscow",
+  year: "numeric",
+});
+function checked(row, asOf) {
+  const at = row.checkedAt || row.catalog?.at || row.bankCheckedAt;
+  if (!at) return { label: "Нет проверки", title: "Нет проверки" };
+  const short =
+    year.format(new Date(at)) === year.format(new Date(asOf))
+      ? row.checkedAt
+        ? date(at, true).replace(/,? \d{4},?/, "")
+        : date(at)
+      : dayLabel(at);
+  const prefix = row.checkedAt
+    ? ""
+    : row.catalog?.at
+      ? "Каталог · "
+      : "Банк · ";
+  return {
+    label: prefix + short,
+    title: (prefix || "Проверка продукта · ") + clock(at),
+  };
+}
 
 function Status({ row, full = false }) {
   return (
@@ -170,7 +205,7 @@ export function CoveragePanel({ row, onCompare }) {
         )}
         {row.notice && (
           <section>
-            <h3>Ориентир с сайта · вне расчёта</h3>
+            <h3>Справочные условия · вне расчёта</h3>
             <PublicTerms compact notice={row.notice} />
           </section>
         )}
@@ -239,41 +274,19 @@ export function CoveragePanel({ row, onCompare }) {
   );
 }
 
-function CoverageMap({ data, onCompare }) {
-  const { show, initialBank } = useApp();
-  const [bank, selectBank] = useState(initialBank);
-  const [product, selectProduct] = useState("");
-  const [state, selectState] = useState("");
-  const [term, search] = useState("");
+function CoverageMap({ data, onCompare, filters, change }) {
+  const { show } = useApp();
+  const { bank, term, product, state } = filters;
+  const selectedBank =
+    bank && data.items.find((r) => r.bank === bank)?.bankName;
   const products = Object.keys(productNames).filter(
     (k) => !product || product === k,
   );
-  const banks = Array.from(new Set(data.items.map((x) => x.bank)));
-  const addresses = data.items.filter((x) => x.sources.length > 0).length;
-  const rows = banks
-    .map((key) => data.items.filter((x) => x.bank === key))
-    .filter(
-      (list) =>
-        (!bank || bank === list[0].bank) &&
-        list[0].bankName.toLowerCase().includes(term.trim().toLowerCase()) &&
-        list.some(match),
-    );
-  function match(x) {
-    return (
-      (!product || x.product === product) &&
-      (!state ||
-        x.status === state ||
-        (state === "unfinished" && !x.complete) ||
-        (state === "eligible" && x.comparable) ||
-        (state === "issue" && ["partial", "failed"].includes(x.status)))
-    );
-  }
-  function clear() {
-    selectBank("");
-    selectProduct("");
-    selectState("");
-    search("");
-  }
+  const { hit, rows, count, scope, banks, totals } = coverageView(
+    data.items,
+    filters,
+  );
+  const clear = () => change(blankCoverage);
   return (
     <section className="card coverageMap">
       <div className="savHead">
@@ -281,33 +294,9 @@ function CoverageMap({ data, onCompare }) {
         <span className="savMeta">{clock(data.asOf)}</span>
       </div>
       <p className="savLead">
-        У {banks.length} банков отслеживаем РКО и четыре продукта для размещения
-        средств. Выберите ячейку, чтобы посмотреть источник и результат
-        проверки.
+        Откройте ячейку, чтобы проверить источник. Справочные условия в расчёт
+        не входят.
       </p>
-      <div className="savCounts">
-        {[
-          ["Есть прямой источник", addresses],
-          ["Проверка завершена", data.items.filter((r) => r.complete).length],
-          [
-            "Есть данные для расчёта",
-            data.items.filter((r) => r.comparable).length,
-          ],
-          [
-            "Ошибки загрузки и разбора",
-            data.items.filter((r) => ["partial", "failed"].includes(r.status))
-              .length,
-          ],
-        ].map(([title, count]) => (
-          <div key={title}>
-            <span>{title}</span>
-            <strong>
-              {count}
-              <small> из {data.items.length}</small>
-            </strong>
-          </div>
-        ))}
-      </div>
       <div className="savFilters">
         <label className="savSearch">
           <Search size={17} />
@@ -315,28 +304,25 @@ function CoverageMap({ data, onCompare }) {
             type="search"
             aria-label="Поиск банка"
             placeholder="Найти банк"
-            value={term}
-            onChange={(e) => {
-              search(e.target.value);
-              selectBank("");
-            }}
+            value={selectedBank || term}
+            onChange={(e) =>
+              change({ ...filters, term: e.target.value, bank: "" })
+            }
           />
         </label>
         <Select
           label="Продукт"
           value={product}
-          onChange={selectProduct}
+          onChange={(product) => change({ ...filters, product })}
           options={{ "": "Все продукты", ...productNames }}
         />
         <Select
           label="Статус"
           value={state}
-          onChange={selectState}
+          onChange={(state) => change({ ...filters, state })}
           options={{
             "": "Все статусы",
-            eligible: "Есть данные для расчёта",
-            issue: "Ошибки и пропуски",
-            unfinished: "Проверка не завершена",
+            ...coverageFilters,
             ...data.states,
           }}
         />
@@ -344,6 +330,32 @@ function CoverageMap({ data, onCompare }) {
           <button className="link" onClick={clear}>
             Сбросить
           </button>
+        )}
+      </div>
+      <div
+        className="savCounts"
+        role="group"
+        aria-label="Итоги по выбранным условиям"
+      >
+        {totals.map(({ key, name, count: value }) => (
+          <div key={key} data-count={key}>
+            <span>{name}</span>
+            <strong>
+              {count ? value : "—"}
+              {count > 0 && <small> из {count}</small>}
+            </strong>
+          </div>
+        ))}
+      </div>
+      <div className="savScope savMeta" role="status">
+        <span>
+          Банков {rows.length} из {banks}
+        </span>
+        <span>
+          {scope ? "Ячеек " + count + " из " + scope : "Нет совпадений"}
+        </span>
+        {state && !product && hit.size < rows.length * products.length && (
+          <span>Серые ячейки вне фильтра</span>
         )}
       </div>
       <div
@@ -366,50 +378,63 @@ function CoverageMap({ data, onCompare }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((list) => (
-              <tr key={list[0].bank}>
-                <th scope="row">
-                  <div className="savBank">
-                    <Logo bank={list[0].bank} />
-                    {list[0].bankName}
-                  </div>
-                </th>
-                {products.map((k) => {
-                  const x = list.find((i) => i.product === k);
-                  return (
-                    <td key={k}>
-                      <button
-                        className={match(x) ? "" : "mutedCell"}
-                        aria-label={[
-                          x.bankName,
-                          productNames[k],
-                          data.states[x.status],
-                        ].join(" · ")}
-                        onClick={() =>
-                          show({
-                            type: "coverage",
-                            id: x.bank + "-" + x.product,
-                            row: x,
-                            onCompare,
-                          })
-                        }
-                      >
-                        <Status row={x} />
-                        <small>
-                          {x.checkedAt
-                            ? date(x.checkedAt, true).replace(/,? \d{4},?/, "")
-                            : x.catalog?.at
-                              ? "Каталог · " + date(x.catalog.at)
-                              : x.bankCheckedAt
-                                ? "Банк · " + date(x.bankCheckedAt)
-                                : "Нет проверки"}
-                        </small>
-                      </button>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+            {rows.map((list) => {
+              const first = list.values().next().value;
+              return (
+                <tr key={first.bank}>
+                  <th scope="row">
+                    <div className="savBank">
+                      <Logo bank={first.bank} />
+                      {first.bankName}
+                    </div>
+                  </th>
+                  {products.map((k) => {
+                    const x = list.get(k);
+                    if (!x)
+                      return (
+                        <td key={k} className="savMissing">
+                          Нет данных
+                        </td>
+                      );
+                    const stamp = checked(x, data.asOf);
+                    const label = x.notice
+                      ? "Справочные условия"
+                      : x.archive
+                        ? "Архив"
+                        : "";
+                    return (
+                      <td key={k}>
+                        <button
+                          className={hit.has(x) ? "" : "mutedCell"}
+                          aria-label={[
+                            x.bankName,
+                            productNames[k],
+                            data.states[x.status],
+                            label,
+                            stamp.title,
+                            hit.has(x) ? "" : "Вне фильтра",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                          onClick={() =>
+                            show({
+                              type: "coverage",
+                              id: x.bank + "-" + x.product,
+                              row: x,
+                              onCompare,
+                            })
+                          }
+                        >
+                          <Status row={x} />
+                          {label && <span className="savHint">{label}</span>}
+                          <small title={stamp.title}>{stamp.label}</small>
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
         {!rows.length && (
@@ -431,7 +456,13 @@ function CoverageMap({ data, onCompare }) {
 }
 
 export function Savings() {
+  const { initialBank } = useApp();
+  return <SavingsView key={initialBank || ""} bank={initialBank || ""} />;
+}
+
+function SavingsView({ bank }) {
   const { db } = useApp();
+  const [filters, change] = useState({ ...blankCoverage, bank });
   const [tab, pick] = useState("map"),
     [filter, limit] = useState("");
   const [data, set] = useState(null),
@@ -486,6 +517,8 @@ export function Savings() {
       </div>
       {tab === "map" ? (
         <CoverageMap
+          filters={filters}
+          change={change}
           data={data}
           onCompare={(key, b) => {
             pick(key);

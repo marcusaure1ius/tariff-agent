@@ -1,55 +1,10 @@
-// Build only the synthetic fixture and run it in an offline browser.
-import { build } from "vite";
-import { chromium } from "playwright";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-const result = await build({
-  configFile: false,
-  define: { "process.env.NODE_ENV": JSON.stringify("production") },
-  logLevel: "error",
-  publicDir: false,
-  build: {
-    write: false,
-    lib: {
-      entry: resolve("tests/site-example.jsx"),
-      name: "Office",
-      formats: ["iife"],
-    },
-  },
-});
-const output = (Array.isArray(result) ? result : [result]).flatMap(
-  (res) => res.output,
-);
-const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM,
-  headless: true,
-});
-try {
-  for (const width of [390, 320, 1440]) {
-    const ctx = await browser.newContext({
-      viewport: { width, height: 860 },
-      offline: true,
-    });
-    const page = await ctx.newPage();
-    page.setDefaultTimeout(1800);
-    const issues = [];
-    page.on("pageerror", (e) => {
-      console.log(e.message);
-      issues.push(e.message);
-    });
-    page.on("request", (req) =>
-      issues.push("network: " + req.url().slice(0, 30)),
-    );
-    await page.setContent(
-      '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="connect-src \'none\';img-src data:;font-src data:;"></head><body><div id="root"></div></body></html>',
-    );
-    for (const e of output)
-      if (e.fileName.endsWith(".css"))
-        await page.addStyleTag({ content: e.source });
-    await page.addScriptTag({
-      content: output.find((e) => e.type === "chunk").code,
-    });
+import { offlineFixture } from "./offline-fixture.mjs";
 
+await offlineFixture(
+  "tests/site-example.jsx",
+  [390, 320, 1440],
+  async (page) => {
     await page.locator(".webNote").first().waitFor();
     await page
       .getByRole("button", { name: "Все изменения на сайтах банков" })
@@ -212,10 +167,5 @@ try {
       .click();
     await page.getByText("sources/demo").waitFor();
     assert.equal(await page.locator("dialog").count(), 0);
-    assert.deepEqual(issues, []);
-    console.log(width, "passed without network");
-    await ctx.close();
-  }
-} finally {
-  await browser.close();
-}
+  },
+);

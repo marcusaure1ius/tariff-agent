@@ -1,4 +1,5 @@
 .coverageMap.card {
+  container-type: inline-size;
   padding: 22px 24px 16px;
   max-width: 100%;
   min-width: 0;
@@ -31,13 +32,13 @@
 }
 .savLead {
   max-width: 780px;
-  margin: 6px 0 18px;
+  margin: 6px 0 12px;
 }
 .savCounts {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   border-block: 1px solid #e5e8ee;
-  padding-block: 17px;
+  padding-block: 14px;
   font-variant-numeric: tabular-nums;
 }
 .savCounts > div {
@@ -52,15 +53,19 @@
   border: none;
 }
 .savCounts span {
+  line-height: 1.3;
+  color: #465268;
   font-size: 13px;
   font-weight: 500;
 }
 .savCounts strong {
-  font-size: 26px;
+  margin-top: 4px;
+  font-size: 24px;
   letter-spacing: -0.7px;
   font-weight: 600;
 }
 .savCounts small {
+  display: inline;
   font-size: 14px;
   letter-spacing: 0;
   font-weight: 400;
@@ -68,7 +73,7 @@
 }
 .savFilters {
   flex-wrap: wrap;
-  margin: 20px 0 15px;
+  margin: 14px 0 16px;
 }
 .savFilters > * {
   min-width: 0;
@@ -98,6 +103,24 @@
   padding: 0;
   font-size: 14px;
   border-radius: 0;
+}
+.savScope {
+  display: flex;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+  margin: 12px 0;
+}
+.savHint {
+  color: #2455ad;
+  font-size: 12px;
+  padding-left: 14px;
+  text-align: left;
+}
+.savTable td.savMissing {
+  color: #565f70;
+  font-size: 13px;
+  padding-inline: 12px;
 }
 .savGrid {
   max-width: 100%;
@@ -242,9 +265,13 @@
 .savStatus.private i {
   background: #3473d9;
 }
+.savTable .mutedCell .savHint,
 .savTable .mutedCell .savStatus,
 .savTable .mutedCell small {
   color: #6a7383;
+}
+.savTable .mutedCell {
+  background: #f7f8fa;
 }
 .savTable .mutedCell i {
   background: #c3c8d0;
@@ -357,28 +384,64 @@
   font-size: 13px;
   margin-top: 7px;
 }
-@media (max-width: 1040px) {
+@container (max-width: 760px) {
   .savCounts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    row-gap: 15px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    row-gap: 14px;
   }
-  .savCounts > div:nth-child(3) {
-    border: 0;
+  .savCounts > div {
+    grid-column: span 2;
+    padding-inline: 12px;
+  }
+  .savCounts > div:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+  .savCounts > div:nth-child(4) {
+    border: none;
     padding-left: 0;
+  }
+}
+@container (max-width: 470px) {
+  .savCounts {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-block: 10px;
+  }
+  .savCounts > div:nth-child(n) {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    border: none;
+    padding: 0;
+  }
+  .savCounts strong {
+    font-size: 16px;
+    letter-spacing: 0;
+    white-space: nowrap;
+    margin: 0;
+  }
+  .savCounts small {
+    font-size: 13px;
+  }
+  .savScope {
+    margin: 9px 0;
+  }
+  .savFilters > .select {
+    flex: 1 1 auto;
+  }
+  .savTable.narrow small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .savTable.narrow .savStatus,
+  .savTable.narrow .savHint {
+    overflow-wrap: anywhere;
   }
 }
 @media (max-width: 620px) {
   .coverageMap.card {
     padding: 17px 13px;
-  }
-  .savCounts > div {
-    padding-inline: 10px;
-  }
-  .savCounts > div:nth-child(even) {
-    padding-right: 0;
-  }
-  .savCounts strong {
-    font-size: 23px;
   }
   .savSearch {
     width: 100%;
