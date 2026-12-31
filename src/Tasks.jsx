@@ -1,3 +1,4 @@
+import { EditionLinks, isNewTransition, TransitionIntro } from "./ChangeNotes";
 import { PortfolioReport } from "./CostDetail";
 import Dictation from "./Dictation";
 import { TaxPlan } from "./TaskCashflow";
@@ -15,7 +16,7 @@ import {
   Pencil,
   Play,
 } from "lucide-react";
-import { api, Btn, useApp } from "./ui";
+import { api, Btn, useApp, dayLabel } from "./ui";
 import { editionLabel } from "./EditionFields";
 import TaskEditor, {
   editionTemplate,
@@ -95,6 +96,33 @@ function Status({ value }) {
   return <span className={"taskState " + value}>{states[value] || value}</span>;
 }
 
+function SelectionPanel({
+  active,
+  onChange,
+  label,
+  total,
+  size,
+  description,
+  children,
+}) {
+  return (
+    <div className="taskNews">
+      <button type="button" aria-pressed={active} onClick={onChange}>
+        {active ? (
+          <Check size={16} aria-hidden />
+        ) : (
+          <ListFilter size={16} aria-hidden />
+        )}
+        {label}
+      </button>
+      <span role="status">
+        {description} · {size}
+        {total > size ? " из " + total : ""}
+      </span>
+      <small>{children}</small>
+    </div>
+  );
+}
 export function Delivered({ run, format, team }) {
   const [filters, setFilters] = useState({});
   const [data, read] = useState([]);
@@ -134,7 +162,9 @@ export function Delivered({ run, format, team }) {
           r?.outputs.flatMap((x) =>
             x.tool === "placement"
               ? x.items.concat(x.quoteMore || [])
-              : x.items,
+              : x.tool === "changes"
+                ? x.items.concat(x.transitionMore || [])
+                : x.items,
           ) || [];
         const fresh = all.filter(isNewPublication);
         const total = Math.max(
@@ -146,11 +176,24 @@ export function Delivered({ run, format, team }) {
           changes.length,
           placement?.quoteChanges || 0,
         );
+        const amendments = all.filter(isNewTransition);
+        const feeChanges = r?.outputs.find((row) => row.tool === "changes");
+        const amendmentTotal = Math.max(
+          amendments.length,
+          feeChanges?.newTransitions || 0,
+        );
         const selection = filters[s.study];
         const news = !!fresh.length && selection === "news";
         const quotes = !!changes.length && selection === "quotes";
-        const filtered = news || quotes;
-        const matches = news ? fresh : quotes ? changes : all;
+        const rko = !!amendments.length && selection === "changes";
+        const filtered = news || quotes || rko;
+        const matches = news
+          ? fresh
+          : quotes
+            ? changes
+            : rko
+              ? amendments
+              : all;
         const toggle = (type) =>
           setFilters((before) => ({
             ...before,
@@ -176,57 +219,51 @@ export function Delivered({ run, format, team }) {
                       .join(", ")}
                   </p>
                 )}
+                {!!feeChanges?.unverifiedTransitions && (
+                  <p className="rsNote">
+                    Изменений РКО на сверке · {feeChanges.unverifiedTransitions}
+                    . Они не учитываются в уведомлениях.
+                  </p>
+                )}
+                {!!amendments.length && (
+                  <SelectionPanel
+                    active={rko}
+                    onChange={() => toggle("changes")}
+                    label="Только новые изменения РКО"
+                    total={amendmentTotal}
+                    size={amendments.length}
+                    description="Изменений РКО"
+                  >
+                    Задание впервые обнаружило эти изменения. Сверьте даты
+                    действия и обе редакции условий.
+                  </SelectionPanel>
+                )}
                 {!!fresh.length && (
-                  <div className="taskNews">
-                    <button
-                      type="button"
-                      aria-pressed={news}
-                      onClick={() => toggle("news")}
-                    >
-                      {news ? (
-                        <Check size={16} aria-hidden />
-                      ) : (
-                        <ListFilter size={16} aria-hidden />
-                      )}
-                      Только новые публикации
-                    </button>
-                    <span role="status">
-                      {news ? "Показаны новые" : "Новые в отчёте"} ·{" "}
-                      {fresh.length}
-                      {total > fresh.length ? " из " + total : ""}
-                    </span>
-                    <small>
-                      Агент впервые нашёл эти материалы или их обновления при
-                      этой проверке. Источник мог опубликовать их раньше.
-                    </small>
-                  </div>
+                  <SelectionPanel
+                    active={news}
+                    onChange={() => toggle("news")}
+                    label="Только новые публикации"
+                    total={total}
+                    size={fresh.length}
+                    description={news ? "Показаны новые" : "Новые в отчёте"}
+                  >
+                    Агент впервые нашёл эти материалы или их обновления при этой
+                    проверке. Источник мог опубликовать их раньше.
+                  </SelectionPanel>
                 )}
                 {!!changes.length && (
-                  <div className="taskNews taskQuotes">
-                    <button
-                      type="button"
-                      aria-pressed={quotes}
-                      onClick={() => toggle("quotes")}
-                    >
-                      {quotes ? (
-                        <Check size={16} aria-hidden />
-                      ) : (
-                        <ListFilter size={16} aria-hidden />
-                      )}
-                      Только изменения расчёта
-                    </button>
-                    <span role="status">
-                      Предложений с изменениями · {quoteTotal}
-                      {quoteTotal > changes.length
-                        ? " · в отчёте " + changes.length
-                        : ""}
-                    </span>
-                    <small>
-                      Сравниваем с прошлым подтверждённым расчётом задания.
-                      Доход может меняться из-за дат размещения. Условия
-                      проверьте в документе банка.
-                    </small>
-                  </div>
+                  <SelectionPanel
+                    active={quotes}
+                    onChange={() => toggle("quotes")}
+                    label="Только изменения расчёта"
+                    total={quoteTotal}
+                    size={changes.length}
+                    description="Предложений с изменениями"
+                  >
+                    Сравниваем с прошлым подтверждённым расчётом задания. Доход
+                    может меняться из-за дат размещения. Условия проверьте в
+                    документе банка.
+                  </SelectionPanel>
                 )}
                 {filtered &&
                   format !== "table" &&
@@ -267,8 +304,12 @@ export function Delivered({ run, format, team }) {
                               )}
                             </td>
                             <td>
+                              <TransitionIntro item={x} hideDate />
                               <QuoteMovement item={x} />
                               {x.text}
+                              {isNewTransition(x) && (
+                                <EditionLinks note={x.analysis} />
+                              )}
                               {x.rank && <b> · Место {x.rank}</b>}
                               {x.kind === "site" && (
                                 <div>
@@ -276,7 +317,16 @@ export function Delivered({ run, format, team }) {
                                 </div>
                               )}
                             </td>
-                            <td>{x.date || "—"}</td>
+                            <td>
+                              {isNewTransition(x) && x.effective ? (
+                                <>
+                                  Дата начала ·{" "}
+                                  {dayLabel(x.effective + "T12:00:00+03:00")}
+                                </>
+                              ) : (
+                                x.date || "—"
+                              )}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -307,6 +357,10 @@ export function Delivered({ run, format, team }) {
                           x.title
                         )}{" "}
                         · {x.text} <SiteCompare item={x} />
+                        <TransitionIntro item={x} />
+                        {isNewTransition(x) && (
+                          <EditionLinks note={x.analysis} />
+                        )}
                         <QuoteMovement item={x} />
                       </p>
                     );

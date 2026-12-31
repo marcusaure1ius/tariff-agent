@@ -103,6 +103,57 @@ await offlineFixture(
       assert.equal(await deltas.count(), name === "quote-table" ? 3 : 1);
       await fits();
     }
+    for (const kind of ["rko-brief", "rko-table", "rko-report"]) {
+      const box = mode(kind);
+      const first = box.getByRole("button", {
+        name: "Только новые изменения РКО",
+      });
+      const urls = box.locator('a[href^="/api/file/"]');
+      await first.waitFor();
+      assert.equal(
+        await box.locator(".newRko").count(),
+        kind === "rko-table" ? 14 : 1,
+      );
+      assert.equal(await urls.count(), kind === "rko-table" ? 28 : 2);
+      assert.match(await box.innerText(), /Изменений РКО на сверке · 2/);
+      await first.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await first.getAttribute("aria-pressed"), "true");
+      assert.equal(await box.locator(".newRko").count(), 14);
+      assert.equal(await urls.count(), 28);
+      assert.equal(
+        await urls.first().getAttribute("href"),
+        "/api/file/" + "a".repeat(32) + "#page=5",
+      );
+      assert.equal(
+        await urls.nth(1).getAttribute("href"),
+        "/api/file/" + "b".repeat(32) + "#page=8",
+      );
+      assert.match(await box.innerText(), /Регионы · Казань, Омск/);
+      assert.match(await box.innerText(), /Дата начала · 1 янв/);
+      const primary = box
+        .locator(kind === "rko-table" ? "tbody tr" : ".rsSource")
+        .first();
+      assert.equal(
+        ((await primary.innerText()).match(/1 янв/g) || []).length,
+        1,
+      );
+      assert.doesNotMatch(
+        await box.innerText(),
+        /Изменения в тарифах|Уже знакомая/,
+      );
+      if (process.env.PREVIEW && kind === "rko-report") {
+        await box
+          .locator(".rsSource")
+          .first()
+          .screenshot({ path: ".local/reports/rko-event-" + width + ".png" });
+      }
+      await fits();
+      await button(kind).click();
+      assert.equal(await first.getAttribute("aria-pressed"), "false");
+      assert.equal(await urls.count(), 0);
+      await fits();
+    }
     const bulk = mode("quote-bulk");
     await bulk.getByText(/Нет подтверждённого расчёта · Сбер/).waitFor();
     await bulk

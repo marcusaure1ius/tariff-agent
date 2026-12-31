@@ -4,7 +4,11 @@ import { useDirectory } from "./ComparisonGroups";
 import { PortfolioInput } from "./PortfolioFields";
 import Dictation from "./Dictation";
 import { ResearchSpace, ShareReport, Report, studyLink } from "./ResearchSpace";
-import { ChangeEvidence } from "./ChangeNotes";
+import {
+  ChangeEvidence,
+  TransitionIntro,
+  isNewTransition,
+} from "./ChangeNotes";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -491,13 +495,14 @@ export function Evidence({ item: x, readOnly = false }) {
       <div className="rsMeta">
         <PublicationMarker item={x} />
         {[
-          category[x.kind] || x.kind,
+          isNewTransition(x) ? "Изменение РКО" : category[x.kind] || x.kind,
           bank !== x.title && bank,
           x.observedAt
             ? date(x.observedAt * 1000, true) + " МСК"
             : x.kind === "news" && !x.date
               ? "Дата публикации неизвестна"
-              : x.date &&
+              : (!isNewTransition(x) || !x.effective) &&
+                x.date &&
                 (x.kind === "news" ? "Опубликовано " : "") +
                   dayLabel(x.date + "T12:00:00+03:00"),
           x.kind === "site" && x.scope,
@@ -511,6 +516,7 @@ export function Evidence({ item: x, readOnly = false }) {
           {x.filename || x.url.split("/").at(-1).split("?")[0]}
         </p>
       )}
+      <TransitionIntro item={x} />
       <QuoteMovement item={x} />
       <p>{x.text}</p>
       {x.kind === "site" && (
@@ -653,6 +659,16 @@ function Timeline({ row }) {
                 ))}
               </details>
             )}
+            {!!data.transitionMore?.length && (
+              <details>
+                <summary>
+                  Остальные изменения РКО · {data.transitionMore.length}
+                </summary>
+                {data.transitionMore.map((x, j) => (
+                  <Evidence item={x} key={j} />
+                ))}
+              </details>
+            )}
             {!!data.quoteMore?.length && (
               <details>
                 <summary>
@@ -677,7 +693,8 @@ function Timeline({ row }) {
             )}
             {data.count > data.items.length &&
               !data.feeMore?.length &&
-              !data.quoteMore?.length && (
+              !data.quoteMore?.length &&
+              !data.transitionMore?.length && (
                 <p>
                   Показаны первые {data.items.length} из {count(data.count)}.
                   Для более точной выборки укажите банк и продукт.

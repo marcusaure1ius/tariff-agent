@@ -15,19 +15,7 @@ export function ChangeEvidence({ note, showAction = true }) {
           {note.action}
         </p>
       )}
-      <div className="changeEditions">
-        {[note.before, note.after].map((d, i) => (
-          <External key={i} href={fileTarget(d.doc, d.loc)}>
-            {[
-              (i ? "Новая" : "Прежняя") + " редакция",
-              d.cell || d.loc,
-              d.amendment?.loc,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </External>
-        ))}
-      </div>
+      <EditionLinks note={note} />
     </div>
   );
 }
@@ -120,5 +108,52 @@ export function DailyFindings({ items }) {
         );
       })}
     </section>
+  );
+}
+
+export function EditionLinks({ note }) {
+  if (!note) return null;
+  return (
+    <span className="changeEditions">
+      {[note.before, note.after].map((d, i) => (
+        <External key={i} href={fileTarget(d.doc, d.loc)}>
+          {[
+            (i ? "Новая" : "Прежняя") + " редакция",
+            d.cell || d.loc,
+            d.amendment?.loc,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </External>
+      ))}
+    </span>
+  );
+}
+
+export function isNewTransition(item) {
+  return (
+    item?.newTransition === true &&
+    ["change", "scheduled"].includes(item.kind) &&
+    !!item.analysis?.before?.doc &&
+    !!item.analysis?.after?.doc &&
+    !item.warning &&
+    !item.analysis.warning
+  );
+}
+
+export function TransitionIntro({ item, hideDate = false }) {
+  if (!isNewTransition(item)) return null;
+  return (
+    <span className="newRko">
+      <span className="rsDiscovery">Новое для задания</span>
+      {item.addedRegions?.length > 0 && (
+        <span>Регионы · {item.addedRegions.join(", ")}</span>
+      )}
+      {!hideDate && item.effective && (
+        <span>
+          Дата начала · {dayLabel(item.effective + "T12:00:00+03:00")}
+        </span>
+      )}
+    </span>
   );
 }

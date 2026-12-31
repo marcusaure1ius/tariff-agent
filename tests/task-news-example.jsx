@@ -61,6 +61,42 @@ window.fetch = async (url) => {
   if (!url.startsWith("/api/research/")) throw Error("Unexpected call");
   const result = mock(url.endsWith("seen"));
   result.id = url.split("/").pop();
+  if (result.id.startsWith("rko-")) {
+    const revision = (i) => ({
+      bank: "sber",
+      kind: i % 2 ? "scheduled" : "change",
+      title: "Перевод физлицам · " + i,
+      text: "Казань · 1,8 % → 1,9 %",
+      url: "https://example.invalid/book/" + i,
+      effective: "2027-01-01",
+      date: "2027-01-01",
+      newTransition: true,
+      addedRegions: i === 1 ? ["Казань", "Омск"] : ["Казань"],
+      analysis: {
+        impact: "Комиссия выросла на 0,1 п. п.",
+        action: "Сверить условия.",
+        before: { doc: "a".repeat(32), loc: "Стр. 5" },
+        after: { doc: "b".repeat(32), loc: "Стр. 8" },
+      },
+    });
+    const all = Array.from({ length: 14 }, (_, i) => revision(i + 1));
+    result.outputs.unshift({
+      tool: "changes",
+      items: all.slice(0, 12),
+      transitionMore: all.slice(12),
+      newTransitions: 14,
+      count: 43,
+      unverifiedTransitions: 2,
+    });
+    result.report = {
+      title: "История изменений РКО",
+      highlights: [
+        { step: 1, item: 0 },
+        { step: 2, item: 0 },
+      ],
+      action: "Проверьте даты в документах.",
+    };
+  }
   if (result.id.startsWith("quote")) {
     const item = {
       bank: "sber",
@@ -185,6 +221,25 @@ function Example() {
                     product: "overnight",
                     status: "done",
                   },
+                ],
+              }}
+            />
+          </article>
+        ))}
+        {["brief", "report", "table"].map((kind) => (
+          <article
+            className="taskSurface"
+            key={"rko" + kind}
+            data-mode={"rko-" + kind}
+          >
+            <h2>Результат задания</h2>
+            <Delivered
+              team={null}
+              format={kind}
+              run={{
+                status: "done",
+                studies: [
+                  { study: "rko-" + kind, product: "rko", status: "done" },
                 ],
               }}
             />
