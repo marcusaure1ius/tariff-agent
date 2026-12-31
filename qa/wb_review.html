@@ -1,0 +1,1293 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';base-uri 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';form-action 'none';connect-src 'none';img-src data:"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Сверка ставок · Тарифный радар</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        font:
+          15px/1.45 -apple-system,
+          BlinkMacSystemFont,
+          system-ui,
+          sans-serif;
+        color: #1c2c36;
+        background: #f2f5f6;
+        --edge: #d6dfe3;
+        --muted: #546873;
+        --ink: #173843;
+        --teal: #006955;
+        --aqua: #e5f5ef;
+      }
+      body,
+      h1,
+      h2,
+      p,
+      fieldset {
+        margin: 0;
+      }
+      body {
+        min-width: 0;
+      }
+      main {
+        max-width: 1920px;
+        margin: 0 auto;
+        padding: 16px 22px;
+      }
+      h1,
+      h2 {
+        font-size: 21px;
+        letter-spacing: -0.025em;
+      }
+      h2 {
+        font-size: 17px;
+      }
+      button,
+      select,
+      input,
+      textarea {
+        font: inherit;
+        line-height: 1.25;
+        color: inherit;
+        background: white;
+        border: 1px solid #b6c5ca;
+        border-radius: 7px;
+        padding: 9px 10px;
+        min-height: 39px;
+        min-width: 0;
+      }
+      button {
+        font-weight: 580;
+        cursor: pointer;
+      }
+      button:hover:not(:disabled) {
+        border-color: var(--teal);
+        background: #eef9f5;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.52;
+      }
+      button.primary {
+        background: var(--teal);
+        border-color: var(--teal);
+        color: white;
+      }
+      button.primary:hover:not(:disabled) {
+        background: #005241;
+      }
+      button:focus-visible,
+      input:focus,
+      select:focus,
+      summary:focus-visible,
+      textarea:focus {
+        outline: 3px solid #40a99766;
+        outline-offset: 2px;
+        border-color: var(--teal);
+      }
+      label {
+        display: grid;
+        gap: 5px;
+        min-width: 0;
+        color: #435a65;
+        font-size: 13px;
+        font-weight: 550;
+      }
+      label input,
+      label select,
+      label textarea {
+        display: block;
+        width: 100%;
+        font-size: 15px;
+        color: #1c2c36;
+        font-weight: 400;
+      }
+      input[type="date"] {
+        appearance: none;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      header,
+      .controls,
+      .toolbar,
+      .footer,
+      .line,
+      .counter {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      header,
+      .toolbar,
+      .footer,
+      .line {
+        justify-content: space-between;
+      }
+      header {
+        margin: 0 0 15px;
+      }
+      header small {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .controls {
+        font-size: 14px;
+      }
+      .controls label {
+        display: flex;
+        align-items: center;
+      }
+      #reviewer {
+        width: 108px;
+      }
+      #storage {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .columns {
+        display: grid;
+        grid-template-columns: minmax(0, 1.18fr) minmax(460px, 1fr);
+        gap: 16px;
+      }
+      .pane {
+        min-width: 0;
+        background: #fff;
+        border: 1px solid var(--edge);
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        height: max(600px, calc(100dvh - 104px));
+        overflow: hidden;
+      }
+      .toolbar,
+      .footer {
+        padding: 11px 15px;
+        background: #fff;
+        flex: none;
+      }
+      .toolbar {
+        border-bottom: 1px solid var(--edge);
+      }
+      .footer {
+        border-top: 1px solid var(--edge);
+      }
+      .counter button,
+      .tools button {
+        font-size: 14px;
+        min-width: 36px;
+        min-height: 35px;
+        padding: 6px 9px;
+      }
+      .tools {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      #scale {
+        min-width: 47px;
+        text-align: center;
+      }
+      #paper {
+        position: relative;
+        overflow: auto;
+        background: #dfe7e9;
+        padding: 13px;
+        flex: 1;
+        scrollbar-gutter: stable;
+        min-height: 0;
+        overscroll-behavior: contain;
+      }
+      #sheet {
+        position: relative;
+        margin: auto;
+        box-shadow: 0 1px 5px #1c2c3620;
+        background: white;
+      }
+      #page {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      #highlight {
+        position: absolute;
+        pointer-events: none;
+        outline: 2px solid #0b9979;
+        background: #00b5860d;
+        border-radius: 2px;
+      }
+      #hint {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      #cards {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+        margin-top: 7px;
+      }
+      #cards button {
+        font-size: 13px;
+        min-width: 32px;
+        min-height: 32px;
+        padding: 5px;
+        border-color: var(--edge);
+        font-variant-numeric: tabular-nums;
+      }
+      #cards .done {
+        background: var(--aqua);
+        color: var(--teal);
+      }
+      #cards .flag {
+        background: #fdf2d2;
+        color: #634000;
+      }
+      #cards button[aria-current="step"] {
+        background: var(--ink);
+        color: white;
+        border-color: var(--ink);
+      }
+      .row-head {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--edge);
+      }
+      #progress {
+        color: var(--teal);
+        font-size: 14px;
+        font-weight: 600;
+      }
+      #editor {
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 13px;
+        overflow: auto;
+        min-height: 0;
+        flex: 1;
+        scrollbar-gutter: stable;
+      }
+      #editor > * {
+        flex-shrink: 0;
+      }
+      #terms {
+        display: grid;
+        gap: 13px;
+      }
+      .split,
+      .calendar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      #list {
+        display: grid;
+        gap: 8px;
+      }
+      .entry {
+        padding: 10px;
+        border: 1px solid var(--edge);
+        border-radius: 9px;
+        background: #fbfcfc;
+        display: grid;
+        gap: 8px;
+        min-width: 0;
+      }
+      .entry:focus-within {
+        border-color: #339781;
+        background: #f6fcfa;
+      }
+      .entry .fields {
+        display: grid;
+        grid-template-columns: minmax(118px, 1fr) minmax(102px, 30%);
+        gap: 10px;
+      }
+      .entry input {
+        font-variant-numeric: tabular-nums;
+      }
+      .entry .term {
+        flex: 1;
+      }
+      .entry .locator {
+        color: var(--teal);
+        background: transparent;
+        border: none;
+        min-height: 34px;
+        padding: 5px;
+      }
+      .entry .remove {
+        color: #a12d32;
+        font-size: 13px;
+        min-height: 30px;
+        padding: 5px 9px;
+      }
+      .entry .pagen {
+        max-width: 76px;
+      }
+      .row-label {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .issue {
+        color: #873409;
+        display: block;
+        padding: 4px 0;
+        font-size: 14px;
+        white-space: normal;
+      }
+      [aria-invalid="true"] {
+        border-color: #ad4f18;
+      }
+      #message {
+        color: #924112;
+        max-width: 100%;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .warning {
+        background: #fff6db;
+        border: 1px solid #ecd197;
+        border-radius: 9px;
+        padding: 10px 13px;
+        font-size: 14px;
+      }
+      dialog {
+        max-width: min(540px, 95vw);
+        border: 1px solid var(--edge);
+        border-radius: 14px;
+        padding: 18px;
+      }
+      dialog::backdrop {
+        background: #132f3d88;
+      }
+      dialog p {
+        margin: 12px 0;
+      }
+      @media (max-width: 1040px) {
+        .columns {
+          grid-template-columns: minmax(0, 1fr) minmax(410px, 1fr);
+        }
+        main {
+          padding: 12px;
+        }
+        .pane {
+          height: max(580px, calc(100dvh - 132px));
+        }
+      }
+      @media (max-width: 850px) {
+        .columns {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 12px;
+        }
+        .pane {
+          height: auto;
+          min-height: 0;
+        }
+        .source {
+          height: min(67dvh, 690px);
+          min-height: 330px;
+        }
+        #paper {
+          overscroll-behavior: auto;
+        }
+        #editor {
+          overflow: visible;
+        }
+        .edit .footer {
+          position: static;
+        }
+        header {
+          align-items: start;
+          gap: 12px;
+        }
+        .controls {
+          gap: 7px;
+        }
+        .edit {
+          overflow: visible;
+        }
+        .edit .footer {
+          border-radius: 0 0 12px 12px;
+        }
+      }
+      @media (max-width: 520px) {
+        main {
+          padding: 9px;
+        }
+        header {
+          margin: 4px 0 10px;
+        }
+        .toolbar,
+        .row-head,
+        .footer,
+        #editor {
+          padding: 10px;
+        }
+        .split,
+        .calendar {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .entry .fields {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .entry,
+        .line {
+          gap: 7px;
+        }
+        .controls label {
+          width: 100%;
+        }
+        #reviewer {
+          width: auto;
+          flex: 1;
+        }
+        #storage {
+          width: 100%;
+        }
+        .footer button,
+        .controls button {
+          font-size: 14px;
+        }
+        .controls button {
+          flex: 1;
+          min-width: 145px;
+        }
+        .controls button.primary {
+          min-width: 195px;
+        }
+        .controls {
+          display: grid;
+          grid-template-columns: 1fr;
+          width: 100%;
+        }
+        .controls button {
+          width: 100%;
+        }
+        input,
+        select,
+        label input,
+        label select {
+          font-size: 16px;
+        }
+        #cards button {
+          min-height: 36px;
+          min-width: 34px;
+        }
+        #paper {
+          padding: 7px;
+        }
+        .source {
+          height: 62dvh;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>Сверка ставок</h1>
+          <small>WB Банк · депозиты для бизнеса</small>
+        </div>
+        <div class="controls">
+          <label
+            >Код эксперта
+            <input
+              id="reviewer"
+              placeholder="QA-01"
+              maxlength="32"
+              autocomplete="off"
+              spellcheck="false"
+          /></label>
+          <button id="open">Открыть черновик</button>
+          <input type="file" id="file" accept=".json" hidden />
+          <button id="save">Скачать черновик</button>
+          <button id="finish" class="primary">Выгрузить ответы</button>
+        </div>
+      </header>
+      <div class="columns">
+        <section class="pane source" aria-label="Подлинник">
+          <div class="toolbar">
+            <div class="counter">
+              <button id="pageBack" aria-label="Предыдущая страница">←</button
+              ><strong id="pageLabel"></strong
+              ><button id="pageNext" aria-label="Следующая страница">→</button>
+            </div>
+            <div class="tools">
+              <button id="minus" aria-label="Уменьшить">−</button
+              ><span id="scale"></span
+              ><button id="plus" aria-label="Увеличить">+</button
+              ><button id="fit">По ширине</button>
+            </div>
+          </div>
+          <div id="paper" tabindex="0" aria-label="Страница документа">
+            <div id="sheet">
+              <img id="page" alt="Оригинал таблицы ставок" />
+              <div id="highlight" hidden></div>
+            </div>
+          </div>
+          <div class="footer">
+            <span id="hint"></span><button id="return" hidden>К полю</button>
+          </div>
+        </section>
+        <section class="pane edit" aria-label="Проверка условий">
+          <div class="row-head">
+            <div class="line">
+              <h2 id="title"></h2>
+              <span id="progress"></span>
+            </div>
+            <nav id="cards" aria-label="Выбрать документ"></nav>
+          </div>
+          <div id="editor">
+            <label
+              >Как проверить документ<select id="mode">
+                <option value="grid">По отмеченным столбцам</option>
+                <option value="manual">Ввести строки вручную</option>
+                <option value="unclear">Не удаётся установить условия</option>
+              </select></label
+            >
+            <p id="callout" class="muted"></p>
+            <div id="terms">
+              <div class="split">
+                <label>Даты в заголовке<select id="period"></select></label>
+                <label
+                  >Для промежуточных сроков<select id="method"></select
+                ></label>
+              </div>
+              <div class="calendar" hidden id="calendar">
+                <label id="from"
+                  >Действует с<input id="start" type="date"
+                /></label>
+                <label id="until"
+                  >Действует до<input id="end" type="date"
+                /></label>
+                <label id="including"
+                  >Последний день<select id="boundary">
+                    <option value="">Выберите</option>
+                    <option value="inclusive">Включён</option>
+                    <option value="exclusive">Исключён</option>
+                    <option value="unspecified">Не уточнено</option>
+                  </select></label
+                >
+              </div>
+              <label
+                >Валюта, диапазон суммы и порядок выплаты<input
+                  id="context"
+                  maxlength="500"
+                  autocomplete="off"
+                  placeholder="Условия из таблицы"
+              /></label>
+              <div>
+                <div class="line">
+                  <h2>Сроки и ставки</h2>
+                  <span id="rowCount" class="muted"></span>
+                </div>
+                <p class="muted">
+                  Запишите срок с точным временем. Для отсутствующей ставки
+                  введите тире. Сохраните все знаки после запятой.
+                </p>
+              </div>
+              <div id="list"></div>
+              <button id="add">Добавить строку</button>
+            </div>
+            <label
+              ><span id="caption">Примечание</span
+              ><textarea id="note" rows="2" maxlength="500"></textarea>
+            </label>
+            <p id="storage" role="status"></p>
+          </div>
+          <div class="footer">
+            <div id="message" role="alert"></div>
+            <div class="line" style="width: 100%">
+              <button id="prev">Назад</button>
+              <button id="next" class="primary">Дальше →</button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <dialog id="loadDialog">
+        <h2>Заменить текущие ответы?</h2>
+        <p>
+          Загрузится выбранный файл для этого набора. Перед заменой можно
+          сохранить текущий черновик.
+        </p>
+        <div class="line">
+          <button id="cancel">Отмена</button
+          ><button id="apply" class="primary">Заменить</button>
+        </div>
+      </dialog>
+    </main>
+    <script>
+      "use strict";
+      const packet = /*BATCH*/;
+      const $ = (id) => document.getElementById(id);
+      const { cards, choices, maxRows, key, version } = packet;
+      const localKey = "wb/expert/" + key;
+      const baseFields = [
+        "period",
+        "start",
+        "end",
+        "boundary",
+        "method",
+        "context",
+        "note",
+      ];
+      const ordinary = (v, max = 240, min = 0) =>
+        typeof v === "string" &&
+        v.length <= max &&
+        v.length >= min &&
+        v === v.trim() &&
+        !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(v);
+      const hasChoice = (kind, v) =>
+        typeof v === "string" &&
+        /^[0-4]$/.test(v) &&
+        !!choices[kind][Number(v)];
+      const alias = (v) => /^[A-Za-z0-9][A-Za-z0-9_-]{1,31}$/.test(v);
+      const date = (v) =>
+        /^[1-9]\d{3}-\d\d-\d\d$/.test(v) &&
+        Number.isFinite(Date.parse(v + "T00:00:00Z")) &&
+        new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
+      const blankRow = () => ({ page: 1, term: "", rate: "", kind: "" });
+      function initial(card) {
+        const mode = card.anchors.length ? "grid" : "manual";
+        return {
+          mode,
+          ...Object.fromEntries(baseFields.map((k) => [k, ""])),
+          grid: card.anchors.map(blankRow),
+          manual: [blankRow()],
+        };
+      }
+      let draft = Object.fromEntries(cards.map((c) => [c.id, initial(c)]));
+      let index = 0,
+        page = 0,
+        zoom = 100,
+        focus = -1,
+        pending = null,
+        returnFocus = null;
+      const card = () => cards[index];
+      const item = () => draft[card().id];
+      const rows = () => item()[item().mode] || [];
+      function chosen(c) {
+        const v = draft[c.id];
+        if (v.mode === "unclear") return { mode: v.mode, note: v.note };
+        const a = {
+          mode: v.mode,
+          ...Object.fromEntries(baseFields.map((k) => [k, v[k]])),
+          rows: v[v.mode],
+        };
+        if (!["1", "3"].includes(v.period)) a.start = "";
+        if (!["2", "3"].includes(v.period)) {
+          a.end = "";
+          a.boundary = "";
+        }
+        return a;
+      }
+      function issue(c) {
+        const v = chosen(c);
+        if (v.mode === "unclear")
+          return ordinary(v.note, 500, 8)
+            ? null
+            : ["note", "Укажите причину, не менее восьми знаков."];
+        if (!hasChoice("period", v.period))
+          return ["period", "Укажите, какие даты есть в заголовке."];
+        if (!hasChoice("method", v.method))
+          return ["method", "Выберите правило для промежуточных сроков."];
+        if (["1", "3"].includes(v.period) && !date(v.start))
+          return ["start", "Проверьте дату начала действия."];
+        if (["2", "3"].includes(v.period)) {
+          if (!date(v.end))
+            return ["end", "Проверьте дату окончания действия."];
+          if (!["inclusive", "exclusive", "unspecified"].includes(v.boundary))
+            return ["boundary", "Укажите, входит ли последний день в период."];
+          if (
+            v.start > v.end ||
+            (v.start === v.end && v.boundary === "exclusive")
+          )
+            return [
+              "end",
+              "Период действия должен содержать хотя бы один день.",
+            ];
+        }
+        if (!ordinary(v.context, 500, 2))
+          return ["context", "Укажите валюту и условия размещения."];
+        if (
+          !v.rows.length ||
+          v.rows.length > maxRows ||
+          (v.mode === "grid" && v.rows.length !== c.anchors.length)
+        )
+          return ["mode", "Проверьте число строк."];
+        const seen = new Set();
+        for (const [n, r] of v.rows.entries()) {
+          if (
+            !Number.isInteger(r.page) ||
+            r.page < 1 ||
+            r.page > c.pages.length ||
+            (v.mode === "grid" && r.page !== 1)
+          )
+            return ["page-" + n, "Укажите страницу."];
+          if (!ordinary(r.term, 240, 1))
+            return ["term-" + n, "Перепишите срок из заголовка."];
+          const sig = [r.page, r.term.toLowerCase().replace(/\s+/g, " ")].join(
+            "|",
+          );
+          if (seen.has(sig))
+            return [
+              "term-" + n,
+              "Срок уже есть на этой странице. Уточните время или сумму.",
+            ];
+          seen.add(sig);
+          if (!hasChoice("column", r.kind))
+            return ["kind-" + n, "Выберите тип срока."];
+          if (!/^(?:—|(?:0|[1-9]\d{0,2})(?:[,.]\d{1,6})?)$/.test(r.rate))
+            return [
+              "rate-" + n,
+              "Введите ставку без знака процента или поставьте тире.",
+            ];
+        }
+        if (
+          !ordinary(
+            v.note,
+            500,
+            v.mode === "manual" && c.anchors.length ? 8 : 0,
+          )
+        )
+          return ["note", "Объясните правку столбцов, не менее восьми знаков."];
+        return null;
+      }
+      function restore(obj) {
+        if (
+          !obj ||
+          obj.version !== version ||
+          obj.key !== key ||
+          !ordinary(obj.reviewer, 32) ||
+          !obj.draft ||
+          Object.keys(obj.draft).length !== cards.length ||
+          !Number.isInteger(obj.index) ||
+          !cards[obj.index]
+        )
+          throw Error();
+        const readRow = (r, c, grid) => {
+          if (
+            !r ||
+            !ordinary(r.rate, 12) ||
+            !ordinary(r.term) ||
+            !Number.isInteger(r.page) ||
+            r.page < 1 ||
+            r.page > c.pages.length ||
+            (grid && r.page !== 1) ||
+            (r.kind !== "" && !hasChoice("column", r.kind))
+          )
+            throw Error();
+          return { page: r.page, term: r.term, rate: r.rate, kind: r.kind };
+        };
+        const clean = {};
+        for (const c of cards) {
+          const source = obj.draft[c.id];
+          if (
+            !source ||
+            !["grid", "manual", "unclear"].includes(source.mode) ||
+            (!c.anchors.length && source.mode === "grid")
+          )
+            throw Error();
+          const v = initial(c);
+          v.mode = source.mode;
+          for (const k of baseFields) {
+            if (
+              !ordinary(source[k], k === "context" || k === "note" ? 500 : 24)
+            )
+              throw Error();
+            v[k] = source[k];
+          }
+          if (
+            (v.period && !hasChoice("period", v.period)) ||
+            (v.method && !hasChoice("method", v.method)) ||
+            !["", "inclusive", "exclusive", "unspecified"].includes(
+              v.boundary,
+            ) ||
+            [v.start, v.end].some((x) => x && !date(x))
+          )
+            throw Error();
+          if (
+            !Array.isArray(source.grid) ||
+            source.grid.length !== c.anchors.length ||
+            !Array.isArray(source.manual) ||
+            !source.manual.length ||
+            source.manual.length > maxRows
+          )
+            throw Error();
+          v.grid = source.grid.map((r) => readRow(r, c, true));
+          v.manual = source.manual.map((r) => readRow(r, c, false));
+          clean[c.id] = v;
+        }
+        return { draft: clean, index: obj.index, reviewer: obj.reviewer };
+      }
+      function snapshot() {
+        return {
+          version,
+          key,
+          reviewer: $("reviewer").value.trim(),
+          index,
+          draft,
+        };
+      }
+      function persist() {
+        try {
+          localStorage.setItem(localKey, JSON.stringify(snapshot()));
+          $("storage").textContent =
+            "Черновик сохранён в этом браузере. Файл можно скачать кнопкой «Скачать черновик».";
+        } catch {
+          $("storage").textContent =
+            "Браузер не сохраняет ответы. Скачайте черновик, прежде чем закрыть страницу.";
+        }
+      }
+      function apply(data) {
+        draft = data.draft;
+        index = data.index;
+        $("reviewer").value = data.reviewer;
+      }
+      function download(payload, name) {
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify(payload, null, 2)], {
+            type: "application/json",
+          }),
+        );
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "wb-" + name + "-" + key.slice(0, 10) + ".json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+      function make(tag, cls, text) {
+        const el = document.createElement(tag);
+        if (cls) el.className = cls;
+        if (text !== undefined) el.textContent = text;
+        return el;
+      }
+      function choicesFor(select, kind) {
+        select.replaceChildren(new Option("Выберите", ""));
+        choices[kind].forEach((v, i) => select.add(new Option(v, String(i))));
+      }
+      function feedback(msg = "") {
+        document.querySelectorAll(".issue").forEach((e) => e.remove());
+        document.querySelectorAll("[aria-invalid=true]").forEach((e) => {
+          e.removeAttribute("aria-invalid");
+          e.removeAttribute("aria-describedby");
+        });
+        $("message").textContent = msg;
+      }
+      function progress() {
+        let total = 0;
+        cards.forEach((c, n) => {
+          const complete = !issue(c),
+            flag = draft[c.id].mode === "unclear",
+            btn = $("cards").children[n];
+          if (complete) total++;
+          btn.className = complete ? (flag ? "flag" : "done") : "";
+          btn.setAttribute("aria-current", index === n ? "step" : "false");
+          const title =
+            "Документ " +
+            (n + 1) +
+            (complete
+              ? flag
+                ? ", нужен разбор"
+                : ", заполнен"
+              : ", не заполнен");
+          btn.title = title;
+          btn.setAttribute("aria-label", title);
+        });
+        $("progress").textContent =
+          "Заполнено " + total + " из " + cards.length;
+      }
+      function changed() {
+        feedback();
+        persist();
+        progress();
+      }
+      function dates() {
+        const v = item().period,
+          from = ["1", "3"].includes(v),
+          end = ["2", "3"].includes(v);
+        $("calendar").hidden = !(from || end);
+        $("from").hidden = !from;
+        $("until").hidden = !end;
+        $("including").hidden = !end;
+      }
+      function scale() {
+        $("sheet").style.width = zoom + "%";
+        $("scale").textContent = zoom + "%";
+        $("minus").disabled = zoom <= 100;
+        $("plus").disabled = zoom >= 300;
+      }
+      function highlight(center = false) {
+        const box =
+          item().mode === "grid" && page === 0 ? card().anchors[focus] : null;
+        const hl = $("highlight");
+        hl.hidden = !box;
+        if (!box) return;
+        const [x, y, r, b] = box;
+        Object.assign(hl.style, {
+          left: x / 100 + "%",
+          top: y / 100 + "%",
+          width: (r - x) / 100 + "%",
+          height: (b - y) / 100 + "%",
+        });
+        if (center) {
+          const sheet = $("sheet"),
+            paper = $("paper");
+          paper.scrollLeft =
+            sheet.offsetLeft +
+            ((x + r) * sheet.offsetWidth) / 20000 -
+            paper.clientWidth / 2;
+          paper.scrollTop =
+            sheet.offsetTop +
+            ((y + b) * sheet.offsetHeight) / 20000 -
+            paper.clientHeight / 2;
+        }
+      }
+      function paper() {
+        $("pageLabel").textContent =
+          "Страница " + (page + 1) + " из " + card().pages.length;
+        $("pageBack").disabled = page === 0;
+        $("pageNext").disabled = page === card().pages.length - 1;
+        $("hint").textContent =
+          card().anchors.length && item().mode === "grid"
+            ? "Выберите поле срока, чтобы выделить столбец."
+            : "Читайте строки слева направо, сверху вниз.";
+        $("paper").scrollTop = 0;
+        $("paper").scrollLeft = 0;
+        scale();
+        $("page").onload = () => highlight(focus !== -1);
+        $("page").src = "data:image/png;base64," + card().pages[page];
+        highlight();
+      }
+      function locate(n, bring = false) {
+        const row = rows()[n];
+        focus = n;
+        if (row.page !== page + 1) {
+          page = row.page - 1;
+          paper();
+        } else highlight(true);
+        if (bring) {
+          returnFocus = $("term-" + n);
+          $("return").hidden = false;
+          document.querySelector(".source").scrollIntoView({ block: "center" });
+          $("paper").focus({ preventScroll: true });
+        }
+      }
+      function drawRows() {
+        $("list").replaceChildren();
+        const manual = item().mode === "manual";
+        $("add").hidden = !manual;
+        $("add").disabled = rows().length >= maxRows;
+        const nRows = rows().length;
+        $("rowCount").textContent =
+          nRows +
+          " " +
+          (nRows % 100 >= 11 && nRows % 100 <= 14
+            ? "строк"
+            : nRows % 10 === 1
+              ? "строка"
+              : [2, 3, 4].includes(nRows % 10)
+                ? "строки"
+                : "строк");
+        rows().forEach((r, n) => {
+          const wrap = make("div", "entry");
+          const top = make("div", "row-label");
+          const show = make(
+            "button",
+            "locator",
+            (manual ? "Строка " : "Столбец ") + (n + 1) + " ↗",
+          );
+          show.title = "Посмотреть страницу оригинала";
+          show.onclick = () => locate(n, true);
+          top.append(show);
+          if (manual) {
+            if (card().pages.length > 1) {
+              const select = make("select", "pagen");
+              select.id = "page-" + n;
+              select.setAttribute("aria-label", "Страница строки " + (n + 1));
+              card().pages.forEach((_, i) =>
+                select.add(new Option("Стр. " + (i + 1), String(i + 1))),
+              );
+              select.value = String(r.page);
+              select.onchange = () => {
+                r.page = Number(select.value);
+                locate(n);
+                changed();
+              };
+              top.append(select);
+            }
+            const remove = make("button", "remove", "Удалить");
+            remove.disabled = rows().length === 1;
+            remove.onclick = () => {
+              if (
+                (r.kind || r.rate || r.term) &&
+                !confirm("Удалить заполненную строку?")
+              )
+                return;
+              rows().splice(n, 1);
+              drawRows();
+              changed();
+            };
+            top.append(remove);
+          }
+          wrap.append(top);
+          const fields = make("div", "fields");
+          for (const k of ["term", "kind", "rate"]) {
+            const label = make(
+              "label",
+              k,
+              {
+                term: "Срок и время из таблицы",
+                kind: "Тип срока",
+                rate: "Ставка, %",
+              }[k],
+            );
+            const field = make(k === "kind" ? "select" : "input");
+            field.id = k + "-" + n;
+            if (k === "kind") choicesFor(field, "column");
+            else {
+              field.autocomplete = "off";
+              field.maxLength = k === "term" ? 240 : 12;
+            }
+            field.value = r[k];
+            field.onfocus = () => locate(n);
+            field.oninput = () => {
+              let value = field.value.trim();
+              if (k === "rate")
+                value = value.replace(/^[-–]$/, "—").replace(/ ?%$/, "");
+              r[k] = value;
+              changed();
+            };
+            field.onblur = () => (field.value = r[k]);
+            label.append(field);
+            (k === "term" ? wrap : fields).append(label);
+          }
+          wrap.append(fields);
+          $("list").append(wrap);
+        });
+      }
+      function mode() {
+        const v = item().mode,
+          unknown = v === "unclear",
+          manual = v === "manual",
+          override = manual && card().anchors.length;
+        $("callout").className = unknown || override ? "warning" : "muted";
+        $("callout").textContent = unknown
+          ? "Укажите, что мешает проверить документ. Его отправят на повторный разбор."
+          : manual
+            ? (override
+                ? "Опишите в примечании расхождение с разметкой. "
+                : "") +
+              "Перенесите все строки. При разных суммах укажите диапазон в поле срока."
+            : "Сверьте каждый столбец с изображением. Если границы смещены, выберите ручной ввод.";
+        $("caption").textContent = unknown
+          ? "Почему не удалось проверить"
+          : override
+            ? "Что исправили в разметке"
+            : "Примечание";
+        $("terms").hidden = unknown;
+        $("mode").value = v;
+        $("mode").options[0].disabled = !card().anchors.length;
+        focus = -1;
+        $("return").hidden = true;
+        highlight();
+        $("hint").textContent =
+          v === "grid"
+            ? "Выберите поле срока, чтобы выделить столбец."
+            : "Проверьте оригинал на всех страницах.";
+        if (!unknown) drawRows();
+      }
+      function draw(scroll = false) {
+        focus = -1;
+        page = 0;
+        zoom = 100;
+        returnFocus = null;
+        $("title").textContent = "Документ " + (index + 1);
+        $("prev").disabled = index === 0;
+        $("next").textContent =
+          index === cards.length - 1 ? "Проверить ответы" : "Дальше →";
+        for (const name of baseFields) $(name).value = item()[name];
+        mode();
+        dates();
+        paper();
+        progress();
+        feedback();
+        $("editor").scrollTop = 0;
+        if (scroll) window.scrollTo(0, 0);
+      }
+      function go(n) {
+        if (n < 0 || n >= cards.length) return;
+        index = n;
+        draw(true);
+        persist();
+      }
+      function flag([id, message]) {
+        feedback();
+        const error = make("span", "issue", message);
+        error.id = "invalid-field";
+        error.setAttribute("role", "alert");
+        const control = $(id);
+        control.setAttribute("aria-invalid", "true");
+        control.setAttribute("aria-describedby", error.id);
+        if (id === "reviewer") control.closest("label").after(error);
+        else control.after(error);
+        control.focus();
+        control.scrollIntoView({ block: "center" });
+      }
+      function complete(downloadNow) {
+        const n = cards.findIndex((c) => issue(c));
+        if (n !== -1) {
+          if (index !== n) go(n);
+          flag(issue(card()));
+          return;
+        }
+        if (!alias($("reviewer").value.trim())) {
+          flag([
+            "reviewer",
+            "Введите код из 2–32 латинских букв и цифр. Допустимы также дефис и нижнее подчёркивание.",
+          ]);
+          return;
+        }
+        if (!downloadNow) {
+          feedback("Заполнены все документы. Нажмите «Выгрузить ответы».");
+          $("finish").focus();
+          return;
+        }
+        const payload = {
+          version,
+          key,
+          reviewer: $("reviewer").value.trim(),
+          answers: Object.fromEntries(cards.map((c) => [c.id, chosen(c)])),
+        };
+        download(payload, "answers");
+        feedback("Ответы выгружены. Они останутся на этом компьютере.");
+      }
+      cards.forEach((c, n) => {
+        const b = make("button", "", n + 1);
+        b.onclick = () => go(n);
+        $("cards").append(b);
+      });
+      choicesFor($("period"), "period");
+      choicesFor($("method"), "method");
+      for (const name of baseFields) {
+        $(name).oninput = () => {
+          item()[name] = $(name)
+            .value.replace(/[\r\n\t]+/g, " ")
+            .trim();
+          if (name === "period") dates();
+          changed();
+        };
+        $(name).onblur = () => ($(name).value = item()[name]);
+      }
+      $("mode").onchange = () => {
+        item().mode = $("mode").value;
+        mode();
+        changed();
+      };
+      $("reviewer").oninput = changed;
+      $("prev").onclick = () => go(index - 1);
+      $("next").onclick = () => {
+        const err = issue(card());
+        if (err) {
+          flag(err);
+          return;
+        }
+        if (index === cards.length - 1) complete(false);
+        else go(index + 1);
+      };
+      $("add").onclick = () => {
+        if (rows().length >= maxRows) return;
+        rows().push({ ...blankRow(), page: page + 1 });
+        drawRows();
+        changed();
+        $("term-" + (rows().length - 1)).focus();
+      };
+      $("return").onclick = () => {
+        if (returnFocus?.isConnected) returnFocus.focus();
+        $("return").hidden = true;
+      };
+      $("pageBack").onclick = () => {
+        if (page > 0) {
+          page--;
+          paper();
+        }
+      };
+      $("pageNext").onclick = () => {
+        if (page + 1 < card().pages.length) {
+          page++;
+          paper();
+        }
+      };
+      $("minus").onclick = () => {
+        zoom = Math.max(100, zoom - 25);
+        scale();
+        highlight(true);
+      };
+      $("plus").onclick = () => {
+        zoom = Math.min(300, zoom + 25);
+        scale();
+        highlight(true);
+      };
+      $("fit").onclick = () => {
+        zoom = 100;
+        scale();
+        highlight(true);
+      };
+      $("save").onclick = () => download(snapshot(), "draft");
+      $("finish").onclick = () => complete(true);
+      $("open").onclick = () => $("file").click();
+      $("file").onchange = async () => {
+        const f = $("file").files[0];
+        $("file").value = "";
+        if (!f) return;
+        try {
+          if (f.size > 4000000) throw Error();
+          pending = restore(JSON.parse(await f.text()));
+          $("loadDialog").showModal();
+        } catch {
+          feedback("Нужен черновик этого набора. Текущие ответы сохранены.");
+        }
+      };
+      $("cancel").onclick = () => {
+        pending = null;
+        $("loadDialog").close();
+      };
+      $("apply").onclick = () => {
+        if (pending) {
+          apply(pending);
+          pending = null;
+          draw();
+          persist();
+        }
+        $("loadDialog").close();
+      };
+      let damaged = false;
+      try {
+        const saved = localStorage.getItem(localKey);
+        if (saved) apply(restore(JSON.parse(saved)));
+      } catch {
+        damaged = true;
+      }
+      draw();
+      if (!damaged) persist();
+      else
+        $("storage").textContent =
+          "Не удалось прочитать сохранённый черновик. Загрузите его из файла.";
+    </script>
+  </body>
+</html>
