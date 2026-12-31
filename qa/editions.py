@@ -34,7 +34,7 @@ from app import (
     verification,
 )
 from app.capture_contract import identity
-from qa import account_originals, deposit_pages
+from qa import account_originals, deposit_pages, site_fees
 from qa.quality import Change, Fact, Result
 
 
@@ -184,6 +184,9 @@ def rko_rows(bank, ref, raw, directory):
     locations, caption, listing = references(bank, ref, directory)
     if sources.placement_only({"bank": bank, "url": ref.url}):
         return
+    # A named public panel may be present even when the page has no
+    # HTML table. A separate tariff table is still processed below.
+    yield from site_fees.read(bank, ref, raw)
     state = dict(
         docs=[],
         sources=[],

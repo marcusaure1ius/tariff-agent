@@ -123,7 +123,12 @@ def layout(panel, text):
                 return None
             shape[number] = pieces[::2]
             for i, token in enumerate(pieces[1::2]):
-                if pieces[2 * i + 2].startswith("%") and not RATE.fullmatch(token):
+                suffix = pieces[2 * i + 2]
+                if suffix.startswith("%") and not RATE.fullmatch(token):
+                    return None
+                if suffix.startswith(
+                    (" бесплатных платежей", " платежей в месяц бесплатно")
+                ) and re.search(r"[,.]", token):
                     return None
                 values.append(Decimal(token.replace(" ", "").replace(",", ".")))
         fields.append((plan, label, section[first : last + 1], tuple(values)))
