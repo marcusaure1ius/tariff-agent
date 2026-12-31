@@ -4,6 +4,7 @@ import calendar
 from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
+from fractions import Fraction
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -32,6 +33,26 @@ Date = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2095, 12, 31))]
 
 def money(x):
     return x.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _decimal(x):
+    return D(x.numerator) / x.denominator if isinstance(x, Fraction) else x
+
+
+def _round_interest(value: Fraction, places=2):
+    """Round non-negative interest half up without approximating the tie."""
+    units, remainder = divmod(value.numerator * 10**places, value.denominator)
+    return D(units + (2 * remainder >= value.denominator)).scaleb(-places)
+
+
+def _accrue(period, annual: D | Fraction, *, samples=1):
+    """Keep the unrounded amount across periods until a payout is due."""
+    numerator, denominator = annual.as_integer_ratio()
+    interest = Fraction(
+        numerator * period["days"], denominator * samples * period["yearDays"]
+    )
+    period["accrued"] = _round_interest(interest, 6)
+    return interest
 
 
 def denominator(d, basis):
@@ -120,22 +141,25 @@ class Scale(Model):
             raise ValueError("Нужна явная ставка для остатка сверх последней границы")
         return self
 
-    def annual(self, balance):
+    def annual(self, balance, *, samples=1):
+        """Scale tier boundaries by the sample count for an exact monthly mean.
+
+        For an average, use the sum of balances throughout and divide the
+        resulting interest by the sample count only when accruing the period.
+        """
         if balance < 0:
             raise ValueError("Отрицательный остаток")
-        if self.above is not None and balance <= self.above:
+        if self.above is not None and balance <= self.above * samples:
             raise Unavailable(
                 f"В документе указана ставка только для остатка свыше {self.above}"
             )
         low = total = ZERO
         for t in self.tiers:
-            high = t.until if t.until is not None else balance
+            high = t.until * samples if t.until is not None else balance
             if self.progressive:
                 total += (min(balance, high) - low) * t.rate
             if balance <= high:
-                return (
-                    total / HUNDRED if self.progressive else balance * t.rate / HUNDRED
-                )
+                return (total if self.progressive else balance * t.rate) / HUNDRED
             low = high
         raise ValueError("Не определена ступень")
 
@@ -296,15 +320,19 @@ class Unavailable(ValueError):
 
 
 def term_rate(rules, days):
+    rate, interpolated = _exact_term_rate(rules, days)
+    return _decimal(rate), interpolated
+
+
+def _exact_term_rate(rules, days):
     prior = None
     for term in rules.terms:
         if (term.from_days or term.days) <= days <= term.days:
             return term.rate, False
         if days < term.days:
             if prior and rules.interpolate:
-                rate = prior.rate + (term.rate - prior.rate) * (days - prior.days) / (
-                    term.days - prior.days
-                )
+                weight = Fraction(days - prior.days, term.days - prior.days)
+                rate = Fraction(prior.rate) + Fraction(term.rate - prior.rate) * weight
                 return rate, True
             break
         prior = term
@@ -335,7 +363,7 @@ def fixed(s, r, cal):
             )
         rate = window.rate
     else:
-        rate, interpolated = term_rate(r, s.days)
+        rate, interpolated = _exact_term_rate(r, s.days)
     maturity = cal.following(s.end) if r.shift else s.end
     close = maturity
     conditional = False
@@ -352,11 +380,11 @@ def fixed(s, r, cal):
         conditional = r.consent
     capital = s.amount
     current = s.start + DAY
-    accrual = total = ZERO
+    total = ZERO
+    accrual = Fraction()
     periods = []
     while current <= close:
         basis = denominator(current, r.basis)
-        interest = capital * rate / (HUNDRED * basis)
         if (
             not periods
             or periods[-1]["yearDays"] != basis
@@ -366,36 +394,41 @@ def fixed(s, r, cal):
                 dict(
                     start=current,
                     base=capital,
-                    rate=rate,
+                    rate=_decimal(rate),
                     yearDays=basis,
                     days=0,
-                    accrued=ZERO,
                     paid=None,
                 )
             )
         p = periods[-1]
         p["days"] += 1
         p["end"] = current
-        p["accrued"] += interest
-        accrual += interest
         due = (
             current.day
             == min(s.start.day, calendar.monthrange(current.year, current.month)[1])
             if r.payout_anniversary
             else (current + DAY).month != current.month
         )
-        if current == close or r.payment == "daily" or r.payment == "monthly" and due:
-            credit = money(accrual)
+        payout = (
+            current == close or r.payment == "daily" or r.payment == "monthly" and due
+        )
+        current += DAY
+        if payout or denominator(current, r.basis) != basis:
+            annual = (
+                Fraction(capital) * rate / 100
+                if interpolated
+                else capital * rate / HUNDRED
+            )
+            accrual += _accrue(p, annual)
+        if payout:
+            credit = _round_interest(accrual)
             p["paid"] = credit
             total += credit
             if r.compound:
                 capital += credit
-            accrual = ZERO
-        current += DAY
-    for p in periods:
-        p["accrued"] = p["accrued"].quantize(D(".000001"), rounding=ROUND_HALF_UP)
+            accrual = Fraction()
     return dict(
-        rate=rate,
+        rate=_decimal(rate),
         days=(close - s.start).days,
         placed=s.start,
         nominalEnd=s.end,
@@ -427,20 +460,18 @@ def settle(periods, buffer, r, promo_end):
         return None
     bases = [line["balance"] for line in buffer]
     uniform = None
+    samples = 1
     if r.method == "minimum":
         uniform = min(bases)
     if r.method == "average":
-        uniform = sum(bases) / len(bases)
-    total = ZERO
+        uniform = sum(bases)
+        samples = len(bases)
     offset = len(periods)
     for row in buffer:
         d = row["day"]
         balance = row["balance"] if uniform is None else uniform
         promo = bool(promo_end and d <= promo_end)
-        scale = r.intro if promo else r.base
         year = denominator(d, r.basis)
-        annual = scale.annual(balance)
-        apr = annual * HUNDRED / balance if balance else None
         if len(periods) == offset or any(
             periods[-1][k] != v
             for k, v in (("base", balance), ("promo", promo), ("yearDays", year))
@@ -452,17 +483,20 @@ def settle(periods, buffer, r, promo_end):
                     yearDays=year,
                     base=balance,
                     promo=promo,
-                    rate=apr,
-                    accrued=ZERO,
                     paid=None,
                 )
             )
         p = periods[-1]
         p["days"] += 1
         p["end"] = d
-        daily = annual / year
-        p["accrued"] += daily
-        total += daily
+    total = Fraction()
+    for p in periods[offset:]:
+        balance = p["base"]
+        scale = r.intro if p["promo"] else r.base
+        annual = scale.annual(balance, samples=samples)
+        p["base"] = balance / samples if samples > 1 else balance
+        p["rate"] = annual * HUNDRED / balance if balance else None
+        total += _accrue(p, annual, samples=samples)
     return total
 
 
@@ -491,7 +525,7 @@ def variable(s, r, cal):
     forfeited = []
     income = ZERO if r.base is not None else None
     moves = released = unfunded = ZERO
-    accrual = ZERO
+    accrual = Fraction()
     current = s.start
     while current <= s.end:
         opening = low = balance
@@ -589,7 +623,7 @@ def variable(s, r, cal):
                 else:
                     accrual += settle(periods, bucket, r, promo_end)
                     if r.payment != "end" or current == s.end:
-                        paid = money(accrual)
+                        paid = _round_interest(accrual)
                         periods[-1]["paid"] = paid
                         income += paid
                         if r.compound and paid:
@@ -601,7 +635,7 @@ def variable(s, r, cal):
                                 periods[-1]["creditBy"] = when
                             else:
                                 balance += paid
-                        accrual = ZERO
+                        accrual = Fraction()
                 bucket = []
         if (
             current in by_day
@@ -627,8 +661,6 @@ def variable(s, r, cal):
                 )
             )
         current += DAY
-    for p in periods:
-        p["accrued"] = p["accrued"].quantize(D(".000001"), rounding=ROUND_HALF_UP)
     pending_moves = [
         dict(day=d, amount=money(v * s.share / HUNDRED)) for d, v in pending.items()
     ]
