@@ -127,19 +127,24 @@ def prepare(req: Request, profile):
     product = req.product or (
         req.scenario.product if req.scenario else tools.product_for(req.question)
     )
+    package = tools.package_request(req, product)
+    if package:
+        product = "rko"
     primary = tools.plan(req.question, product, bool(req.scenario))
     candidates = (
         ["placement", "coverage", "news", "documents"]
         if product not in {"", "rko"}
         else ["rates", "changes", "coverage", "news", "documents"]
     )
-    if "sites" in primary or "sites" in req.readers:
+    if "sites" in primary or "sites" in req.readers or package:
         candidates.append("sites")
     order = list(dict.fromkeys(t for t in primary + candidates if t in candidates))
     if not req.readers and (
         tools.table_bank(req, product) or tools.edition_request(req, product)
     ):
         order = ["placement", "coverage"]
+    if package and not req.readers:
+        order = ["sites", "coverage"]
     if req.readers:
         order = [name for name in req.readers if name in candidates]
         if not order:
@@ -158,6 +163,7 @@ def prepare(req: Request, profile):
         order = [name for name in order if name != "rates"]
     return dict(
         plan=forced + order,
+        packageLookup=package,
         forced=forced,
         product=product,
         steps=[],
@@ -176,6 +182,12 @@ def prepare(req: Request, profile):
 def available(state):
     used = {s["tool"] for s in state["steps"]}
     return [name for name in state["plan"] if name not in used]
+
+
+def title(tool, context):
+    if tool == "sites" and context.get("packageLookup"):
+        return "Условия РКО на сайте"
+    return tools.TOOLS[tool]
 
 
 def instruction(req, state):
@@ -215,7 +227,7 @@ def instruction(req, state):
         )
     return dict(
         messages=messages,
-        tools=[gateway.tool(n, tools.TOOLS[n], {}) for n in available(state)],
+        tools=[gateway.tool(n, title(n, state), {}) for n in available(state)],
         tool_choice="required",
         parallel_tool_calls=False,
         max_completion_tokens=160,
@@ -258,7 +270,7 @@ def compact(step, tool, output, active, now):
     return dict(
         step=step,
         tool=tool,
-        name=tools.TOOLS[tool],
+        name=title(tool, output),
         count=output["count"],
         summary=output["summary"],
         sources=len(
@@ -357,6 +369,8 @@ def report(outputs):
                 if lead.get("editionComparison")
                 else "Уточните окончательную ставку в банке перед расчётом дохода."
                 if lead.get("depositLookup") in ("tochka", "ubrr")
+                else "Откройте пакет и сверьте дату, лимит и комиссию с тарифным сборником."
+                if lead.get("packageLookup")
                 else ACTION[lead["tool"]]
             ),
             sources=len(evidence),

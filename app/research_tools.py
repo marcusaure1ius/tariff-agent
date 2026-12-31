@@ -458,6 +458,72 @@ def market_report(request, data):
 SITE_COLLECTIONS = ("sources", "notifications", "official_pages", "checks")
 
 
+def package_request(request, product):
+    # A saved watch always reads the change log. It must not count current
+    # prices as new events even when its free-form title looks like a lookup.
+    return (
+        product in {"", "rko"}
+        and not any(
+            (
+                request.independent,
+                request.query,
+                request.area,
+                request.segment,
+                request.market,
+                request.published,
+                request.group,
+                request.scenario,
+                request.portfolio,
+                request.fee,
+                request.edition,
+            )
+        )
+        and wants_packages(request.question)
+    )
+
+
+def package_report(request, data, *, now=None):
+    now = now or datetime.now(store.TZ)
+    banks, selected = chosen_banks(request, data)
+    named = banks_for(request.question, banks)
+    try:
+        if named and request.banks and set(named) != set(request.banks):
+            raise site_answers.Clarify(
+                "Проверьте банк в вопросе и в параметрах исследования."
+            )
+        _, _, page, rows, at = site_answers.resolve(
+            data, request.question, selected, banks_for, now
+        )
+    except site_answers.Clarify as e:
+        return result([], "", str(e), packageLookup=True, gaps=True, siteProduct="rko")
+    entries = []
+    for row in rows:
+        label, body = site_answers.quote(row).split("\n", 1)
+        entries.append(
+            cite(
+                selected[0],
+                label,
+                body,
+                page["url"],
+                "site",
+                at.date().isoformat(),
+                "На сайте банка",
+                page=page["id"],
+                observedAt=int(at.timestamp()),
+                packagePlan=row["plan"],
+                firstLine=row["line"],
+                lineCount=len(row["lines"]),
+            )
+        )
+    return result(
+        entries,
+        f"{banks[selected[0]][0]} · РКО на сайте. Найдено условий · {len(entries)}. Копия от {at:%d.%m.%Y в %H:%M} МСК.",
+        packageLookup=True,
+        gaps=False,
+        siteProduct="rko",
+    )
+
+
 def site_report(request, data, *, offer=False):
     banks, selected = chosen_banks(request, data)
     now = datetime.now(store.TZ)
@@ -621,6 +687,10 @@ def execute(request: Read):
             raise ValueError("Нужна ссылка на страницу")
         return task_page.read(request.page, request.query)
     if tool == "sites":
+        if package_request(request, request.product):
+            return package_report(
+                request, snapshots.read("sources", "official_pages", "checks")
+            )
         return site_report(
             request,
             snapshots.read(*SITE_COLLECTIONS),

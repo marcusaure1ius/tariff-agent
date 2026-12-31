@@ -53,7 +53,32 @@ SERVICES = {
 def ask(state, question, when):
     require(research_tools.wants_packages(question))
     banks = research_tools.banks_for(question, research_tools.sources.BANKS)
-    return site_answers.answer(state, question, banks, research_tools.banks_for, when)
+    reply = site_answers.answer(state, question, banks, research_tools.banks_for, when)
+    query = research_tools.Read(tool="sites", question=question, product="rko")
+    require(research_tools.package_request(query, query.product))
+    report = research_tools.package_report(query, state, now=when)
+    if not reply["refs"]:
+        require(
+            report["gaps"]
+            and not report["items"]
+            and report["summary"] == reply["text"]
+        )
+    else:
+        [ref] = reply["refs"]
+        require(
+            not report["gaps"]
+            and report["count"]
+            and report["count"] == len(report["items"])
+        )
+        require(report["count"] == len(reply["text"].split("\n\n")) - 2)
+        for item in report["items"]:
+            require(
+                item["kind"] == "site"
+                and item["page"] == ref["page"]
+                and item["packagePlan"] == ref["plan"]
+            )
+            require(item["title"] + "\n" + item["text"] in reply["text"])
+    return reply
 
 
 def visit(state, bank, profile, at):
@@ -153,6 +178,7 @@ def run(folder):
         rows=count,
         expired=count,
         watch_matches=count,
+        research_matches=package_count + 3 * count,
     )
 
 

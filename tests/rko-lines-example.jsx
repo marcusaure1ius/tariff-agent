@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PageContents } from "../src/OfficialPages";
+import { Evidence } from "../src/Research";
+import { Context } from "../src/ui";
 import "../src/styles.css";
 import "../src/workspace.css";
 import "../src/radar.css";
@@ -31,7 +33,18 @@ const sample = {
     },
   ],
 };
+const evidence = {
+  kind: "site",
+  bank: "demo",
+  page: "8".repeat(32),
+  observedAt: 1798700000,
+  title: "Профессиональный · Снятие (строки 65–67)",
+  text: b.join(" · "),
+  url: "https://example.invalid/tariffs",
+  location: "На сайте банка",
+};
 function Example() {
+  const [panel, show] = useState(null);
   const [empty, setEmpty] = useState(false);
   return (
     <main
@@ -41,8 +54,22 @@ function Example() {
       <button type="button" onClick={() => setEmpty(!empty)}>
         Переключить редакцию
       </button>
+      <Context.Provider
+        value={{ db: { banks: { demo: ["Тестовый банк"] } }, show }}
+      >
+        <Evidence item={{ ...evidence, packagePlan: "Профессиональный" }} />
+        <Evidence
+          item={{
+            ...evidence,
+            title: "Изменение на странице",
+            text: "Ранее сумма была другой.",
+          }}
+        />
+        <output hidden>{JSON.stringify(panel)}</output>
+      </Context.Provider>
       <PageContents
-        key={String(empty)}
+        initialPlan={panel?.initialPlan}
+        key={String(empty) + String(panel?.initialPlan)}
         page={
           empty
             ? { text: "Без проверенного блока", hash: "b".repeat(64) }

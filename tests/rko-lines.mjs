@@ -79,6 +79,27 @@ await offlineFixture(
     assert.equal(await table.count(), 2);
     assert.equal(await mark.count(), 0);
     await visible();
+    const chosen = async () =>
+      JSON.parse(await page.locator("output").textContent());
+    await page.getByRole("button", { name: "Открыть пакет в архиве" }).click();
+    assert.deepEqual(await chosen(), {
+      type: "official",
+      id: "8".repeat(32),
+      initialPlan: "Профессиональный",
+    });
+    assert.equal(await plan.inputValue(), "Профессиональный");
+    assert.equal(await table.count(), 1);
+    await jump.click();
+    assert.equal(
+      await mark.textContent(),
+      raw.split("\n").slice(64, 67).join("\n"),
+    );
+    await page.getByRole("button", { name: "Сравнить редакции" }).click();
+    assert.deepEqual(await chosen(), { type: "official", id: "8".repeat(32) });
+    assert.equal(await plan.inputValue(), "");
+    assert.equal(await table.count(), 2);
+    assert.equal(await mark.count(), 0);
+    await visible();
   },
 );
 console.log(

@@ -436,7 +436,7 @@ def claim():
             else:
                 active["modelRequest"] = identity.uid()
         if "tool" in active:
-            state["operation"] = tools.TOOLS[active["tool"]]
+            state["operation"] = plan.title(active["tool"], state)
             active["attempts"] += 1
         else:
             state["operation"] = "Модель выбирает следующий источник"
@@ -481,7 +481,7 @@ def route(key, lease, req, prior):
         if problem:
             state.update(local=True, note=problem + " Продолжили локально.")
         state["active"].update(tool=choice, call=call, attempts=1)
-        state["operation"] = tools.TOOLS[choice]
+        state["operation"] = plan.title(choice, state)
         save(c, key, state, "running", lease)
         return state
 

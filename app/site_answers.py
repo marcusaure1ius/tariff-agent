@@ -267,28 +267,31 @@ def quote(row):
     return f"{row['plan']} · {row['service']} ({place})\n" + " · ".join(row["lines"])
 
 
-def answer(data, question, banks, banks_for, now):
-    bank = banks[0] if len(banks) == 1 else ""
-
-    def empty(message):
-        return dict(text=message, refs=[], packageLookup=True, packageBank=bank)
-
-    if not bank:
-        return empty(
+def resolve(data, question, banks, banks_for, now):
+    if len(banks) != 1:
+        raise Clarify(
             "Укажите один банк. Например, «Какие условия РКО на сайте Т-Банка по пакету „Простой“?»"
         )
-    try:
-        plan, keys, q = selection(question, bank, banks_for)
-        page, rows, at = current(data, bank, now)
-    except Clarify as e:
-        return empty(str(e))
+    bank = banks[0]
+    plan, keys, q = selection(question, bank, banks_for)
+    page, rows, at = current(data, bank, now)
     selected = [
         r for r in rows if (not plan or r["plan"] == plan) and match(r, keys, q)
     ]
     if not selected:
-        return empty(
+        raise Clarify(
             "На проверенной части страницы нет этой комбинации пакета и услуги. Проверьте тарифный сборник."
         )
+    return plan, keys, page, selected, at
+
+
+def answer(data, question, banks, banks_for, now):
+    bank = banks[0] if len(banks) == 1 else ""
+    try:
+        plan, keys, page, selected, at = resolve(data, question, banks, banks_for, now)
+    except Clarify as exc:
+        return dict(text=str(exc), refs=[], packageLookup=True, packageBank=bank)
+
     name = sources.BANKS[bank][0]
     text = [
         f"{name} · РКО на сайте. Радар получил копию {at:%d.%m.%Y в %H:%M} МСК [1]."

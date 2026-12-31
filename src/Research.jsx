@@ -459,9 +459,15 @@ export function SiteCompare({ item }) {
     <button
       className="link"
       type="button"
-      onClick={() => show({ type: "official", id: item.page })}
+      onClick={() =>
+        show({
+          type: "official",
+          id: item.page,
+          ...(item.packagePlan ? { initialPlan: item.packagePlan } : {}),
+        })
+      }
     >
-      Сравнить редакции
+      {item.packagePlan ? "Открыть пакет в архиве" : "Сравнить редакции"}
     </button>
   );
 }
