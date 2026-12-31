@@ -22,7 +22,7 @@ from . import (
 )
 from .model_gateway import Strict
 from .research_plan import Request
-from .savings import Amount, Clock, Currency, DayCount, Rate, Scenario
+from .savings import Amount, Clock, Currency, DayCount, Flow, Rate, Reason, Scenario
 from .source_map import TOPIC
 from .task_page import Page
 
@@ -138,13 +138,39 @@ class Condition(Strict):
         return self
 
 
+class TaxMovement(Strict):
+    """Each run uses its own scenario dates, including recurring tasks."""
+
+    offset: int = Field(default=0, ge=0, le=730, strict=True)
+    kind: Reason
+    amount: Amount = Field(gt=0)
+
+    def on(self, start):
+        return Flow(
+            day=start + timedelta(days=self.offset), kind=self.kind, amount=self.amount
+        )
+
+
 class Terms(Strict):
-    amount: Amount = Field(default=Decimal(1000000), gt=0)
+    amount: Amount = Decimal(1000000)
+    tax_flows: tuple[TaxMovement, ...] = Field(default=(), max_length=366)
     days: DayCount = 30
     currency: Currency = "RUB"
     share: Rate = Field(default=Decimal(6), gt=0)
     eligible: Literal["ip", "company"] = "ip"
     start: date | None = None
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if any(f.offset > self.days for f in self.tax_flows):
+            raise ValueError(
+                "Проверьте дни операций по копилке. Последняя операция возможна в дату окончания расчёта."
+            )
+        if not self.amount and not self.tax_flows:
+            raise ValueError(
+                "Укажите сумму или добавьте поступления в сценарий копилки."
+            )
+        return self
 
 
 class Task(Strict):
@@ -267,10 +293,22 @@ class Task(Strict):
             raise ValueError("Уменьшите общий бюджет до 200 000 токенов на запуск")
         for product in self.products or [""]:
             self.required(product)
+        if self.terms.tax_flows:
+            if "tax" not in self.products:
+                raise ValueError("Операции относятся только к налоговой копилке.")
+            if not self.terms.amount and self.products != ["tax"]:
+                raise ValueError(
+                    "Для сравнения других продуктов нужна положительная сумма."
+                )
+            sources_for_tax = self.required("tax")
+            if sources_for_tax and "placement" not in sources_for_tax:
+                raise ValueError("Для операций по копилке выберите расчёт накоплений.")
         return self
 
     def required(self, product):
         chosen = list(self.sources)
+        if product == "tax" and self.terms.tax_flows and not chosen:
+            chosen.append("placement")
         if self.condition:
             if self.condition.fee:
                 chosen.insert(0, "rates")
@@ -322,6 +360,9 @@ class Task(Strict):
                     currency=self.terms.currency,
                     eligible=self.terms.eligible,
                     share=self.terms.share if product == "tax" else None,
+                    flows=tuple(flow.on(start) for flow in self.terms.tax_flows)
+                    if product == "tax"
+                    else (),
                 )
             yield Request(
                 question=self.goal,

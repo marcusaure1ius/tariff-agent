@@ -199,7 +199,24 @@ def explain(o, s, calc, changes, reason, eligible):
             changes=[],
         )
     if s.product == "tax":
-        summary = f"Из поступлений в резерв переведено {money_label(calc['transferred'])} {unit}. На расчётном счёте осталось {money_label(calc['available'])} {unit}."
+        if not any(x["receipts"] for x in calc["ledger"]):
+            summary = (
+                "В сценарии нет поступлений. Начальный остаток не создаёт отчислений."
+            )
+        else:
+            share = format(s.share.normalize(), "f").replace(".", ",")
+            summary = f"При доле {share}% в резерв поступит {money_label(calc['transferred'])} {unit}."
+            excluded = sum(x["excluded"] for x in calc["ledger"])
+            if excluded:
+                summary += f" Исключённые поступления · {money_label(excluded)} {unit}."
+        summary += (
+            f" На расчётном счёте останется {money_label(calc['available'])} {unit}."
+        )
+        if calc["pending"]:
+            pending = sum(row["amount"] for row in calc["pending"])
+            summary += f" После окончания периода ожидается перевод {money_label(pending)} {unit}."
+        if calc["released"]:
+            summary += f" Возврат из резерва · {money_label(calc['released'])} {unit}."
         action = "Проверьте исключённые поступления и переводы, которые ожидают следующего рабочего дня."
         if calc["unfunded"]:
             summary += f" Из-за нехватки средств пропущено {money_label(calc['unfunded'])} {unit}."

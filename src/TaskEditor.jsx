@@ -1,6 +1,7 @@
 import { useDirectory } from "./ComparisonGroups";
 import { PortfolioInput } from "./PortfolioFields";
 import Dictation from "./Dictation";
+import TaskCashflow, { flowError } from "./TaskCashflow";
 import React, { useRef, useState } from "react";
 import {
   CalendarClock,
@@ -329,6 +330,13 @@ export default function TaskEditor({
       value.portfolio != null);
   const placement = value.products.some((p) => p !== "rko");
   const currency = value.products.includes("tax");
+  const canCalculate =
+    metricOf(c?.kind) ||
+    value.sources.includes("placement") ||
+    (!value.sources.length && c?.kind !== "news");
+  const movementIssue = flowError(value, canCalculate);
+  const zeroStart =
+    currency && value.products.length === 1 && !!t.tax_flows?.length;
   const mandatory =
     Number(!!value.portfolio) +
     Number(!!value.page) +
@@ -353,6 +361,7 @@ export default function TaskEditor({
       voice ||
       !action ||
       wrongFeeProduct ||
+      movementIssue ||
       watchError ||
       (action === "confirm" && needsReview) ||
       (value.portfolio && value.portfolio.terms.region.trim().length < 2)
@@ -381,7 +390,18 @@ export default function TaskEditor({
         : {}),
       steps: Number(value.steps),
       tokens: Number(value.tokens),
-      terms: { ...t, days: Number(t.days) },
+      terms: {
+        ...t,
+        days: Number(t.days),
+        ...(t.tax_flows
+          ? {
+              tax_flows: t.tax_flows.map((row) => ({
+                ...row,
+                offset: Number(row.offset),
+              })),
+            }
+          : {}),
+      },
       ...(value.edition
         ? {
             edition: {
@@ -928,11 +948,15 @@ export default function TaskEditor({
             {placement && !sitesOnly(value) && (
               <div className="taskFields">
                 <label>
-                  Сумма размещения
+                  {currency
+                    ? value.products.length === 1
+                      ? "Остаток на расчётном счёте"
+                      : "Сумма размещения или начальный остаток"
+                    : "Сумма размещения"}
                   <input
                     type="number"
                     required
-                    min="0.01"
+                    min={zeroStart ? "0" : "0.01"}
                     step="0.01"
                     value={t.amount}
                     onChange={(e) => terms({ amount: e.target.value })}
@@ -997,6 +1021,14 @@ export default function TaskEditor({
                   onChange={(eligible) => terms({ eligible })}
                 />
               </div>
+            )}
+            {((currency && canCalculate) || !!t.tax_flows?.length) && (
+              <TaskCashflow
+                terms={t}
+                enabled={currency && canCalculate}
+                issue={movementIssue}
+                change={(tax_flows) => terms({ tax_flows })}
+              />
             )}
             {value.products.includes("overnight") && !sitesOnly(value) && (
               <small>Базовый срок овернайта всегда один день.</small>
@@ -1217,7 +1249,13 @@ export default function TaskEditor({
           <Btn
             type="submit"
             value="draft"
-            disabled={busy || voice || wrongFeeProduct || !!watchError}
+            disabled={
+              busy ||
+              voice ||
+              wrongFeeProduct ||
+              !!watchError ||
+              !!movementIssue
+            }
             view="outlined"
             icon={Save}
           >
@@ -1227,7 +1265,12 @@ export default function TaskEditor({
             type="submit"
             value="confirm"
             disabled={
-              busy || voice || wrongFeeProduct || !!watchError || needsReview
+              busy ||
+              voice ||
+              wrongFeeProduct ||
+              !!watchError ||
+              !!movementIssue ||
+              needsReview
             }
             view="primary"
             icon={Play}

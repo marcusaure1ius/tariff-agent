@@ -1,5 +1,6 @@
 import { PortfolioReport } from "./CostDetail";
 import Dictation from "./Dictation";
+import { TaxPlan } from "./TaskCashflow";
 import React, { useEffect, useState } from "react";
 import {
   Archive,
@@ -278,11 +279,18 @@ function Summary({ row, runId, busy, change, edit }) {
       {t.edition && <p>Сравнение сборников · {editionLabel(t.edition)}</p>}
       {!t.edition && !sitesOnly(t) && t.products.some((x) => x !== "rko") && (
         <p>
+          {t.products.length === 1 &&
+            t.products.includes("tax") &&
+            "На расчётном счёте · "}
           {Number(t.terms.amount).toLocaleString("ru-RU")} {t.terms.currency} ·{" "}
           {t.products.every((x) => x === "overnight") ? 1 : t.terms.days} дн. ·{" "}
           {t.terms.start || "На дату запуска"}
         </p>
       )}
+      {t.products.includes("tax") &&
+        (!t.sources?.length ||
+          t.sources.includes("placement") ||
+          !!t.terms.tax_flows?.length) && <TaxPlan terms={t.terms} />}
       <p>Уведомления · {notices[noticeOf(t)]}</p>
       {t.page && (
         <a href={t.page} target="_blank" rel="noreferrer">
