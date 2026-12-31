@@ -54,6 +54,7 @@ def execute(payload, originals=None):
 
 def checks(folder):
     output = {}
+    imported = {}
     if not folder.is_dir():
         return output
     for file in sorted(folder.glob("*.json")):
@@ -67,6 +68,9 @@ def checks(folder):
             or not data.get("checks")
         ):
             raise ValueError("Неполный отчёт испытания")
+        origin = data.get("origin")
+        if isinstance(origin, dict) and origin.get("mode") == "ci-browser":
+            imported[file.stem] = origin
         statuses = {value["outcome"] for value in data["checks"]}
         if not statuses <= {"pass", "fail", "skip"}:
             raise ValueError("Неизвестный исход проверки")
@@ -78,6 +82,10 @@ def checks(folder):
             report=hashlib.sha256(raw).hexdigest(),
             outcome=status,
         ).model_dump()
+    if imported:
+        from qa.ci_browser import validate_bundle
+
+        validate_bundle(imported, output)
     return output
 
 

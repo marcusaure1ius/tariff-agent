@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
-from qa import quality, release
+from qa import ci_browser, quality, release
 
 ROOT = release.ROOT
 # The complete test run is required. These independently named cases also
@@ -254,9 +254,16 @@ def launch(args):
 def collect(mode, run_id=None):
     revision = clean_revision()
     folder = ROOT / ".local" / "reports" / revision / "checks"
-    names = {"python": PYTHON, "browser": BROWSER, "actions": {"github_actions"}}[mode]
-    if mode == "actions" and (not run_id or run_id <= 0):
+    names = {
+        "python": PYTHON,
+        "browser": BROWSER,
+        "actions": {"github_actions"},
+        ci_browser.MODE: BROWSER | {"github_actions"},
+    }[mode]
+    if mode in ("actions", ci_browser.MODE) and not ci_browser.number(run_id):
         raise ValueError("Для GitHub укажите номер запуска --run")
+    if mode == ci_browser.MODE:
+        ci_browser.can_import(folder, BROWSER)
     write_reports(
         folder,
         revision,
@@ -275,6 +282,8 @@ def collect(mode, run_id=None):
         launch(["npm", "run", "build"])
         raw = launch([sys.executable, "scripts/e2e.py"])
         reports = browser_reports(raw.decode())
+    elif mode == ci_browser.MODE:
+        reports, origin = ci_browser.fetch(revision, run_id)
     else:
         raw = launch(
             [
@@ -293,7 +302,8 @@ def collect(mode, run_id=None):
         )
     if set(reports) != names or clean_revision() != revision:
         raise ValueError("Состав проверок или сборка изменились")
-    origin = {"mode": mode, "sha256": hashlib.sha256(raw).hexdigest()}
+    if mode != ci_browser.MODE:
+        origin = {"mode": mode, "sha256": hashlib.sha256(raw).hexdigest()}
     if run_id and mode == "actions":
         origin["run"] = run_id
     write_reports(folder, revision, reports, origin)
@@ -387,6 +397,8 @@ def publish(folder, revision):
         statuses=statuses,
         quality=readiness.panel(folder.parent, revision),
     )
+    if browser := ci_browser.panel(folder, revision, statuses):
+        snapshot["browser"] = browser
     if statuses["runtime_load"] in ("pass", "fail"):
         from qa.runtime_load import local_panel
 
@@ -408,7 +420,9 @@ def publish(folder, revision):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["python", "browser", "actions", "summary"])
+    parser.add_argument(
+        "mode", choices=["python", "browser", "actions", ci_browser.MODE, "summary"]
+    )
     parser.add_argument("--run", type=int)
     args = parser.parse_args()
     if args.mode == "summary":

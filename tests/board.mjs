@@ -159,6 +159,26 @@ const fixture = async (width, height, pending = false) => {
     ),
   ];
   const separate = pending && width === 320;
+  if (!pending) {
+    const hosted = width > 390;
+    technical.browser = hosted
+      ? { mode: "ci-browser", run: 978, job: 4005, attempt: 2 }
+      : { mode: "browser" };
+    for (const k of names)
+      if (
+        k.endsWith(".playwright") ||
+        k.endsWith(".browser_use") ||
+        k === "github_actions"
+      )
+        technical.statuses[k] = "pass";
+    if (width === 320)
+      technical.browser = {
+        mode: "ci-browser",
+        run: "1?bogus",
+        job: 8,
+        attempt: 3,
+      };
+  }
   technical.installed = {
     revision: (separate ? "b" : "a").repeat(40),
     statuses: {
@@ -181,6 +201,15 @@ const fixture = async (width, height, pending = false) => {
         ),
       ),
     );
+    const proof = test.locator(".technical .browserOrigin");
+    if (pending || width === 320) assert.equal(await proof.count(), 0);
+    else if (width > 390) {
+      assert.equal(
+        await proof.locator("a").getAttribute("href"),
+        "https://github.com/" + data.repo + "/actions/runs/978/job/4005",
+      );
+      assert.match(await proof.innerText(), /попытка 2/);
+    } else assert.match(await proof.innerText(), /локальная проверка/);
     const installed = test.locator(".technical .stageBuild");
     assert.match(await installed.innerText(), /На тесте 1\.0\.0-dev/);
     assert.equal(

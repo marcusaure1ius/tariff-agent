@@ -362,6 +362,35 @@ function deploymentStamp(revision, comparison = "") {
     ${mismatch ? comparison || '<p class="runError">Проверки для сборки на стенде не найдены. Выше показаны результаты ветки разработки.</p>' : ""}
   </div>`;
 }
+function browserOrigin(state, keys) {
+  const evidence = state.browser;
+  if (
+    !evidence ||
+    !keys.every((k) => ["pass", "fail"].includes(state.statuses[k]))
+  )
+    return "";
+  if (evidence.mode === "browser")
+    return '<p class="source browserOrigin">Playwright и Browser Use · локальная проверка на временных данных</p>';
+  if (
+    evidence.mode !== "ci-browser" ||
+    state.statuses.github_actions !== "pass" ||
+    ![evidence.run, evidence.job, evidence.attempt].every(
+      (n) => Number.isSafeInteger(n) && n > 0,
+    )
+  )
+    return "";
+  return (
+    '<p class="source browserOrigin">Playwright и Browser Use · ' +
+    link(
+      "/actions/runs/" + evidence.run + "/job/" + evidence.job,
+      "GitHub Actions",
+    ) +
+    " · попытка " +
+    evidence.attempt +
+    " · временная база</p>"
+  );
+}
+
 function technicalPanel() {
   const state = data.github?.technical;
   if (!state?.statuses || !/^[a-f0-9]{40}$/.test(state.revision)) return "";
@@ -430,6 +459,12 @@ function technicalPanel() {
   return `<section class="panel technical" aria-label="Техническая приёмка">
     <div class="split"><h2>${comparison ? "Проверки ветки" : "Технические проверки"}</h2><b class="score">${complete} / ${names.length}</b></div>
     <p class="source">Сборка ${link("/commit/" + state.revision, version)} · ${esc(date(state.at))}</p>
+    ${browserOrigin(
+      state,
+      names.filter(
+        (k) => k.endsWith(".playwright") || k.endsWith(".browser_use"),
+      ),
+    )}
     <div class="progress" aria-hidden="true"><span style="width:${(100 * complete) / names.length}%"></span></div>
     <table><thead><tr><th scope="col">Продукт</th>${Object.values(columns)
       .map((label) => `<th scope="col">${label}</th>`)

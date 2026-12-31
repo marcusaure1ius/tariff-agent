@@ -198,3 +198,212 @@ def test_board_projects_only_known_statuses_for_current_commit(tmp_path, monkeyp
     with pytest.raises(ValueError):
         r.publish(folder, REV[:12])
     assert len(rendered) == 2
+
+
+@pytest.fixture
+def hosted(tmp_path, monkeypatch):
+    import copy
+
+    from qa import ci_browser as ci
+
+    run = github()
+    run["attempt"] = 2
+    checkout = "1" * 40
+    tree = "2" * 40
+    revision = "3" * 40
+    job = run["jobs"][0]
+    job["databaseId"] = 711
+    job["steps"].insert(
+        0,
+        dict(
+            name="Run actions/checkout@" + "e" * 40,
+            status="completed",
+            conclusion="success",
+        ),
+    )
+    for i, s in enumerate(job["steps"]):
+        s.update(
+            number=i + 1,
+            startedAt="2026-12-31T12:00:00Z",
+            completedAt="2026-12-31T12:00:40Z",
+        )
+    payload = dict(
+        run=run,
+        checkout=dict(
+            sha=checkout, tree={"sha": tree}, parents=[{"sha": revision}, {"sha": REV}]
+        ),
+        events=[],
+        calls=[],
+    )
+
+    def emit(step, value, t="12:00:02.7777777", name=ci.JOB):
+        return "\t".join([name, step, f"\ufeff2026-12-31T{t}Z {value}"])
+
+    payload["events"].extend(
+        (
+            emit(job["steps"][0]["name"], checkout),
+            emit(ci.E2E, ci.START),
+            emit(ci.E2E, "Temporary browser server PRIVATE_MUST_NOT_LEAK"),
+        )
+    )
+    payload["events"].extend(
+        emit(ci.E2E, f"RADAR_PROOF {tool} {direction} {amount}")
+        for tool, products in r.TARGETS.items()
+        for direction, amount in products.items()
+    )
+
+    def launch(args):
+        previous = args in payload["calls"]
+        payload["calls"].append(args)
+        if args == ["gh", "run", "view", "117", "--repo", r.REPO, "--json", ci.FIELDS]:
+            record = copy.deepcopy(run)
+            if previous and payload.get("retry"):
+                record["attempt"] += 1
+            return json.dumps(record).encode()
+        if args == ["gh", "run", "view", "--repo", r.REPO, "--job", "711", "--log"]:
+            return "\r\n".join(payload["events"]).encode()
+        if args == ["gh", "api", f"repos/{r.REPO}/git/commits/{checkout}"]:
+            return json.dumps(payload["checkout"]).encode()
+        raise AssertionError(args)
+
+    def git(*args):
+        assert args == ("rev-parse", REV + "^{tree}")
+        return tree
+
+    monkeypatch.setattr(r, "ROOT", tmp_path)
+    monkeypatch.setattr(release, "git", git)
+    monkeypatch.setattr(r, "launch", launch)
+    monkeypatch.setattr(r, "clean_revision", lambda: REV)
+    payload["folder"] = tmp_path / ".local" / "reports" / REV / "checks"
+    return payload
+
+
+def test_hosted_browser_requires_all_ten_real_results_without_saving_log(hosted):
+    from qa import ci_browser as ci
+
+    folder = hosted["folder"]
+    assert r.collect(ci.MODE, 117)
+    outputs = release.checks(folder)
+    assert set(outputs) == r.BROWSER | {"github_actions"}
+    assert all(row["outcome"] == "pass" for row in outputs.values())
+    assert "runtime_load" in r.summary(folder, REV)["blockers"]
+    assert not any(
+        "PRIVATE_MUST_NOT_LEAK" in path.read_text() for path in folder.glob("*.json")
+    )
+    assert ci.panel(folder, REV, r.status_map(folder, REV)) == dict(
+        mode="ci-browser", attempt=2, run=117, job=711
+    )
+    assert not ci.panel(folder, "9" * 40, r.status_map(folder, REV))
+    assert r.collect(ci.MODE, 117)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "wrong_parent",
+        "other_tree",
+        "wrong_checkout",
+        "not_merge",
+        "job_restarted",
+        "step_order",
+        "checkout_failed",
+        "skip",
+        "timestamp",
+        "duplicated",
+        "missing",
+        "misattributed",
+        "before_runner",
+        "invalid_value",
+        "bad_attempt",
+        "bad_job",
+        "repeated_checkout",
+        "repeated_command",
+        "another_job",
+    ],
+)
+def test_hosted_browser_cannot_mix_runs_steps_revisions_or_logs(hosted, error):
+    from qa import ci_browser as ci
+
+    run = hosted["run"]
+    commit = hosted["checkout"]
+    job = run["jobs"][0]
+    steps = job["steps"]
+    events = hosted["events"]
+    if error == "wrong_parent":
+        commit["parents"].reverse()
+    if error == "other_tree":
+        commit["tree"]["sha"] = "4" * 40
+    if error == "wrong_checkout":
+        commit["sha"] = "5" * 40
+    if error == "not_merge":
+        run["event"] = "push"
+    if error == "job_restarted":
+        hosted["retry"] = True
+    if error == "step_order":
+        steps[-1]["number"] = 1
+    if error == "checkout_failed":
+        steps[0]["conclusion"] = "failure"
+    if error == "skip":
+        steps[-1]["conclusion"] = "skipped"
+    if error == "timestamp":
+        events[-1] = events[-1].replace("12:00", "13:00")
+    if error == "duplicated":
+        events.append(events[-1])
+    if error == "missing":
+        events.pop()
+    if error == "misattributed":
+        events[-1] = events[-1].replace(ci.E2E, "Lint and test")
+    if error == "before_runner":
+        events.insert(1, events.pop())
+    if error == "invalid_value":
+        events[-1] += " ₽"
+    if error == "bad_attempt":
+        run["attempt"] = True
+    if error == "bad_job":
+        job["databaseId"] = "711 --log"
+    if error == "repeated_checkout":
+        events.insert(1, events[0])
+    if error == "repeated_command":
+        events.append(events[1])
+    if error == "another_job":
+        events[-1] = events[-1].replace(ci.JOB, "Other")
+    with pytest.raises(ValueError):
+        r.collect(ci.MODE, 117)
+    assert r.summary(hosted["folder"], REV)["passed"] == 0
+
+
+def test_wrong_ci_amount_blocks_only_its_own_result(hosted):
+    hosted["events"][-1] = hosted["events"][-1].replace("6000,00", "7000,00")
+    assert not r.collect("ci-browser", 117)
+    checks = release.checks(hosted["folder"])
+    assert {k for k, v in checks.items() if v["outcome"] == "fail"} == {
+        "tax.browser_use"
+    }
+    assert len(checks) == 11
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["mode", "run", "job", "attempt", "checkout", "tree", "sha256", "log", "revision"],
+)
+def test_invalid_provenance_invalidates_every_imported_browser_result(hosted, key):
+    assert r.collect("ci-browser", 117)
+    path = hosted["folder"] / "tax.playwright.json"
+    entry = json.loads(path.read_bytes())
+    if key == "revision":
+        entry[key] = "9" * 40
+    else:
+        entry["origin"][key] = None
+    path.write_text(json.dumps(entry))
+    reports = release.checks(hosted["folder"])
+    assert all(reports[n]["outcome"] == "fail" for n in r.BROWSER)
+
+
+@pytest.mark.parametrize("origin", ["browser", {"mode": "browser"}])
+def test_preserve_local_failure_before_attempting_ci(hosted, origin):
+    folder = hosted["folder"]
+    r.write_reports(folder, REV, {"rko.playwright": [r.result("x", "fail")]}, origin)
+    before = release.checks(folder)
+    with pytest.raises(ValueError, match="сохранён"):
+        r.collect("ci-browser", 117)
+    assert not hosted["calls"] and release.checks(folder) == before
