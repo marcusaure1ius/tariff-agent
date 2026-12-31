@@ -408,6 +408,8 @@ def answer(state, bank, product, question, now):
     refs = references(bank, product, proof, now)
     if not refs:
         return "Не удалось связать условия с последними копиями источников.", []
+    if (bank, product) == ("sber", "overnight") and notice.get("checkThreshold"):
+        refs[0]["jointMinimum"] = True
     packages = {p["doc"]: p["name"] for p in notice.get("packages", ())}
     if bank == "alfa" and packages:
         for ref in refs:

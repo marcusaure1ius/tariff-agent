@@ -163,6 +163,53 @@ def pair(text):
     return None
 
 
+WITH = "СберБизнес Прайм"
+WITHOUT = "Без платной подписки"
+WITH_WORDS = re.compile(
+    r"\b(?:(?:с|по) (?:любой )?(?:платн\w* )?подписк\w*|платн\w+ подписк\w*|(?:сбербизнес[а]?\s+)?прайм\w*)\b"
+)
+WITHOUT_WORDS = re.compile(
+    r"\b(?:(?:без|нет|не име\w+|не подключ\w+) (?:платн\w* )?(?:подписк\w*(?: (?:сбербизнес\w* )?прайм\w*)?|(?:сбербизнес\w* )?прайм\w*)|"
+    r"для (?:всех )?остальных(?: клиентов)?|бесплатн\w+ подписк\w*)\b"
+)
+BOTH = re.compile(
+    r"\b(?:оба минимум\w*|обе сумм\w*|с (?:платн\w+ )?подписк\w* и без|с (?:ней|ним) и без|с и без|без подписк\w* и с ней)\b"
+)
+
+
+def clean(text):
+    return " ".join(re.sub('[«»„”“"]', " ", text.casefold().replace("ё", "е")).split())
+
+
+def audience(question, phrase=""):
+    """The words 'without Prime' must not also select 'with Prime'."""
+    q = clean(question)
+    quoted = clean(phrase)
+    if quoted and not (WITH_WORDS.fullmatch(quoted) or WITHOUT_WORDS.fullmatch(quoted)):
+        return phrase
+    if BOTH.search(q):
+        return ""
+    without = bool(WITHOUT_WORDS.search(q))
+    paid = bool(WITH_WORDS.search(WITHOUT_WORDS.sub(" ", q)))
+    if without and paid:
+        return ""
+    if without:
+        return WITHOUT
+    if paid:
+        return WITH
+    return phrase
+
+
+def monitoring(question):
+    """A request to follow the minimum is not a rate trigger or a transfer."""
+    return re.search(
+        r"\b(?:минимум\w*|минимальн\w+ (?:сумм|взнос|размер)\w*|порог\w*)\b", question
+    ) and not re.search(
+        r"новост|ставк|процент|доход|документ|сборник|сравн|опублик|рынк|акци[июя]|ссылк|:[/]|₽|руб|млн|тыс|евро|доллар|юан|платеж|издани|рейтинг|%|выше|ниже|больше|меньше",
+        question,
+    )
+
+
 def describe(values, phrase=""):
     if not isinstance(values, dict) or set(values) != {"before", "after"}:
         return None
@@ -175,6 +222,11 @@ def describe(values, phrase=""):
         ):
             return None
     lines = []
+    selected = clean(phrase)
+    if WITHOUT_WORDS.fullmatch(selected):
+        phrase = "для остальных клиентов"
+    elif WITH_WORDS.fullmatch(selected):
+        phrase = "сбербизнес прайм"
     for label, a, b in zip(
         ("С платной подпиской СберБизнес Прайм", "Для остальных клиентов"),
         values["before"],

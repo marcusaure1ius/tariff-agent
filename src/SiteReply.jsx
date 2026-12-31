@@ -50,10 +50,15 @@ export function SiteDraft({ result, disabled }) {
   return (
     <section className="siteDraft" aria-label="Новое наблюдение">
       <strong>{result.watch.title}</strong>
+      {result.minimumWatch && (
+        <span>{result.watch.query || "С подпиской и без неё"}</span>
+      )}
       <small>
-        {result.editionComparison
-          ? "Радар сверит обе редакции и сообщит о переходе или изменении выбранных ставок. "
-          : "Черновик сохранит фильтры для будущих изменений. "}
+        {result.minimumWatch
+          ? "Радар сообщит об изменении минимума на сайте Сбера. Сумма из вопроса и ставка в условие задания не входят. "
+          : result.editionComparison
+            ? "Радар сверит обе редакции и сообщит о переходе или изменении выбранных ставок. "
+            : "Черновик сохранит фильтры для будущих изменений. "}
         Проверки начнутся после подтверждения расписания.
       </small>
       <Btn

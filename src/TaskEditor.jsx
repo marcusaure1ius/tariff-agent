@@ -283,6 +283,12 @@ export default function TaskEditor({
         Object.entries(bankNames).filter(([k]) => value.banks.includes(k)),
       )
     : bankNames;
+  const hasMinimum =
+    sitesOnly(value) &&
+    value.banks.length === 1 &&
+    value.banks[0] === "sber" &&
+    value.products.length === 1 &&
+    value.products[0] === "overnight";
   const watching = metricOf(c?.kind);
   const editionProblem = editionError(value.edition, editions);
   const watchError =
@@ -450,6 +456,30 @@ export default function TaskEditor({
         onBusy={talk}
         disabled={busy}
       />
+      {hasMinimum && (
+        <div className="taskFields">
+          <Menu
+            label="За каким минимумом следить"
+            value={value.query}
+            choices={{
+              "": "С подпиской и без неё",
+              "СберБизнес Прайм": "С платной подпиской СберБизнес Прайм",
+              "Без платной подписки": "Без платной подписки",
+              ...(value.query &&
+              !["Без платной подписки", "СберБизнес Прайм"].includes(
+                value.query,
+              )
+                ? { [value.query]: "Фраза · " + value.query }
+                : {}),
+            }}
+            onChange={(query) => set({ query })}
+          />
+          <small>
+            Радар проверит минимальную сумму овернайта на сайте Сбера. Выбранная
+            группа определяет, о каких изменениях придёт уведомление.
+          </small>
+        </div>
+      )}
       {value.edition && (
         <EditionFields
           edition={value.edition}

@@ -24,6 +24,7 @@ from . import (
     observations,
     placements,
     regions,
+    sber_overnight,
     site_answers,
     site_history,
     site_query,
@@ -243,12 +244,26 @@ def balance_answer(question, bank, product, *, now=None):
         question,
         now or datetime.now(store.TZ),
     )
-    return dict(
+    result = dict(
         text=text + "".join(f" [{r['n']}]" for r in refs),
         refs=refs,
         balanceLookup=product,
         balanceBank=bank,
     )
+    if (
+        (bank, product) == ("sber", "overnight")
+        and len(refs) == 1
+        and refs[0].get("jointMinimum")
+    ):
+        audience = sber_overnight.audience(question)
+        watch = site_query.watch([bank], product, "", "", audience)
+        if watch:
+            watch.update(
+                title="Сбер · минимальная сумма овернайта",
+                goal="Следи за изменением минимальной суммы овернайта на сайте Сбера.",
+            )
+            result.update(watch=watch, minimumWatch=True)
+    return result
 
 
 def plain_balance_request(request, category):
@@ -555,6 +570,13 @@ def site_report(request, data, *, offer=False):
             phrase = site_query.term_filter(request.question, phrase)
         elif not request.independent and not request.query and grid_request:
             phrase = site_query.amount_filter(request.question, phrase)
+        elif (
+            not request.independent
+            and not request.query
+            and selected == ["sber"]
+            and (request.product or product_for(request.question)) == "overnight"
+        ):
+            phrase = sber_overnight.audience(request.question, phrase)
     except site_query.Clarify as exc:
         return result([], "", str(exc), unavailable=True)
     if not (

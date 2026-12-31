@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Context } from "../src/ui";
 import Ask from "../src/Ask";
-import TaskEditor, { editionTemplate } from "../src/TaskEditor";
+import TaskEditor, { editionTemplate, initial } from "../src/TaskEditor";
 import "../src/styles.css";
 import "../src/workspace.css";
 import "../src/radar.css";
@@ -23,7 +23,14 @@ const editions = {
     scope: "Учебные ставки. Уточните дату договора и пакет при открытии.",
   },
 };
-const db = { banks: { psb: ["ПСБ"], delo: ["Делобанк"], tbank: ["Т-Банк"] } };
+const db = {
+  banks: {
+    psb: ["ПСБ"],
+    delo: ["Делобанк"],
+    tbank: ["Т-Банк"],
+    sber: ["Сбер"],
+  },
+};
 const list = {
   spaces: [{ id: "sample", edit: true, name: "Команда тестирования" }],
   skills: [],
@@ -80,6 +87,30 @@ window.fetch = async (url, options) => {
       ],
     });
   }
+  if (
+    url === "/api/ask" &&
+    JSON.parse(options.body).text.includes("овернайта")
+  ) {
+    const task = initial(
+      "Следи за изменением минимальной суммы овернайта на сайте Сбера.",
+    );
+    return result({
+      balanceLookup: "overnight",
+      balanceBank: "sber",
+      text: "Учебный ответ о минимумах.",
+      minimumWatch: true,
+      watch: {
+        ...task,
+        title: "Сбер · минимальная сумма овернайта",
+        products: ["overnight"],
+        sources: ["sites"],
+        banks: ["sber"],
+        query: "Без платной подписки",
+        condition: { kind: "changed" },
+        when: { ...task.when, kind: "event" },
+      },
+    });
+  }
   if (url === "/api/ask")
     return result({
       balanceLookup: "savings",
@@ -109,6 +140,14 @@ window.fetch = async (url, options) => {
 function Example() {
   const [saved, store] = useState(null);
   const [chat, open] = useState(false);
+  const fromQuestion = saved?.collected?.at(-1)?.task;
+  const night = fromQuestion?.products?.includes("overnight")
+    ? fromQuestion
+    : null;
+  const [nightSeed, setNightSeed] = useState(null);
+  React.useEffect(() => {
+    if (night) setNightSeed(night);
+  }, [night]);
   return (
     <Context.Provider
       value={{
@@ -120,7 +159,8 @@ function Example() {
     >
       <main className="tasks" style={{ maxWidth: 900, padding: 8 }}>
         <TaskEditor
-          seed={{ task: editionTemplate(editions) }}
+          key={nightSeed ? "limits" : "editions"}
+          seed={{ task: nightSeed || editionTemplate(editions) }}
           team=""
           groups={[]}
           editions={editions}

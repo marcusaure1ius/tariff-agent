@@ -138,6 +138,36 @@ await offlineFixture(
     assert.equal(savedWatch.collected[1].action, "draft");
     assert.equal(savedWatch.collected[1].task.query, "Тест · Платежи");
     assert.deepEqual(savedWatch.collected[1].task.sources, ["sites"]);
+    await page.getByText("Открыть пример чата").click();
+    await input.fill("Минимум овернайта Сбера без подписки?");
+    await page.getByRole("button", { name: "Спросить", exact: true }).click();
+    await button.waitFor();
+    await page.getByText("Без платной подписки", { exact: true }).waitFor();
+    await noOverflow();
+    await button.click();
+    const scope = page.getByLabel("За каким минимумом следить");
+    await scope.waitFor();
+    assert.equal(await scope.inputValue(), "Без платной подписки");
+    const initial = (await saved()).collected;
+    assert.equal(initial.length, 3);
+    assert.equal(initial.at(-1).action, "draft");
+    assert.equal(initial.at(-1).team, undefined);
+    assert.deepEqual(initial.at(-1).task.products, ["overnight"]);
+    assert.deepEqual(initial.at(-1).task.sources, ["sites"]);
+    assert.doesNotMatch(
+      await page.locator("main").innerText(),
+      /Средства для размещения|Срок в днях/,
+    );
+    for (const value of ["СберБизнес Прайм", "", "Без платной подписки"]) {
+      await scope.selectOption(value);
+      await noOverflow();
+      await draft.click();
+      const row = await saved();
+      assert.equal(row.action, "draft");
+      assert.equal(row.task.query, value);
+      assert.equal(row.task.condition.kind, "changed");
+      assert.deepEqual(row.task.banks, ["sber"]);
+    }
     await noOverflow();
   },
 );

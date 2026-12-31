@@ -252,6 +252,7 @@ export default function Ask({ question = "" }) {
             {db.account &&
               (result.siteHistory ||
                 result.editionComparison ||
+                result.minimumWatch ||
                 result.packageLookup) &&
               result.watch && (
                 <SiteDraft

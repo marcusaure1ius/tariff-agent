@@ -15,6 +15,7 @@ from . import (
     indices,
     regions,
     research_tools,
+    sber_overnight,
     site_query,
     sources,
     task_alerts,
@@ -304,7 +305,15 @@ class Task(Strict):
         )
         for product in self.products or [""]:
             scenario = None
-            if product in sources.DIRECTIONS and not self.edition:
+            readers = self.required(product)
+            sites_only = readers == ["sites"] and not (
+                self.skill
+                or self.browser
+                or self.connector
+                or self.page
+                or self.portfolio
+            )
+            if product in sources.DIRECTIONS and not self.edition and not sites_only:
                 scenario = Scenario(
                     product=product,
                     amount=self.terms.amount,
@@ -326,7 +335,7 @@ class Task(Strict):
                 query=self.query,
                 area=self.area,
                 segment=self.segment,
-                readers=self.required(product),
+                readers=readers,
                 fee=self.condition.fee if self.condition else None,
                 scenario=scenario,
                 edition=self.edition,
@@ -549,14 +558,27 @@ def interpret(text, now):
             draft.update(when=when, condition=condition)
         return Task(**{**draft, "goal": text})
     quote = re.search(r'[«"]([^»"]{2,150})[»"]', text)
+    minimum = (
+        banks == ["sber"] and products == ["overnight"] and not area and not cohort
+    )
     website = (
-        research_tools.wants_sites(q)
+        (
+            research_tools.wants_sites(q)
+            or (
+                minimum
+                and condition
+                and condition["kind"] == "changed"
+                and sber_overnight.monitoring(q)
+            )
+        )
         and not page
         and not portfolio
         and not bound
         and (not condition or condition["kind"] == "changed")
     )
     phrase = quote[1] if quote else ""
+    if website and minimum:
+        phrase = sber_overnight.audience(text, phrase)
     if website and banks == ["tochka"] and products == ["deposit"]:
         phrase = site_query.term_filter(text, phrase)
     if website and banks == ["ubrr"] and products == ["deposit"]:
