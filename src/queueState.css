@@ -1,0 +1,46 @@
+.queueState {
+  margin: 18px 0 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.queueState h3 {
+  font-size: 16px;
+  margin: 0 0 7px;
+}
+.queueState p {
+  font-size: 14px;
+  margin: 6px 0 10px;
+  color: #4b515d;
+}
+.queueState dl {
+  margin: 14px 0;
+  padding: 13px 0;
+  border-block: 1px solid var(--rule);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.queueState dt {
+  font-size: 13px;
+  color: #4b515d;
+}
+.queueState dd {
+  margin: 3px 0 0;
+  font-size: 19px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 430px) {
+  .queueState dl {
+    display: block;
+  }
+  .queueState dl div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .queueState dd {
+    font-size: 16px;
+  }
+}

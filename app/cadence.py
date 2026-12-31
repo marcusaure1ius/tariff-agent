@@ -87,13 +87,21 @@ def describe(job, schedule, now):
     )
 
 
-def timeline(s, now=None):
+def timeline(s, now=None, *, processor=None):
     now = (now or instant(store.now())).astimezone(store.TZ)
     schedule = s["schedule"]
     full = [j for j in s["jobs"] if j.get("target") == "all"]
     today = now.date().isoformat()
     actual = {j.get("scheduled"): j for j in full if j.get("scheduled")}
-    enabled = os.getenv("RADAR_SCHEDULER", "on") == "on" and bool(schedule["days"])
+    # This is a display projection. Only the processing service runs the timer.
+    configured = os.getenv("RADAR_SCHEDULER", "on") == "on"
+    signal = (
+        processor.get("extraction")
+        if processor and processor.get("state") == "current"
+        else None
+    )
+    running = signal["scheduler"] if signal else configured
+    enabled = running and bool(schedule["days"])
     result = []
     if schedule.get("times") and today in actual:
         actual.setdefault(today + "T" + schedule["time"], actual[today])
@@ -128,7 +136,8 @@ def timeline(s, now=None):
     )
     return dict(
         enabled=enabled,
-        paused=os.getenv("RADAR_SCHEDULER", "on") != "on",
+        paused=not running,
+        schedulerMismatch=running != configured,
         next=upcoming,
         rss=rss_schedule.view(schedule, s["jobs"], now, enabled),
         slots=result,

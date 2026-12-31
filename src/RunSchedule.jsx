@@ -173,6 +173,12 @@ export function RunSchedule() {
           Настроить
         </button>
       </div>
+      {day.schedulerMismatch && (
+        <small>
+          Настройки расписания на сервере различаются. Показан режим
+          обработчика, который запускает проверки.
+        </small>
+      )}
       {!day.enabled && (
         <small>
           {day.paused

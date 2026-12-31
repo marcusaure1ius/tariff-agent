@@ -12,9 +12,25 @@ class QueueMetrics:
     fragments: int
     groups: int
     grouped: int
+    retries: int
+    ready_images: int
+    ready_priority: int
 
     def __len__(self):
         return len(self.flags)
+
+    def stages(self):
+        """Counts of units sent to the extractor, distinct from review decisions."""
+        ready = len(self) - self.stalled
+        return dict(
+            first=ready - self.retries,
+            retry=self.retries,
+            stalled=self.stalled,
+            ready=ready,
+            pictures=self.ready_images,
+            text=ready - self.ready_images,
+            priority=self.ready_priority,
+        )
 
     def budget(self, average):
         return dict(
@@ -35,9 +51,16 @@ def summarize(items):
     flags = bytearray()
     fragments = set()
     stalled = groups = grouped = 0
+    retries = pictures = priority = 0
     for item in items:
         flags.append(bool(item["image"]))
-        stalled += item.get("attempts", 0) >= 3
+        attempts = item.get("attempts", 0)
+        if attempts >= 3:
+            stalled += 1
+        else:
+            retries += attempts > 0
+            pictures += bool(item["image"])
+            priority += bool(item.get("focus"))
         parts = item.get("parts")
         if parts:
             groups += 1
@@ -45,4 +68,13 @@ def summarize(items):
             fragments.update((item["doc"], part[0]) for part in parts)
         else:
             fragments.add((item["doc"], item["index"]))
-    return QueueMetrics(bytes(flags), stalled, len(fragments), groups, grouped)
+    return QueueMetrics(
+        bytes(flags),
+        stalled,
+        len(fragments),
+        groups,
+        grouped,
+        retries,
+        pictures,
+        priority,
+    )

@@ -20,6 +20,7 @@ from . import (
     market,
     polza,
     process_capture,
+    processor_signal,
     publications,
     roster,
     rss_schedule,
@@ -335,9 +336,7 @@ def _execute(jid):
             extraction.enqueue(s)
             store.commit(s)
         del s
-        batch = int(os.getenv("MODEL_BATCH", "24"))
-        if job["scheduled"]:
-            batch = int(os.getenv("DAILY_BATCH", "240"))
+        batch = processor_signal.batch(bool(job["scheduled"]))
         if job["target"] in ("drain", "portraits"):
 
             def progress(total, reason):
@@ -458,7 +457,7 @@ def loop(stop):
     scheduler = BackgroundScheduler(timezone=store.TZ)
 
     def clock():
-        (store.ROOT / ".heartbeat").touch()
+        processor_signal.publish()
         if os.getenv("RADAR_SCHEDULER", "on") == "on":
             tick(datetime.now(store.TZ))
 

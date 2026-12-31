@@ -11,6 +11,7 @@ import httpx
 from pydantic_core import to_json
 
 from . import cadence, db, observations, regions, resolution, roster, store, triage
+from .processor_signal import heartbeat as heartbeat
 from .sources import feeds, registry
 
 _review_lock = Lock()
@@ -167,20 +168,6 @@ def missing(s, day, filters, issues):
     return dict(result)
 
 
-def heartbeat(at):
-    path = store.ROOT / ".heartbeat"
-    try:
-        seen = datetime.fromtimestamp(path.stat().st_mtime, tz=store.TZ)
-    except OSError:
-        return dict(state="unknown", at=None)
-    return dict(
-        state="current"
-        if timedelta(0) <= at - seen < timedelta(seconds=150)
-        else "late",
-        at=seen.isoformat(timespec="seconds"),
-    )
-
-
 def agent_state():
     url = os.getenv("RADAR_AGENT_URL", "").rstrip("/")
     if not url:
@@ -267,7 +254,7 @@ def activity():
     latest = job or (jobs or [None])[0]
     return dict(
         time=at.isoformat(),
-        processor=heartbeat(at),
+        processor=heartbeat(),
         agent=agent_state(),
         pending=pending,
         running=bool(job),

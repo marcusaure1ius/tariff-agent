@@ -292,7 +292,9 @@ def overview(s, intelligence=None, *, rates=None, listed=None):
     )
     job = cadence.choose(s["jobs"])
     cost = polza.report()
-    cost.update(queue_metrics.summarize(s["queue"]).budget(cost["averageTextCost"]))
+    worker = desk.heartbeat()
+    metrics = queue_metrics.summarize(s["queue"])
+    cost.update(metrics.budget(cost["averageTextCost"]))
     cost["incomplete"] = sum(
         len(set(d.get("incomplete", []))) for d in s["docs"] if d["active"]
     )
@@ -308,8 +310,10 @@ def overview(s, intelligence=None, *, rates=None, listed=None):
         ),
         job=job or (s["jobs"] or [None])[0],
         running=bool(job),
-        monitoring=cadence.timeline(s),
+        monitoring=cadence.timeline(s, processor=worker),
+        extractionWorker=worker,
         budget=cost,
+        extractionQueue=metrics.stages(),
         coverage=market.live_coverage(s, rates=rates, listed=listed),
         calculationServices=knowledge.SCOPE,
         serviceGroups=knowledge.GROUPS,

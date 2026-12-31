@@ -3,6 +3,7 @@ import { ArrowRight, ChevronRight, Activity } from "lucide-react";
 import { Btn, date, External, Logo, Panel, useApp } from "./ui";
 import { fileTarget } from "./Evidence";
 import "./monitoring.css";
+import QueueState from "./QueueState";
 
 const channels = {
   tariffs: "Тарифные материалы",
@@ -244,7 +245,7 @@ export function RuntimePanel() {
       </h3>
       <p>
         {db.model
-          ? "Языковая модель настроена."
+          ? "Для ответов в чате подключена языковая модель."
           : "Подключены поиск в собранных данных и разбор по правилам. Языковая модель отключена."}
       </p>
       <Btn view="primary" onClick={() => show({ type: "ask" })}>
@@ -281,10 +282,15 @@ export function RuntimePanel() {
         Обновлено документов за сутки · {db.desk.revisions}. Новых публикаций за
         сутки · {db.desk.newArticles}.
       </p>
-      <p>
-        В очереди на разбор · {db.pending}. Расходы на модель за день ·{" "}
-        {Number(db.budget.spent).toLocaleString("ru-RU")} ₽.
-      </p>
+      <QueueState db={db} activity={activity} compact />
+      <button
+        type="button"
+        className="link"
+        onClick={() => show({ type: "extraction" })}
+      >
+        Очередь и расходы за день ·{" "}
+        {Number(db.budget.spent).toLocaleString("ru-RU")} ₽
+      </button>
       <p>
         {monitoring.next
           ? "Следующая проверка · " + when(monitoring.next)
