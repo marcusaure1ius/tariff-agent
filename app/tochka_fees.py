@@ -4,9 +4,8 @@ import hashlib
 import re
 from typing import NamedTuple
 
-from . import fingerprints, reference_fees, scenarios, store, terms
+from . import fingerprints, reference_fees, scenarios, store
 from .capture_contract import identity
-from .catalog import category
 from .documents import MAX_BYTES
 
 ROOT = "https://tochka.com/links/tariffs/"
@@ -207,16 +206,11 @@ def pairs(licence, bank, single):
             )
 
 
-def add_offers(out, state, day, q):
-    check = state.get("checks", {}).get("tochka", {})
-    if (
-        day != store.now()[:10]
-        or check.get("date", "")[:10] != day
-        or not check.get("captureId")
-        or q.segment not in ("", "ИП", "ЮЛ")
-        or q.service not in ("", "monthly", "payment")
-    ):
+def add_offers(out, state, day, eligible):
+    services = eligible("tochka", "monthly", "payment")
+    if not services:
         return
+    check = state["checks"]["tochka"]
     for editions, single in ((STANDARD, False), (ALL, True)):
         try:
             bank = read(state, check, day, editions[2 if day >= CHANGE else 1])
@@ -230,9 +224,7 @@ def add_offers(out, state, day, q):
             continue
         for item in rows:
             service = item["service"]
-            if (not q.service or q.service == service) and (
-                not q.category or q.category == category(terms.SERVICES[service][0])
-            ):
+            if service in services:
                 out.setdefault("tochka", {}).setdefault(service, []).append(
                     dict(**item, observed=check["date"])
                 )

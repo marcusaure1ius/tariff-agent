@@ -1,3 +1,4 @@
+import { elapsed } from "./elapsed";
 import React from "react";
 import { ArrowRight, ChevronRight, Activity } from "lucide-react";
 import { Btn, date, External, Logo, Panel, useApp } from "./ui";
@@ -55,11 +56,75 @@ function CaptureStep({ action }) {
   );
 }
 
+export function SweepProgress({ activity, details = false }) {
+  const sweep = !activity?.error && activity?.running && activity?.sweep;
+  if (!sweep) return null;
+  const { completed, total, seconds, previous, roster } = sweep;
+  return (
+    <div className="sweepProgress" aria-label="Ход полного обхода" role="group">
+      <div>
+        <b>
+          Банки и ленты · {completed} из {total}
+        </b>
+        {seconds != null && <span>Обход идёт {elapsed(seconds)}</span>}
+      </div>
+      <progress
+        max={total}
+        value={completed}
+        aria-label="Банки и ленты с завершённой проверкой"
+      />
+      {previous && (
+        <small>
+          Прошлый обход тех же банков и лент занял {elapsed(previous.seconds)}
+          {previous.partial && " и завершился с пропусками"}.
+        </small>
+      )}
+      {details &&
+        (roster ? (
+          <>
+            <p>Адреса из реестра по завершённым проверкам</p>
+            <dl>
+              <div>
+                <dt>Прочитано</dt>
+                <dd>
+                  {roster.read} из {roster.total}
+                </dd>
+              </div>
+              <div>
+                <dt>Ошибки</dt>
+                <dd>{roster.errors}</dd>
+              </div>
+              <div>
+                <dt>Отложено</dt>
+                <dd>{roster.deferred}</dd>
+              </div>
+              <div>
+                <dt>Без отметки</dt>
+                <dd>{roster.missing}</dd>
+              </div>
+            </dl>
+            <small>
+              {completed < total
+                ? "Добавим остальные адреса, когда завершатся проверки соответствующих банков и лент."
+                : "Все банки и ленты обработаны. Обход закончится после итоговой обработки данных."}
+            </small>
+          </>
+        ) : (
+          <small>
+            {completed > 0
+              ? "По завершённым проверкам нет полной разбивки адресов."
+              : "Счётчики адресов появятся после первой завершённой проверки."}
+          </small>
+        ))}
+    </div>
+  );
+}
+
 export function Monitor() {
   const { db, go, show, activity } = useApp();
   const { desk, job, monitoring } = db;
   const action = activity?.pending?.[0];
-  const active = activity?.running ?? db.running;
+  const active = !activity?.error && (activity?.running ?? db.running);
   const last = monitoring.runs[0];
   const name = action && (db.banks[action.key]?.[0] || action.key);
   const issue =
@@ -91,7 +156,7 @@ export function Monitor() {
             className={issue ? "monitorWarn" : active ? "monitorActive" : ""}
           />
           <h2>{message}</h2>
-          {active && job?.keys?.length > 0 && (
+          {active && !activity?.sweep && job?.keys?.length > 0 && (
             <span>
               {job.done.length} из {job.keys.length}
             </span>
@@ -106,7 +171,7 @@ export function Monitor() {
           ? "Последние данные · " + when(desk.asOf)
           : active && action?.since
             ? (action.phase === "collecting"
-                ? "Сбор начат "
+                ? "Загрузка из этого источника с "
                 : "Текущий этап с ") + when(action.since)
             : last?.finished
               ? when(last.finished)
@@ -117,6 +182,7 @@ export function Monitor() {
           : "Расписание отключено"}
       </small>
       {active && <CaptureStep action={action} />}
+      <SweepProgress activity={activity} />
       <div className="monitorMetrics">
         {Object.entries(channels).map(([key, title]) => {
           const item = desk[key];
@@ -236,6 +302,7 @@ export function RuntimePanel() {
   const { db, go, show, close, activity } = useApp();
   const { monitoring, job } = db;
   const processor = activity?.processor;
+  const active = !activity?.error && (activity?.running ?? db.running);
   return (
     <Panel title="Работа агента">
       <h3>
@@ -261,18 +328,22 @@ export function RuntimePanel() {
       </p>
       {processor?.at && <small>Сигнал · {when(processor.at)}</small>}
       <p>
-        {activity?.running || db.running
-          ? activity?.stage || job?.stage
-          : "Активных заданий нет"}
+        {activity?.error
+          ? "Не удалось обновить список заданий"
+          : active
+            ? activity?.stage || job?.stage
+            : "Активных заданий нет"}
       </p>
-      {activity?.pending?.map((p) => (
-        <div className="line" key={p.key}>
-          <b>{db.banks[p.key]?.[0] || p.key}</b> · {phases[p.phase]}
-          <small>С {when(p.since)}</small>
-          <CaptureStep action={p} />
-        </div>
-      ))}
-      {job && (
+      <SweepProgress activity={activity} details />
+      {active &&
+        activity?.pending?.map((p) => (
+          <div className="line" key={p.key}>
+            <b>{db.banks[p.key]?.[0] || p.key}</b> · {phases[p.phase]}
+            <small>С {when(p.since)}</small>
+            <CaptureStep action={p} />
+          </div>
+        ))}
+      {job && (!activity?.checkpoint || activity.checkpoint[0] === job.id) && (
         <small>
           Последняя отметка задания ·{" "}
           {when(job.updated || job.finished || job.created)}
@@ -543,6 +614,23 @@ function ReferenceSummary({ items, id }) {
   );
 }
 
+function bookGapText(gap, service) {
+  if (!Array.isArray(gap?.services) || !gap.services.includes(service))
+    return null;
+  if (gap.reason === "otherDay")
+    return "Справочные цены из сборников доступны только за текущий день. Для подтверждённых ставок действует дата, выбранная в матрице.";
+  if (gap.reason === "unconfirmed")
+    return "Нет подтверждения, что сегодня удалось получить сборник. Проверьте результат загрузки в источниках банка.";
+  if (
+    gap.reason === "earlier" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(gap.lastCheckedDay)
+  ) {
+    const day = gap.lastCheckedDay.split("-").reverse().join(".");
+    return `Последний обход банка был ${day}. Для справочных цен нужна сегодняшняя проверка сборника.`;
+  }
+  return null;
+}
+
 export function Gap({
   bank,
   service,
@@ -553,6 +641,7 @@ export function Gap({
   plan,
   prices = [],
   references = [],
+  referenceGap,
 }) {
   const { db, show, bankName } = useApp();
   const check = db.checks[bank]?.freshness?.tariffs;
@@ -564,6 +653,15 @@ export function Gap({
         ? "closedPlan"
         : "scope"
       : gapKey(counts, check, other);
+  const bookNote = !list && bookGapText(referenceGap, service);
+  const label =
+    bookNote &&
+    !issue &&
+    !references.length &&
+    kind === "missing" &&
+    referenceGap.reason === "earlier"
+      ? "Нет свежей проверки"
+      : reasons[kind][0];
   return (
     <button
       className="gapButton"
@@ -573,7 +671,7 @@ export function Gap({
         " · " +
         db.services[service][0] +
         " · " +
-        reasons[kind][0] +
+        label +
         (list ? " · цены из сборника" : "")
       }
       onClick={() =>
@@ -587,6 +685,8 @@ export function Gap({
           kind,
           plan,
           references,
+          bookNote,
+          label,
         })
       }
     >
@@ -594,7 +694,7 @@ export function Gap({
         <ReferenceSummary id={previewId} items={prices} />
       ) : (
         <span>
-          {reasons[kind][0]}
+          {label}
           {references.length > 0 && (
             <small>
               {list ? "В сборнике" : "В калькуляторе"} · {references.length}
@@ -795,6 +895,8 @@ function PackageList({ items }) {
 
 export function GapPanel({
   references = [],
+  bookNote,
+  label,
   bank,
   service,
   counts,
@@ -829,8 +931,11 @@ export function GapPanel({
       </small>
       {!fromAlfaBook && (
         <>
-          <h3>{reasons[kind][0]}</h3>
-          <p>{issue?.reason || reasons[kind][1]}</p>
+          <h3>{label || reasons[kind][0]}</h3>
+          {(!bookNote || kind !== "missing" || issue) && (
+            <p>{issue?.reason || reasons[kind][1]}</p>
+          )}
+          {bookNote && <p className="bookGapNote">{bookNote}</p>}
         </>
       )}
       {issue?.source && (

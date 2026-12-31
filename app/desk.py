@@ -258,6 +258,7 @@ def activity():
         agent=agent_state(),
         pending=pending,
         running=bool(job),
+        sweep=cadence.live_sweep(job, jobs, at),
         stage=latest.get("stage") if latest else None,
         checkpoint=[
             latest["id"],

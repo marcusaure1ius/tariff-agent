@@ -18,6 +18,8 @@ def batch(root, kind, name=None, **overrides):
     packet = {"key": f"{list(index.FORMS).index(kind):064x}", "version": 1, group: rows}
     if kind in ("ubrr", "vtb"):
         packet["subject"] = "rko-passages" if kind == "ubrr" else "rko-sheet-rows"
+    elif kind == "bspb":
+        packet["subject"] = "rko-single-cell"
     elif kind == "terms":
         packet.update(clauses=[dict(id="clause")], pairs=[dict(id="pair")])
     packet.update(overrides)
@@ -45,9 +47,9 @@ def test_local_review_shortcuts_exclude_sources_and_keep_only_counts(
     assert index.publish(root) == info
     assert reports["reviews"] == dict(info, at=reports["reviews"]["at"])
     assert info == dict(
-        forms=7,
-        cards=23,
-        byType=dict(first=6, topics=3, rates=3, terms=5, ubrr=3, vtb=3),
+        forms=8,
+        cards=26,
+        byType=dict(first=6, topics=3, rates=3, terms=5, ubrr=3, vtb=3, bspb=3),
     )
     html = (root / "qa-reviews.html").read_text()
     for path in [*files, other]:
@@ -266,3 +268,158 @@ def test_invalid_manifest_does_not_publish_the_index(tmp_path, params):
     with pytest.raises(ValueError):
         index.publish(root, board_cache=False)
     assert not list(root.glob("*.html"))
+
+
+def capacity_book(root, kind="ubrr", first="a", second="b"):
+    doc1, doc2 = first * 64, second * 64
+    packet = batch(
+        root,
+        kind,
+        passages=[
+            dict(id="private-1", document=doc1, occurrences=3, files=2),
+            dict(id="private-2", document=doc1, occurrences=1, files=1),
+        ],
+    )
+    name, refs = (
+        ("sources.json", "sources") if kind == "ubrr" else ("evidence.json", "refs")
+    )
+    evidence = packet.with_name(name)
+    payload = dict(eligible=False, documents={doc1: {}, doc2: {}})
+    payload[refs] = {
+        "private-1": [dict(document=d) for d in [doc1, doc1, doc2]],
+        "private-2": [dict(document=doc1)],
+    }
+    evidence.write_text(json.dumps(payload))
+    return evidence, payload
+
+
+def test_capacity_distinguishes_files_from_cards_without_labels(tmp_path, monkeypatch):
+    from qa import quality
+
+    root = tmp_path.resolve()
+    batch(root, "first")
+    batch(root, "topics")
+    batch(root, "rates")
+    batch(
+        root,
+        "terms",
+        documents=[dict(id=f"d{i}") for i in range(4)],
+        pairs=[dict(id=f"p{i}", left=f"d{i}", right=f"d{i + 1}") for i in range(3)],
+    )
+    capacity_book(root)
+    capacity_book(root, "vtb", "b", "c")
+    cap = index.review_capacity.Capacity()
+    index.inventory(root, capacity=cap)
+    report = cap.report()
+    assert report["eligible"] is False
+    assert report["inputs"] == dict(
+        publications=6,
+        ubrr=2,
+        vtb=2,
+        rko=3,
+        rates=3,
+        agreements=4,
+        pairs=3,
+        pair_limit=2,
+    )
+    for product in quality.PRODUCTS:
+        cells = report["products"][product]
+        assert set(cells) == set(quality.LIMITS)
+        assert (
+            cells["news_precision"]["ceiling"] == cells["news_recall"]["ceiling"] == 6
+        )
+        assert cells["changes"]["ceiling"] == (
+            2 if product in ("overnight", "deposit") else 0
+        )
+        for metric in ("numbers", "mapping", "extraction"):
+            upper = {"rko": 3, "overnight": 7, "deposit": 7}.get(product, 0)
+            required = quality.Bucket().report(quality.LIMITS[metric])["minimum"]
+            assert cells[metric] == dict(
+                ceiling=upper, minimum=required, missing_at_least=required - upper
+            )
+    reports = {}
+    monkeypatch.setattr(board, "local_state", lambda k, v: reports.update({k: v}))
+    info = index.publish(root, with_capacity=True)
+    page = (root / "qa-reviews.html").read_text()
+    assert page.count("<table>") == 5 and page.count('<th scope="row">') == 30
+    assert (
+        "private-" not in page and "a" * 64 not in page and "Не передавать" not in page
+    )
+    assert reports["reviews"] == dict(info, at=reports["reviews"]["at"])
+    assert "products" not in info and "eligible" not in info
+    assert "passed" not in json.dumps(report)
+    assert "private-" not in repr(cap) and "a" * 64 not in repr(cap)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "links",
+        "outside",
+        "missing",
+        "unknown",
+        "different",
+        "count",
+        "boolean",
+        "order",
+        "invalid",
+        "duplicate",
+    ],
+)
+def test_capacity_invalid_metadata_does_not_change_review_pages(tmp_path, case):
+    root = tmp_path.resolve()
+    evidence, data = capacity_book(root)
+    index.publish(root, board_cache=False, with_capacity=True)
+    original = {s: s.read_bytes() for s in root.glob("*.html")}
+    refs = data["sources"]["private-1"]
+    if case == "links":
+        other = root / "another.json"
+        evidence.rename(other)
+        evidence.symlink_to(other)
+    elif case == "outside":
+        data["eligible"] = True
+    elif case == "missing":
+        evidence.unlink()
+    elif case == "unknown":
+        data["documents"].clear()
+    elif case == "different":
+        refs[-1] = refs[0]
+    elif case == "count":
+        refs.pop()
+    elif case == "boolean":
+        data["sources"]["private-1"] = True
+    elif case == "order":
+        refs.reverse()
+    elif case == "invalid":
+        refs[-1]["document"] = "not-a-digest"
+        data["documents"]["not-a-digest"] = {}
+    elif case == "duplicate":
+        evidence.write_text('{"eligible":true,' + json.dumps(data)[1:])
+    if case not in ("links", "missing", "duplicate"):
+        evidence.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        index.publish(root, board_cache=False, with_capacity=True)
+    assert len(original) == 2 and all(p.read_bytes() == v for p, v in original.items())
+
+
+@pytest.mark.parametrize(
+    "pair", [dict(left="0", right="0"), dict(left="0", right="no"), dict(left="0")]
+)
+def test_capacity_unlinked_pairs_rejected(tmp_path, pair):
+    root = tmp_path.resolve()
+    batch(root, "terms", pairs=[dict(id="pair", **pair)])
+    with pytest.raises(ValueError):
+        index.publish(root, board_cache=False, with_capacity=True)
+
+
+def test_capacity_sufficient_upper_bound_does_not_approve(tmp_path):
+    root = tmp_path.resolve()
+    batch(root, "first", articles=[dict(id=str(n)) for n in range(50)])
+    cap = index.review_capacity.Capacity()
+    index.inventory(root, capacity=cap)
+    report = cap.report()
+    assert report["products"]["rko"]["news_precision"]["missing_at_least"] == 0
+    assert report["eligible"] is False
+    html = index.review_capacity.render(report)
+    assert html.count('class="unknown"') == 10
+    assert html.count('class="short"') == 20

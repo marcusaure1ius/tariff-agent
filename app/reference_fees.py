@@ -6,7 +6,6 @@ from typing import NamedTuple
 
 from . import fingerprints, sber_scan, sources, store, terms
 from .capture_contract import identity
-from .catalog import category
 
 ROOT = "https://www.forabank.ru/user-upload/rko-fayly/"
 ALL = ROOT + "tarif-fora-vse-vklyucheno.pdf"
@@ -216,17 +215,11 @@ def current_receipt(doc, check, link, *, parent=""):
     )
 
 
-def add_offers(out, state, day, q):
-    if day != store.now()[:10]:
-        return
-    if q.service in ("", "monthly", "payment"):
-        check = state.get("checks", {}).get("sber", {})
+def add_offers(out, state, day, q, eligible):
+    if eligible("sber", "monthly", "payment"):
+        check = state["checks"]["sber"]
         link = sber_scan.LINK
-        if (
-            check.get("captureId")
-            and check.get("date", "")[:10] == day
-            and sources.DIRECT.get("sber") == link
-        ):
+        if sources.DIRECT.get("sber") == link:
             docs = [
                 d
                 for d in state["docs"]
@@ -239,15 +232,10 @@ def add_offers(out, state, day, q):
                 docs[0], check, link, image_digest=sber_scan.DIGEST
             ):
                 sber_scan.add(out, docs[0], check["date"], day, q)
-    if (
-        q.service not in ("", "monthly")
-        or q.category
-        and q.category != category(terms.SERVICES["monthly"][0])
-        or q.segment not in ("", "ИП", "ЮЛ")
-    ):
-        return
-    references(out, state, day, "fora", FORMS)
-    references(out, state, day, "sovcom", {CLOSED_LINK: None})
+    if eligible("fora", "monthly"):
+        references(out, state, day, "fora", FORMS)
+    if eligible("sovcom", "monthly"):
+        references(out, state, day, "sovcom", {CLOSED_LINK: None})
 
 
 def references(out, state, day, bank, forms):

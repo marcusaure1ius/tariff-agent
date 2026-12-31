@@ -369,7 +369,15 @@ def deployed_status(prefix, revision, folder):
         statuses = status_map(checks, stage.name)
         if all(s == "missing" for s in statuses.values()):
             return None
-        return dict(revision=stage.name, statuses=statuses)
+        result = dict(revision=stage.name, statuses=statuses)
+        if statuses["runtime_load"] in ("pass", "fail"):
+            from qa.runtime_load import local_panel
+
+            # Keep the incident with its actual installation. The branch gets
+            # no credit for this run. local_panel verifies the report hashes.
+            if details := local_panel(checks, stage.name):
+                result["sweep"] = details
+        return result
     except (
         ValueError,
         RuntimeError,

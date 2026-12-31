@@ -178,3 +178,99 @@ def test_header_does_not_supply_a_unique_date(example, monkeypatch, text):
     s, _ = example
     monkeypatch.setattr(pack.official_pages, "read_text", lambda _: text)
     assert not list(pack.edition(s, DAY))
+
+
+@pytest.mark.parametrize("layout", ["", "clauses-v1"])
+def test_matrix_distinguishes_previous_visit_from_historical_filter(
+    example, monkeypatch, layout
+):
+    state, _ = example
+    before = deepcopy(state)
+    monkeypatch.setattr(main.snapshots, "read", lambda *a, **kw: deepcopy(state))
+    monkeypatch.setattr(store, "now", lambda: "2026-12-31T00:00:01+03:00")
+
+    def compare(day, **options):
+        return main.compare(
+            main.Compare(region="Казань", as_of=day, detail=True, **options),
+            x_radar_layout=layout,
+        )
+
+    current = compare("2026-12-31")
+    assert current["referenceGaps"]["ubrr"] == dict(
+        reason="earlier", services=["monthly", "payment"], lastCheckedDay=DAY
+    )
+    for day in (DAY, "2027-01-01"):
+        selection = compare(day)
+        assert selection["referenceGaps"]["ubrr"] == dict(
+            reason="otherDay", services=["monthly", "payment"]
+        )
+        assert not selection["references"] and not selection["rows"]
+    assert not current["references"] and not current["rows"]
+    assert not main.compare(main.Compare(region="Казань", as_of="2026-12-31"))
+    assert state == before
+    monkeypatch.setattr(store, "now", lambda: DAY + "T23:59:59+03:00")
+    fresh = compare(DAY)
+    assert (
+        "ubrr" not in fresh["referenceGaps"]
+        and len(fresh["references"]["ubrr"]["monthly"]) == 4
+    )
+    # A successful attempt today still requires an unambiguous file receipt.
+    state["checks"]["ubrr"]["files"] = []
+    unlinked = compare(DAY)
+    assert "ubrr" not in unlinked["referenceGaps"] and not unlinked["references"]
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        None,
+        "",
+        "secret-value",
+        "2026-12-31T00:00:00+03:00",
+        "2026-12-29T23:59:59+00:00",
+        "2026-12-30bad",
+        "2026-12-30!00:30",
+        "2026-12-30T00:30:45+02:60",
+        "2026-02-31",
+        [],
+        {},
+    ],
+)
+def test_unconfirmed_reference_dates_never_repeat_input_or_release_prices(
+    example, stamp
+):
+    state, _ = example
+    state["checks"]["ubrr"]["date"] = stamp
+    response = reviewed.matrix(
+        state, DAY, main.Compare(service="payment", segment="ИП")
+    )
+    assert not response["references"]
+    assert response["referenceGaps"]["ubrr"] == dict(
+        reason="unconfirmed", services=["payment"]
+    )
+
+
+def test_notice_uses_reader_scope_without_exposing_unrelated_services(example):
+    state, _ = example
+    state["checks"]["ubrr"].pop("captureId")
+
+    def gaps(**options):
+        return reviewed.matrix(state, DAY, main.Compare(**options))["referenceGaps"]
+
+    assert not gaps(service="cash")
+    assert not gaps(category="loan")
+    assert not gaps(segment="other")
+    assert not gaps(segment="ЮЛ", service="own")
+    assert set(gaps(segment="ИП", service="own")) == {"alfa"}
+    assert set(gaps(service="payment")) == {"alfa", "sber", "tochka", "ubrr"}
+    assert set(gaps(service="monthly")) == {
+        "alfa",
+        "sber",
+        "tochka",
+        "ubrr",
+        "fora",
+        "sovcom",
+    }
+    assert gaps(service="payment")["ubrr"] == dict(
+        reason="unconfirmed", services=["payment"]
+    )

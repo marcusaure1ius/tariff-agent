@@ -1,5 +1,6 @@
 """Inventory issued offline forms without publishing evidence or scoring answers."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ from collections import Counter
 from html import escape
 from pathlib import Path
 
-from qa import review_check
+from qa import review_capacity, review_check
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE.parent / "data"
@@ -47,6 +48,14 @@ FORMS = {
         "passages",
         "ВТБ · плата за обслуживание",
         "Сопоставьте строки и столбцы пакета. Различайте нулевую плату и пустое поле.",
+    ),
+    "bspb": (
+        "qa-terms",
+        "single-cells-v2-stream",
+        "labels/news_review.html",
+        "passages",
+        "Банк «Санкт-Петербург» · услуги и комиссии",
+        "Определите вид услуги или способ расчёта комиссии по одной ячейке. Эта разметка не подтверждает точную цену или дату.",
     ),
     "rates": (
         "qa-terms",
@@ -101,14 +110,28 @@ def packet(path, template, group):
         or not html.startswith(prefix)
         or not html.endswith(suffix)
     ):
-        a, b, digest = LEGACY.get(group, (0, 0, None))
-        if (
-            not digest
-            or len(html) <= a + b
-            or hashlib.sha256(html[:a] + b"/*BATCH*/" + html[-b:]).hexdigest() != digest
-        ):
+        versions = []
+        if group in LEGACY:
+            versions.extend(
+                [
+                    LEGACY[group],
+                    (
+                        15723,
+                        13633,
+                        "2d1fe8aa2fef8fa18d3c7b4d038d59a8be9c5896b021e3a2ca6d287b0acf6610",
+                    ),
+                ]
+            )
+        for a, b, digest in versions:
+            if (
+                len(html) > a + b
+                and hashlib.sha256(html[:a] + b"/*BATCH*/" + html[-b:]).hexdigest()
+                == digest
+            ):
+                prefix, suffix = html[:a], html[-b:]
+                break
+        else:
             raise ValueError("Форма отличается от проверенного шаблона")
-        prefix, suffix = html[:a], html[-b:]
     raw = html[len(prefix) : -len(suffix)].decode("utf-8")
     if "<" in raw:
         raise ValueError("Внутри данных формы обнаружена разметка")
@@ -124,10 +147,16 @@ def packet(path, template, group):
     return obj
 
 
-def inspect_form(path, kind, *, manifest=None):
+def inspect_form(path, kind, *, manifest=None, capacity=None):
     _, _, template, group, *_ = FORMS[kind]
-    data = packet(path, (BASE / template).read_bytes(), group)
-    expected = {"ubrr": "rko-passages", "vtb": "rko-sheet-rows"}.get(kind)
+    data = packet(
+        path, (BASE / template).read_bytes(), group if kind != "bspb" else "single-cell"
+    )
+    expected = {
+        "ubrr": "rko-passages",
+        "vtb": "rko-sheet-rows",
+        "bspb": "rko-single-cell",
+    }.get(kind)
     if data.get("subject") != expected:
         raise ValueError("Неожиданная тема")
     fields = [group, "clauses", "pairs"] if kind == "terms" else [group]
@@ -149,10 +178,12 @@ def inspect_form(path, kind, *, manifest=None):
         counts.append(len(rows))
     if manifest is not None:
         manifest.append(review_check.manifest_item(kind, FORMS[kind][-2], data, fields))
+    if capacity is not None:
+        capacity.observe(kind, path, data)
     return data["key"], counts
 
 
-def inventory(root, *, manifest=None):
+def inventory(root, *, manifest=None, capacity=None):
     if root.resolve() != root or not root.is_dir():
         raise ValueError("Нужна локальная папка")
     rows = []
@@ -167,7 +198,7 @@ def inventory(root, *, manifest=None):
                 raise ValueError("Ссылки в пути к формам недопустимы")
             if not file.exists():
                 continue
-            key, counts = inspect_form(file, kind, manifest=manifest)
+            key, counts = inspect_form(file, kind, manifest=manifest, capacity=capacity)
             if key in seen:
                 raise ValueError("Пакет встретился повторно")
             seen.add(key)
@@ -182,7 +213,7 @@ def summary(rows):
     return {"forms": len(rows), "cards": sum(totals.values()), "byType": dict(totals)}
 
 
-def render(rows):
+def render(rows, *, capacity=None):
     items = []
     for kind, counts, href in rows:
         title, hint = FORMS[kind][-2:]
@@ -196,6 +227,10 @@ def render(rows):
     return (
         (BASE / "expert_index.html")
         .read_text()
+        .replace(
+            "{{CAPACITY}}",
+            review_capacity.render(capacity.report()) if capacity else "",
+        )
         .replace("{{ITEMS}}", "".join(items))
         .replace("{{TOTAL}}", str(info["cards"]))
         .replace("{{FORMS}}", str(info["forms"]))
@@ -215,9 +250,10 @@ def check_output(target, mark, max_size):
         raise ValueError("Путь занят другим файлом")
 
 
-def publish(root=ROOT, *, board_cache=True):
+def publish(root=ROOT, *, board_cache=True, with_capacity=False):
     manifest = []
-    rows = inventory(root, manifest=manifest)
+    capacity = review_capacity.Capacity() if with_capacity else None
+    rows = inventory(root, manifest=manifest, capacity=capacity)
     report = summary(rows)
     if not rows:
         raise ValueError("Нет готовых форм")
@@ -228,7 +264,7 @@ def publish(root=ROOT, *, board_cache=True):
             32 * 1024**2,
             review_check.render(manifest),
         ),
-        ("qa-reviews.html", MARK, 1_000_000, render(rows)),
+        ("qa-reviews.html", MARK, 1_000_000, render(rows, capacity=capacity)),
     ]
     for name, mark, limit, page in pages:
         check_output(root / name, mark, limit)
@@ -255,4 +291,11 @@ def publish(root=ROOT, *, board_cache=True):
 
 
 if __name__ == "__main__":
-    print(json.dumps(publish(), sort_keys=True))
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--capacity",
+        action="store_true",
+        help="Сверить ссылки на редакции и оценить объём выборки",
+    )
+    args = parser.parse_args()
+    print(json.dumps(publish(with_capacity=args.capacity), sort_keys=True))

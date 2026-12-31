@@ -831,7 +831,7 @@ def compare(q: Compare, x_radar_layout: str = Header(default="")):
         issues=gaps,
         zones=regions.zones(rows),
         missing=desk.missing(s, day, q, gaps),
-        references=reviewed.offers(s, day, q),
+        **reviewed.matrix(s, day, q),
     )
     return desk.pack_evidence(result) if x_radar_layout == "clauses-v1" else result
 

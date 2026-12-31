@@ -119,7 +119,7 @@ def inspect(rev, digest, history, prior=None):
     return rows
 
 
-def update(
+def prepare(
     current,
     candidate,
     version,
@@ -127,9 +127,9 @@ def update(
     previous_image,
     image,
     config_hash,
+    previous_config,
     history,
     backup,
-    apply=False,
 ):
     if (
         Path.cwd() != guard.ROOT
@@ -142,6 +142,7 @@ def update(
         or previous_image == image
         or not HEX.fullmatch(history)
         or not HEX.fullmatch(config_hash)
+        or not HEX.fullmatch(previous_config)
     ):
         raise ValueError(
             "Only separate test builds with a confirmed history are accepted"
@@ -150,7 +151,7 @@ def update(
         raise RuntimeError("Preserve 9 GiB for a test snapshot and restoration")
     artifact(current, previous_image)
     artifact(candidate, image)
-    old = compose(current, version, config_hash)
+    old = compose(current, version, previous_config)
     new = compose(candidate, version, config_hash)
     check_backup(backup)
     before = inspect(current, previous_image, history)
@@ -162,6 +163,33 @@ def update(
         version=version,
         history_version=2,
         history_before=history,
+        backup=backup,
+    )
+    return old, new, before, result
+
+
+def update(
+    current,
+    candidate,
+    version,
+    *,
+    previous_image,
+    image,
+    config_hash,
+    history,
+    backup,
+    apply=False,
+):
+    # Ordinary updates must still reject any drift, even for the test DB.
+    old, new, before, result = prepare(
+        current,
+        candidate,
+        version,
+        previous_image=previous_image,
+        image=image,
+        config_hash=config_hash,
+        previous_config=config_hash,
+        history=history,
         backup=backup,
     )
     if not apply:

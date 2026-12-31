@@ -10,8 +10,10 @@ from . import (
     reference_fees,
     scenarios,
     store,
+    terms,
     tochka_fees,
 )
+from .catalog import category
 
 
 def quote(bank, plan, service, row, pages, segment):
@@ -51,13 +53,70 @@ def quote(bank, plan, service, row, pages, segment):
             return loc, match[0]
 
 
-def offers(state, day, q):
+def checked_day(value):
+    """Only a well-formed day matching the bank's Moscow visit can be used."""
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+        r"(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.][0-9]{1,6})?)?"
+        r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?",
+        value,
+    ):
+        return None
+    try:
+        parsed = observations.instant(value)
+        day = parsed.astimezone(store.TZ).date().isoformat()
+    except (ValueError, OverflowError):
+        return None
+    # The underlying snapshots use Moscow-local dates. Never promote a
+    # timestamp whose stated date crosses midnight after conversion.
+    return day if day == value[:10] else None
+
+
+def matrix(state, day, q):
+    """Explain the actual daily check used by each reference reader.
+
+    Never attach prices or document identifiers to an unavailable reference.
+    Earlier confirmed comparisons and the calculator have their own date rules.
+    """
     result = calculator(state, day, q)
-    alfa_packages.add_offers(result, state, day, q)
-    published_packages.add_offers(result, state, day, q)
-    reference_fees.add_offers(result, state, day, q)
-    tochka_fees.add_offers(result, state, day, q)
-    return result
+    gaps = {}
+    today = store.now()[:10]
+
+    def eligible(bank, *services):
+        if q.segment not in ("", "ИП", "ЮЛ"):
+            return ()
+        allowed = [
+            key
+            for key in services
+            if (not q.service or q.service == key)
+            and (not q.category or category(terms.SERVICES[key][0]) == q.category)
+        ]
+        if not allowed:
+            return ()
+        check = state.get("checks", {}).get(bank, {})
+        stamp = checked_day(check.get("date"))
+        if day != today:
+            reason = "otherDay"
+        elif not stamp or not check.get("captureId") or stamp > today:
+            reason = "unconfirmed"
+        elif stamp < today:
+            reason = "earlier"
+        else:
+            return allowed
+        gaps[bank] = dict(reason=reason, services=allowed)
+        if reason == "earlier":
+            gaps[bank]["lastCheckedDay"] = stamp
+        return ()
+
+    alfa_packages.add_offers(result, state, day, q, eligible)
+    published_packages.add_offers(result, state, day, eligible)
+    reference_fees.add_offers(result, state, day, q, eligible)
+    tochka_fees.add_offers(result, state, day, eligible)
+    return dict(references=result, referenceGaps=gaps)
+
+
+def offers(state, day, q):
+    return matrix(state, day, q)["references"]
 
 
 def calculator(state, day, q):

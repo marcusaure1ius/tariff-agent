@@ -31,6 +31,7 @@ TOP = (
     "scripts/init-test.py",
     "qa/collector_rollback.py",
     "qa/stage_update.py",
+    "qa/stage_memory.py",
     "qa/browser/pyproject.toml",
     "qa/browser/uv.lock",
 )

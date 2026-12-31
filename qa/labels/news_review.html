@@ -543,7 +543,8 @@
       const $ = (id) => document.getElementById(id);
       const batch = JSON.parse($("packet").textContent);
       const cells = batch.subject === "rko-sheet-rows";
-      const paper = cells || batch.subject === "rko-passages";
+      const clause = batch.subject === "rko-single-cell";
+      const paper = cells || clause || batch.subject === "rko-passages";
       const rows = paper ? batch.passages : batch.articles;
       const ids = new Set(rows.map((x) => x.id));
       const storeKey = (paper ? "radar:rko:" : "radar:news:") + batch.key;
@@ -572,6 +573,15 @@
           "Смотрите только на ячейки E, F и G в указанной строке. Пустая ячейка не означает, что пакет бесплатный.";
         $("paper-help").querySelector("p").textContent =
           "Предыдущая строка помогает сориентироваться. Если цена дана только по ссылке, выберите «Недостаточно данных». Для нулевой платы нужно прямое указание. Если сумма зависит от условий или есть выбор, отметьте последний вариант.";
+      }
+      if (clause) {
+        document.title = "РКО · сверка условий по ячейкам";
+        $("title").textContent = "Услуги и комиссии в сборниках РКО";
+        $("subject").textContent = "Банк «Санкт-Петербург» · архив";
+        $("hint").textContent =
+          "Опирайтесь только на текст одной ячейки. Если его недостаточно, выберите первый вариант.";
+        $("paper-help").querySelector("p").textContent =
+          "Учитывайте направление операции. Внесение и выдача наличных относятся к разным услугам. Сумма платежа сама по себе не определяет комиссию. Если цена зависит от порога или лимита, выберите вариант с условиями.";
       }
       const read = (data) => {
         if (
@@ -687,7 +697,19 @@
           : new URL(row.url).hostname.replace(/^www\./, "");
         $("url").href = row.url;
         if (paper) {
-          if (cells) showCells(row);
+          if (clause) {
+            $("bank").textContent =
+              row.edition +
+              " · Файл " +
+              row.part +
+              " · Лист " +
+              row.sheet +
+              " · " +
+              row.cell;
+            $("url").textContent = "Оригинал в архиве банка ↗";
+            $("preview").hidden = true;
+            $("text").textContent = row.text;
+          } else if (cells) showCells(row);
           else {
             $("bank").textContent = row.bank + " · с. " + row.page;
             $("url").textContent = "PDF на сайте банка ↗";
@@ -824,7 +846,13 @@
         );
         link.href = url;
         link.download =
-          (cells ? "rko-sheets-" : paper ? "rko-" : "market-watch-") +
+          (clause
+            ? "rko-cells-"
+            : cells
+              ? "rko-sheets-"
+              : paper
+                ? "rko-"
+                : "market-watch-") +
           batch.key.slice(0, 12) +
           ".json";
         link.click();

@@ -344,6 +344,82 @@ try {
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     );
+    const fragment = path.join(temp, "sample-" + width + ".html");
+    const clauses = {
+      version: 1,
+      key: "2".repeat(64),
+      subject: "rko-single-cell",
+      labels: {
+        fee: ["Неясно", "Без комиссии", "Сумма", "Процент", "По условию"],
+        service: ["Неясно", "Ведение", "Снятие", "Перевод", "Другая услуга"],
+      },
+      prompts: { service: "Какая услуга?", fee: "Какую комиссию берёт банк?" },
+      passages: ["service", "fee"].map((kind, i) => ({
+        kind,
+        id: "sample-" + i,
+        document: "1".repeat(64),
+        bank: "Банк",
+        url: "https://example.org/archive.zip",
+        part: 1,
+        sheet: 4,
+        cell: "B23",
+        edition: "2022-09-01",
+        occurrences: 2,
+        files: 1,
+        text: "Выдача наличных </script><img src=x>" + "д".repeat(250),
+      })),
+    };
+    await writeFile(
+      fragment,
+      template.replace(
+        "/*BATCH*/",
+        JSON.stringify(clauses).replaceAll("<", "\\u003c"),
+      ),
+    );
+    await page.goto(pathToFileURL(fragment).href);
+    assert.equal(await status.innerText(), "Проверено 0 из 2");
+    assert.equal(
+      await page.locator("#prompt").innerText(),
+      clauses.prompts.service,
+    );
+    assert.equal(
+      await page.locator("#text").innerText(),
+      clauses.passages[0].text,
+    );
+    assert.match(
+      await page.locator("#bank").innerText(),
+      /Файл 1 · Лист 4 · B23/,
+    );
+    assert.equal(await page.locator("#text img").count(), 0);
+    assert.equal(await page.locator("#preview").isVisible(), false);
+    await choices.nth(2).click();
+    await proceed.click();
+    assert.equal(
+      await page.locator("#prompt").innerText(),
+      clauses.prompts.fee,
+    );
+    await choices.nth(3).click();
+    await proceed.click();
+    await persisted(
+      fragment,
+      clauses,
+      { "sample-0": "2", "sample-1": "3" },
+      "2 из 2",
+    );
+    const [result] = await Promise.all([
+      page.waitForEvent("download"),
+      page.locator("#export").click(),
+    ]);
+    assert.match(result.suggestedFilename(), /^rko-cells-/);
+    assert.deepEqual(
+      JSON.parse(await readFile(await result.path(), "utf8")).answers,
+      { "sample-0": "2", "sample-1": "3" },
+    );
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
     assert.deepEqual(errors, []);
     await context.close();
     console.log("Экспертиза Market Watch и РКО", width, "OK");

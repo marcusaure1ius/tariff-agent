@@ -54,6 +54,32 @@ def project(current):
     return board.read(board.CACHE)["technical"]
 
 
+def test_verified_load_details_only_describe_the_deployed_build(sample, monkeypatch):
+    from qa import runtime_load
+
+    current, deployed = sample
+    path = deployed / "runtime_load.json"
+    raw = json.loads(path.read_text())
+    raw.update(revision=STAGE, checks=[dict(outcome="fail", detail="private-note")])
+    path.write_text(json.dumps(raw))
+    counts = dict(total=183, read=124, errors=59)
+
+    def verified(folder, revision):
+        assert folder == deployed and revision == STAGE
+        return counts
+
+    monkeypatch.setattr(runtime_load, "local_panel", verified)
+    snapshot = project(current)
+    assert snapshot["installed"]["sweep"] == counts
+    assert snapshot["installed"]["statuses"]["runtime_load"] == "fail"
+    assert "sweep" not in snapshot
+    assert snapshot["statuses"]["runtime_load"] == "missing"
+    assert not (current / "runtime_load.json").exists()
+    assert "private-note" not in json.dumps(snapshot)
+    monkeypatch.setattr(runtime_load, "local_panel", lambda *_: None)
+    assert "sweep" not in project(current)["installed"]
+
+
 def test_local_comparison_keeps_revisions_and_denominators_separate(sample):
     current, deployed = sample
     before = release.checks(current)

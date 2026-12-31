@@ -7,7 +7,7 @@ import {
 } from "./MatrixCosts";
 import { GroupPicker, useGroup, groupLink } from "./ComparisonGroups";
 import { Alerts, MonthlyCosts, usePortraits } from "./Insights";
-import { Gap, gapPrices, Monitor } from "./Monitoring";
+import { Gap, gapPrices, Monitor, SweepProgress } from "./Monitoring";
 import { Scenario } from "./Scenario";
 import React, { useEffect, useLayoutEffect, useState } from "react";
 import { ArrowRight, Plus } from "lucide-react";
@@ -336,6 +336,7 @@ function RatesMatrix() {
 
   const [missing, setMissing] = useState({});
   const [references, setReferences] = useState({});
+  const [referenceGaps, setReferenceGaps] = useState({});
   const [showPrices, setShowPrices] = useState(false);
   const [loading, setLoading] = useState(true);
   const [attempt, retry] = useState(0);
@@ -363,6 +364,7 @@ function RatesMatrix() {
     setIssues([]);
     setMissing({});
     setReferences({});
+    setReferenceGaps({});
     setZones([]);
     fail("");
     api("compare", { ...filters, plan, detail: true }, request.signal)
@@ -376,6 +378,7 @@ function RatesMatrix() {
           update(r.rows);
           setMissing(r.missing);
           setReferences(r.references || {});
+          setReferenceGaps(r.referenceGaps || {});
           setIssues(r.issues);
           setZones(r.zones.filter((z) => z.regions.length > 1));
         }
@@ -472,6 +475,7 @@ function RatesMatrix() {
       references: (references[bank]?.[service] || []).filter(
         (item) => !plan || item.plan === plan,
       ),
+      referenceGap: referenceGaps[bank],
       counts: missing[bank]?.[service],
       issue: issues.find(matches),
       other:
@@ -832,7 +836,7 @@ function BankBooks() {
 }
 
 export function Manage() {
-  const { db, show } = useApp(),
+  const { db, show, activity } = useApp(),
     b = db.budget,
     j = db.job;
   return (
@@ -848,6 +852,7 @@ export function Manage() {
             ) : null}
           </div>
           <RunSchedule />
+          <SweepProgress activity={activity} details />
           <p>
             {j?.target === "drain"
               ? j.stage +
@@ -855,26 +860,28 @@ export function Manage() {
                 fmt(j.processed || 0) +
                 ", осталось " +
                 fmt(db.pending)
-              : j
-                ? j.stage +
-                  " · " +
-                  j.done.length +
-                  " из " +
-                  j.keys.length +
-                  " · " +
-                  date(j.created, true)
-                : db.coverage.some((x) => x.date)
-                  ? "Последняя попытка · " +
-                    date(
-                      db.coverage
-                        .filter((x) => x.date)
-                        .map((x) => x.date)
-                        .sort()
-                        .at(-1),
-                      true,
-                    ) +
-                    " МСК"
-                  : "Банки ещё не проверяли"}
+              : activity?.running && activity?.sweep
+                ? activity.stage
+                : j
+                  ? j.stage +
+                    " · " +
+                    j.done.length +
+                    " из " +
+                    j.keys.length +
+                    " · " +
+                    date(j.created, true)
+                  : db.coverage.some((x) => x.date)
+                    ? "Последняя попытка · " +
+                      date(
+                        db.coverage
+                          .filter((x) => x.date)
+                          .map((x) => x.date)
+                          .sort()
+                          .at(-1),
+                        true,
+                      ) +
+                      " МСК"
+                    : "Банки ещё не проверяли"}
           </p>
           {j &&
             Object.entries(j.errors).map(([k, v]) => (

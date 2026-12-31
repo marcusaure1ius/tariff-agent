@@ -51,6 +51,95 @@ def seconds(start, end):
     return max(0, int((end - start).total_seconds())) if start and end else None
 
 
+def _source_set(values):
+    if not isinstance(values, list) or not all(
+        isinstance(x, str) and x for x in values
+    ):
+        return None
+    keys = set(values)
+    return keys if len(keys) == len(values) else None
+
+
+def _job_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+    except (ValueError, OverflowError):
+        return None
+    return stamp if stamp.tzinfo else None
+
+
+def _previous_sweep(jobs, keys, started):
+    # Compare elapsed time only. A bank can have a different list of URLs
+    # today, so never reuse historical totals to estimate today's coverage.
+    previous = None
+    for item in jobs:
+        if item.get("target") != "all" or item.get("status") not in ("done", "partial"):
+            continue
+        ended = _job_time(item.get("finished"))
+        if not ended or ended > started or (previous and ended <= previous[0]):
+            continue
+        began = _job_time(item.get("started"))
+        if (
+            not began
+            or began >= ended
+            or _source_set(item.get("keys")) != keys
+            or _source_set(item.get("done")) != keys
+        ):
+            continue
+        previous = (
+            ended,
+            dict(
+                seconds=seconds(began, ended),
+                partial=item["status"] == "partial" or bool(item.get("partial")),
+            ),
+        )
+    return previous[1] if previous else None
+
+
+def _completed_roster(done, results):
+    # Frozen registered URLs of the completed sources only. The current
+    # download has no receipt yet. Missing evidence must not become zeroes.
+    if not isinstance(results, dict):
+        return None
+    parts = []
+    for key in done:
+        row = results.get(key)
+        part = row.get("roster") if isinstance(row, dict) else None
+        if not isinstance(part, dict) or any(
+            type(part.get(k)) is not int or part[k] < 0 for k in roster.FIELDS
+        ):
+            return None
+        if (
+            part["attempted"] != part["read"] + part["errors"]
+            or part["total"] != part["attempted"] + part["deferred"] + part["missing"]
+        ):
+            return None
+        parts.append(part)
+    return roster.combined(parts)
+
+
+def live_sweep(job, jobs, now):
+    """Safe, lightweight projection for the ongoing full market check."""
+    if not job or job.get("status") != "running" or job.get("target") != "all":
+        return None
+    keys = _source_set(job.get("keys"))
+    done = _source_set(job.get("done"))
+    if not keys or done is None or not done <= keys:
+        return None
+    start = _job_time(job.get("started"))
+    if start and start > now:
+        start = None
+    return dict(
+        total=len(keys),
+        completed=len(done),
+        seconds=seconds(start, now),
+        previous=_previous_sweep(jobs, keys, start) if start else None,
+        roster=_completed_roster(done, job.get("results")),
+    )
+
+
 def describe(job, schedule, now):
     planned = scheduled_at(job, schedule)
     started = instant(job.get("started"))

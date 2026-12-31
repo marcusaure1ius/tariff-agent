@@ -6,7 +6,6 @@ from datetime import date
 from . import fingerprints as fp
 from . import official_pages, sources, store, terms
 from .capture_contract import identity
-from .catalog import category
 from .source_map import EXPANSION
 
 INDEX = EXPANSION["ubrr"][1]
@@ -220,20 +219,11 @@ def edition(state, day):
         )
 
 
-def add_offers(out, state, day, q):
-    if (
-        day != store.now()[:10]
-        or q.service not in ("", "monthly", "payment")
-        or q.segment not in ("", "ИП", "ЮЛ")
-    ):
+def add_offers(out, state, day, eligible):
+    services = eligible("ubrr", "monthly", "payment")
+    if not services:
         return
     for row in edition(state, day):
         key = row["service"]
-        if (
-            q.service
-            and q.service != key
-            or q.category
-            and category(terms.SERVICES[key][0]) != q.category
-        ):
-            continue
-        out.setdefault("ubrr", {}).setdefault(key, []).append(row)
+        if key in services:
+            out.setdefault("ubrr", {}).setdefault(key, []).append(row)

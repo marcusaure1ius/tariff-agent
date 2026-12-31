@@ -2,9 +2,8 @@
 
 import re
 
-from . import alfa_bands, alfa_books, fingerprints, scenarios, sources, store, terms
+from . import alfa_bands, alfa_books, fingerprints, scenarios, sources, store
 from .alfa_books import passage
-from .catalog import category
 
 # Exact extracted text of each reviewed PDF, including headings, exceptions and
 # footnotes. The original file has an independent byte check in alfa_books.
@@ -201,23 +200,16 @@ def read(doc, url, check, code, day):
     return rows
 
 
-def add_offers(out, state, day, q):
-    check = state.get("checks", {}).get("alfa", {})
-    services = {
-        key
-        for key in ("monthly", "payment", *alfa_bands.SECTIONS)
-        if (key != "own" or q.segment != "ЮЛ")
-        and (not q.service or q.service == key)
-        and (not q.category or category(terms.SERVICES[key][0]) == q.category)
-    }
-    if (
-        not services
-        or q.segment not in ("", "ИП", "ЮЛ")
-        or day != store.now()[:10]
-        or not check.get("captureId")
-        or check.get("date", "")[:10] != day
-    ):
+def add_offers(out, state, day, q, eligible):
+    services = eligible(
+        "alfa",
+        "monthly",
+        "payment",
+        *(key for key in alfa_bands.SECTIONS if key != "own" or q.segment != "ЮЛ"),
+    )
+    if not services:
         return
+    check = state["checks"]["alfa"]
     listed = {
         s["url"]
         for s in sources.inventory(state, "alfa")

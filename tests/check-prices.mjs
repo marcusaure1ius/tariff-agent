@@ -1,4 +1,9 @@
-import { checkAlfaFees, checkPsb, checkPsbArchive } from "./balance-grid.mjs";
+import {
+  checkUbrCatalogue,
+  checkAlfaFees,
+  checkPsb,
+  checkPsbArchive,
+} from "./balance-grid.mjs";
 import { choose } from "./select-helper.mjs";
 // Real workbook on the test environment only. Never signs into a different origin.
 import assert from "node:assert/strict";
@@ -801,7 +806,9 @@ try {
         await summary.click();
       assert.equal(await grid.locator("mark").count(), 1);
       assert.equal(await grid.locator("mark").innerText(), "10,45%");
-      assert.match(await grid.innerText(), /Свои в прибыли/);
+      if (process.argv.includes("--ubrr-catalog-change")) {
+        await checkUbrCatalogue(page, origin, grid);
+      } else assert.match(await grid.innerText(), /Свои в прибыли/);
       await summary.scrollIntoViewIfNeeded();
       await shot("ubrr-table");
       await expectFit();

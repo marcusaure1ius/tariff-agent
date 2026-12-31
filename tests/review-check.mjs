@@ -12,7 +12,10 @@ const build = String.raw`
 from qa import review_check as check
 from qa.expert_index import FORMS
 forms=[]
-for n, (kind, (_, _, _, group, title, _)) in enumerate(FORMS.items()):
+fixture={"first":0,"topics":1,"ubrr":2,"vtb":3,"rates":4,"terms":5,"bspb":6}
+assert set(fixture)==set(FORMS)
+for kind, (_, _, _, group, title, _) in FORMS.items():
+    n=fixture[kind]
     data={"key":format(n,"064x"),group:[{"id":"A"},{"id":"B"}]}
     names=[group]
     if kind=="terms":
@@ -35,7 +38,7 @@ const packet = (n, answers) => ({
   key: key(n),
   version: 1,
   answers,
-  ...(n >= 4 ? { reviewer } : {}),
+  ...(n === 4 || n === 5 ? { reviewer } : {}),
 });
 const summary = packet(0, { A: "00000", B: "01001" });
 const rate = {
@@ -87,6 +90,7 @@ const ok = [
   packet(3, { A: "2", B: "4" }),
   rates,
   term,
+  packet(6, { A: "0", B: "4" }),
 ];
 const payload = (obj) => ({
   name: "private-filename.json",
@@ -147,9 +151,10 @@ try {
     assert.ok(chooser.isMultiple());
     await chooser.setFiles([]);
     const full = await read(...ok);
-    assert.match(await status.innerText(), /6 из 6/);
+    assert.match(await status.innerText(), /7 из 7/);
     assert.match(full, /ВБ Банк · условия/);
-    assert.equal((full.match(/Ответ есть/g) || []).length, 6);
+    assert.match(full, /Санкт-Петербург/);
+    assert.equal((full.match(/Ответ есть/g) || []).length, 7);
     const short = await read(
       packet(0, { B: "?" }),
       packet(2, { A: "5", B: "0" }),
@@ -174,7 +179,7 @@ try {
       summary,
       { ...rates, reviewer: "<" },
       { ...term, draft: true },
-      packet(6, {}),
+      packet(7, {}),
     );
     assert.match(await status.innerText(), /0 из 5/);
     assert.equal((conflicts.match(/не объединены/g) || []).length, 2);
@@ -252,7 +257,7 @@ try {
     await context.close();
   }
   console.log(
-    "Offline answer files · 6 forms · 3 widths · version, duplicates, fields, privacy and reset OK",
+    "Offline answer files · 7 forms · 3 widths · version, duplicates, fields, privacy and reset OK",
   );
 } finally {
   await browser.close();

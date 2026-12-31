@@ -209,11 +209,20 @@ const fixture = async (width, height, pending = false) => {
   }
   technical.installed = {
     revision: (separate ? "b" : "a").repeat(40),
+    sweep: {
+      total: 183,
+      read: 124,
+      errors: 59,
+      seconds: 3650,
+      idle: 10.024,
+      active: 9.461,
+      incidents: [{ service: "db", event: "oomKill", count: 1 }],
+    },
     statuses: {
       ...per(names, () => "pass"),
-      runtime_load: "missing",
+      runtime_load: "fail",
       "deposit.calculations": "missing",
-      "tax.calculations": "fail",
+      "tax.calculations": "missing",
       "overnight.calculations": "skip",
       "savings.calculations": "missing",
     },
@@ -241,7 +250,17 @@ const fixture = async (width, height, pending = false) => {
         pending ? /bbbbbbbbbbbb/ : /aaaaaaaaaaaa/,
       );
       const reports = release.locator(".releaseRow strong");
+      const capacityNote = release.locator(".stageSpace");
+      if (["mismatch", "unsafe"].includes(capacity)) {
+        assert.equal(await capacityNote.count(), 0);
+      } else {
+        assert.match(
+          (await capacityNote.innerText()).replace(/\s/g, " "),
+          pending ? /не хватает 693 МиБ/ : /места достаточно/,
+        );
+      }
       if (separate) {
+        assert.match(await release.innerText(), /124 из 183/);
         assert.deepEqual(await reports.allInnerTexts(), ["0 / 29", "24 / 29"]);
         assert.equal(
           await release
@@ -304,7 +323,7 @@ const fixture = async (width, height, pending = false) => {
     const installed = test.locator(".technical .stageBuild");
     assert.match(await installed.innerText(), /На тесте 1\.0\.0-dev/);
     assert.equal(
-      await installed.locator(".runError").count(),
+      await installed.locator(":scope > .runError").count(),
       pending && !separate ? 1 : 0,
     );
     const space = installed.locator(".stageSpace");
@@ -332,6 +351,9 @@ const fixture = async (width, height, pending = false) => {
         "0 / 29",
       );
       await second.locator("summary").click();
+      assert.equal(await second.locator(".manualSweep .runError").count(), 2);
+      assert.match(await second.innerText(), /База.+нехватки памяти · 1/);
+      assert.match(await second.innerText(), /Прочитано 124 из 183/);
       assert.equal(await second.locator("li:visible").count(), 5);
       assert.match(await second.innerText(), /Ошибка.+1/);
       assert.match(await second.innerText(), /Нет отчёта · 3/);
@@ -346,7 +368,7 @@ const fixture = async (width, height, pending = false) => {
       await installed.locator("a").innerText(),
       data.github.deployment.commit + " ↗",
     );
-    const loads = test.locator(".manualSweep");
+    const loads = test.locator(".technical > .manualSweep");
     const details = await loads.innerText();
     if (pending) {
       assert.match(details, /Обработано источников · 11 из 23/);

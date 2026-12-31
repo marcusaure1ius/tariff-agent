@@ -284,6 +284,7 @@ function reviewsPanel() {
     topics: "Market Watch · тематическая выборка",
     ubrr: "УБРиР · сборники РКО",
     vtb: "ВТБ · плата за обслуживание",
+    bspb: "Банк «Санкт-Петербург» · услуги и комиссии",
     rates: "ВБ Банк · ставки",
     terms: "ВБ Банк · условия договоров",
   };
@@ -383,6 +384,7 @@ function installedPanel(state, checks) {
     "</b></summary>" +
     (rows ||
       "<p>Все технические проверки этой сборки пройдены. Независимая оценка и решение о выпуске учитываются отдельно.</p>") +
+    sweepDetails(stage) +
     "<p>Результаты относятся к версии на стенде. Для другой сборки проверки выполняются заново.</p></details>"
   );
 }
@@ -851,6 +853,8 @@ function releaseSummary(r) {
       report,
       esc(stamp?.version || "Нет данных"),
     ) +
+    (stamp ? stageSpace(stamp) : "") +
+    (report ? sweepDetails(report) : "") +
     tag +
     (missed
       ? '<details data-rel="release-' +
