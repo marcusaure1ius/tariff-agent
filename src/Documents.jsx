@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Evidence, fileTarget } from "./Evidence";
+import { BookChanges } from "./BookChanges";
 import { PageVersions } from "./OfficialPages";
 import { SourceStatus, CheckResult } from "./SourceStatus";
 import { AddressSummary } from "./SourceJournal";
@@ -307,10 +308,13 @@ export function DocumentPanel({ id }) {
   const { db, bankName, show } = useApp();
   const [detail, setDetail] = useState(null);
   const [error, fail] = useState("");
+  const cached = db.docs.find((d) => d.id === id);
+  const fetchDetail =
+    db.compact || Boolean(cached?.previous && cached.kind === "pdf");
   useEffect(() => {
-    if (!db.compact) return;
+    if (!fetchDetail) return;
     let pending = true;
-    api("state?view=document&doc=" + encodeURIComponent(id))
+    api("state?view=document&doc=" + encodeURIComponent(id) + "&compare=true")
       .then((r) => {
         if (pending) {
           setDetail(r);
@@ -323,8 +327,8 @@ export function DocumentPanel({ id }) {
     return () => {
       pending = false;
     };
-  }, [id, db.compact, db.desk?.asOf]);
-  const d = db.compact ? detail : db.docs.find((d) => d.id === id);
+  }, [id, fetchDetail, db.desk?.asOf]);
+  const d = fetchDetail ? (detail?.id === id ? detail : null) : cached;
   if (error || !d)
     return (
       <Panel title="Сборник тарифов">
@@ -375,13 +379,16 @@ export function DocumentPanel({ id }) {
       )}
       {d.previous && (
         <div>
+          <BookChanges doc={d} />
           <External href={"/api/file/" + d.previous}>
             Предыдущая версия
           </External>
           {d.kind === "zip" ? null : d.changeType === "layout" ? (
             <p>Файл обновился. Содержание совпадает с предыдущей версией.</p>
           ) : (
-            <p>Требуют сверки · {d.changed.join(", ") || "нет"}</p>
+            !d.textChanges && (
+              <p>Требуют сверки · {d.changed?.join(", ") || "нет"}</p>
+            )
           )}
           {d.removed?.length > 0 && <p>Удалены · {d.removed.join(", ")}</p>}
           {d.reusedPages > 0 && (

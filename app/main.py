@@ -27,6 +27,7 @@ from . import (
     assignments,
     assistant,
     auth,
+    book_changes,
     book_skills,
     briefing,
     browser,
@@ -355,6 +356,7 @@ def read_state(
     ] = "all",
     doc: str = "",
     x_radar_layout: str = Header(default=""),
+    compare: bool = False,
 ):
     if view == "sources":
         s = store.LOCK.read("checks", "catalog_scans", "official_pages", "sources")
@@ -389,7 +391,7 @@ def read_state(
             ]
         )
     elif view == "document":
-        result = find(doc)
+        result = find(doc, compare=compare)
     else:
         result = state(compact=view == "desk")
         if view == "all":
@@ -1043,12 +1045,13 @@ def upload(
         raise HTTPException(422, error_text(e))
 
 
-def find(doc_id):
-    doc = next(
-        (d for d in snapshots.read("docs").get("docs", []) if d["id"] == doc_id), None
-    )
+def find(doc_id, *, compare=False):
+    docs = snapshots.read("docs").get("docs", [])
+    doc = next((d for d in docs if d["id"] == doc_id), None)
     if not doc:
         raise HTTPException(404)
+    if compare:
+        return dict(doc, textChanges=book_changes.preview(doc, docs))
     return doc
 
 

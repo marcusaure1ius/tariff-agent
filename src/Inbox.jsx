@@ -120,8 +120,10 @@ function Notice({ entry: r }) {
   const daily = r.kind === "daily",
     market = r.kind === "market",
     task = r.kind === "task";
-  const action =
-    r.kind === "site" && docId(r.page)
+  const document = r.kind === "document" && docId(r.doc) && !r.edition;
+  const action = document
+    ? "Что изменилось"
+    : r.kind === "site" && docId(r.page)
       ? "Сравнить редакции"
       : task
         ? "Открыть результат"
@@ -135,7 +137,8 @@ function Notice({ entry: r }) {
   const bankName = db.banks[r.bank]?.[0];
   async function open() {
     if (!r.readAt && !(await inbox.mark([r]))) return;
-    if (r.kind === "site") show({ type: "official", id: r.page });
+    if (document) show({ type: "doc", id: r.doc });
+    else if (r.kind === "site") show({ type: "official", id: r.page });
     else if (task) go(taskLink(r));
     else if (row) show({ type: "rate", row });
     else if (market)
