@@ -13,6 +13,7 @@ from . import (
     assistant,
     browser_grants,
     change_notes,
+    deposit_answers,
     exchange,
     fee_watch,
     indices,
@@ -127,10 +128,53 @@ def banks_for(text, banks):
 
 
 def product_for(text):
+    if deposit_bank(text):
+        return "deposit"
     for key in ("tax", "overnight", "savings", "deposit"):
         if re.search(TOPIC[key], text, re.I):
             return key
     return "rko" if re.search(r"\bрко\b|расч[её]тн\w+ сч[её]т", text, re.I) else ""
+
+
+def deposit_bank(question):
+    if not deposit_answers.DEPOSIT.search(question.casefold()):
+        return ""
+    return deposit_answers.intent(question, banks_for(question, sources.BANKS))
+
+
+def table_bank(request, product):
+    """Explicit editor settings take priority over a free-form question."""
+    if product != "deposit" or any(
+        (
+            request.scenario,
+            request.independent,
+            request.market,
+            request.area,
+            request.segment,
+            request.query,
+        )
+    ):
+        return ""
+    bank = deposit_bank(request.question)
+    return bank if not request.banks or request.banks == [bank] else ""
+
+
+PLACEMENT_KEYS = (*snapshots.TARIFFS, "official_pages", "products", "catalog_scans")
+
+
+def deposit_answer(question, bank, *, now=None):
+    text, ref = deposit_answers.answer(
+        snapshots.read(*PLACEMENT_KEYS, facts=True),
+        bank,
+        question,
+        now or datetime.now(store.TZ),
+    )
+    return dict(
+        text=text + (" [1]" if ref else ""),
+        refs=[ref] if ref else [],
+        depositLookup=True,
+        depositBank=bank,
+    )
 
 
 def wants_sites(text):
@@ -413,12 +457,7 @@ def execute(request: Read):
         "rates": snapshots.TARIFFS,
         "coverage": ("checks", "sources"),
         "documents": ("docs", "sources"),
-        "placement": (
-            *snapshots.TARIFFS,
-            "official_pages",
-            "products",
-            "catalog_scans",
-        ),
+        "placement": PLACEMENT_KEYS,
     }[tool]
     data = snapshots.read(*keys)
     banks, selected = chosen_banks(request, data)
@@ -563,6 +602,39 @@ def execute(request: Read):
         category = request.scenario.product if request.scenario else product
         if category not in sources.DIRECTIONS:
             return result([], "", "Уточните продукт накоплений.")
+        if (bank := table_bank(request, category)) and selected == [bank]:
+            text, ref = deposit_answers.answer(
+                data, bank, query, datetime.now(store.TZ)
+            )
+            rows = []
+            if ref:
+                rows.append(
+                    cite(
+                        bank,
+                        ref["title"],
+                        text,
+                        ref["url"],
+                        "estimate",
+                        ref["date"],
+                        ref["loc"],
+                        comparable=False,
+                        rate=None,
+                        income=None,
+                        rank=None,
+                        returned="",
+                    )
+                )
+            return result(
+                rows,
+                "Подача заявки на депозит по таблице банка."
+                if bank == "raif"
+                else "Ставки по срокам депозита на сайте банка.",
+                text,
+                compared=0,
+                measurements={},
+                depositLookup=bank,
+                example=False,
+            )
         scenario = request.scenario or Scenario(
             product=category,
             amount=1000000,
@@ -612,6 +684,9 @@ def execute(request: Read):
                         part
                         for part in (
                             "Ориентир с сайта.",
+                            deposit_answers.scenario_line(notice)
+                            if request.scenario
+                            else None,
                             notice.get("eligibility"),
                             notice["summary"],
                             notice["action"],

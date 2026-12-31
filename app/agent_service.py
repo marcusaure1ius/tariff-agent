@@ -68,6 +68,8 @@ def health():
 def ask(payload: Question):
     if research_tools.wants_sites(payload.text):
         return research_tools.site_answer(payload.text)
+    if bank := research_tools.deposit_bank(payload.text):
+        return research_tools.deposit_answer(payload.text, bank)
     return assistant.ask(payload.text, snapshots.dashboard())
 
 
@@ -75,6 +77,8 @@ def ask(payload: Question):
 def lookup(payload: Routed):
     if research_tools.wants_sites(payload.text):
         return research_tools.site_answer(payload.text)
+    if bank := research_tools.deposit_bank(payload.text):
+        return research_tools.deposit_answer(payload.text, bank)
     return assistant.fallback(
         payload.text, snapshots.dashboard(), intent=payload.intent
     )

@@ -3,12 +3,13 @@
 import argparse
 import json
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
-from app import official_pages, page_alerts, site_history, store
+from app import deposit_answers, official_pages, page_alerts, site_history, store
 from app import tochka_grid as grid
 from qa import editions
 
@@ -96,6 +97,35 @@ def observe(state, page, step):
     return notices
 
 
+def full_terms(page, tabs):
+    state = store.defaults({})
+    at = datetime.fromisoformat("2026-12-31T02:11:09+03:00")
+    stamp = at.isoformat()
+    refs = official_pages.merge(state, "tochka", [page], stamp, "grid")
+    state["checks"]["tochka"] = dict(
+        date=stamp,
+        captureId="grid",
+        pageIds=refs,
+        attempts=[dict(PROFILE, state="ok", at=stamp)],
+    )
+    count = 0
+    for i, (_, plan, bands) in enumerate(grid.TABS[:2]):
+        for days in range(1, 366):
+            question = f"Точка, какая ставка по «{plan}» на {days} дн.?"
+            answer, ref = deposit_answers.answer(state, "tochka", question, at)
+            require(ref and ref["url"] == grid.URL and ref["page"] == refs[0])
+            require(f"«{plan}»" in answer and grid.TABS[1 - i][1] + "»" not in answer)
+            if i == 1 and days == 1:
+                require("ставка не указана" in answer and "%" not in answer)
+            else:
+                chosen = next(j for j, (a, b) in enumerate(bands) if a <= days <= b)
+                require(
+                    f"— {tabs[i][chosen]} годовых" in answer and answer.count("%") == 1
+                )
+            count += 1
+    return count
+
+
 def run(folder):
     used = set(json.loads(Path(__file__).with_name("tuning_digests.json").read_bytes()))
     require(CALIBRATION in used)
@@ -107,6 +137,7 @@ def run(folder):
     require(len(values) == 12 and "38.52" not in values)
     change = example(html)
     with tempfile.TemporaryDirectory() as root, patch.object(store, "ROOT", Path(root)):
+        questions = full_terms(baseline, tabs)
         for i in range(12):
             # Restore all rows each time. One price changes in all three representations.
             proposal = dict(enumerate(values))
@@ -157,6 +188,7 @@ def run(folder):
         scope="offline",
         eligible=False,
         disagreements=48,
+        termQuestions=questions,
         edits=11,
         automaticExcluded=True,
         swap=2,

@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Context } from "../src/ui";
 import Sites from "../src/SiteChanges";
+import Ask from "../src/Ask";
 import { PublicTerms } from "../src/PlacementDesk";
 import { PagePanel } from "../src/OfficialPages";
 import "../src/styles.css";
@@ -80,7 +81,34 @@ const entry = {
   at: Date.parse(base.first) / 1000,
 };
 const db = { banks: { demo: ["Тестовый банк"] }, history: [] };
-window.fetch = async (r) => {
+window.fetch = async (r, options) => {
+  if (r === "/api/ask" && options.method === "POST") {
+    const { text } = JSON.parse(options.body);
+    const office = text.includes("Иркутске");
+    if (!office && !text.includes("Универсальному+"))
+      throw new Error("unexpected question");
+    return {
+      ok: true,
+      json: async () => ({
+        text: office
+          ? "Иркутск. Учебное время приёма до 20:20. [1]"
+          : "Учебный пример · 30 дней (интервал 14–44 дня). «Универсальный+» — 11,02% годовых. В расчёт дохода и рейтинг не входит. [1]",
+        depositLookup: true,
+        depositBank: "demo",
+        refs: [
+          {
+            n: 1,
+            bank: "demo",
+            url: office ? "https://example.invalid/sheet.pdf" : base.url,
+            title: office ? "Срок подачи заявки" : "Ставки по срокам депозита",
+            date: base.first.slice(0, 10),
+            loc: office ? "Стр. 1" : "На сайте банка",
+            page: office ? undefined : id,
+          },
+        ],
+      }),
+    };
+  }
   const key = String(r).replace("/api/sources/pages/", "");
   if (key === old.previous) {
     return {
@@ -131,20 +159,27 @@ const notice = {
 };
 function Fixture() {
   const [panel, show] = useState(null),
-    [compact, display] = useState(true);
+    [compact, display] = useState(true),
+    [path, navigate] = useState("");
   return (
     <Context.Provider
       value={{
         db,
         show,
         close: () => show(null),
-        go: (s) => display(s !== "history?tab=sites"),
+        go: (s, b) => {
+          if (s === "sources") navigate(s + "/" + b);
+          else display(s !== "history?tab=sites");
+        },
         bankName: (b) => db.banks[b][0],
       }}
     >
       <main style={{ maxWidth: 990, padding: 8 }}>
         {compact ? <Sites compact /> : <Sites />}
         <PublicTerms compact notice={notice} />
+        <button onClick={() => show({ type: "ask" })}>Задать вопрос</button>
+        {path && <p>{path}</p>}
+        {panel?.type === "ask" && <Ask />}
         {panel?.type === "official" && <PagePanel {...panel} />}
       </main>
     </Context.Provider>

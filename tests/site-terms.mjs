@@ -157,6 +157,46 @@ try {
           /такого города нет/,
         );
     }
+    await page.getByRole("button", { name: "Задать вопрос" }).click();
+    await panel.getByRole("button", { name: /Какая ставка у Точки/ }).click();
+    await panel.getByText(/Модель не вызывалась/).waitFor();
+    await panel.getByText(/Учебный пример · 30 дней/).waitFor();
+    assert.equal(
+      await panel
+        .getByRole("link", { name: /Ставки по срокам/ })
+        .getAttribute("href"),
+      "https://example.invalid/demo",
+    );
+    await panel.getByRole("button", { name: "Открыть копию в Радаре" }).click();
+    await grid.waitFor();
+    await panel.getByRole("button", { name: "Закрыть" }).click();
+    await panel.getByText(/Учебный пример · 30 дней/).waitFor();
+    const question = panel.getByPlaceholder("Спросите о тарифах или новостях");
+    await question.fill(
+      "До скольки принимают заявки на депозит Райффайзенбанка в Иркутске?",
+    );
+    await panel.getByText(/Предыдущий ответ на вопрос/).waitFor();
+    await panel.getByRole("button", { name: "Спросить", exact: true }).click();
+    await panel.getByText(/Учебное время приёма/).waitFor();
+    assert.equal(
+      await panel
+        .getByRole("link", { name: /Срок подачи заявки/ })
+        .getAttribute("href"),
+      "https://example.invalid/sheet.pdf",
+    );
+    assert.equal(
+      await panel.getByText(/Открыть копию в Радаре|Предыдущий ответ/).count(),
+      0,
+    );
+    assert.equal(
+      await panel.evaluate((e) => e.scrollWidth > e.clientWidth + 2),
+      false,
+    );
+    await panel
+      .getByRole("button", { name: /Источники и статус проверки/ })
+      .click();
+    await page.getByText("sources/demo").waitFor();
+    assert.equal(await page.locator("dialog").count(), 0);
     assert.deepEqual(issues, []);
     console.log(width, "passed without network");
     await ctx.close();

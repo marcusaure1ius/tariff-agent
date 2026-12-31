@@ -317,16 +317,26 @@ def notice(page):
 
 
 def selection(scenario):
+    return choose(
+        scenario.days,
+        amount=scenario.amount,
+        currency=scenario.currency,
+        promo=scenario.promo,
+        early=scenario.early,
+    )
+
+
+def choose(days, *, amount=None, currency="RUB", promo=False, early=False):
     reasons = []
-    if scenario.currency != "RUB":
+    if currency != "RUB":
         reasons.append("Банк принимает только рубли.")
-    elif not 100_000 <= scenario.amount <= 1_000_000_000:
+    elif amount is not None and not 100_000 <= amount <= 1_000_000_000:
         reasons.append("Сумма выходит за пределы опубликованного диапазона.")
-    if scenario.promo:
+    if promo:
         reasons.append("Для акции нет подтверждённой ставки.")
-    if scenario.early:
+    if early:
         reasons.append("Таблица показывает ставки при возврате в срок.")
-    index = next((i for i, (a, b) in enumerate(BANDS) if a <= scenario.days <= b), None)
+    index = next((i for i, (a, b) in enumerate(BANDS) if a <= days <= b), None)
     if index is None:
         reasons.append("Банк не указал ставку для этого срока.")
     if reasons:

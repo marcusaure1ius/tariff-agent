@@ -123,6 +123,8 @@ def prepare(req: Request, profile):
     if "sites" in primary or "sites" in req.readers:
         candidates.append("sites")
     order = list(dict.fromkeys(t for t in primary + candidates if t in candidates))
+    if not req.readers and tools.table_bank(req, product):
+        order = ["placement", "coverage"]
     if req.readers:
         order = [name for name in req.readers if name in candidates]
         if not order:
@@ -333,6 +335,10 @@ def report(outputs):
                 if lead["tool"] == "coverage" and not lead.get("totalErrors")
                 else lead["items"][0]["analysis"]["action"]
                 if lead["tool"] == "changes" and lead["items"][0].get("analysis")
+                else "Сверьте время по выбранному городу и каналу в таблице банка. Уточните график праздничных дней."
+                if lead.get("depositLookup") == "raif"
+                else "Уточните окончательную ставку в банке перед расчётом дохода."
+                if lead.get("depositLookup") == "tochka"
                 else ACTION[lead["tool"]]
             ),
             sources=len(evidence),

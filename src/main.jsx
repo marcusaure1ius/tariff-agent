@@ -1,13 +1,11 @@
-import Dictation from "./Dictation";
+import Ask from "./Ask";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Inbox, { useInbox } from "./Inbox";
 import TestBuild from "./TestBuild";
 import { PagePanel } from "./OfficialPages";
-import { SiteDraft, SiteCitation } from "./SiteReply";
 import { SectionData } from "./SectionData";
 import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
-import { Input } from "@alfalab/core-components-input";
 import {
   ChartNoAxesCombined,
   RefreshCw,
@@ -15,7 +13,6 @@ import {
   ListChecks,
   Bell,
   MessageSquare,
-  ArrowUp,
   Menu,
   X,
   LogOut,
@@ -28,18 +25,7 @@ import "@alfalab/core-components-vars/border-radius.css";
 import "@alfalab/core-components-vars/gaps.css";
 import "@alfalab/core-components-vars/common.css";
 import "@alfalab/core-components-vars/typography-vars.css";
-import {
-  api,
-  bindAccount,
-  Context,
-  useApp,
-  Btn,
-  Logo,
-  Alfa,
-  Panel,
-  External,
-  money,
-} from "./ui";
+import { api, bindAccount, Context, useApp, Btn, Alfa } from "./ui";
 import { Changes, News, Rate } from "./Overview";
 import { Documents, UploadPanel, DocumentPanel, Mapping } from "./Documents";
 import { Dashboard, Matrix, Manage, Archive, SourceForm } from "./Workspace";
@@ -79,227 +65,6 @@ const AccountPanel = deferred(
   "AccountPanel",
   true,
 );
-
-function Ask({ question = "" }) {
-  const { db, bankName, go, close, show, submit, busy } = useApp();
-  const [voice, talk] = useState(false);
-  const [observedPage, viewPage] = useState(null);
-  const [q, set] = useState(question),
-    [result, answer] = useState(),
-    [loading, wait] = useState(false);
-  async function background() {
-    if (loading || voice || q.trim().length < 2) return;
-    wait(true);
-    try {
-      const row = await api("research", {
-        question: q.trim(),
-        requestId: crypto.randomUUID(),
-      });
-      close();
-      go("research?study=" + row.id);
-    } catch (e) {
-      answer({ text: e.message });
-    } finally {
-      wait(false);
-    }
-  }
-  async function send(text) {
-    if (!text.trim() || loading || voice) return;
-    set(text);
-    wait(true);
-    try {
-      const data = await api("ask", { text });
-      answer({
-        ...data,
-        request: text.trim(),
-        requestId: data.watch
-          ? crypto.getRandomValues(new Uint32Array(4)).join("-")
-          : undefined,
-      });
-    } catch (e) {
-      answer({ text: e.message });
-    } finally {
-      wait(false);
-    }
-  }
-  if (observedPage)
-    return <PagePanel id={observedPage} onDismiss={() => viewPage(null)} />;
-  return (
-    <Panel title="Спросить агента">
-      <small>
-        {result?.siteHistory && result.request === q.trim()
-          ? "Ответ по архиву сайтов на сервере Радара. Модель не вызывалась."
-          : db.model
-            ? "Для части вопросов используется внешняя модель. Используйте только открытые данные."
-            : "Поиск по документам и новостям на этом устройстве"}
-      </small>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(q);
-        }}
-      >
-        <Input
-          block
-          value={q}
-          maxLength={800}
-          onChange={(e) => set(e.target.value)}
-          placeholder="Спросите о тарифах или новостях"
-          rightAddons={
-            <button
-              className="send"
-              disabled={voice || loading || busy}
-              type="submit"
-              aria-label="Спросить"
-            >
-              <ArrowUp size={19} />
-            </button>
-          }
-        />
-      </form>
-      {db.account && (
-        <Dictation
-          max={800}
-          value={q}
-          change={set}
-          disabled={busy || loading}
-          onBusy={talk}
-        />
-      )}
-      {db.account && (
-        <Btn
-          icon={FileSearch}
-          view="outlined"
-          disabled={voice || loading || busy || q.trim().length < 2}
-          onClick={background}
-        >
-          Исследовать в фоне локально
-        </Btn>
-      )}
-      {!loading &&
-        !result &&
-        [
-          "Сравни «Ноль за обслуживание» Альфы и «Простой» Т-Банка для ЮЛ в Москве за месяц с 500 000 ₽ поступлений и 10 внешними платежами.",
-          "Сколько стоит платёж в Т-Банке?",
-          "Какие тарифы изменились?",
-          "Что изменилось на сайте Сбера по депозитам?",
-          "Какие продукты запустили?",
-          "Добавь банк Хлынов https://www.bank-hlynov.ru/business/rko-dlya-biznesa/",
-        ].map((t) => (
-          <button key={t} className="prompt" onClick={() => send(t)}>
-            {t}
-          </button>
-        ))}
-      {loading ? (
-        <small>Ищу данные…</small>
-      ) : (
-        result && (
-          <div>
-            <div className="answer">
-              {result.text
-                .split(/(\*\*[^*]+\*\*)/g)
-                .map((v, i) =>
-                  v.startsWith("**") ? (
-                    <strong key={i}>{v.slice(2, -2)}</strong>
-                  ) : (
-                    v
-                  ),
-                )}
-            </div>
-            {result.proposal && (
-              <div className="sourceProposal">
-                <small>
-                  {
-                    {
-                      page: "Страница тарифов",
-                      press: "Пресс-центр",
-                      catalog: "Каталог",
-                      file: "Сборник",
-                    }[result.proposal.kind]
-                  }
-                </small>
-                <External href={result.proposal.url}>
-                  {result.proposal.url}
-                </External>
-                <div className="flex">
-                  {!db.account || db.account.admin ? (
-                    <Btn
-                      view="primary"
-                      disabled={busy || q.trim() !== result.request}
-                      onClick={async () => {
-                        if (await submit("sources", result.proposal))
-                          answer({
-                            text: "Источник есть в реестре. При следующем обходе агент его проверит.",
-                          });
-                      }}
-                    >
-                      Подтвердить источник
-                    </Btn>
-                  ) : (
-                    <p>Добавить источник может администратор.</p>
-                  )}
-                  <Btn disabled={busy} onClick={() => answer(null)}>
-                    Отменить
-                  </Btn>
-                </div>
-              </div>
-            )}
-            {result.warning && <small>{result.warning}</small>}
-            {result.model && (
-              <small>
-                {result.model}
-                {result.tokens ? " · учтено токенов " + result.tokens : ""}
-              </small>
-            )}
-            {result.refs?.map((r) => (
-              <p className="citation" key={r.n}>
-                <External href={r.url}>
-                  [{r.n}] {r.bank && db.banks[r.bank] ? bankName(r.bank) : ""}{" "}
-                  {r.title}
-                  {r.loc && " · " + r.loc} {r.date}
-                </External>
-                {result.siteHistory && (
-                  <SiteCitation record={r} onOpen={viewPage} />
-                )}
-              </p>
-            ))}
-            {db.account && result.siteHistory && result.watch && (
-              <SiteDraft
-                key={result.requestId}
-                result={result}
-                disabled={
-                  voice || busy || loading || result.request !== q.trim()
-                }
-              />
-            )}
-            {result.rows?.map((r, i) => (
-              <button
-                className="line flex"
-                key={i}
-                onClick={() => show({ type: "rate", row: r })}
-              >
-                <Logo bank={r.bank} />
-                <span className="grow">
-                  {bankName(r.bank)} · {r.plan}
-                  <small>{db.services[r.service][0]}</small>
-                </span>
-                <b>
-                  {r.before !== undefined && money(r.before, r.service) + " → "}
-                  {money(r.amount, r.service)}
-                </b>
-              </button>
-            ))}
-            {result.news?.map((n, i) => (
-              <p key={i}>
-                {n.url ? <External href={n.url}>{n.title}</External> : n.title}
-              </p>
-            ))}
-          </div>
-        )
-      )}
-    </Panel>
-  );
-}
 
 const pages = {
   overview: ["Обзор", Dashboard],

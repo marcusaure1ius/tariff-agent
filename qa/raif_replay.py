@@ -13,7 +13,14 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from app import fingerprints, official_pages, placements, raif_deposits, store
+from app import (
+    deposit_answers,
+    fingerprints,
+    official_pages,
+    placements,
+    raif_deposits,
+    store,
+)
 from app.capture_contract import identity
 from app.documents import read_file
 from app.raif_register import REGISTER, RULES, TIMES
@@ -128,10 +135,19 @@ def run(folder):
             ("Самара", "15:00", "19:00"),
         ):
             require(hours[city] == (paper, digital))
+        for city, (paper, digital) in hours.items():
+            q = f"До скольки подать заявку на депозит в Райфе? Город {city}"
+            answer, ref = deposit_answers.answer(state, "raif", q, AT)
+            require(ref and ref["url"] == TIMES and ref["loc"] == "Стр. 1")
+            require(
+                city in answer
+                and f"На бумаге до {paper}, через Банк-Клиент до {digital}" in answer
+            )
         for i in range(3):
             test = deepcopy(state)
             test["checks"]["raif"]["attempts"][i]["state"] = "error"
             result = compare(test)
+            require(deposit_answers.answer(test, "raif", q, AT)[1] is None)
             if i == 1:
                 require(len(result) == 1 and "submissionTimes" not in result[0])
             else:
@@ -148,6 +164,7 @@ def run(folder):
         eligible=False,
         publications=3,
         cities=len(hours),
+        cityQuestions=len(hours),
         verifiedColumns=len(groups),
         failuresChecked=5,
     )

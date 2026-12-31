@@ -1174,7 +1174,7 @@ class Query(BaseModel):
 @app.post("/api/ask")
 def ask(q: Query):
     # Proposals and source URLs stay on the explicit, local confirmation path.
-    if research_tools.wants_sites(q.text):
+    if research_tools.wants_sites(q.text) or research_tools.deposit_bank(q.text):
         return (
             agent_service.call("ask", q)
             if os.getenv("RADAR_AGENT_URL")
