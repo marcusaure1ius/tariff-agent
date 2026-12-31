@@ -139,6 +139,37 @@ const fixture = async (width, height, pending = false) => {
     incidents: technical.sweep.incidents,
   };
   if (pending) technical.statuses.runtime_load = "missing";
+  const names = [
+    "runtime_load",
+    "db_restore",
+    "collector_rollback",
+    "unit",
+    "agent",
+    "integration",
+    "regression",
+    "github_actions",
+    "early_effect",
+    "news_as_rate",
+    "wrong_unit",
+    "wrong_product",
+    "wrong_region",
+    "revoked_access",
+    ...products.flatMap((p) =>
+      ["calculations", "playwright", "browser_use"].map((t) => p + "." + t),
+    ),
+  ];
+  const separate = pending && width === 320;
+  technical.installed = {
+    revision: (separate ? "b" : "a").repeat(40),
+    statuses: {
+      ...per(names, () => "pass"),
+      runtime_load: "missing",
+      "deposit.calculations": "missing",
+      "tax.calculations": "fail",
+      "overnight.calculations": "skip",
+      "savings.calculations": "missing",
+    },
+  };
   const test = await browser.newPage({ viewport: { width, height } });
   test.setDefaultTimeout(3500);
   test.on("pageerror", (e) => errors.push(e.message));
@@ -152,7 +183,29 @@ const fixture = async (width, height, pending = false) => {
     );
     const installed = test.locator(".technical .stageBuild");
     assert.match(await installed.innerText(), /На тесте 1\.0\.0-dev/);
-    assert.equal(await installed.locator(".runError").count(), pending ? 1 : 0);
+    assert.equal(
+      await installed.locator(".runError").count(),
+      pending && !separate ? 1 : 0,
+    );
+    const second = installed.locator(".installedChecks");
+    assert.equal(await second.count(), separate ? 1 : 0);
+    if (separate) {
+      assert.equal(await second.locator("summary b").innerText(), "24 / 29");
+      assert.equal(
+        await test.locator(".technical .score").innerText(),
+        "0 / 29",
+      );
+      await second.locator("summary").click();
+      assert.equal(await second.locator("li:visible").count(), 5);
+      assert.match(await second.innerText(), /Ошибка.+1/);
+      assert.match(await second.innerText(), /Нет отчёта · 3/);
+      assert.match(await second.innerText(), /Пропущено · 1/);
+      assert.match(await second.innerText(), /Копилки · Расчёт/);
+      assert.ok(
+        await installed.evaluate((n) => n.scrollWidth <= n.clientWidth + 1),
+      );
+      await second.locator("summary").click();
+    }
     assert.equal(
       await installed.locator("a").innerText(),
       data.github.deployment.commit + " ↗",
@@ -313,12 +366,12 @@ try {
         (await tech.locator(".grade.ok").count()) + " / 29",
       );
       assert.equal(await tech.locator("tbody tr").count(), 5);
-      await tech.locator("summary").first().click();
+      await tech.locator('[data-rel="technical-0"] summary').click();
       assert.equal(
         await tech.locator("details[open] .line:visible").count(),
         5,
       );
-      await tech.locator("summary").first().click();
+      await tech.locator('[data-rel="technical-0"] summary').click();
     }
     const trial = page.locator(".monitoring");
     if (await trial.count()) {
@@ -382,12 +435,12 @@ try {
             (await tech.locator(".grade.ok").count()) + " / 29",
           );
           assert.equal(await tech.locator("tbody tr").count(), 5);
-          await tech.locator("summary").first().click();
+          await tech.locator('[data-rel="technical-0"] summary').click();
           assert.equal(
             await tech.locator("details[open] .line:visible").count(),
             5,
           );
-          await tech.locator("summary").first().click();
+          await tech.locator('[data-rel="technical-0"] summary').click();
         }
         if (process.env.PREVIEW)
           await page.screenshot({

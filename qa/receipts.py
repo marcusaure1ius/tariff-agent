@@ -320,6 +320,59 @@ def summary(folder, revision):
     )
 
 
+def status_map(folder, revision):
+    verified = release.checks(folder)
+    return {
+        key: event["outcome"]
+        if (event := verified.get(key)) and event["revision"] == revision
+        else "missing"
+        for key in sorted(quality.SUITES | quality.CRITICAL)
+    }
+
+
+def deployed_status(prefix, revision, folder):
+    """Optional local comparison only. Never copy evidence across builds."""
+    reports = ROOT / ".local" / "reports"
+    if (
+        not isinstance(prefix, str)
+        or not re.fullmatch(r"[a-f0-9]{12}", prefix)
+        or revision.startswith(prefix)
+        or folder != reports / revision / "checks"
+    ):
+        return None
+    try:
+        if reports.resolve() != reports.absolute():
+            return None
+        candidates = [
+            p
+            for p in reports.glob(prefix + "*")
+            if re.fullmatch(r"[0-9a-f]{40}", p.name)
+        ]
+        if len(candidates) != 1:
+            return None
+        stage = candidates[0]
+        checks = stage / "checks"
+        if checks.resolve() != checks.absolute() or not checks.is_dir():
+            return None
+        if any(f.is_symlink() or not f.is_file() for f in checks.glob("*.json")):
+            return None
+        statuses = status_map(checks, stage.name)
+        if all(s == "missing" for s in statuses.values()):
+            return None
+        return dict(revision=stage.name, statuses=statuses)
+    except (
+        ValueError,
+        RuntimeError,
+        OSError,
+        AttributeError,
+        TypeError,
+        KeyError,
+        IndexError,
+    ):
+        # A damaged historical report cannot alter an independent run.
+        return None
+
+
 def publish(folder, revision):
     """Project only known statuses and verified aggregate statistics to the board."""
     from planning import board
@@ -327,14 +380,7 @@ def publish(folder, revision):
 
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise ValueError("Нужен идентификатор сборки")
-    verified = release.checks(folder)
-    statuses = {}
-    for key in sorted(quality.SUITES | quality.CRITICAL):
-        event = verified.get(key)
-        if not event or event["revision"] != revision:
-            statuses[key] = "missing"
-        else:
-            statuses[key] = event["outcome"]
+    statuses = status_map(folder, revision)
     snapshot = dict(
         revision=revision,
         at=board.now(),
@@ -351,6 +397,12 @@ def publish(folder, revision):
 
         if pending := local_progress(folder, revision):
             snapshot["sweepProgress"] = pending
+    cached = board.read(board.CACHE) if board.CACHE.exists() else {}
+    installed = cached.get("deployment")
+    if isinstance(installed, dict):
+        stage = deployed_status(installed.get("commit"), revision, folder)
+        if stage:
+            snapshot["installed"] = stage
     board.technical_state(snapshot)
 
 

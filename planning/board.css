@@ -1109,8 +1109,39 @@ details[open][data-rel="past-checks"] > summary::before,
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.stageBuild a,
+.technical .source a {
+  white-space: nowrap;
+}
 .stageBuild p {
   margin: 3px 0;
+}
+.technical .installedChecks {
+  border: 0;
+  font-size: 13px;
+  padding: 0;
+}
+.technical .installedChecks summary {
+  min-height: 32px;
+  gap: 6px;
+  padding: 4px 0;
+  color: #155969;
+}
+.technical .installedChecks summary b {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: inherit;
+}
+.installedChecks ul {
+  padding-left: 18px;
+  margin: 4px 0 8px;
+  line-height: 1.5;
+}
+.installedChecks > p {
+  color: var(--dim);
+}
+.technical .installedChecks[open] {
+  padding-bottom: 6px;
 }
 .stageBuild .runError {
   color: #ab392d;

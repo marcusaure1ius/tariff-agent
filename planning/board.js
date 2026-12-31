@@ -287,7 +287,63 @@ function quality() {
  <div class="qaColumns"><div>${independentPanel(q)}<section class="panel decision"><h2>Решение о выпуске</h2><p>Выпуск требует всех технических проверок, независимой оценки и личного подтверждения владельца.</p><button class="link" data-id="REL-001">Критерии выпуска ${icon("arrow")}</button></section></div>${technicalPanel()}</div></div>`;
 }
 
-function deploymentStamp(revision) {
+function installedPanel(state, checks) {
+  const prefix = data.github?.deployment?.commit;
+  const stage = state.installed;
+  if (
+    !stage ||
+    typeof prefix !== "string" ||
+    typeof stage.revision !== "string" ||
+    !/^[a-f0-9]{12}$/.test(prefix) ||
+    !/^[a-f0-9]{40}$/.test(stage.revision || "") ||
+    !stage.revision.startsWith(prefix) ||
+    state.revision.startsWith(prefix) ||
+    !stage.statuses
+  )
+    return "";
+  const keys = Object.keys(checks);
+  if (
+    keys.some(
+      (k) => !["pass", "fail", "skip", "missing"].includes(stage.statuses[k]),
+    )
+  )
+    return "";
+  const left = keys.filter((k) => stage.statuses[k] !== "pass");
+  const total = keys.length - left.length;
+  const rows = [
+    ["fail", "Ошибка или прерванный запуск"],
+    ["skip", "Пропущено"],
+    ["missing", "Нет отчёта"],
+  ]
+    .map(([value, label]) => {
+      const names = left
+        .filter((k) => stage.statuses[k] === value)
+        .map((k) => checks[k]);
+      return names.length
+        ? "<div><b>" +
+            label +
+            " · " +
+            names.length +
+            "</b><ul>" +
+            names.map((t) => "<li>" + esc(t) + "</li>").join("") +
+            "</ul></div>"
+        : "";
+    })
+    .join("");
+  return (
+    '<details class="installedChecks" data-rel="stage-' +
+    prefix +
+    '"><summary>На стенде пройдено <b>' +
+    total +
+    " / " +
+    keys.length +
+    "</b></summary>" +
+    (rows ||
+      "<p>Все технические проверки этой сборки пройдены. Независимая оценка и решение о выпуске учитываются отдельно.</p>") +
+    "<p>Результаты относятся к версии на стенде. Для другой сборки проверки выполняются заново.</p></details>"
+  );
+}
+function deploymentStamp(revision, comparison = "") {
   const b = data.github?.deployment;
   if (
     !b ||
@@ -302,8 +358,8 @@ function deploymentStamp(revision) {
   const mismatch = revision && !revision.startsWith(b.commit);
   return `<div class="stageBuild">
     <p>На тесте <b>${esc(b.version)}</b> · ${link("/commit/" + b.commit, b.commit)}</p>
-    <p class="source">Последняя проверка стенда · ${esc(date(b.at))}</p>
-    ${mismatch ? '<p class="runError">Проверки ниже относятся к другой сборке.</p>' : ""}
+    <p class="source">Сверка версии · ${esc(date(b.at))}</p>
+    ${mismatch ? comparison || '<p class="runError">Проверки для сборки на стенде не найдены. Выше показаны результаты ветки разработки.</p>' : ""}
   </div>`;
 }
 function technicalPanel() {
@@ -362,12 +418,18 @@ function technicalPanel() {
       : ["pending", "—", "Нет отчёта этой сборки"];
     return `<span class="grade ${kind}" title="${description}" aria-label="${description}">${text}</span>`;
   };
-  const version = state.revision.slice(0, 7);
+  const catalog = Object.assign({}, ...Object.values(groups));
+  for (const [key, label] of Object.entries(products)) {
+    for (const [mode, test] of Object.entries(columns)) {
+      catalog[key + "." + mode] = label + " · " + test;
+    }
+  }
+  const comparison = installedPanel(state, catalog);
+  const version = state.revision.slice(0, 12);
   const complete = passed(names);
   return `<section class="panel technical" aria-label="Техническая приёмка">
-    <div class="split"><h2>Технические проверки</h2><b class="score">${complete} / ${names.length}</b></div>
-    ${deploymentStamp(state.revision)}
-    <p class="source">Проверяемая сборка ${link("/commit/" + state.revision, version)} · ${esc(date(state.at))}</p>
+    <div class="split"><h2>${comparison ? "Проверки ветки" : "Технические проверки"}</h2><b class="score">${complete} / ${names.length}</b></div>
+    <p class="source">Сборка ${link("/commit/" + state.revision, version)} · ${esc(date(state.at))}</p>
     <div class="progress" aria-hidden="true"><span style="width:${(100 * complete) / names.length}%"></span></div>
     <table><thead><tr><th scope="col">Продукт</th>${Object.values(columns)
       .map((label) => `<th scope="col">${label}</th>`)
@@ -396,6 +458,7 @@ function technicalPanel() {
       .join("")}
     ${sweepDetails(state) || sweepProgress(state)}
     <p class="source">Прочерк означает, что для этой сборки нет отчёта. Для выпуска нужны независимая оценка по пяти направлениям и решение владельца.</p>
+    ${deploymentStamp(state.revision, comparison)}
     ${view === "overview" ? `<button class="link" data-view="quality">Покрытие и качество ${icon("arrow")}</button>` : ""}
   </section>`;
 }
