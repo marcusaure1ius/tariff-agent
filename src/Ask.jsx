@@ -117,6 +117,7 @@ export default function Ask({ question = "" }) {
           "Какая ставка по «айДепозиту» УБРиР на 750 тыс. ₽ на 30 дней?",
           "До скольки принимают заявки на депозит Райффайзенбанка в Иркутске?",
           "Как работает налоговая копилка Точки?",
+          "Сравни редакции по накопительному счёту ПСБ с 11.01.2027 при остатке 1 млн ₽",
           "Какие продукты запустили?",
           "Добавь банк Хлынов https://www.bank-hlynov.ru/business/rko-dlya-biznesa/",
         ].map((t) => (
@@ -235,15 +236,17 @@ export default function Ask({ question = "" }) {
                 Источники и статус проверки · {bankName(sourceBank)}
               </button>
             )}
-            {db.account && result.siteHistory && result.watch && (
-              <SiteDraft
-                key={result.requestId}
-                result={result}
-                disabled={
-                  voice || busy || loading || result.request !== q.trim()
-                }
-              />
-            )}
+            {db.account &&
+              (result.siteHistory || result.editionComparison) &&
+              result.watch && (
+                <SiteDraft
+                  key={result.requestId}
+                  result={result}
+                  disabled={
+                    voice || busy || loading || result.request !== q.trim()
+                  }
+                />
+              )}
             {result.rows?.map((r, i) => (
               <button
                 className="line flex"

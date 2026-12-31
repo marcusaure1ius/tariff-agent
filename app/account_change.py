@@ -1,8 +1,11 @@
 """Official changes to business account schedules, with both editions as evidence."""
 
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
+from typing import Literal
+
+from pydantic import Field, model_validator
 
 from . import (
     account_answers,
@@ -15,6 +18,9 @@ from . import (
 from . import account_editions as ed
 from .balance_inputs import amount_label, numbers
 from .deposit_answers import normal
+from .fingerprints import digest
+from .model_gateway import Strict
+from .savings import Amount
 
 EXCLUDE = re.compile(
     r"://|www\.|новост|market\s*watch|пресс[- ]релиз|сми\b|анонс|по рынку|конкурент|выгодн|лучше|"
@@ -167,49 +173,158 @@ def compare(group, index):
     return f"• {name} — {detail}."
 
 
-def answer(state, bank, question, now):
-    if intent(question, [bank]) != bank or not bank:
-        return "Уточните банк и накопительный счёт.", []
+def options():
+    return {
+        bank: dict(
+            effective=day.isoformat(),
+            packages=list(delo_balance.PACKAGES) if bank == "delo" else [],
+            bounds=list(psb_balance.BOUNDS) if bank == "psb" else [50000000],
+            scope=ed.SCOPE[bank],
+        )
+        for bank, day in ed.START.items()
+    }
+
+
+class Clarify(ValueError):
+    """Public guidance on an unsupported date, scope or balance."""
+
+
+class Selection(Strict):
+    """An explicit pair of public schedules. No duration or estimated yield."""
+
+    bank: Literal["psb", "delo"]
+    effective: date
+    amount: Amount | None = None
+    package: str | None = Field(default=None, max_length=32)
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if self.effective != ed.START[self.bank]:
+            raise ValueError("Уточните дату перехода на новую редакцию.")
+        if self.package is not None and (
+            self.bank != "delo" or self.package not in delo_balance.PACKAGES
+        ):
+            raise ValueError(PACKAGE)
+        if self.amount is not None and self.amount <= 0:
+            raise ValueError(AMOUNT)
+        try:
+            band(self.bank, self.amount)
+        except ValueError:
+            raise ValueError(
+                f"Ровно {amount_label(self.amount)} — граница диапазонов. Применимую ставку нужно уточнить у банка."
+            ) from None
+        return self
+
+    def scope(self, request):
+        if (
+            request.product != "savings"
+            or request.banks != [self.bank]
+            or any(
+                (
+                    request.scenario,
+                    request.query,
+                    request.fee,
+                    request.area,
+                    request.segment,
+                    request.portfolio,
+                    request.published,
+                    request.group,
+                    request.market,
+                    request.page,
+                )
+            )
+        ):
+            raise ValueError(
+                "Выберите редакции одного банка без дополнительных фильтров."
+            )
+
+    def title(self):
+        name = "ПСБ" if self.bank == "psb" else "Делобанк"
+        label = f"{name} · редакция с {self.effective:%d.%m.%Y}"
+        if self.package:
+            label += f" · {self.package}"
+        return label + (
+            " · " + amount_label(self.amount)
+            if self.amount is not None
+            else " · все остатки"
+        )
+
+    def draft(self):
+        return dict(
+            title=self.title(),
+            goal="Отслеживай переход на новую редакцию по накопительному счёту. "
+            + self.title()
+            + ".",
+            banks=[self.bank],
+            products=["savings"],
+            sources=["placement"],
+            edition=self.model_dump(mode="json"),
+            when=dict(kind="event", interval=60),
+            condition=dict(kind="changed"),
+            steps=1,
+            model=False,
+            notify="auto",
+        )
+
+
+def select(bank, question, today):
+    if not bank or intent(question, [bank]) != bank:
+        raise Clarify("Уточните банк и накопительный счёт.")
     q = normal(question)
     start = ed.START[bank]
-    now = now.astimezone(store.TZ)
     if RETAIL.search(q):
-        return (
-            "Сравнение относится к счетам бизнеса. Для частных лиц нужна отдельная проверка.",
-            [],
+        raise Clarify(
+            "Сравнение относится к счетам бизнеса. Для частных лиц нужна отдельная проверка."
         )
     if balance_answers.FOREIGN.search(q):
-        return "Сравнить можно только условия в рублях.", []
+        raise Clarify("Сравнить можно только условия в рублях.")
     if account_answers.OTHER_BASIS.search(q) or NOT_BASE.search(q):
-        return BASIS, []
+        raise Clarify(BASIS)
     try:
-        q = strip_day(q, start, now.date())
+        q = strip_day(q, start, today)
     except ValueError:
-        return (
-            f"Доступно сравнение двух редакций на {start:%d.%m.%Y}. Уточните дату смены условий.",
-            [],
-        )
+        raise Clarify(
+            f"Доступно сравнение двух редакций на {start:%d.%m.%Y}. Уточните дату смены условий."
+        ) from None
     try:
         amount, share = numbers(q)
-        if share is not None:
-            return BASIS, []
     except ValueError:
-        return AMOUNT, []
-    try:
-        index = band(bank, amount)
-    except ValueError:
-        return (
-            f"Ровно {amount_label(amount)} — граница диапазонов. Применимую ставку нужно уточнить у банка.",
-            [],
-        )
+        raise Clarify(AMOUNT) from None
+    if share is not None:
+        raise Clarify(BASIS)
     try:
         package = select_package(q) if bank == "delo" else None
     except ValueError:
-        return PACKAGE, []
+        raise Clarify(PACKAGE) from None
+    try:
+        return Selection(bank=bank, effective=start, amount=amount, package=package)
+    except ValueError:
+        raise Clarify(
+            f"Ровно {amount_label(amount)} — граница диапазонов. Применимую ставку нужно уточнить у банка."
+        ) from None
+
+
+def answer(state, bank, question, now):
+    try:
+        choice = select(bank, question, now.astimezone(store.TZ).date())
+    except Clarify as error:
+        return str(error), []
+    return resolve(state, choice, now)[:2]
+
+
+def resolve(state, choice, now):
+    bank, start, amount, package = (
+        choice.bank,
+        choice.effective,
+        choice.amount,
+        choice.package,
+    )
+    now = now.astimezone(store.TZ)
+    index = band(bank, amount)
     try:
         groups, refs, at = read(state, bank, now)
     except (*ed.INVALID, OverflowError):
-        return MISSING, []
+        return MISSING, [], None
     published = now.date() < start
     phase = (
         "Банк опубликовал будущие условия"
@@ -223,10 +338,25 @@ def answer(state, bank, question, now):
     label = "Базовые годовые ставки"
     if amount is not None:
         label += f" для остатка {amount_label(amount)}"
-    lines = [compare(g, index) for g in groups if not package or g["name"] == package]
+    selected = [g for g in groups if not package or g["name"] == package]
+    lines = [compare(g, index) for g in selected]
     scope = ed.SCOPE[bank]
     if index is None:
         scope += " Укажите точный остаток, чтобы увидеть ставки до и после."
-    return "\n\n".join(
-        (title, f"{label} [1] → [2]\n" + "\n".join(lines), scope, check)
-    ), refs
+    text = "\n\n".join((title, f"{label} [1] → [2]\n" + "\n".join(lines), scope, check))
+    # A re-download can update the timestamp or the formatting of either
+    # handbook. Only the selected rows and the calendar phase matter here.
+    cells = [
+        row
+        for g in selected
+        for i, row in enumerate(g["rows"])
+        if index is None or index == i
+    ]
+    signal = dict(
+        choice=choice.model_dump(mode="json"),
+        phase="published" if published else "effective",
+        prices=digest([(cell["before"], cell["after"]) for cell in cells]),
+        changed=sum(cell["changed"] for cell in cells),
+        total=len(cells),
+    )
+    return text, refs, signal

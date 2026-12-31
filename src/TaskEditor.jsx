@@ -10,6 +10,12 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { Btn, useApp } from "./ui";
+import EditionFields, {
+  amountOf,
+  editionLabel,
+  editionGoal,
+  editionError,
+} from "./EditionFields";
 
 export const products = {
   rko: "РКО",
@@ -161,6 +167,28 @@ export function initial(goal = "") {
   };
 }
 
+export function editionTemplate(options) {
+  const bank = Object.keys(options)[0];
+  const edition = {
+    bank,
+    effective: options[bank].effective,
+    amount: null,
+    package: null,
+  };
+  const task = initial(editionGoal(edition));
+  return {
+    ...task,
+    title: editionLabel(edition),
+    edition,
+    products: ["savings"],
+    banks: [bank],
+    sources: ["placement"],
+    steps: 1,
+    when: { ...task.when, kind: "event" },
+    condition: { kind: "changed" },
+  };
+}
+
 function Menu({ label, value, choices, onChange, ...rest }) {
   return (
     <label>
@@ -211,6 +239,7 @@ export default function TaskEditor({
   team,
   list,
   groups: loadedGroups,
+  editions = {},
   busy,
   save,
   cancel,
@@ -255,17 +284,20 @@ export default function TaskEditor({
       )
     : bankNames;
   const watching = metricOf(c?.kind);
-  const watchError = !watching
-    ? ""
-    : !targets[c.bank]
-      ? "Укажите, за каким банком из выборки следить."
-      : rankOf(c.kind) && Object.keys(targets).length <= Number(c.threshold)
-        ? "В сравнении должно быть больше банков, чем мест в топе."
-        : rankOf(c.kind) && value.portfolio
-          ? ""
-          : value.products.length !== 1 || value.products[0] === "rko"
-            ? "Для наблюдения за ставкой или доходом выберите один продукт накоплений. По РКО можно следить за местом в рейтинге расходов."
-            : "";
+  const editionProblem = editionError(value.edition, editions);
+  const watchError =
+    editionProblem ||
+    (!watching
+      ? ""
+      : !targets[c.bank]
+        ? "Укажите, за каким банком из выборки следить."
+        : rankOf(c.kind) && Object.keys(targets).length <= Number(c.threshold)
+          ? "В сравнении должно быть больше банков, чем мест в топе."
+          : rankOf(c.kind) && value.portfolio
+            ? ""
+            : value.products.length !== 1 || value.products[0] === "rko"
+              ? "Для наблюдения за ставкой или доходом выберите один продукт накоплений. По РКО можно следить за местом в рейтинге расходов."
+              : "");
   const unclearCondition =
     c?.kind === "changed" &&
     /(?:выпадет из|выйдет из|входит в|перестанет входить|войд[её]т в|тройк|пят[её]рк|выше|ниже|больше|меньше|превысит|если.+%|топ[- ]?\d)/iu.test(
@@ -323,6 +355,14 @@ export default function TaskEditor({
       steps: Number(value.steps),
       tokens: Number(value.tokens),
       terms: { ...t, days: Number(t.days) },
+      ...(value.edition
+        ? {
+            edition: {
+              ...value.edition,
+              amount: amountOf(value.edition.amount) || null,
+            },
+          }
+        : {}),
       when: { ...w, interval: Number(w.interval) },
     };
     save({
@@ -410,6 +450,26 @@ export default function TaskEditor({
         onBusy={talk}
         disabled={busy}
       />
+      {value.edition && (
+        <EditionFields
+          edition={value.edition}
+          options={editions}
+          names={bankNames}
+          error={editionProblem}
+          change={(edition) => {
+            set({
+              edition,
+              banks: [edition.bank],
+              ...(value.title === editionLabel(value.edition)
+                ? { title: editionLabel(edition) }
+                : {}),
+              ...(value.goal === editionGoal(value.edition)
+                ? { goal: editionGoal(edition) }
+                : {}),
+            });
+          }}
+        />
+      )}
       {unclearCondition && (
         <div className="rsNote">
           <p role="status">
@@ -529,7 +589,7 @@ export default function TaskEditor({
               })
             }
           />
-          {c && (
+          {c && !value.edition && (
             <>
               <Menu
                 label="Условие"
@@ -664,25 +724,26 @@ export default function TaskEditor({
               )}
             </>
           )}
-          {(browser || value.page || c?.kind.startsWith("page_")) && (
-            <label className="taskWide">
-              Открытая страница для анализа
-              <input
-                type="url"
-                inputMode="url"
-                placeholder="https://example.org/business/"
-                maxLength={500}
-                required={c?.kind.startsWith("page_")}
-                value={value.page || ""}
-                onChange={(e) => set({ page: e.target.value })}
-              />
-              <small>
-                {browser
-                  ? "Прямая ссылка HTTPS без параметров. Радар прочитает текст страницы после подтверждения. Уточнить фразу можно в источниках."
-                  : "Для чтения внешней страницы нужен доступ к браузеру."}
-              </small>
-            </label>
-          )}
+          {!value.edition &&
+            (browser || value.page || c?.kind.startsWith("page_")) && (
+              <label className="taskWide">
+                Открытая страница для анализа
+                <input
+                  type="url"
+                  inputMode="url"
+                  placeholder="https://example.org/business/"
+                  maxLength={500}
+                  required={c?.kind.startsWith("page_")}
+                  value={value.page || ""}
+                  onChange={(e) => set({ page: e.target.value })}
+                />
+                <small>
+                  {browser
+                    ? "Прямая ссылка HTTPS без параметров. Радар прочитает текст страницы после подтверждения. Уточнить фразу можно в источниках."
+                    : "Для чтения внешней страницы нужен доступ к браузеру."}
+                </small>
+              </label>
+            )}
         </div>
         {c && (
           <small>
@@ -691,331 +752,342 @@ export default function TaskEditor({
           </small>
         )}
       </fieldset>
-      <fieldset className="taskBlock">
-        <legend>Что сравнивать</legend>
-        <Checks
-          label="Продукты"
-          items={products}
-          selected={value.products}
-          change={(products) =>
-            set({
-              products,
-              ...(products.length === 1 && products[0] === "rko"
-                ? {}
-                : { portfolio: null }),
-            })
-          }
-        />
-        {alternate.error && (
-          <p className="rsError" role="alert">
-            {alternate.error}
-          </p>
-        )}
-        <Menu
-          label="Группа сравнения"
-          choices={{
-            "": "Выбрать вручную или из вопроса",
-            ...(detached
-              ? { saved: value.group + " · сохранённый состав" }
-              : {}),
-            ...Object.fromEntries(
-              groups.map((g) => [g.id, g.name + " · " + g.banks.length]),
-            ),
-          }}
-          value={snapshot?.id || (detached ? "saved" : "")}
-          onChange={(id) => {
-            const next = groups.find((g) => g.id === id);
-            set({ group: next?.name || "", banks: next?.banks || [] });
-          }}
-        />
-        <details className="taskBankList">
-          <summary>
-            <span>
-              {value.banks.length
-                ? "Банки · " + value.banks.map((k) => bankNames[k]).join(", ")
-                : rankOf(c?.kind) || c?.fee
-                  ? "Все банки"
-                  : "Все банки или выбор из вопроса"}
-            </span>
-            <ChevronDown size={16} />
-          </summary>
-          <Checks
-            label="Банки для сравнения"
-            items={bankNames}
-            selected={value.banks}
-            change={(banks) => set({ banks, group: "" })}
-          />
-          <button
-            type="button"
-            className="link"
-            onClick={() => set({ banks: [], group: "" })}
+      {!value.edition && (
+        <>
+          <fieldset className="taskBlock">
+            <legend>Что сравнивать</legend>
+            <Checks
+              label="Продукты"
+              items={products}
+              selected={value.products}
+              change={(products) =>
+                set({
+                  products,
+                  ...(products.length === 1 && products[0] === "rko"
+                    ? {}
+                    : { portfolio: null }),
+                })
+              }
+            />
+            {alternate.error && (
+              <p className="rsError" role="alert">
+                {alternate.error}
+              </p>
+            )}
+            <Menu
+              label="Группа сравнения"
+              choices={{
+                "": "Выбрать вручную или из вопроса",
+                ...(detached
+                  ? { saved: value.group + " · сохранённый состав" }
+                  : {}),
+                ...Object.fromEntries(
+                  groups.map((g) => [g.id, g.name + " · " + g.banks.length]),
+                ),
+              }}
+              value={snapshot?.id || (detached ? "saved" : "")}
+              onChange={(id) => {
+                const next = groups.find((g) => g.id === id);
+                set({ group: next?.name || "", banks: next?.banks || [] });
+              }}
+            />
+            <details className="taskBankList">
+              <summary>
+                <span>
+                  {value.banks.length
+                    ? "Банки · " +
+                      value.banks.map((k) => bankNames[k]).join(", ")
+                    : rankOf(c?.kind) || c?.fee
+                      ? "Все банки"
+                      : "Все банки или выбор из вопроса"}
+                </span>
+                <ChevronDown size={16} />
+              </summary>
+              <Checks
+                label="Банки для сравнения"
+                items={bankNames}
+                selected={value.banks}
+                change={(banks) => set({ banks, group: "" })}
+              />
+              <button
+                type="button"
+                className="link"
+                onClick={() => set({ banks: [], group: "" })}
+              >
+                Сбросить выбор
+              </button>
+            </details>
+            {placement && !sitesOnly(value) && (
+              <div className="taskFields">
+                <label>
+                  Сумма размещения
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={t.amount}
+                    onChange={(e) => terms({ amount: e.target.value })}
+                  />
+                </label>
+                <Menu
+                  label="Валюта"
+                  value={t.currency}
+                  choices={{
+                    RUB: "Рубли",
+                    CNY: "Юани",
+                    USD: "Доллары США",
+                    EUR: "Евро",
+                  }}
+                  onChange={(currency) => terms({ currency })}
+                />
+                {value.products.some(
+                  (x) => x !== "overnight" && x !== "rko",
+                ) && (
+                  <label>
+                    Срок, дней
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      max={730}
+                      step={1}
+                      value={t.days}
+                      onChange={(e) => terms({ days: e.target.value })}
+                    />
+                  </label>
+                )}
+                {currency && (
+                  <label>
+                    В налоговую копилку, %
+                    <input
+                      type="number"
+                      min="0.000001"
+                      max={100}
+                      required
+                      step="0.000001"
+                      value={t.share}
+                      onChange={(e) => terms({ share: e.target.value })}
+                    />
+                  </label>
+                )}
+                <label>
+                  Дата расчёта
+                  <input
+                    type="date"
+                    value={t.start || ""}
+                    onChange={(e) => terms({ start: e.target.value || null })}
+                  />
+                  <small>
+                    По умолчанию день запуска. Для рейтинга нужна текущая дата.
+                  </small>
+                </label>
+                <Menu
+                  label="Тип клиента"
+                  choices={{ ip: "ИП", company: "Компания" }}
+                  value={t.eligible}
+                  onChange={(eligible) => terms({ eligible })}
+                />
+              </div>
+            )}
+            {value.products.includes("overnight") && !sitesOnly(value) && (
+              <small>Базовый срок овернайта всегда один день.</small>
+            )}
+            {value.portfolio && !value.portfolio.terms.region.trim() && (
+              <p role="status">
+                Укажите город или регион для индекса. Для общих условий введите
+                «Россия».
+              </p>
+            )}
+            {value.products.length === 1 && value.products[0] === "rko" && (
+              <PortfolioInput
+                portfolio={value.portfolio}
+                set={(portfolio) =>
+                  set({
+                    portfolio,
+                    area: portfolio?.terms.region || "",
+                    segment: portfolio
+                      ? portfolio.profile.startsWith("ip")
+                        ? "ИП"
+                        : "ЮЛ"
+                      : "",
+                  })
+                }
+              />
+            )}
+            {!value.portfolio &&
+              (!placement || value.products.includes("rko")) && (
+                <div className="taskFields">
+                  <label>
+                    Регион РКО
+                    <input
+                      placeholder="Все регионы"
+                      maxLength={90}
+                      value={value.area}
+                      onChange={(e) => set({ area: e.target.value })}
+                    />
+                  </label>
+                  <Menu
+                    label="Сегмент РКО"
+                    choices={{
+                      "": "Из вопроса или все",
+                      ИП: "ИП",
+                      ЮЛ: "Юридические лица",
+                    }}
+                    value={value.segment}
+                    onChange={(segment) => set({ segment })}
+                  />
+                </div>
+              )}
+            <Menu
+              label="Формат результата"
+              value={value.format}
+              choices={formats}
+              onChange={(format) => set({ format })}
+            />
+          </fieldset>
+          <details
+            className="taskMore"
+            open={!!(seed.missingSkill || seed.missingConnector)}
           >
-            Сбросить выбор
-          </button>
-        </details>
-        {placement && !sitesOnly(value) && (
-          <div className="taskFields">
-            <label>
-              Сумма размещения
-              <input
-                type="number"
-                required
-                min="0.01"
-                step="0.01"
-                value={t.amount}
-                onChange={(e) => terms({ amount: e.target.value })}
-              />
-            </label>
-            <Menu
-              label="Валюта"
-              value={t.currency}
-              choices={{
-                RUB: "Рубли",
-                CNY: "Юани",
-                USD: "Доллары США",
-                EUR: "Евро",
-              }}
-              onChange={(currency) => terms({ currency })}
+            <summary>
+              <SlidersHorizontal size={16} /> Источники и инструменты{" "}
+              <ChevronDown size={16} />
+            </summary>
+            <Checks
+              label="Разрешить только выбранные источники"
+              items={readers}
+              selected={value.sources}
+              change={(sources) => set({ sources })}
             />
-            {value.products.some((x) => x !== "overnight" && x !== "rko") && (
+            <small>
+              Без выбора агент подберёт инструменты по цели. Условие может
+              добавить проверку публикаций или расчёт накоплений.
+            </small>
+            {value.sources.includes("sites") && (
+              <p className="rsNote">
+                Агент сверит архив наблюдений за страницами банков. В поле ниже
+                укажите пакет или услугу.
+                {value.banks.includes("tochka") &&
+                  value.products.includes("deposit") &&
+                  " Для депозитов Точки можно указать название и срок, например «Универсальный+ на 30 дней»."}
+                {value.banks.includes("ubrr") &&
+                  value.products.includes("deposit") &&
+                  " Для УБРиР введите сумму и срок, например «айДепозит 750 тыс. ₽ на 30 дней». На границе сумм отслеживаются оба соседних столбца."}{" "}
+                Срок действия тарифа проверяйте в сборнике.
+              </p>
+            )}
+            <div className="taskFields">
               <label>
-                Срок, дней
+                Фраза в документах, публикациях и изменениях на сайтах
+                <input
+                  maxLength={150}
+                  placeholder="Например, налоговый резерв"
+                  value={value.query}
+                  onChange={(e) => set({ query: e.target.value })}
+                />
+              </label>
+              <label>
+                Шагов на продукт
                 <input
                   type="number"
-                  required
                   min={1}
-                  max={730}
-                  step={1}
-                  value={t.days}
-                  onChange={(e) => terms({ days: e.target.value })}
-                />
-              </label>
-            )}
-            {currency && (
-              <label>
-                В налоговую копилку, %
-                <input
-                  type="number"
-                  min="0.000001"
-                  max={100}
+                  max={6}
                   required
-                  step="0.000001"
-                  value={t.share}
-                  onChange={(e) => terms({ share: e.target.value })}
+                  value={value.steps}
+                  onChange={(e) => set({ steps: e.target.value })}
                 />
               </label>
+              <Menu
+                label="Навык команды"
+                choices={{
+                  "": "Без навыка",
+                  ...Object.fromEntries(
+                    list.skills
+                      .filter(belongs)
+                      .map((x) => [x.id, x.name + " · v" + x.edition]),
+                  ),
+                }}
+                value={value.skill}
+                onChange={(key) => {
+                  const rule = list.skills.find((x) => x.id === key);
+                  set({
+                    skill: key || null,
+                    ...(rule ? { banks: [rule.bank], group: "" } : {}),
+                  });
+                }}
+              />
+              <Menu
+                label="Источник MCP"
+                value={value.connector}
+                choices={{
+                  "": "Без источника",
+                  ...Object.fromEntries(
+                    list.connectors.filter(belongs).map((x) => [x.id, x.name]),
+                  ),
+                }}
+                onChange={(key) =>
+                  set({
+                    connector: key || null,
+                    requireConnector: !!key && value.requireConnector,
+                  })
+                }
+              />
+              {value.connector && (
+                <label className="taskSwitch">
+                  <input
+                    type="checkbox"
+                    checked={value.requireConnector}
+                    onChange={(e) =>
+                      set({ requireConnector: e.target.checked })
+                    }
+                  />{" "}
+                  Остановить при недоступности MCP
+                </label>
+              )}
+              {(browser || value.browser) && (
+                <label className="taskSwitch">
+                  <input
+                    type="checkbox"
+                    checked={value.browser}
+                    onChange={(e) => set({ browser: e.target.checked })}
+                  />{" "}
+                  Искать сборник через Browser Use
+                </label>
+              )}
+              {(models || value.model) && (
+                <label className="taskSwitch">
+                  <input
+                    type="checkbox"
+                    checked={value.model}
+                    onChange={(e) => set({ model: e.target.checked })}
+                  />{" "}
+                  {models || "Модель отключена"}
+                </label>
+              )}
+              {value.model && (
+                <label>
+                  Токенов на продукт
+                  <input
+                    type="number"
+                    min={1}
+                    max={100000}
+                    required
+                    value={value.tokens}
+                    onChange={(e) => set({ tokens: e.target.value })}
+                  />
+                </label>
+              )}
+            </div>
+            {(seed.missingSkill || seed.missingConnector) && (
+              <p role="alert">
+                Один из инструментов недоступен. Проверьте выбор перед
+                сохранением.
+              </p>
             )}
-            <label>
-              Дата расчёта
-              <input
-                type="date"
-                value={t.start || ""}
-                onChange={(e) => terms({ start: e.target.value || null })}
-              />
-              <small>
-                По умолчанию день запуска. Для рейтинга нужна текущая дата.
-              </small>
-            </label>
-            <Menu
-              label="Тип клиента"
-              choices={{ ip: "ИП", company: "Компания" }}
-              value={t.eligible}
-              onChange={(eligible) => terms({ eligible })}
-            />
-          </div>
-        )}
-        {value.products.includes("overnight") && !sitesOnly(value) && (
-          <small>Базовый срок овернайта всегда один день.</small>
-        )}
-        {value.portfolio && !value.portfolio.terms.region.trim() && (
-          <p role="status">
-            Укажите город или регион для индекса. Для общих условий введите
-            «Россия».
-          </p>
-        )}
-        {value.products.length === 1 && value.products[0] === "rko" && (
-          <PortfolioInput
-            portfolio={value.portfolio}
-            set={(portfolio) =>
-              set({
-                portfolio,
-                area: portfolio?.terms.region || "",
-                segment: portfolio
-                  ? portfolio.profile.startsWith("ip")
-                    ? "ИП"
-                    : "ЮЛ"
-                  : "",
-              })
-            }
-          />
-        )}
-        {!value.portfolio && (!placement || value.products.includes("rko")) && (
-          <div className="taskFields">
-            <label>
-              Регион РКО
-              <input
-                placeholder="Все регионы"
-                maxLength={90}
-                value={value.area}
-                onChange={(e) => set({ area: e.target.value })}
-              />
-            </label>
-            <Menu
-              label="Сегмент РКО"
-              choices={{
-                "": "Из вопроса или все",
-                ИП: "ИП",
-                ЮЛ: "Юридические лица",
-              }}
-              value={value.segment}
-              onChange={(segment) => set({ segment })}
-            />
-          </div>
-        )}
-        <Menu
-          label="Формат результата"
-          value={value.format}
-          choices={formats}
-          onChange={(format) => set({ format })}
-        />
-      </fieldset>
-      <details
-        className="taskMore"
-        open={!!(seed.missingSkill || seed.missingConnector)}
-      >
-        <summary>
-          <SlidersHorizontal size={16} /> Источники и инструменты{" "}
-          <ChevronDown size={16} />
-        </summary>
-        <Checks
-          label="Разрешить только выбранные источники"
-          items={readers}
-          selected={value.sources}
-          change={(sources) => set({ sources })}
-        />
-        <small>
-          Без выбора агент подберёт инструменты по цели. Условие может добавить
-          проверку публикаций или расчёт накоплений.
-        </small>
-        {value.sources.includes("sites") && (
-          <p className="rsNote">
-            Агент сверит архив наблюдений за страницами банков. В поле ниже
-            укажите пакет или услугу.
-            {value.banks.includes("tochka") &&
-              value.products.includes("deposit") &&
-              " Для депозитов Точки можно указать название и срок, например «Универсальный+ на 30 дней»."}
-            {value.banks.includes("ubrr") &&
-              value.products.includes("deposit") &&
-              " Для УБРиР введите сумму и срок, например «айДепозит 750 тыс. ₽ на 30 дней». На границе сумм отслеживаются оба соседних столбца."}{" "}
-            Срок действия тарифа проверяйте в сборнике.
-          </p>
-        )}
-        <div className="taskFields">
-          <label>
-            Фраза в документах, публикациях и изменениях на сайтах
-            <input
-              maxLength={150}
-              placeholder="Например, налоговый резерв"
-              value={value.query}
-              onChange={(e) => set({ query: e.target.value })}
-            />
-          </label>
-          <label>
-            Шагов на продукт
-            <input
-              type="number"
-              min={1}
-              max={6}
-              required
-              value={value.steps}
-              onChange={(e) => set({ steps: e.target.value })}
-            />
-          </label>
-          <Menu
-            label="Навык команды"
-            choices={{
-              "": "Без навыка",
-              ...Object.fromEntries(
-                list.skills
-                  .filter(belongs)
-                  .map((x) => [x.id, x.name + " · v" + x.edition]),
-              ),
-            }}
-            value={value.skill}
-            onChange={(key) => {
-              const rule = list.skills.find((x) => x.id === key);
-              set({
-                skill: key || null,
-                ...(rule ? { banks: [rule.bank], group: "" } : {}),
-              });
-            }}
-          />
-          <Menu
-            label="Источник MCP"
-            value={value.connector}
-            choices={{
-              "": "Без источника",
-              ...Object.fromEntries(
-                list.connectors.filter(belongs).map((x) => [x.id, x.name]),
-              ),
-            }}
-            onChange={(key) =>
-              set({
-                connector: key || null,
-                requireConnector: !!key && value.requireConnector,
-              })
-            }
-          />
-          {value.connector && (
-            <label className="taskSwitch">
-              <input
-                type="checkbox"
-                checked={value.requireConnector}
-                onChange={(e) => set({ requireConnector: e.target.checked })}
-              />{" "}
-              Остановить при недоступности MCP
-            </label>
-          )}
-          {(browser || value.browser) && (
-            <label className="taskSwitch">
-              <input
-                type="checkbox"
-                checked={value.browser}
-                onChange={(e) => set({ browser: e.target.checked })}
-              />{" "}
-              Искать сборник через Browser Use
-            </label>
-          )}
-          {(models || value.model) && (
-            <label className="taskSwitch">
-              <input
-                type="checkbox"
-                checked={value.model}
-                onChange={(e) => set({ model: e.target.checked })}
-              />{" "}
-              {models || "Модель отключена"}
-            </label>
-          )}
-          {value.model && (
-            <label>
-              Токенов на продукт
-              <input
-                type="number"
-                min={1}
-                max={100000}
-                required
-                value={value.tokens}
-                onChange={(e) => set({ tokens: e.target.value })}
-              />
-            </label>
-          )}
-        </div>
-        {(seed.missingSkill || seed.missingConnector) && (
-          <p role="alert">
-            Один из инструментов недоступен. Проверьте выбор перед сохранением.
-          </p>
-        )}
-      </details>
+          </details>
+        </>
+      )}
       {value.steps < min && (
         <p className="rsError" role="alert">
           Для всех выбранных источников может потребоваться больше шагов.

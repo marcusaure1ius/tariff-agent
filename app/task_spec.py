@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, field_validator, model_validator
 
 from . import (
+    account_change,
     comparison_groups,
     fee_watch,
     indices,
@@ -156,6 +157,7 @@ class Task(Strict):
     area: str = Field(default="", max_length=90)
     segment: Literal["", "ИП", "ЮЛ"] = ""
     terms: Terms = Field(default_factory=Terms)
+    edition: account_change.Selection | None = None
     portfolio: indices.Window | None = None
     format: Literal["brief", "report", "table"] = "report"
     when: Timing = Field(default_factory=Timing)
@@ -180,6 +182,31 @@ class Task(Strict):
 
     @model_validator(mode="after")
     def coherent(self):
+        if self.edition and (
+            self.banks != [self.edition.bank]
+            or self.sources != ["placement"]
+            or self.products != ["savings"]
+            or self.terms != Terms()
+            or any(
+                (
+                    self.group,
+                    self.query,
+                    self.area,
+                    self.segment,
+                    self.page,
+                    self.portfolio,
+                    self.skill,
+                    self.connector,
+                    self.browser,
+                    self.model,
+                )
+            )
+            or self.condition
+            and (self.condition.kind != "changed" or self.condition.bank)
+        ):
+            raise ValueError(
+                "Для наблюдения за редакцией выберите только один накопительный счёт, без параметров сценария."
+            )
         for items in (self.products, self.banks, self.sources):
             if len(items) != len(set(items)):
                 raise ValueError("Выберите каждый вариант только один раз")
@@ -277,7 +304,7 @@ class Task(Strict):
         )
         for product in self.products or [""]:
             scenario = None
-            if product in sources.DIRECTIONS:
+            if product in sources.DIRECTIONS and not self.edition:
                 scenario = Scenario(
                     product=product,
                     amount=self.terms.amount,
@@ -302,6 +329,7 @@ class Task(Strict):
                 readers=self.required(product),
                 fee=self.condition.fee if self.condition else None,
                 scenario=scenario,
+                edition=self.edition,
                 group=self.group,
                 portfolio=self.portfolio.model_copy(
                     update={
@@ -490,6 +518,36 @@ def interpret(text, now):
         ):
             raise ValueError("Условие не подходит для выбранной группы")
         banks = cohort
+    if (
+        (bank := research_tools.edition_bank(text))
+        and (not products or products == ["savings"])
+        and not group
+        and not area
+        and not page
+        and not portfolio
+        and not bound
+        and not (condition and condition["kind"] != "changed")
+    ):
+        # A handbook date and the execution clock describe different events.
+        # Remove only time expressions already recognized by this draft.
+        clean = q
+        if when.get("clock"):
+            clean = re.sub(
+                r"(?<![\d.])(?:[01]?\d|2[0-3]):[0-5]\d\b|\bв (?:[01]?\d|2[0-3])\s*(?:час\w*(?:\s+[0-5]?\d\s*мин\w*)?|утра|вечера|мск|по москве)\b",
+                " ",
+                clean,
+            )
+        choice = account_change.select(bank, clean, today)
+        draft = choice.draft()
+        if when.get("kind") != "event":
+            # A date in an edition is never an implicit launch date.
+            when.pop("day", None)
+            if not when.get("kind") and when.get("clock"):
+                raise account_change.Clarify(
+                    "Уточните дни проверки или выберите время запуска в редакторе."
+                )
+            draft.update(when=when, condition=condition)
+        return Task(**{**draft, "goal": text})
     quote = re.search(r'[«"]([^»"]{2,150})[»"]', text)
     website = (
         research_tools.wants_sites(q)

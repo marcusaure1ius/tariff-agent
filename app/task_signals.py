@@ -1,9 +1,10 @@
 """Event monitoring compares like-for-like observations. A missing rank is unknown."""
 
+import re
 from collections import defaultdict
 from decimal import Decimal
 
-from . import fee_watch, sources, task_alerts
+from . import account_change, account_editions, fee_watch, sources, task_alerts
 from .fingerprints import digest
 
 
@@ -174,7 +175,90 @@ def site_delta(step, old, known, bank):
     return count, max(len(fresh), count - previous), list(visible), fresh
 
 
+def edition_update(condition, old, steps, expected_choice=None):
+    """Watch one edition only. A missing document never resets the last good pair."""
+    missing = (
+        old,
+        False,
+        "Не удалось сверить обе редакции. Последнее наблюдение сохранено."
+        if old
+        else "Для первой проверки нужны оба сборника.",
+        True,
+    )
+    if len(steps) != 1 or condition.kind != "changed":
+        return missing
+    step = steps[0]
+    signal = step.get("editionSignal")
+    if (
+        not signal
+        or step.get("tool") != "placement"
+        or step.get("unavailable")
+        or step.get("gaps")
+    ):
+        return missing
+    try:
+        choice = account_change.Selection.model_validate(signal["choice"])
+        if expected_choice is not None and choice != expected_choice:
+            return missing
+        bank = choice.bank
+        phase = signal["phase"]
+        prices = signal["prices"]
+        changed, total = signal["changed"], signal["total"]
+        # Two independent links and the exact number of requested rate pairs.
+        expected = (1 if choice.package else len(account_editions.GROUPS[bank])) * (
+            1 if choice.amount is not None else len(account_editions.BANDS[bank])
+        )
+        if not (
+            phase in {"published", "effective"}
+            and step.get("editionComparison") == bank
+            and condition.bank in (None, bank)
+            and step.get("count") == 2
+            and tuple(r["url"] for r in step["items"]) == account_editions.PAIRS[bank]
+            and all(
+                r["bank"] == bank and r["comparable"] is False for r in step["items"]
+            )
+            and isinstance(prices, str)
+            and re.fullmatch("[a-f0-9]{64}", prices)
+            and type(changed) is int
+            and type(total) is int
+            and 0 <= changed <= total == expected
+        ):
+            return missing
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return missing
+    key = digest(
+        [
+            bank,
+            choice.effective.isoformat(),
+            choice.package,
+            format(choice.amount, ".2f") if choice.amount is not None else None,
+        ]
+    )
+    stamp = dict(edition=key, phase=phase, prices=prices)
+    label = choice.title()
+    if not old or old.get("edition") != key:
+        return stamp, False, f"Первое наблюдение. {label}. Обе редакции сверены.", False
+    if old.get("phase") not in ("published", "effective") or not old.get("prices"):
+        return missing
+    activated = old["phase"] == "published" and phase == "effective"
+    if old["phase"] == "effective" and phase == "published":
+        return missing
+    if activated or old["prices"] != prices:
+        reason = (
+            "Переход подтверждён." if activated else "Ставки в сборниках обновлены."
+        )
+        detail = (
+            f"Ставки до и после различаются в {changed} из {total} случаев."
+            if changed
+            else "Базовые ставки совпадают."
+        )
+        return stamp, True, f"{label}. {reason} {detail}", False
+    return stamp, False, "Перехода и изменений базовых ставок нет.", False
+
+
 def evaluate(condition, old, steps):
+    if any("editionSignal" in step for step in steps) or (old and "edition" in old):
+        return edition_update(condition, old, steps)
     if condition.kind in fee_watch.KINDS:
         return fee_watch.observe(condition, old, steps)
     if condition.kind in ("page_minimum", "page_rate"):

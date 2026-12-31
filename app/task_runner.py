@@ -135,7 +135,14 @@ def evaluate(c, row, current, reports, spec):
         )
     baseline = json.loads(current["baseline"]) if current["baseline"] else None
     steps = [o for r in reports for o in r["outputs"]]
-    stamp, alert, message, gap = task_signals.evaluate(spec.condition, baseline, steps)
+    if spec.edition:
+        stamp, alert, message, gap = task_signals.edition_update(
+            spec.condition, baseline, steps, spec.edition
+        )
+    else:
+        stamp, alert, message, gap = task_signals.evaluate(
+            spec.condition, baseline, steps
+        )
     return "partial" if partial or gap else "done", message, alert, stamp
 
 

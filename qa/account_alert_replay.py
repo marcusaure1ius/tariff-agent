@@ -16,8 +16,10 @@ from app import (
     market,
     research_tools,
     store,
+    task_signals,
 )
 from app import account_editions as editions
+from app.task_spec import Task
 from qa.account_replay import inputs, require
 from qa.balance_replay import fixture
 
@@ -123,10 +125,23 @@ def run(folder):
                 visit(start + timedelta(days=1)),
             ]
             questions = 0
+            choice = account_change.select(bank, QUESTIONS[bank], before.date())
+            task = Task.model_validate(choice.draft())
+            baseline = None
+            signals = []
             for step, expected in zip(sequence, [1, 1, 1, 2, 2, 3, 3, 3], strict=True):
                 market.save_check(bank, deepcopy(step))
                 state = store.load()
                 require(len(state["notifications"]) == expected)
+                at = datetime.fromisoformat(step["date"])
+                text, refs, signal = account_change.resolve(state, choice, at)
+                out = research_tools.balance_result(bank, "savings", text, refs, True)
+                out.update(tool="placement", editionSignal=signal)
+                baseline, alarm, _, gap = task_signals.edition_update(
+                    task.condition, baseline, [out], choice
+                )
+                require(gap == (expected == 2))
+                signals.append(alarm)
                 questions += compare(
                     state, bank, datetime.fromisoformat(step["date"]), expected
                 )
@@ -135,6 +150,7 @@ def run(folder):
                     and not state.get("document_events")
                     and not state["news"]
                 )
+            require(signals == [False, False, False, False, False, True, False, False])
             verified = account_archive.verify(state)
             require(
                 verified
@@ -169,6 +185,7 @@ def run(folder):
                 require(changes == [0, 0, 0] and "совпали" in feed[0]["body"])
             result[bank] = dict(
                 questions=questions,
+                alerts=sum(signals),
                 calls=len(sequence),
                 checks=len(state["check_history"]),
                 notices=len(feed),

@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from . import exchange, fee_watch, indices
+from . import account_change, exchange, fee_watch, indices
 from . import model_gateway as gateway
 from . import research_tools as tools
 from .public_http import RemoteFailure
@@ -31,6 +31,7 @@ class Request(gateway.Strict):
     scenario: Scenario | None = None
     portfolio: indices.Window | None = None
     fee: fee_watch.Selection | None = None
+    edition: account_change.Selection | None = None
     published: exchange.Published | None = None
     group: str = Field(default="", max_length=90)
     steps: int = Field(default=3, ge=1, le=6, strict=True)
@@ -54,6 +55,18 @@ class Request(gateway.Strict):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.edition:
+            self.edition.scope(self)
+            if (
+                self.readers != ["placement"]
+                or self.skill
+                or self.connector
+                or self.browser
+                or self.model
+            ):
+                raise ValueError(
+                    "Для проверки редакций достаточно источника накоплений."
+                )
         if self.fee and (
             self.published
             or self.portfolio
@@ -235,6 +248,7 @@ def read_request(req, state, tool):
         scenario=req.scenario,
         portfolio=req.portfolio if tool == "indices" else None,
         fee=req.fee if tool == "rates" else None,
+        edition=req.edition if tool == "placement" else None,
         published=req.published,
         group=req.group,
     )

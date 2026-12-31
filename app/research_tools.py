@@ -100,6 +100,7 @@ class Read(BaseModel):
     scenario: Scenario | None = None
     portfolio: indices.Window | None = None
     fee: fee_watch.Selection | None = None
+    edition: account_change.Selection | None = None
     published: exchange.Published | None = None
     group: str = Field(default="", max_length=90)
 
@@ -192,18 +193,22 @@ def edition_bank(question):
 
 
 def edition_answer(question, bank, *, now=None):
-    text, refs = account_change.answer(
-        snapshots.read("docs", "checks", facts=True),
-        bank,
-        question,
-        now or datetime.now(store.TZ),
-    )
+    now = now or datetime.now(store.TZ)
+    try:
+        choice = account_change.select(bank, question, now.astimezone(store.TZ).date())
+    except account_change.Clarify as why:
+        text, refs, choice = str(why), [], None
+    else:
+        text, refs, _ = account_change.resolve(
+            snapshots.read("docs", "checks", facts=True), choice, now
+        )
     return dict(
         text=text,
         refs=refs,
         balanceLookup="savings",
         balanceBank=bank,
         editionComparison=True,
+        watch=choice.draft() if choice and refs else None,
     )
 
 
@@ -273,6 +278,10 @@ def balance_report(request, data, category, selected):
         )
     else:
         return None
+    return balance_result(bank, category, text, refs, edition)
+
+
+def balance_result(bank, category, text, refs, edition):
     rows = []
     for ref in refs:
         if not public_url(ref["url"]):
@@ -577,6 +586,17 @@ def site_answer(question):
 
 def execute(request: Read):
     tool = request.tool
+    if choice := request.edition:
+        if tool != "placement":
+            raise ValueError("Нужен источник условий накопительного счёта.")
+        choice.scope(request)
+        text, refs, signal = account_change.resolve(
+            snapshots.read("docs", "checks", facts=True), choice, datetime.now(store.TZ)
+        )
+        report = balance_result(choice.bank, "savings", text, refs, True)
+        report["editionSignal"] = signal if report["count"] == 2 else None
+        report["gaps"] = not bool(report["editionSignal"])
+        return report
     if request.published:
         return exchange.publish(request.published, tool)
     if tool == "indices":

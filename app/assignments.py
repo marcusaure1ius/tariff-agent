@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query
 from pydantic import Field
 
 from . import (
+    account_change,
     book_skills,
     comparison_groups,
     connectors,
@@ -302,6 +303,7 @@ def directory(team: str = Query(default="", max_length=64)):
         return dict(
             items=[entry(r) for r in rows],
             groups=comparison_groups.visible(c, actor, space),
+            editions=account_change.options(),
             team=space,
             canEdit=not space or workspaces.editor(actor, space),
         )
@@ -317,7 +319,7 @@ def get(key: Key, run: Key | None = None):
 def draft(request: Prompt):
     try:
         return interpret(request.text, identity.now())
-    except (AreaError, Clarify) as exc:
+    except (AreaError, Clarify, account_change.Clarify) as exc:
         raise identity.AccessError(str(exc), 422) from None
     except ValueError:
         raise identity.AccessError(

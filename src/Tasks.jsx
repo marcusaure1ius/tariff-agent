@@ -13,7 +13,9 @@ import {
   Play,
 } from "lucide-react";
 import { api, Btn, useApp } from "./ui";
+import { editionLabel } from "./EditionFields";
 import TaskEditor, {
+  editionTemplate,
   initial,
   products,
   modes,
@@ -273,7 +275,8 @@ function Summary({ row, runId, busy, change, edit }) {
       {t.sources?.includes("sites") && (
         <p>Изменения на сайте · {t.query || "Все подходящие условия"}</p>
       )}
-      {!sitesOnly(t) && t.products.some((x) => x !== "rko") && (
+      {t.edition && <p>Сравнение сборников · {editionLabel(t.edition)}</p>}
+      {!t.edition && !sitesOnly(t) && t.products.some((x) => x !== "rko") && (
         <p>
           {Number(t.terms.amount).toLocaleString("ru-RU")} {t.terms.currency} ·{" "}
           {t.products.every((x) => x === "overnight") ? 1 : t.terms.days} дн. ·{" "}
@@ -606,6 +609,7 @@ export default function Tasks() {
           seed={seed}
           list={tools}
           groups={list?.groups || []}
+          editions={list?.editions || {}}
           team={team}
           busy={busy}
           cancel={() => {
@@ -639,6 +643,19 @@ export default function Tasks() {
                   подтверждения.
                 </small>
                 <div className="taskButtons">
+                  {!!Object.keys(list.editions || {}).length && (
+                    <Btn
+                      view="outlined"
+                      disabled={busy || voice}
+                      onClick={() => {
+                        fail("");
+                        tell("");
+                        edit({ task: editionTemplate(list.editions) });
+                      }}
+                    >
+                      Редакции счетов
+                    </Btn>
+                  )}
                   <Btn
                     view="outlined"
                     icon={FilePlus2}

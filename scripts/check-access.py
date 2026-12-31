@@ -346,6 +346,32 @@ def check_accounts(pool):
     inbox.mark(inbox.Mark(events=[notification["id"]], read=True))
     assert any(item.get("readAt") for item in inbox.view()["items"])
 
+    # The scheduling database must persist the exact filters without
+    # manufacturing a default savings calculation on a missing bank visit.
+    from app.account_change import Selection, options
+
+    selection = Selection(
+        bank="delo",
+        effective=options()["delo"]["effective"],
+        package="ДелоПро",
+        amount="2345678.90",
+    )
+    choice = Task(**selection.draft())
+    cmd = assignments.Save(action="confirm", task=choice, requestId="edition-dispatch")
+    key = assignments.update(cmd)["id"]
+    identity_db.initialize()
+    assert Task.model_validate(assignments.get(key)["task"]).edition == selection
+    with ThreadPoolExecutor(2) as workers:
+        assert sum(workers.map(lambda _: task_runner.dispatch(), range(2))) == 1
+    assert research.once()
+    assert task_runner.reconcile()
+    [run] = assignments.get(key)["history"]
+    assert run["status"] == "partial" and not run["alert"]
+    [record] = research.details(run["studies"][0]["study"])["outputs"]
+    assert record["tool"] == "placement" and record["editionSignal"] is None
+    assert record["measurements"] == {} and record["gaps"]
+    assert all(item.get("task") != key for item in inbox.view()["items"])
+
 
 def check():
     url = os.environ["TEST_DATABASE_URL"]
