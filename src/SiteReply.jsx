@@ -14,11 +14,12 @@ export function SiteCitation({ record, onOpen }) {
   );
 }
 
-export function SiteDraft({ result, disabled }) {
+export function SiteDraft({ result, disabled, children }) {
   const { close, go } = useApp();
   const [saving, pending] = useState(false);
   const [error, fail] = useState("");
   const active = useRef(false);
+  const panel = useRef(null);
   async function save() {
     if (disabled || active.current) return;
     active.current = true;
@@ -38,6 +39,8 @@ export function SiteDraft({ result, disabled }) {
         fail("Откройте личные задания и проверьте статус черновика.");
         return;
       }
+      // A changed search may have already replaced the preview.
+      if (!panel.current) return;
       close();
       go("tasks?task=" + row.id);
     } catch (e) {
@@ -48,8 +51,9 @@ export function SiteDraft({ result, disabled }) {
     }
   }
   return (
-    <section className="siteDraft" aria-label="Новое наблюдение">
+    <section ref={panel} className="siteDraft" aria-label="Новое наблюдение">
       <strong>{result.watch.title}</strong>
+      {children}
       {result.minimumWatch && (
         <span>{result.watch.query || "С подпиской и без неё"}</span>
       )}
@@ -61,13 +65,15 @@ export function SiteDraft({ result, disabled }) {
         </span>
       )}
       <small>
-        {result.transferLookup
-          ? "Первый запуск запомнит ставку. Уведомление придёт, когда ставка в выбранном диапазоне пересечёт порог. "
-          : result.minimumWatch
-            ? "Радар сообщит об изменении минимума на сайте Сбера. Сумма из вопроса и ставка в условие задания не входят. "
-            : result.editionComparison
-              ? "Радар сверит обе редакции и сообщит о переходе или изменении выбранных ставок. "
-              : "Черновик сохранит фильтры для будущих изменений. "}
+        {result.watch.newsFilter
+          ? ""
+          : result.transferLookup
+            ? "Первый запуск запомнит ставку. Уведомление придёт, когда ставка в выбранном диапазоне пересечёт порог. "
+            : result.minimumWatch
+              ? "Радар сообщит об изменении минимума на сайте Сбера. Сумма из вопроса и ставка в условие задания не входят. "
+              : result.editionComparison
+                ? "Радар сверит обе редакции и сообщит о переходе или изменении выбранных ставок. "
+                : "Черновик сохранит фильтры для будущих изменений. "}
         Проверки начнутся после подтверждения расписания.
       </small>
       <Btn

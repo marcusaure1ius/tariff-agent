@@ -6,6 +6,14 @@ export const adjacentEvents = {
   partnership: "Партнёрства",
   promo: "Акции",
 };
+export const newsProducts = {
+  any: "Все направления",
+  rko: "РКО",
+  savings: "Накопительные счета",
+  deposit: "Срочные депозиты",
+  overnight: "Овернайт",
+  tax: "Налоговая копилка",
+};
 const defaults = {
   q: "",
   topic: "main",

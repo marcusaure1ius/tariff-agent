@@ -1,4 +1,4 @@
-import { emptyRange, adjacentEvents } from "./useNewsFilters";
+import { emptyRange, adjacentEvents, newsProducts } from "./useNewsFilters";
 import React, { useMemo, useState } from "react";
 import { Calendar } from "@alfalab/core-components-calendar";
 import { useIsDesktop } from "@alfalab/core-components-mq";
@@ -219,14 +219,7 @@ export function NewsFilters({
           label="Направление новости"
           value={product}
           onChange={(product) => update({ product })}
-          options={{
-            any: "Все направления",
-            rko: "РКО",
-            savings: "Накопительные счета",
-            deposit: "Срочные депозиты",
-            overnight: "Овернайт",
-            tax: "Налоговая копилка",
-          }}
+          options={newsProducts}
         />
       </div>
       <div className="newsQuick">

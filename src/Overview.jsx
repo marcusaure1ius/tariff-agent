@@ -1,3 +1,4 @@
+import { NewsDraft } from "./NewsDraft";
 import { regionLabel } from "./rateAreas";
 import SiteChanges, { RevisionChoices } from "./SiteChanges";
 import { SectionData } from "./SectionData";
@@ -312,6 +313,11 @@ export function News({ compact = false }) {
             showAll={showAll}
           />
         )}
+        {!story &&
+          archive?.search &&
+          !archive.loading &&
+          !archive.error &&
+          !archive.refresh && <NewsDraft controls={controls} />}
         {archive?.refresh && (
           <div className="archiveControl">
             <span>Лента изменилась</span>

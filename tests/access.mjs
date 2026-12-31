@@ -833,6 +833,36 @@ try {
   assert.deepEqual(futureWatch.task.banks, ["sber"]);
   assert.equal(futureWatch.task.when.kind, "event");
   assert.equal((await admin.request.get(newWatchUrl)).status(), 404);
+  await guest.goto(url + "/#news");
+  const phraseWatch = "Изменения в тарифах";
+  const newsQuery = guest.getByRole("textbox", {
+    name: "Поиск в архиве Market Watch",
+  });
+  await newsQuery.fill(phraseWatch);
+  await newsQuery.press("Enter");
+  const newsMonitor = guest.locator(".newsMonitor");
+  await newsMonitor.locator("summary").click();
+  await newsMonitor
+    .getByRole("button", { name: "Сохранить личный черновик" })
+    .click();
+  await guest.locator(".taskSummary .taskState.draft").waitFor();
+  const personalUrl =
+    url +
+    "/api/tasks/" +
+    new URLSearchParams(guest.url().split("?")[1]).get("task");
+  assert.notEqual(personalUrl, newWatchUrl);
+  const personalNews = await (await guest.request.get(personalUrl)).json();
+  assert.equal(personalNews.next, null);
+  assert.deepEqual(personalNews.history, []);
+  assert.equal(personalNews.status, "draft");
+  assert.deepEqual(personalNews.task.newsFilter, {
+    phrase: phraseWatch,
+    topic: "main",
+  });
+  assert.deepEqual(personalNews.task.products, []);
+  assert.deepEqual(personalNews.task.sources, ["news"]);
+  assert.equal(personalNews.task.condition.kind, "news");
+  assert.equal((await admin.request.get(personalUrl)).status(), 404);
   await guest.goto(url + "/#indices");
   const ixGroup = guest.getByLabel("Группа сравнения", { exact: true });
   await guest.locator(".ixStats").waitFor();

@@ -31,13 +31,30 @@ const db = {
   intelligence: { highlights: [] },
 };
 const data = { news: [sample], newsCount: 1 };
-window.fetch = async (path) => {
+const value = (body) => ({ ok: true, status: 200, json: async () => body });
+window.drafts = [];
+window.opened = [];
+window.previewDrafts = () => {
+  db.account = { id: "example" };
+};
+window.fetch = async (path, options) => {
+  if (path === "/api/tasks" && options?.method === "POST") {
+    const payload = JSON.parse(options.body);
+    if (payload.action !== "draft") throw Error("Expected a draft");
+    window.drafts.push(payload);
+    if (window.drafts.length === 1)
+      return value({ status: "draft", id: "b".repeat(32), team: "other" });
+    if (window.deferDraft)
+      await new Promise((resolve) => {
+        window.resolveDraft = resolve;
+      });
+    return value({ status: "draft", id: "a".repeat(32), team: null });
+  }
   if (!path.startsWith("/api/news?")) throw Error("Unknown local request");
   const params = new URLSearchParams(path.split("?")[1]);
   const q = params.get("q");
   const all = params.get("topic") === "all",
     more = params.get("after");
-  const value = (body) => ({ ok: true, status: 200, json: async () => body });
   if (q === "пусто")
     return value({
       items: [],
@@ -77,7 +94,13 @@ window.fetch = async (path) => {
 };
 createRoot(document.getElementById("root")).render(
   <Context.Provider
-    value={{ db, data, go: () => {}, bankName: (id) => db.banks[id][0] }}
+    value={{
+      db,
+      data,
+      go: (path) => window.opened.push(path),
+      close: () => {},
+      bankName: (id) => db.banks[id][0],
+    }}
   >
     <main
       style={{ width: "100%", maxWidth: 1100, margin: "0 auto", padding: 8 }}
