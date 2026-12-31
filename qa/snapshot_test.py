@@ -19,6 +19,7 @@ from pathlib import Path
 
 ROOT = Path("/opt/tariff-radar-test")
 PROJECT = "tariff-radar-test"
+MIN_FREE_BYTES = 9 * 1024**3
 READER = ("-e", "PGOPTIONS=-c default_transaction_read_only=on")
 IDLE = """
 SELECT (select count(*) from radar cross join lateral
@@ -239,7 +240,7 @@ def take(revision):
     backups = ROOT / "backups"
     if backups.resolve() != backups or backups.is_symlink():
         raise ValueError("Local backups directory required")
-    if shutil.disk_usage(ROOT).free < 9 * 1024**3:
+    if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES:
         raise RuntimeError("Not enough disk space for test and restore")
     backups.mkdir(mode=0o700, exist_ok=True)
     db, files, digest = checkpoint(revision)

@@ -173,6 +173,20 @@ const fixture = async (width, height, pending = false) => {
     ),
   ];
   const separate = pending && width === 320;
+  const capacity = pending
+    ? "short"
+    : width === 320
+      ? "mismatch"
+      : width === 390
+        ? "unsafe"
+        : "equal";
+  data.github.stageSpace = {
+    commit:
+      capacity === "mismatch" ? "c".repeat(12) : data.github.deployment.commit,
+    at: "2024-03-03T04:12:00Z",
+    availableMiB: capacity === "unsafe" ? "<unsafe>" : pending ? 8523 : 9216,
+    requiredMiB: 9216,
+  };
   if (!pending) {
     const hosted = width > 390;
     technical.browser = hosted
@@ -293,6 +307,22 @@ const fixture = async (width, height, pending = false) => {
       await installed.locator(".runError").count(),
       pending && !separate ? 1 : 0,
     );
+    const space = installed.locator(".stageSpace");
+    if (["mismatch", "unsafe"].includes(capacity))
+      assert.equal(await space.count(), 0);
+    else {
+      const message = (await space.innerText()).replace(/\s/g, " ");
+      assert.match(message, /обновите замер/);
+      assert.match(message, /требуется 9 216 МиБ/);
+      assert.match(
+        message,
+        pending ? /не хватает 693 МиБ/ : /места достаточно/,
+      );
+      assert.equal(
+        await installed.locator(".shortfall").count(),
+        pending ? 1 : 0,
+      );
+    }
     const second = installed.locator(".installedChecks");
     assert.equal(await second.count(), separate ? 1 : 0);
     if (separate) {

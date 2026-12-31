@@ -1137,6 +1137,22 @@ details[open][data-rel="past-checks"] > summary::before,
 .stageBuild p {
   margin: 3px 0;
 }
+.stageSpace {
+  margin: 9px 0;
+  padding: 10px 12px;
+  background: #eef4f6;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.stageSpace.shortfall {
+  background: #fff5e5;
+  color: #783c0b;
+}
+.stageSpace .source {
+  color: #535b65;
+  font-size: 12px;
+}
 .technical .installedChecks {
   border: 0;
   font-size: 13px;

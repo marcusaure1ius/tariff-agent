@@ -182,14 +182,21 @@ def test_sync_keeps_local_receipts_out_of_github():
     gh = Fake()
     snapshot = {"revision": "2" * 40, "statuses": {"unit": "pass"}}
     trial = {"build": "abcdef123456"}
+    space = {"availableMiB": 8521489}
     reviews = {"forms": 4, "cards": 3973, "byType": {"first": 3973}}
     cache = sync.synchronize(
         gh,
         setup_plan(),
-        {"technical": snapshot, "monitoring": trial, "reviews": reviews},
+        {
+            "technical": snapshot,
+            "monitoring": trial,
+            "reviews": reviews,
+            "stageSpace": space,
+        },
         "branch",
         True,
     )
+    assert cache["stageSpace"] == space and "8521489" not in str(gh.issues)
     assert cache["reviews"] == reviews and "3973" not in str(gh.issues)
     assert cache["monitoring"] == trial and trial["build"] not in str(gh.issues)
     assert cache["technical"] == snapshot

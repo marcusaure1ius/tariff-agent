@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE / "board.json"
 CACHE = HERE / ".cache" / "github.json"
 STATES = ("todo", "ready", "doing", "review", "done")
+LOCAL_SECTIONS = ("technical", "monitoring", "deployment", "reviews", "stageSpace")
 
 
 def now():
@@ -110,7 +111,7 @@ def technical_state(snapshot):
 
 
 def local_state(name, snapshot):
-    if name not in ("technical", "monitoring", "deployment", "reviews"):
+    if name not in LOCAL_SECTIONS:
         raise ValueError("Неизвестный раздел доски")
     # Stored alongside the local GitHub snapshot. No test logs or credentials
     # are included. The read-only HTTP server needs no repository access.

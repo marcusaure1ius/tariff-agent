@@ -16,6 +16,7 @@ else:
 
 APPLICATIONS = ("web", "processor", "collector", "browser", "agent")
 FIXED = ("db", "speech")
+MIN_FREE_BYTES = 9 * 1024**3
 HEX = re.compile(r"[a-f0-9]{64}")
 BACKUP = re.compile(r"stage-recovery-20\d{6}T\d{6}Z")
 
@@ -145,7 +146,7 @@ def update(
         raise ValueError(
             "Only separate test builds with a confirmed history are accepted"
         )
-    if shutil.disk_usage(guard.ROOT).free < 9 * 1024**3:
+    if shutil.disk_usage(guard.ROOT).free < MIN_FREE_BYTES:
         raise RuntimeError("Preserve 9 GiB for a test snapshot and restoration")
     artifact(current, previous_image)
     artifact(candidate, image)

@@ -400,6 +400,39 @@ function checkedDeployment() {
     return null;
   return b;
 }
+function stageSpace(build) {
+  const raw = data.github?.stageSpace;
+  if (
+    !raw ||
+    raw.commit !== build.commit ||
+    !Number.isSafeInteger(raw.availableMiB) ||
+    raw.availableMiB < 0 ||
+    !Number.isSafeInteger(raw.requiredMiB) ||
+    raw.requiredMiB <= 0 ||
+    typeof raw.at !== "string" ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(raw.at)
+  )
+    return "";
+  const time = Date.parse(raw.at);
+  const elapsed = Date.now() - time;
+  if (
+    !Number.isFinite(time) ||
+    elapsed < -60000 ||
+    new Date(time).toISOString().replace(".000Z", "Z") !== raw.at
+  )
+    return "";
+  const stale = elapsed > 60 * 60 * 1000;
+  const num = (n) => n.toLocaleString("ru-RU");
+  const missing = raw.requiredMiB - raw.availableMiB;
+  const title =
+    missing > 0
+      ? "Для обновления не хватает " + num(missing) + " МиБ"
+      : "На момент проверки места достаточно";
+  return `<div class="stageSpace${missing > 0 ? " shortfall" : ""}"><b>${title}</b>
+ <p>Свободно ${num(raw.availableMiB)} МиБ · требуется ${num(raw.requiredMiB)} МиБ</p>
+ <p class="source">Замер · ${esc(date(raw.at))}${stale ? " · обновите замер перед установкой" : ""}</p>
+ </div>`;
+}
 function deploymentStamp(revision, comparison = "") {
   const b = checkedDeployment();
   if (!b) return "";
@@ -407,6 +440,7 @@ function deploymentStamp(revision, comparison = "") {
   return `<div class="stageBuild">
     <p>На тесте <b>${esc(b.version)}</b> · ${link("/commit/" + b.commit, b.commit)}</p>
     <p class="source">Сверка версии · ${esc(date(b.at))}</p>
+    ${stageSpace(b)}
     ${mismatch ? comparison || '<p class="runError">Проверки для сборки на стенде не найдены. Выше показаны результаты ветки разработки.</p>' : ""}
   </div>`;
 }
