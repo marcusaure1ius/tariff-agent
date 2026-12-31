@@ -46,10 +46,11 @@ JANUARY_LAYOUT = {
 }
 
 
-def original(m, link, expected):
+def original(m, link, expected, *, root=None):
     from . import fingerprints, store
     from .documents import MAX_BYTES
 
+    root = root if root is not None else store.ROOT
     doc = m.item
     if (
         doc.get("hash") != expected
@@ -68,28 +69,28 @@ def original(m, link, expected):
         )
     ):
         return False
-    path = store.ROOT / "files" / (expected + ".pdf")
+    path = root / "files" / (expected + ".pdf")
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
             return False
         with path.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != expected:
                 return False
-        return fingerprints.matches_manifest(store.ROOT, doc, m.blocks)
+        return fingerprints.matches_manifest(root, doc, m.blocks)
     except (OSError, KeyError, TypeError, ValueError):
         return False
 
 
-def announcement(m):
+def announcement(m, *, root=None):
     if (
-        not original(m, source_map.DELO_REFERENCE, ANNOUNCED)
+        not original(m, source_map.DELO_REFERENCE, ANNOUNCED, root=root)
         or m.blocks.get("Стр. 1", "").splitlines().count(TRANSITION) != 1
     ):
         raise ValueError("Не подтверждена ссылка на следующий справочник")
     return m.evidence("Стр. 1", TRANSITION)
 
 
-def series(materials):
+def series(materials, *, root=None):
     """Keep the December and January basis separate, even on a failed reload."""
     offers = []
     issues = []
@@ -101,7 +102,7 @@ def series(materials):
                 future.append(m)
             continue
         try:
-            batch = list(read(m))
+            batch = list(read(m, root=root))
             if m.item["active"]:
                 current.append(m)
             offers.extend(batch)
@@ -111,7 +112,7 @@ def series(materials):
         return offers, issues + future
     parent = current[0]
     try:
-        proof = announcement(parent)
+        proof = announcement(parent, root=root)
     except (ValueError, KeyError):
         return offers, issues + [parent, *future]
     # After a new handbook takes effect an old, superseded copy cannot
@@ -124,19 +125,19 @@ def series(materials):
     ]
     if len(future) == 1:
         try:
-            child = list(read(future[0], parent=parent))
+            child = list(read(future[0], parent=parent, root=root))
             return [*offers, *child], issues
         except (ValueError, KeyError, ArithmeticError):
             pass
     return offers, issues + future
 
 
-def read(m, *, parent=None):
+def read(m, *, parent=None, root=None):
     upcoming = parent is not None
     offset = int(upcoming)
     layout = JANUARY_LAYOUT if upcoming else LAYOUT
     expected = source_map.DELO_JANUARY if upcoming else source_map.DELO_REFERENCE
-    if upcoming and not original(m, expected, JANUARY):
+    if upcoming and not original(m, expected, JANUARY, root=root):
         raise ValueError("Нужно проверить январский оригинал")
     if (
         m.bank != "delo"
@@ -213,7 +214,7 @@ def read(m, *, parent=None):
         edition,
     )
     if upcoming:
-        proof = proof + (announcement(parent),)
+        proof = proof + (announcement(parent, root=root),)
     for column, title in enumerate(PACKAGES):
         tiers = tuple(
             Tier(until=cap, rate=values[column])

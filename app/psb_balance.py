@@ -68,7 +68,8 @@ def parse(blocks, edition):
     return dict(effective=edition.effective.isoformat(), cohorts=columns, rows=rows)
 
 
-def original(book):
+def original(book, *, root=None):
+    root = root if root is not None else store.ROOT
     doc = book.item
     digest = doc.get("hash") or ""
     if (
@@ -81,7 +82,7 @@ def original(book):
         or any(r.get("status") == "rejected" for r in doc.get("rows", ()))
     ):
         return False
-    path = store.ROOT / "files" / (digest + ".docx")
+    path = root / "files" / (digest + ".docx")
     if (
         path.is_symlink()
         or not path.is_file()
@@ -91,7 +92,7 @@ def original(book):
     with path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
             return False
-    return fingerprints.matches_manifest(store.ROOT, doc, book.blocks)
+    return fingerprints.matches_manifest(root, doc, book.blocks)
 
 
 # The two reviewed documents carry superscript references to the six
@@ -131,7 +132,7 @@ def supplements(book, link):
     )
 
 
-def read(book, link, check):
+def read(book, link, check, *, root=None):
     if (
         not book
         or book.url != link
@@ -148,7 +149,7 @@ def read(book, link, check):
     ):
         return None
     try:
-        if not original(book):
+        if not original(book, root=root):
             return None
         sheet = parse(book.blocks, EDITIONS[link])
         if extra := supplements(book, link):

@@ -34,6 +34,7 @@ from app import (
     verification,
 )
 from app.capture_contract import identity
+from qa import account_originals
 from qa.quality import Change, Fact, Result
 
 
@@ -307,6 +308,7 @@ def placement_input(bank, ref, blob):
         pages = document(blob)
         if pages.kind not in ("pdf", "docx", "xlsx", "xls"):
             return None
+        item.update(kind=pages.kind, ocr=pages.scans)
         blocks = pages.blocks
         kind = "book"
     m = placement_data.Material(
@@ -417,6 +419,8 @@ def read_facts(obs, ref, directory):
     ]
     if obs.product == "rko":
         return list(rko_rows(obs.bank, ref, originals[0][1], directory))
+    if obs.product == "savings" and obs.bank in {"delo", "psb"}:
+        return account_originals.facts(obs.bank, ref, originals, placement_input)
     materials = []
     for item, data in originals:
         m = placement_input(obs.bank, item, data)
