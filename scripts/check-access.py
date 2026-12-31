@@ -376,7 +376,103 @@ def check_accounts(pool):
     paused = assignments.update(assignments.Control(id=key, version=1, action="pause"))
     assert paused["status"] == "paused"
     check_quote_pool()
+    check_delayed_change()
     check_late_news()
+
+
+def check_delayed_change():
+    """Resolve real historical events from approved rows, then insert one behind the preview."""
+    from unittest.mock import patch
+
+    from app import assignments, inbox, research, resolution, task_runner
+    from app.task_spec import Task
+
+    records = []
+    for price, day in [(10, "2026-10-01"), (20, "2026-12-01")]:
+        records.append(
+            dict(
+                id=store.uid(),
+                bank="alfa",
+                hash=hashlib.sha256(day.encode()).hexdigest(),
+                url=f"https://example.org/fees/{day}.xlsx",
+                kind="xlsx",
+                date=day,
+                title="Пример",
+                active=True,
+                rows=[
+                    dict(
+                        bank="alfa",
+                        id=store.uid(),
+                        approved=True,
+                        service="person",
+                        amount=price,
+                        period="операция",
+                        currency="RUB",
+                        plan=f"Тест {i:02d}",
+                        unit="₽",
+                        region="Москва",
+                        segment="ЮЛ",
+                        cell=f"A{i + 1}",
+                        loc="Переводы",
+                        variant="Стандарт",
+                        start=day,
+                    )
+                    for i in range(20)
+                ],
+            )
+        )
+    state = {"docs": records[::-1], "checks": {}}
+    groups = resolution.groups(state)
+    events = [
+        resolution.transition(old, new, new["start"]) for old, new in groups.values()
+    ]
+    assert len(events) == 20 and all(events)
+    spec = Task(
+        title="Редакции",
+        goal="Проверь историю РКО",
+        sources=["changes"],
+        products=["rko"],
+        banks=["alfa"],
+        steps=1,
+        condition={"kind": "changed"},
+        when={"kind": "event", "interval": 60},
+    )
+    key = assignments.update(assignments.Save(action="confirm", task=spec))["id"]
+    for n in range(3):
+        with store.LOCK:
+            store.commit(dict(state, history=events[:19] if not n else events))
+        identity_db.initialize()
+        stamp = assignments.get(key)["next"]
+        with (
+            patch.object(identity, "now", return_value=stamp),
+            ThreadPoolExecutor(2) as workers,
+        ):
+            for fn in (task_runner.dispatch, research.once, task_runner.reconcile):
+                assert sum(workers.map(lambda _, fn=fn: fn(), range(2))) == 1
+            latest = assignments.get(key)["history"][0]
+            assert latest["status"] == "done" and latest["alert"] == (n == 1)
+            [step] = research.details(latest["studies"][0]["study"])["outputs"]
+            assert len(step["items"]) == 12 and "changeDelta" not in step
+            if n == 1:
+                first = step["items"][0]
+                assert (
+                    step["newTransitions"] == 1
+                    and first["newTransition"]
+                    and events[-1]["plan"] in first["text"]
+                )
+                assert [
+                    first["analysis"][side]["doc"] for side in ("before", "after")
+                ] == [d["id"] for d in records]
+            assert sum(i.get("task") == key for i in inbox.view()["items"]) == int(
+                n >= 1
+            )
+    assert (
+        assignments.update(assignments.Control(id=key, version=1, action="pause"))[
+            "status"
+        ]
+        == "paused"
+    )
+    print("PostgreSQL: 20 RKO transitions, two source editions, one late alert OK")
 
 
 def check_quote_pool():

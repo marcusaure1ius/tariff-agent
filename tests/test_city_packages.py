@@ -711,3 +711,40 @@ def test_history_uses_validity_status_and_local_assistant_respects_scope(
     assert answer["rows"][0]["analysis"]["bandChanges"] == row["bandChanges"]
     assert not ask("Москва").get("rows")
     assert not ask("Казань на 30.11.2026").get("rows")
+
+
+def test_confirm_both_city_editions_before_grouping_in_assignment(
+    editions, monkeypatch
+):
+    from app import research_tools, task_signals
+    from app.task_spec import Condition
+
+    state = editions
+    rows = state["history"]
+    others = dict(rows[1], previous="3" * 32)
+    state["history"] = [rows[0], others]
+    monkeypatch.setattr(research_tools.snapshots, "read", lambda *args: state)
+
+    def read_window(known):
+        q = research_tools.Read(
+            tool="changes",
+            question="Какие изменения в РКО?",
+            product="rko",
+            banks=["raif"],
+            changeWatch={"known": known},
+        )
+        return dict(research_tools.execute(q), tool="changes")
+
+    initial = read_window(None)
+    assert initial["count"] == 1 and initial["unverifiedTransitions"] == 1
+    condition = Condition(kind="changed")
+    old, hit, _, gap = task_signals.evaluate(condition, None, [initial])
+    assert not hit and gap and old["rkoEvents"] == [rows[0]["eventKey"]]
+    state["history"] = rows
+    latest = read_window(old["rkoEvents"])
+    assert latest["newTransitions"] == 1
+    assert latest["items"][0]["addedRegions"] == [rows[1]["region"]]
+    assert len(latest["items"][0]["analysis"]["bandChanges"]) == 2
+    saved, hit, _, gap = task_signals.evaluate(condition, old, [latest])
+    assert hit and not gap and len(saved["rkoEvents"]) == 2
+    assert not read_window(saved["rkoEvents"])["newTransitions"]

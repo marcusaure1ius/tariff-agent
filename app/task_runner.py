@@ -186,10 +186,14 @@ def reconcile():
         now = identity.now()
         observation = research.encode(stamp) if stamp is not None else None
         recorded = observation
-        if stamp and ("newsSeen" in stamp or "placementSeen" in stamp):
+        if stamp and (
+            "newsSeen" in stamp or "placementSeen" in stamp or "rkoEvents" in stamp
+        ):
             # Keep the full cursor once. The individual additions are already
             # recorded in the immutable research output of each run.
             history = dict(stamp)
+            if "rkoEvents" in history:
+                history["rkoEventTotal"] = len(history.pop("rkoEvents"))
             if "newsSeen" in history:
                 history["newsTotal"] = len(history.pop("newsSeen"))
             if "placementSeen" in history:

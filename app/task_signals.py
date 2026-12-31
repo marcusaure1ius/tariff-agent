@@ -7,6 +7,7 @@ from decimal import Decimal
 from . import (
     account_change,
     account_editions,
+    change_watch,
     fee_watch,
     news_watch,
     placement_watch,
@@ -307,8 +308,29 @@ def content(condition, old, steps, news):
     quote_updates = set()
     quote_count = 0
     quote_gap = False
+    rko_events = (old or {}).get("rkoEvents")
+    rko_fresh = 0
+    rko_size = 0
+    rko_gap = False
     for step in steps:
         if condition.kind == "news" and step["tool"] != "news":
+            continue
+        if step["tool"] == "changes" and (
+            rko_events is not None
+            or "changeDelta" in step
+            or step.get("changeIncomplete")
+        ):
+            view = change_watch.merge(step, rko_events)
+            if view is None:
+                rko_gap = True
+                continue
+            identities, additional, groups = view
+            rko_gap |= bool(step.get("gaps"))
+            if groups or not step.get("gaps"):
+                rko_events = identities
+                rko_fresh += additional
+                rko_size += groups
+                available = True
             continue
         if step["tool"] == "placement" and (
             books or "placementBook" in step or step.get("placementIncomplete")
@@ -367,6 +389,13 @@ def content(condition, old, steps, news):
                 current[series].append(fingerprint)
             available = True
     if not available:
+        if rko_gap:
+            return (
+                old,
+                False,
+                "Не удалось сверить историю РКО по обеим редакциям.",
+                True,
+            )
         if quote_gap:
             return (
                 old,
@@ -388,6 +417,8 @@ def content(condition, old, steps, news):
         "current": dict(list(merged.items())[:600]),
     }
     site_gap = any(s.get("gaps") and s["tool"] == "sites" for s in steps)
+    if rko_events is not None:
+        stamp["rkoEvents"] = rko_events
     if books:
         stamp["placementSeen"] = books
     if site_counts:
@@ -403,18 +434,40 @@ def content(condition, old, steps, news):
         return (
             stamp,
             False,
-            f"Первое наблюдение. Найдено материалов · {initial_news + quote_count + sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
-            quote_gap,
+            f"Первое наблюдение. Найдено материалов · {initial_news + rko_size + quote_count + sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
+            quote_gap or rko_gap,
         )
-    if quote_gap:
-        count = len(new) + site_new
+    if quote_gap or rko_gap:
+        count = len(new) + site_new + rko_fresh
         lead = f"Новых или изменившихся материалов · {count}. " if count else ""
         return (
             stamp,
             bool(count),
-            lead + "Проверены не все предложения по накоплениям.",
+            " ".join(
+                filter(
+                    None,
+                    [
+                        lead.strip(),
+                        "Проверены не все предложения по накоплениям."
+                        if quote_gap
+                        else "",
+                        "Часть изменений РКО требует сверки." if rko_gap else "",
+                    ],
+                )
+            ),
             True,
         )
+    if rko_fresh:
+        if new or site_new:
+            return (
+                stamp,
+                True,
+                f"Новых или изменившихся материалов · {len(new) + site_new + rko_fresh}. Из них изменений РКО · {rko_fresh}.",
+                site_gap,
+            )
+        return stamp, True, f"Новых для задания изменений РКО · {rko_fresh}.", site_gap
+    if rko_events is not None and "rkoEvents" not in old and not new and not site_new:
+        return stamp, False, "История РКО сохранена для следующих проверок.", site_gap
     if quote_count and "placementSeen" not in old and not new and not site_new:
         return (
             stamp,

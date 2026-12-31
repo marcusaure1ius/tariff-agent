@@ -15,6 +15,7 @@ from . import (
     balance_answers,
     browser_grants,
     change_notes,
+    change_watch,
     deposit_answers,
     exchange,
     fee_watch,
@@ -105,6 +106,9 @@ class Read(BaseModel):
     )
     newsWatch: news_watch.Cursor | None = Field(
         default=None, exclude_if=lambda x: x is None
+    )
+    changeWatch: change_watch.Cursor | None = Field(
+        default=None, exclude_if=lambda v: v is None
     )
     placementWatch: placement_watch.Cursor | None = Field(
         default=None, exclude_if=lambda x: x is None
@@ -1155,6 +1159,9 @@ def execute(request: Read):
         if re.search(r"\b(?:юл|ооо)\b", query, re.I)
         else ""
     )
+    monitoring = tool == "changes" and request.changeWatch is not None
+    omitted = 0
+    transitions = []
     if tool == "changes":
         scoped = [
             r
@@ -1162,9 +1169,19 @@ def execute(request: Read):
             if r.get("bank") in selected
             and (not service or service == r.get("service"))
             and (not segment or r.get("segment") in (segment, "Все"))
-            and (not area or r.get("region") in (area, "Россия"))
+            and regions.matches_region(r, area)
+            and (
+                not monitoring
+                or not request.changeWatch.bank
+                or r.get("bank") == request.changeWatch.bank
+            )
         ]
-        rows = change_notes.annotate(data, regions.group_events(scoped))
+        if monitoring:
+            rows, omitted = change_watch.prepare(
+                data, scoped, request.changeWatch, public_url
+            )
+        else:
+            rows = change_notes.annotate(data, regions.group_events(scoped))
     else:
         current = store.now()
         day = current[:10]
@@ -1231,6 +1248,10 @@ def execute(request: Read):
                 **({"analysis": r["analysis"]} if r.get("analysis") else {}),
             )
         )
+        if monitoring:
+            transitions.append((items[-1], r))
+    if monitoring:
+        return change_watch.scan(transitions, request.changeWatch, omitted)
     items.sort(key=lambda x: x["date"], reverse=True)
     return result(
         items,

@@ -10,6 +10,7 @@ import httpx
 from . import (
     agent_service,
     book_skills,
+    change_watch,
     connectors,
     identity,
     model_gateway,
@@ -51,6 +52,7 @@ def outputs(c, key, *, monitor=False):
         if not monitor:
             row.pop("newsDelta", None)
             row.pop("placementBook", None)
+            row.pop("changeDelta", None)
         if row["tool"] == "documents":
             for item in row["items"]:
                 if item.get("kind") == "fragment" and ",StopSel=" in item["text"]:
@@ -613,6 +615,9 @@ def once():
             if request.tool == "news":
                 with repo.connect() as c:
                     request.newsWatch = news_watch.context(c, key, lease)
+            elif request.tool == "changes":
+                with repo.connect() as c:
+                    request.changeWatch = change_watch.context(c, key, lease)
             elif (
                 request.tool == "placement" and request.scenario and not request.edition
             ):

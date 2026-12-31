@@ -297,6 +297,7 @@ def compact(step, tool, output, active, now):
                     *output["items"],
                     *output.get("feeMore", ()),
                     *output.get("quoteMore", ()),
+                    *output.get("transitionMore", ()),
                 ]
                 if i["url"]
             }
@@ -338,6 +339,13 @@ def report(outputs):
             for i in res.get(k, ())
             if i.get("url")
         )
+        if tool == "changes":
+            for transition in res.get("transitionMore", ()):
+                if transition.get("analysis"):
+                    evidence.update(
+                        "/api/file/" + transition["analysis"][period]["doc"]
+                        for period in ("before", "after")
+                    )
         taken = 0
         for i, x in enumerate(rows):
             if not x["url"] and tool != "mcp":
