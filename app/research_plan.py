@@ -140,7 +140,10 @@ def prepare(req: Request, profile):
         candidates.append("sites")
     order = list(dict.fromkeys(t for t in primary + candidates if t in candidates))
     if not req.readers and (
-        tools.table_bank(req, product) or tools.edition_request(req, product)
+        tools.table_bank(req, product)
+        or tools.edition_request(req, product)
+        or product == "overnight"
+        and tools.plain_balance_request(req, product)
     ):
         order = ["placement", "coverage"]
     if package and not req.readers:
@@ -367,6 +370,8 @@ def report(outputs):
                 if lead.get("depositLookup") == "raif"
                 else "Сверьте дату перехода и применимость условий к конкретному счёту по обоим сборникам."
                 if lead.get("editionComparison")
+                else "Сверьте лимиты, доступность на тарифе и ставку в банке перед размещением."
+                if lead.get("balanceLookup") == "overnight"
                 else "Уточните окончательную ставку в банке перед расчётом дохода."
                 if lead.get("depositLookup") in ("tochka", "ubrr")
                 else "Откройте пакет и сверьте дату, лимит и комиссию с тарифным сборником."

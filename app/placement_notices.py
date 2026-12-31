@@ -9,12 +9,13 @@ import json
 import re
 from decimal import Decimal
 
-from . import deposit_grid, tochka_grid
+from . import deposit_grid, placement_original, tochka_grid
 from .source_map import PLACEMENTS, SOVCOM_SAVINGS_RULES, URAL_CLASSIC, URAL_CONDITIONS
 from .source_map import TOCHKA_AUTO_RULES as AUTO_RULES
 
 SITE = "На сайте банка"
 AUTO_DIGEST = "3e82f91592fa4f0186bb8b96cfe0e2b04cef63e0ea8af31d3a7630d9b5445b6d"
+AUTO_TEXT = "2ded6bcc27b4aa10e3572d3cc8f1c88c800289c6e0d14b797d23f2ce10f0947d"
 RATE = r"(0|[1-9]\d?(?:[,.]\d{1,3})?|0[,.]\d{1,3})"
 AUTO = re.compile(
     r"^Условия размещения автоовернайта\nСтавка "
@@ -37,6 +38,13 @@ PRIME = re.compile(
     r"^Открыть овернайт можно на срок от 1 до 6 дней\. Минимальная сумма:\n"
     r"500 000 ₽ — для клиентов СберБизнеса с любой платной подпиской СберБизнес Прайм,\n"
     r"10 млн ₽ — для всех остальных\.$",
+    re.M,
+)
+SHORT = re.compile(
+    r"^1\. Без пополнения и досрочного отзыва\n"
+    r"На срок от 7 до 1096 дней — без ограничения по сумме\.\n"
+    r"На срок от 1 до 6 дней — на сумму от 500 000 ₽ до 10 млн ₽ — с платной подпиской Бизнес Прайм; "
+    r"более 10 млн ₽ — с любым тарифом на обслуживание счёта\.$",
     re.M,
 )
 ACTUAL = re.compile(
@@ -275,6 +283,17 @@ def headline(pattern, text):
     return found
 
 
+def auto_original(book, check):
+    try:
+        return bool(
+            placement_original.original(
+                book, "tochka", AUTO_RULES, check or {}, (AUTO_DIGEST, AUTO_TEXT)
+            )
+        )
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def notice(bank, product, files, now, *, check=None):
     if bank == "bspb" and product in ("deposit", "overnight"):
         from . import bspb_deposits, bspb_rules
@@ -344,10 +363,23 @@ def notice(bank, product, files, now, *, check=None):
     if not (found := headline(pattern, text)):
         return None
     proof = [page.evidence(SITE, found[0])]
+    flags = {}
     if pattern is PRIME:
+        if text.count("Открыть овернайт можно на срок") != 1:
+            return None
         title = "Минимум зависит от подписки"
         summary = "От 500 тыс. ₽ с платной подпиской СберБизнес Прайм. Для остальных клиентов от 10 млн ₽. Срок от 1 до 6 дней."
         action = "Проверьте ставку на нужный срок и стоимость подписки."
+        # The FAQ and the separate description of the non-callable deposit
+        # differ at one boundary. They are not an offer for every tariff.
+        if extra := unique(SHORT, text):
+            proof.append(page.evidence(SITE, extra[0]))
+            flags["checkThreshold"] = True
+            summary += " В разделе о депозите без пополнения и досрочного отзыва для любого тарифа указано «более 10 млн ₽»."
+            action = (
+                "Для суммы ровно 10 млн ₽ без платной подписки уточните доступность у банка. "
+                + action
+            )
     else:
         raw = found[1].replace(".", ",")
         if pattern is FLOATING:
@@ -368,11 +400,17 @@ def notice(bank, product, files, now, *, check=None):
                 and not book.item.get("ocr")
             ):
                 clause = unique(ACTUAL, book.blocks.get("Стр. 1", ""))
-                if clause:
+                if clause and auto_original(book, check):
+                    flags["originalChecked"] = True
                     proof.append(book.evidence("Стр. 1", clause[0]))
                     action = "По п. 1.9 ставку на день размещения нужно проверить в интернет-банке в разделе «Авторазмещение»."
     result = dict(
-        title=title, summary=summary, action=action, proof=proof, observed=page.last
+        title=title,
+        summary=summary,
+        action=action,
+        proof=proof,
+        observed=page.last,
+        **flags,
     )
     if pattern is AUTO:
         return tochka_grid.cross_check(

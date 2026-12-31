@@ -494,8 +494,17 @@ def test_indicative_value_never_becomes_a_personal_rate_trigger(monkeypatch):
     )
 
 
-def test_only_verified_auto_contract_can_add_web_banking_clause():
+def test_only_verified_auto_contract_can_add_web_banking_clause(monkeypatch):
+    import json
+
+    from app import fingerprints, placement_original
     from app import placement_notices as notices
+    from app.capture_contract import identity
+
+    # Exercise the raw copy, its text, the file receipt and the extraction manifest.
+    blob = b"test-only rules"
+    key = hashlib.sha256(blob).hexdigest()
+    monkeypatch.setattr(notices, "AUTO_DIGEST", key)
 
     s = snapshot_for_notices()
     selected = list(coverage.prepare(s, banks={"tochka"}, product="overnight").files)
@@ -505,16 +514,50 @@ def test_only_verified_auto_contract_can_add_web_banking_clause():
         id=store.uid(), url=rule, hash=notices.AUTO_DIGEST, active=True, date=now
     )
     book = coverage.Material(
-        "tochka", ("overnight",), "book", url, dict(url=rule, at=now, state="ok")
+        "tochka",
+        ("overnight",),
+        "book",
+        url,
+        dict(url=rule, at=now, state="ok", channel="tariffs"),
     )
     book.blocks = {
         "Стр. 1": "1.9. Актуальная продуктовая ставка на дату размещения денег на депозите\nуказана в интернет-банке в разделе «Авторазмещение»."
     }
 
-    def picked():
-        return notices.notice("tochka", "overnight", [*selected, book], NOW)
+    receipt = dict(
+        id="test",
+        url=rule,
+        observed=now,
+        revision=identity("revision.v1", "tochka", rule, "", "", key),
+    )
+    check = dict(captureId="test", files=[receipt], attempts=[book.attempt])
+    book.item.update(bank="tochka", kind="pdf", capture=receipt.copy())
+    monkeypatch.setattr(notices, "AUTO_TEXT", placement_original.digest(book.blocks))
+    manifest = fingerprints.build("pdf", book.blocks)
+    fingerprints.describe(book.item, manifest)
+    output = fingerprints.manifest_path(store.ROOT, book.item)
+    output.parent.mkdir(exist_ok=True)
+    output.write_text(json.dumps(manifest))
+    file = store.ROOT / "files" / (key + ".pdf")
+    file.parent.mkdir(exist_ok=True)
 
+    def picked():
+        return notices.notice(
+            "tochka", "overnight", [*selected, book], NOW, check=check
+        )
+
+    assert "1.9" not in picked()["action"]
+    file.write_bytes(b"not the same document")
+    assert "1.9" not in picked()["action"]
+    file.write_bytes(blob)
     assert "1.9" in picked()["action"]
+    check["captureId"] = "new"
+    assert "1.9" not in picked()["action"]
+    check["captureId"] = "test"
+    output.write_text("{")
+    assert "1.9" not in picked()["action"]
+    output.write_text(json.dumps(manifest))
+    assert picked()["originalChecked"]
     assert picked()["proof"][-1]["url"] == rule
     book.attempt["state"] = "error"
     assert "1.9" not in picked()["action"]

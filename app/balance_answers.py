@@ -11,6 +11,7 @@ from . import (
     account_answers,
     bspb_rules,
     observations,
+    overnight_answers,
     placement_data,
     placement_terms,
     placements,
@@ -52,6 +53,8 @@ UNKNOWN = "Сейчас нет подтверждённых условий по 
 
 def intent(question, banks):
     q = normal(question)
+    if len(banks) == 1 and overnight_answers.matches(banks[0], q):
+        return "overnight"
     if len(banks) != 1 or OTHER_INTENT.search(q):
         return ""
     bank = banks[0]
@@ -78,7 +81,9 @@ def read(state, bank, product, now):
     )
     # The last visit can name just one of two accidentally active copies.
     # Inspect all active receipts in its scope, including the unmatched one.
-    for receipts in evidence.receipts.values():
+    for (scope_bank, _scope), receipts in evidence.receipts.items():
+        if scope_bank != bank:
+            continue
         active = [(m.kind, m.url) for m, _ in receipts if product in m.topics]
         if len(active) != len(set(active)):
             return row, [], True
@@ -207,6 +212,8 @@ def describe(q, offer):
 
 
 def reference_title(bank, url, page, product):
+    if product == "overnight":
+        return overnight_answers.reference(bank, url)
     if bank == "bspb" and product == "tax":
         return {
             bspb_rules.APPENDIX: "Порядок отчислений и выплаты",
@@ -332,7 +339,7 @@ def answer(state, bank, product, question, now):
     q = normal(question)
     if (
         bank not in sources.BANKS
-        or product not in {"tax", "savings"}
+        or product not in {"tax", "savings", "overnight"}
         or intent(q, [bank]) != product
     ):
         return "Уточните банк и продукт.", []
@@ -364,7 +371,9 @@ def answer(state, bank, product, question, now):
             "Есть разные условия или новая редакция на проверке. Уточните их в источниках банка.",
             [],
         )
-    if chosen:
+    if product == "overnight":
+        text, proof = overnight_answers.answer(q, bank, row)
+    elif chosen:
         text, proof = (
             account_answers.term(q, chosen)
             if product == "savings"

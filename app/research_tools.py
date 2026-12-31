@@ -251,21 +251,31 @@ def balance_answer(question, bank, product, *, now=None):
     )
 
 
-def balance_report(request, data, category, selected):
-    if (
-        category not in {"tax", "savings"}
-        or len(selected) != 1
-        or any(
-            (
-                request.scenario,
-                request.market,
-                request.independent,
-                request.query,
-                request.area,
-                request.segment,
-            )
+def plain_balance_request(request, category):
+    if category not in {"tax", "savings", "overnight"} or any(
+        (
+            request.scenario,
+            request.market,
+            request.independent,
+            request.query,
+            request.area,
+            request.segment,
         )
     ):
+        return None
+    target = balance_target(request.question)
+    if (
+        not target
+        or target[1] != category
+        or request.banks
+        and request.banks != [target[0]]
+    ):
+        return None
+    return target
+
+
+def balance_report(request, data, category, selected):
+    if len(selected) != 1:
         return None
     bank = selected[0]
     edition = edition_request(request, category) == bank
@@ -273,7 +283,7 @@ def balance_report(request, data, category, selected):
         text, refs = account_change.answer(
             data, bank, request.question, datetime.now(store.TZ)
         )
-    elif balance_target(request.question) == (bank, category):
+    elif plain_balance_request(request, category) == (bank, category):
         text, refs = balance_answers.answer(
             data, bank, category, request.question, datetime.now(store.TZ)
         )
