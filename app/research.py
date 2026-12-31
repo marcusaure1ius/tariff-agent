@@ -14,6 +14,7 @@ from . import (
     identity,
     model_gateway,
     model_settings,
+    news_watch,
     snapshots,
     sources,
     workspaces,
@@ -35,7 +36,7 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
-def outputs(c, key):
+def outputs(c, key, *, monitor=False):
     rows = [
         dict(json.loads(r["evidence"]), tool=r["tool"], at=r["collected"])
         for r in c.all(
@@ -46,6 +47,8 @@ def outputs(c, key):
     # Earlier PostgreSQL headline options could leave markers in saved excerpts.
     # Correct only the presentation. The collected document remains immutable.
     for row in rows:
+        if not monitor:
+            row.pop("newsDelta", None)
         if row["tool"] == "documents":
             for item in row["items"]:
                 if item.get("kind") == "fragment" and ",StopSel=" in item["text"]:
@@ -55,7 +58,7 @@ def outputs(c, key):
     return rows
 
 
-def present(row, c=None):
+def present(row, c=None, *, monitor=False):
     args = json.loads(row["args"])
     state = json.loads(row["progress"])
     active = state["active"] or {}
@@ -83,7 +86,7 @@ def present(row, c=None):
         info.update(
             parameters={k: v for k, v in args.items() if k != "requestId"},
             steps=[{k: v for k, v in s.items() if k != "call"} for s in state["steps"]],
-            outputs=outputs(c, row["id"]),
+            outputs=outputs(c, row["id"], monitor=monitor),
             report=state.get("report"),
         )
         if state.get("skillBank") and not args.get("banks"):
@@ -604,7 +607,11 @@ def once():
         elif state["active"]["tool"] == "skill":
             result = apply_skill(key, lease, req, state)
         else:
-            result = read(plan.read_request(req, state, state["active"]["tool"]))
+            request = plan.read_request(req, state, state["active"]["tool"])
+            if request.tool == "news":
+                with repo.connect() as c:
+                    request.newsWatch = news_watch.context(c, key, lease)
+            result = read(request)
         complete(key, lease, req, result)
     except Exception as exc:
         # Neither question text nor external payloads belong in a shared log.

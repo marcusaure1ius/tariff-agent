@@ -371,6 +371,81 @@ def check_accounts(pool):
     assert record["tool"] == "placement" and record["editionSignal"] is None
     assert record["measurements"] == {} and record["gaps"]
     assert all(item.get("task") != key for item in inbox.view()["items"])
+    # The next case advances the clock by days. Do not dispatch the hourly
+    # edition monitor as well when checking the two workers against one slot.
+    paused = assignments.update(assignments.Control(id=key, version=1, action="pause"))
+    assert paused["status"] == "paused"
+    check_late_news()
+
+
+def check_late_news():
+    """Discover a late item once across worker and database restarts."""
+    from unittest.mock import patch
+
+    from app import assignments, inbox, research, task_runner
+    from app.task_spec import Task
+
+    spec = Task(
+        title="Поздняя публикация",
+        goal="Проверяй новости бизнеса",
+        sources=["news"],
+        banks=["sber"],
+        products=["rko"],
+        steps=1,
+        condition={"kind": "news"},
+        when={"kind": "weekly"},
+    )
+    key = assignments.update(assignments.Save(action="confirm", task=spec))["id"]
+
+    def entry(n, day):
+        return dict(
+            id=f"article-{n}",
+            url=f"https://news.example.org/rko/{n}",
+            bank="sber",
+            title=f"Изменение тарифа для бизнеса · {n}",
+            topic="tariff",
+            directions=["rko"],
+            date=day,
+            source="Тестовый банк",
+        )
+
+    archive = [entry(i, "2026-12-30") for i in range(25)]
+    late = entry(100, "2026-12-15")
+    for iteration in range(3):
+        if iteration == 1:
+            archive.append(late)
+        with store.LOCK:
+            store.commit({"news": list(archive)})
+        identity_db.initialize()
+        stamp = assignments.get(key)["next"]
+        with (
+            patch.object(identity, "now", return_value=stamp),
+            ThreadPoolExecutor(2) as workers,
+        ):
+            assert sum(workers.map(lambda _: task_runner.dispatch(), range(2))) == 1
+            assert sum(workers.map(lambda _: research.once(), range(2))) == 1
+            assert sum(workers.map(lambda _: task_runner.reconcile(), range(2))) == 1
+            history = assignments.get(key)["history"]
+            assert len(history) == iteration + 1
+            current = history[0]
+            assert current["status"] == "done" and current["alert"] == (iteration == 1)
+            [result] = research.details(current["studies"][0]["study"])["outputs"]
+            assert (
+                "newsDelta" not in result
+                and result["count"] == len(archive)
+                and len(result["items"]) == 12
+            )
+            if iteration == 1:
+                assert (
+                    result["items"][0]["url"] == late["url"]
+                    and result["items"][0]["newPublication"]
+                )
+            else:
+                assert not any(i["newPublication"] for i in result["items"])
+            assert sum(i.get("task") == key for i in inbox.view()["items"]) == int(
+                iteration >= 1
+            )
+    print("PostgreSQL: 26 articles, 3 cycles, one alert for late discovery OK")
 
 
 def check():

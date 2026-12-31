@@ -4,7 +4,14 @@ import re
 from collections import defaultdict
 from decimal import Decimal
 
-from . import account_change, account_editions, fee_watch, sources, task_alerts
+from . import (
+    account_change,
+    account_editions,
+    fee_watch,
+    news_watch,
+    sources,
+    task_alerts,
+)
 from .fingerprints import digest
 
 
@@ -273,6 +280,18 @@ def evaluate(condition, old, steps):
         return page_metric(condition.kind.removeprefix("page_"), old, steps)
     if condition.kind in task_alerts.METRICS:
         return threshold(condition, old, steps)
+    news = news_watch.merge(steps, old)
+    if news is False:
+        note = "Не удалось сверить всю выборку публикаций. Проверьте охват задания."
+        other = [s for s in steps if s["tool"] != "news"]
+        if condition.kind == "changed" and other:
+            stamp, hit, text, _ = content(condition, old, other, None)
+            return stamp, hit, (text + " " if hit else "") + note, True
+        return old, False, note, True
+    return content(condition, old, steps, news)
+
+
+def content(condition, old, steps, news):
     known = (old or {}).get("seen", [])
     site_counts = dict((old or {}).get("siteCounts", {}))
     recent_sites = []
@@ -298,6 +317,8 @@ def evaluate(condition, old, steps):
             continue
         if step["tool"] == "news":
             available = True
+            if news is not None:
+                continue
         for item in step.get("items", []):
             if condition.bank and item.get("bank") != condition.bank:
                 continue
@@ -336,11 +357,25 @@ def evaluate(condition, old, steps):
     site_gap = any(s.get("gaps") and s["tool"] == "sites" for s in steps)
     if site_counts:
         stamp["siteCounts"] = site_counts
+    initial_news = 0
+    if news is not None:
+        stamp["newsSeen"], additions = news
+        initial_news = len(stamp["newsSeen"])
+        new.update(additions)
+    elif old and "newsSeen" in old:
+        stamp["newsSeen"] = old["newsSeen"]
     if old is None:
         return (
             stamp,
             False,
-            f"Первое наблюдение. Найдено материалов · {sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
+            f"Первое наблюдение. Найдено материалов · {initial_news + sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
+            False,
+        )
+    if news is not None and "newsSeen" not in old and not site_new and not new:
+        return (
+            stamp,
+            False,
+            "Сохранена полная выборка новостей для следующих проверок.",
             False,
         )
     if site_new and not new:

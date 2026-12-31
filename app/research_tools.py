@@ -21,6 +21,7 @@ from . import (
     indices,
     indices_api,
     news_archive,
+    news_watch,
     observations,
     placements,
     regions,
@@ -98,6 +99,9 @@ class Read(BaseModel):
     area: str = Field(default="", max_length=90)
     segment: Literal["", "ИП", "ЮЛ"] = ""
     independent: bool = Field(default=False, strict=True)
+    newsWatch: news_watch.Cursor | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
     market: bool = Field(default=False, strict=True)
     page: task_page.Page = ""
     scenario: Scenario | None = None
@@ -539,8 +543,13 @@ def market_report(request, data):
                 n.get("source") or "Публикация",
                 reason=(n.get("reason") or "")[:250],
                 event=n.get("event", ""),
+                **(
+                    {"_newsKey": news_watch.fingerprint(n)} if request.newsWatch else {}
+                ),
             )
 
+    if request.newsWatch is not None:
+        return news_watch.scan(candidates(), request.newsWatch)
     items, count = news_archive.ranked(candidates(), 12, key=lambda x: x["date"])
     report = result(
         items,

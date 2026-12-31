@@ -174,7 +174,7 @@ def reconcile():
             (row["id"],),
         )
         try:
-            reports = [research.present(s, c) for s in steps]
+            reports = [research.present(s, c, monitor=True) for s in steps]
             status, message, alert, stamp = outcome(c, row, current, reports)
         except identity.AccessError:
             status, message, alert, stamp = (
@@ -185,9 +185,16 @@ def reconcile():
             )
         now = identity.now()
         observation = research.encode(stamp) if stamp is not None else None
+        recorded = observation
+        if stamp and "newsSeen" in stamp:
+            # Keep the full cursor once. The individual additions are already
+            # recorded in the immutable research output of each run.
+            history = dict(stamp)
+            history["newsTotal"] = len(history.pop("newsSeen"))
+            recorded = research.encode(history)
         c.run(
             """UPDATE assignment_runs SET status=?,finished=?,message=?,alert=?,observation=? WHERE id=?""",
-            (status, now, message, int(alert), observation, row["id"]),
+            (status, now, message, int(alert), recorded, row["id"]),
         )
         if current["version"] == row["version"]:
             state = "completed" if current["status"] == "running" else current["status"]
