@@ -29,6 +29,8 @@ TOP = (
     "vite.config.js",
     "index.html",
     "scripts/init-test.py",
+    "qa/collector_rollback.py",
+    "qa/stage_update.py",
     "qa/browser/pyproject.toml",
     "qa/browser/uv.lock",
 )

@@ -1,11 +1,17 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /radar
-COPY package*.json ./
-RUN npm ci --no-audit --no-fund
-COPY index.html vite.config.js ./
+COPY package*.json index.html vite.config.js ./
 COPY public public
 COPY src src
-RUN npm run build
+# Keep the install inside this build layer. On the shared test host even
+# intermediate layers persist between releases. Only the static output is used.
+RUN set -eu; \
+    export npm_config_cache=/tmp/radar-build-cache; \
+    npm ci --no-audit --no-fund; \
+    npm run build; \
+    test -s dist/index.html; \
+    test -s dist/login/index.html; \
+    rm -rf -- /radar/node_modules /tmp/radar-build-cache
 FROM python:3.12-slim
 WORKDIR /radar
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/ms-playwright PATH=/radar/.venv/bin:$PATH TARIFF_DATA=/data
