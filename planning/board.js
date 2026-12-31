@@ -323,7 +323,7 @@ function quality() {
  <div class="qaColumns"><div>${independentPanel(q)}${reviewsPanel()}<section class="panel decision"><h2>Решение о выпуске</h2><p>Выпуск требует всех технических проверок, независимой оценки и личного подтверждения владельца.</p><button class="link" data-id="REL-001">Критерии выпуска ${icon("arrow")}</button></section></div>${technicalPanel()}</div></div>`;
 }
 
-function installedPanel(state, checks) {
+function installedReport(state, checks) {
   const prefix = data.github?.deployment?.commit;
   const stage = state.installed;
   if (
@@ -336,14 +336,21 @@ function installedPanel(state, checks) {
     state.revision.startsWith(prefix) ||
     !stage.statuses
   )
-    return "";
+    return null;
   const keys = Object.keys(checks);
   if (
     keys.some(
       (k) => !["pass", "fail", "skip", "missing"].includes(stage.statuses[k]),
     )
   )
-    return "";
+    return null;
+  return stage;
+}
+function installedPanel(state, checks) {
+  const stage = installedReport(state, checks);
+  if (!stage) return "";
+  const keys = Object.keys(checks);
+  const prefix = stage.revision.slice(0, 12);
   const left = keys.filter((k) => stage.statuses[k] !== "pass");
   const total = keys.length - left.length;
   const rows = [
@@ -379,7 +386,7 @@ function installedPanel(state, checks) {
     "<p>Результаты относятся к версии на стенде. Для другой сборки проверки выполняются заново.</p></details>"
   );
 }
-function deploymentStamp(revision, comparison = "") {
+function checkedDeployment() {
   const b = data.github?.deployment;
   if (
     !b ||
@@ -390,7 +397,12 @@ function deploymentStamp(revision, comparison = "") {
     typeof b.at !== "string" ||
     !Number.isFinite(Date.parse(b.at))
   )
-    return "";
+    return null;
+  return b;
+}
+function deploymentStamp(revision, comparison = "") {
+  const b = checkedDeployment();
+  if (!b) return "";
   const mismatch = revision && !revision.startsWith(b.commit);
   return `<div class="stageBuild">
     <p>На тесте <b>${esc(b.version)}</b> · ${link("/commit/" + b.commit, b.commit)}</p>
@@ -427,9 +439,7 @@ function browserOrigin(state, keys) {
   );
 }
 
-function technicalPanel() {
-  const state = data.github?.technical;
-  if (!state?.statuses || !/^[a-f0-9]{40}$/.test(state.revision)) return "";
+function checkCatalog() {
   const products = {
     rko: "РКО",
     savings: "Счета",
@@ -470,6 +480,18 @@ function technicalPanel() {
     ),
     ...Object.values(groups).flatMap((group) => Object.keys(group)),
   ];
+  const catalog = Object.assign({}, ...Object.values(groups));
+  for (const [key, label] of Object.entries(products)) {
+    for (const [mode, test] of Object.entries(columns)) {
+      catalog[key + "." + mode] = label + " · " + test;
+    }
+  }
+  return { products, groups, columns, names, catalog };
+}
+function technicalPanel() {
+  const state = data.github?.technical;
+  if (!state?.statuses || !/^[a-f0-9]{40}$/.test(state.revision)) return "";
+  const { products, groups, columns, names, catalog } = checkCatalog();
   const passed = (keys) =>
     keys.filter((k) => state.statuses[k] === "pass").length;
   const tokens = {
@@ -483,12 +505,6 @@ function technicalPanel() {
       : ["pending", "—", "Нет отчёта этой сборки"];
     return `<span class="grade ${kind}" title="${description}" aria-label="${description}">${text}</span>`;
   };
-  const catalog = Object.assign({}, ...Object.values(groups));
-  for (const [key, label] of Object.entries(products)) {
-    for (const [mode, test] of Object.entries(columns)) {
-      catalog[key + "." + mode] = label + " · " + test;
-    }
-  }
   const comparison = installedPanel(state, catalog);
   const version = state.revision.slice(0, 12);
   const complete = passed(names);
@@ -700,24 +716,179 @@ function road(ts) {
     "</div>"
   );
 }
-function releases(ts) {
-  return data.releases
-    .map((r) => {
-      let list = ts.filter((t) => t.version === r.version);
-      if (!list.length) return "";
-      let tag = (data.github.tags || []).find(
-        (e) => e.tag === r.version || e.tag === "v" + r.version,
-      );
-      let ref = (data.github.releases || []).find(
-        (e) => e.tag === r.version || e.tag === "v" + r.version,
-      );
-      return `<section class="panel"><div class="split"><h2>${esc(r.version)} · ${esc(r.title)}</h2>${pill(r.state, r.state === "active" ? "В работе" : r.state === "planned" ? "План" : r.state === "review" ? "На проверке" : "Готово")}</div>
- ${r.state === "active" ? deploymentStamp() : ""}
- <p>${r.stage === "first" ? "Первый выпуск · цель 15 января 2027" : r.stage === "test" ? "Только тестовый контур" : "Выпуск с личным подтверждением"} · ${done(list)} из ${list.length} задач</p>${meter(list)}
- <div class="line subhead">${pill(r.test ? "review" : "todo", "Тест · " + (r.test || "нет сборки"))}${pill("todo", "Решение · " + (r.approval || "не запрошено"))}${pill(r.prod ? "success" : "todo", "Прод · " + (r.prod || "не выпускали"))}${r.test ? stageLink : ""}${ref ? link("/releases/tag/" + encodeURIComponent(ref.tag), "GitHub Release") : ""}${tag ? link("/commit/" + encodeURIComponent(tag.rev), "Тег " + esc(tag.tag) + " · " + esc(tag.rev.slice(0, 7))) : ""}</div>
- <details><summary class="link">Состав версии ${icon("arrow")}</summary>${list.map(item).join("")}</details></section>`;
-    })
+function releaseSummary(r) {
+  const state = data.github?.technical;
+  const stamp = checkedDeployment();
+  const latest = state?.revision;
+  const sha = (x) => typeof x === "string" && /^[0-9a-f]{40}$/.test(x);
+  if (!sha(latest) || !state.statuses) return "";
+  const { catalog, names } = checkCatalog();
+  const same = stamp && latest.startsWith(stamp.commit);
+  const other = stamp && !same ? installedReport(state, catalog) : null;
+  const report = same ? state : other;
+  const count = (run) =>
+    names.filter((k) => run?.statuses?.[k] === "pass").length;
+  const pending = (run) => names.filter((k) => run?.statuses?.[k] !== "pass");
+  const stageRev = report?.revision;
+  const known = !!report;
+  const commit = (rev) => link("/commit/" + rev, rev.slice(0, 12));
+  const runId = data.github?.runs?.find(
+    (x) => x.rev === latest && x.name === "Radar CI",
+  )?.run;
+  const ci =
+    Number.isSafeInteger(runId) && runId > 0
+      ? link("/actions/runs/" + runId, "GitHub Actions")
+      : "";
+  function row(label, revision, time, res, desc) {
+    const dateText =
+      time && Number.isFinite(Date.parse(time)) ? esc(date(time)) : "";
+    return (
+      '<div class="releaseRow"><div><b>' +
+      label +
+      "</b><span>" +
+      desc +
+      "</span></div><div>" +
+      (revision ? commit(revision) : "Нет сверки") +
+      "<span>" +
+      dateText +
+      "</span></div><strong>" +
+      (res ? count(res) + " / " + names.length : "Нет отчёта") +
+      "</strong></div>"
+    );
+  }
+  const blocks = known ? pending(report) : [];
+  const reasons = {
+    fail: "Ошибка или прерванная проверка",
+    skip: "Пропущено",
+    missing: "Нет отчёта",
+  };
+  const missed = blocks
+    .map(
+      (k) =>
+        "<li><span>" +
+        esc(catalog[k]) +
+        "</span><span>" +
+        esc(reasons[report.statuses[k]] || "Нет отчёта") +
+        "</span></li>",
+    )
     .join("");
+  const coverage = state.quality?.coverage?.state;
+  const quality = state.quality?.independent;
+  const counts = Object.keys(directions).flatMap((p) =>
+    Object.keys(indicators).map((k) => quality?.rows?.[p]?.[k]),
+  );
+  const readings =
+    quality?.state === "measured"
+      ? counts.filter((x) => Number.isFinite(x?.ratio))
+      : [];
+  const notice =
+    quality?.state === "unsealed"
+      ? "Эталонная выборка ещё не утверждена."
+      : quality?.state === "invalid"
+        ? "Отчёт о точности требует проверки."
+        : "";
+  const mismatch = stamp && !same;
+  const compare = other
+    ? link("/compare/" + stageRev + "..." + latest, "Сравнить код")
+    : "";
+  const action = !stamp
+    ? "Версия теста не сверена"
+    : mismatch
+      ? "На тесте другая сборка"
+      : "Версии кода совпадают";
+  const decision = r.approval
+    ? "Решение владельца · " + esc(r.approval)
+    : "Для публикации нужно личное подтверждение владельца.";
+  const tag =
+    mismatch && !other
+      ? '<p class="runError">Нет отдельного отчёта для этой сборки стенда. Результаты ветки показаны отдельно.</p>'
+      : "";
+  return (
+    '<article class="panel releaseSummary" aria-label="Сверка сборок">' +
+    '<div class="split"><h2>Проверки сборок</h2>' +
+    pill(same ? "todo" : "review", action) +
+    "</div>" +
+    '<div class="releaseHead" aria-hidden="true"><span>Контур</span><span>Коммит и время сверки</span><span>Проверки</span></div>' +
+    row("Разработка", latest, state.at, state, "Версия " + esc(r.version)) +
+    row(
+      "Тестовый стенд",
+      stageRev || stamp?.commit,
+      stamp?.at,
+      report,
+      esc(stamp?.version || "Нет данных"),
+    ) +
+    tag +
+    (missed
+      ? '<details data-rel="release-' +
+        stamp.commit +
+        '"><summary>Что осталось проверить на стенде&nbsp;·&nbsp;' +
+        blocks.length +
+        "</summary><ul>" +
+        missed +
+        "</ul></details>"
+      : "") +
+    '<div class="branchFacts"><b>Приёмка ветки разработки</b><p>' +
+    (coverage === "present"
+      ? "Замер покрытия есть."
+      : "Нет подтверждённого замера покрытия.") +
+    " " +
+    notice +
+    " Независимых измерений · " +
+    readings.length +
+    " из " +
+    counts.length +
+    "." +
+    (readings.length
+      ? " Прошли порог&nbsp;·&nbsp;" +
+        readings.filter((x) => x.passed === true).length +
+        "."
+      : "") +
+    "</p><p>" +
+    decision +
+    "</p></div>" +
+    '<div class="releaseActions"><button class="link" data-view="quality">К результатам приёмки</button>' +
+    [
+      stageLink,
+      compare,
+      Number.isSafeInteger(r.pr) && r.pr > 0
+        ? link("/pull/" + r.pr, "PR #" + r.pr)
+        : "",
+      ci,
+      link(
+        "/blob/" + latest + "/docs/engineering/operations.md",
+        "Выпуск и откат",
+      ),
+    ]
+      .filter(Boolean)
+      .join("") +
+    "</div></article>"
+  );
+}
+function releases(ts) {
+  const active = data.releases.find(
+    (r) => r.state === "active" && ts.some((t) => t.version === r.version),
+  );
+  const overview = active ? releaseSummary(active) : "";
+  return (
+    overview +
+    data.releases
+      .map((r) => {
+        let list = ts.filter((t) => t.version === r.version);
+        if (!list.length) return "";
+        let tag = (data.github.tags || []).find(
+          (e) => e.tag === r.version || e.tag === "v" + r.version,
+        );
+        let ref = (data.github.releases || []).find(
+          (e) => e.tag === r.version || e.tag === "v" + r.version,
+        );
+        return `<section class="panel"><div class="split"><h2>${esc(r.version)} · ${esc(r.title)}</h2>${pill(r.state, r.state === "active" ? "В работе" : r.state === "planned" ? "План" : r.state === "review" ? "На проверке" : "Готово")}</div>
+ ${r.state === "active" && !overview ? deploymentStamp() : ""}
+ <p>${r.stage === "first" ? "Первый выпуск · цель 15 января 2027" : r.stage === "test" ? "Только тестовый контур" : "Выпуск с личным подтверждением"} · ${done(list)} из ${list.length} задач</p>${meter(list)}
+ <div class="line subhead">${pill(r.test ? "review" : "todo", (r.state === "active" && checkedDeployment() ? "Запись в плане · " : "Тест · ") + (r.test || "нет сборки"))}${pill("todo", "Решение · " + (r.approval || "не запрошено"))}${pill(r.prod ? "success" : "todo", "Прод · " + (r.prod || "не выпускали"))}${r.test ? stageLink : ""}${ref ? link("/releases/tag/" + encodeURIComponent(ref.tag), "GitHub Release") : ""}${tag ? link("/commit/" + encodeURIComponent(tag.rev), "Тег " + esc(tag.tag) + " · " + esc(tag.rev.slice(0, 7))) : ""}</div>
+ <details><summary class="link">Состав версии ${icon("arrow")}</summary>${list.map(item).join("")}</details></section>`;
+      })
+      .join("")
+  );
 }
 function detail(id) {
   const t = task(id);

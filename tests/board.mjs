@@ -215,6 +215,69 @@ const fixture = async (width, height, pending = false) => {
         ),
       ),
     );
+    async function verifySummary() {
+      await test.locator("nav [data-view=releases]").click();
+      const release = test.locator(".releaseSummary");
+      await release.waitFor();
+      const revisions = release.locator(".releaseRow");
+      assert.equal(await revisions.count(), 2);
+      assert.match(await revisions.nth(0).innerText(), /aaaaaaaaaaaa/);
+      assert.match(
+        await revisions.nth(1).innerText(),
+        pending ? /bbbbbbbbbbbb/ : /aaaaaaaaaaaa/,
+      );
+      const reports = release.locator(".releaseRow strong");
+      if (separate) {
+        assert.deepEqual(await reports.allInnerTexts(), ["0 / 29", "24 / 29"]);
+        assert.equal(
+          await release
+            .getByText("Сравнить код", { exact: false })
+            .getAttribute("href"),
+          "https://github.com/" +
+            data.repo +
+            "/compare/" +
+            "b".repeat(40) +
+            "..." +
+            "a".repeat(40),
+        );
+        await release.locator("summary").click();
+        assert.equal(await release.locator("li:visible").count(), 5);
+        assert.match(await release.innerText(), /Копилки · Расчёт/);
+      } else if (pending) {
+        assert.equal(await reports.nth(1).innerText(), "Нет отчёта");
+        assert.equal(await release.locator("summary").count(), 0);
+        assert.equal(await release.locator("a[href*='/compare/']").count(), 0);
+      } else {
+        assert.equal(
+          await reports.nth(0).innerText(),
+          await reports.nth(1).innerText(),
+        );
+        assert.match(await release.innerText(), /Версии кода совпадают/);
+      }
+      assert.match(
+        await release.locator(".branchFacts").innerText(),
+        width === 320 ? /измерений · 5 из 30/ : /измерений · 0 из 30/,
+      );
+      assert.ok(
+        await release.evaluate(
+          (el) =>
+            el.scrollWidth <= el.clientWidth + 1 &&
+            document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+        "release width " + width,
+      );
+      if (process.env.PREVIEW)
+        await release.screenshot({
+          path:
+            ".local/reports/release-" +
+            width +
+            (pending ? "-pending" : "") +
+            ".png",
+        });
+      await release
+        .getByRole("button", { name: "К результатам приёмки" })
+        .click();
+    }
     const proof = test.locator(".technical .browserOrigin");
     if (pending || width === 320) assert.equal(await proof.count(), 0);
     else if (width > 390) {
@@ -266,6 +329,7 @@ const fixture = async (width, height, pending = false) => {
       assert(
         await loads.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
       );
+      await verifySummary();
       return;
     }
     assert(!details.includes("11 из 23"));
@@ -342,6 +406,7 @@ const fixture = async (width, height, pending = false) => {
       ),
       "Acceptance " + width,
     );
+    await verifySummary();
     await test.locator(".decision button").click();
     await test.locator("#detail[open]").waitFor();
   } finally {
