@@ -79,6 +79,46 @@ await offlineFixture(
       .locator("dialog")
       .getByRole("button", { name: "Закрыть" })
       .click();
+    for (const [phrase, amount] of [
+      ["айДепозит 750 тыс. ₽ на 21 день", "8,71% → 8,76%"],
+      ["айДепозит 1 миллион 21 день", "Совпадений 2"],
+      ["айДепозит 1 000 000,01 ₽ на 21 день", "8,84% → 8,87%"],
+      ["айДепозит 2,1 млн 21 день", "8,84% → 8,87%"],
+      ["айДепозит 499 999,99 ₽ на 21 день", ""],
+      ["айДепозит 500 000 ₽ на 31 день", ""],
+      ["айДепозит 200 тыс. ₽ на 45 дней", ""],
+      ["айДепозит 2 млн ₽ на сутки", ""],
+      ["айДепозит от 2 млн ₽ на 45 дней", ""],
+      ["айДепозит на 750 тыс. ₽ на 21дн.", "8,71% → 8,76%"],
+      ["айДепозит на 2 млн ₽ на 45 суток", "9,14% → 9,27%"],
+      ["айДепозит 2 млн ₽ на 45 дней", "9,14% → 9,27%"],
+    ]) {
+      await q.fill(phrase);
+      assert.equal(
+        await page.locator(".webNote").count(),
+        amount ? 1 : 0,
+        phrase,
+      );
+      if (amount)
+        assert.ok(
+          (await page.locator(".webAmounts").innerText()).includes(amount),
+          phrase,
+        );
+    }
+    await page.locator(".webNote").click();
+    await grid.waitFor();
+    const chosen = grid.locator("article").first();
+    await chosen.locator(".pageSearchHit").waitFor();
+    assert.match(
+      await chosen.innerText(),
+      /айДепозит · 31–90 дней · 1–10 млн ₽/,
+    );
+    assert.equal(await grid.locator("article").count(), 3);
+    assert.equal(
+      await panel.evaluate((el) => el.scrollWidth > el.clientWidth + 2),
+      false,
+    );
+    await panel.getByRole("button", { name: "Закрыть" }).click();
     await page.getByText(/Сроки подачи заявки по городам/).click();
     const rules = page.locator(".plConditions");
     await page.getByText(/в тексте документа указаны разные даты/).waitFor();

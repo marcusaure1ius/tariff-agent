@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from . import bspb_rules, raif_register, site_packages, store, tochka_grid
+from . import bspb_rules, raif_register, site_packages, store, tochka_grid, ubrr_history
 from . import fingerprints as fp
 from .browser import valid_url
 from .collect import trusted
@@ -322,6 +322,10 @@ def details(item, versions):
                 old,
                 current,
                 complete=not (before.get("clipped") or item.get("clipped")),
+            )
+        elif ubrr_history.target(item):
+            terms = ubrr_history.edits(
+                before, item, {p["id"]: p for p in versions}, old, current, read_text
             )
         changes = site_packages.edits(item["bank"], item["url"], old, current)
     return dict(

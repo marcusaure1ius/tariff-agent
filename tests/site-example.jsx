@@ -80,6 +80,45 @@ const entry = {
   page: id,
   at: Date.parse(base.first) / 1000,
 };
+const amountId = "a".repeat(32);
+const amountPage = {
+  ...base,
+  id: amountId,
+  title: "Учебная таблица ставок",
+  clipped: true,
+  termChanges: [
+    {
+      plan: "айДепозит",
+      start: 4,
+      end: 30,
+      minimum: 500000,
+      maximum: 1000000,
+      amountRange: "500 тыс. – 1 млн ₽",
+      before: "8,71%",
+      after: "8,76%",
+    },
+    {
+      plan: "айДепозит",
+      start: 4,
+      end: 30,
+      minimum: 1000000,
+      maximum: 10000000,
+      amountRange: "1–10 млн ₽",
+      before: "8,84%",
+      after: "8,87%",
+    },
+    {
+      plan: "айДепозит",
+      start: 31,
+      end: 90,
+      minimum: 1000000,
+      maximum: 10000000,
+      amountRange: "1–10 млн ₽",
+      before: "9,14%",
+      after: "9,27%",
+    },
+  ],
+};
 const db = { banks: { demo: ["Тестовый банк"] }, history: [] };
 window.fetch = async (r, options) => {
   if (r === "/api/ask" && options.method === "POST") {
@@ -117,6 +156,7 @@ window.fetch = async (r, options) => {
     };
   }
   const key = String(r).replace("/api/sources/pages/", "");
+  if (key === amountId) return { ok: true, json: async () => amountPage };
   if (key === old.previous) {
     return {
       ok: true,
@@ -135,8 +175,18 @@ window.fetch = async (r, options) => {
   return { ok: true, json: async () => (key === id ? base : old) };
 };
 
-db.siteChanges = [entry];
-db.siteTotal = 1;
+db.siteChanges = [
+  entry,
+  {
+    ...entry,
+    id: "amount-change",
+    title: "айДепозит",
+    body: "8,71% → 8,76% годовых",
+    termChanges: amountPage.termChanges,
+    page: amountId,
+  },
+];
+db.siteTotal = 2;
 const notice = {
   title: "Срочный депозит по согласованной заявке",
   summary: "Учебный пример для предпринимателей и юридических лиц.",

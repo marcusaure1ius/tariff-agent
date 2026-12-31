@@ -3,7 +3,7 @@
 import re
 from datetime import datetime
 
-from . import fingerprints, official_pages, sources
+from . import fingerprints, official_pages, sources, ubrr_history
 
 REF = re.compile(r"[a-f0-9]{32}")
 
@@ -49,6 +49,10 @@ def check_chains(versions):
         heads[series] = row
         by_id[ref] = row
     require(all(h["active"] for h in heads.values()))
+    for page in versions:
+        if "gridReceipt" in page:
+            catalog = ubrr_history.linked(page, by_id)
+            require(page.get("siteReceipt") and catalog and catalog.get("siteReceipt"))
     return by_id, len(seen), len(heads)
 
 
@@ -80,6 +84,9 @@ def check_alerts(notes, by_id):
             interval(old["last"]) < at
             and interval(now["first"]) <= at <= interval(now["last"])
         )
+        if ubrr_history.target(now):
+            require(now["gridReceipt"]["at"] == note["date"] and old.get("gridReceipt"))
+            require(now["gridReceipt"]["capture"] != old["gridReceipt"]["capture"])
         events.add(ref)
     return len(events)
 

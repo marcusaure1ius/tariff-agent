@@ -3,7 +3,7 @@
 import re
 from decimal import Decimal
 
-from . import official_pages, roster, site_packages, sources, tochka_grid
+from . import official_pages, roster, site_packages, sources, tochka_grid, ubrr_history
 from . import placement_notices as terms
 from .source_map import PLACEMENTS, URAL_CLASSIC
 
@@ -30,6 +30,8 @@ def product(bank, url):
         ("sber", PLACEMENTS["sber"]["deposit"]),
         ("uralsib", URAL_CLASSIC),
         ("tochka", tochka_grid.URL),
+        ("ubrr", ubrr_history.DETAIL),
+        ("ubrr", ubrr_history.CATALOG),
     }:
         return "deposit"
     if key == ("tochka", PLACEMENTS["tochka"]["overnight"]):
@@ -170,10 +172,15 @@ def revisions(state, check):
     versions = {p["id"]: p for p in state.get("official_pages", [])}
     for ref in check["pageIds"]:
         p = versions[ref]
-        if p.get("siteReceipt") or not observed(p, check):
+        ubrr = ubrr_history.target(p)
+        if (p.get("siteReceipt") and not ubrr) or not observed(p, check):
             continue
         link = p["url"]
-        p["siteReceipt"] = capture
+        p["siteReceipt"] = p.get("siteReceipt") or capture
+        if ubrr and not ubrr_history.pair(
+            p, check, versions, observed, official_pages.read_text
+        ):
+            continue
         old = versions.get(p["previous"])
         if not site_packages.same_scope(old, p):
             continue
@@ -184,14 +191,23 @@ def revisions(state, check):
             # Damaged previous evidence must not block archiving the new page.
             continue
         detail = {}
-        change = describe(
-            p["bank"],
-            link,
-            prior,
-            current,
-            complete=not (p["clipped"] or old["clipped"]),
-            detail=detail,
-        )
+        if ubrr:
+            edits = ubrr_history.edits(
+                old, p, versions, prior, current, official_pages.read_text
+            )
+            if not edits:
+                continue
+            detail["termChanges"] = edits
+            change = ubrr_history.summary(edits)
+        else:
+            change = describe(
+                p["bank"],
+                link,
+                prior,
+                current,
+                complete=not (p["clipped"] or old["clipped"]),
+                detail=detail,
+            )
         if change:
             title, body = change
             yield dict(

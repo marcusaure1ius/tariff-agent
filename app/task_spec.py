@@ -345,6 +345,8 @@ def interpret(text, now):
     text = " ".join(text.split())
     q = text.casefold().replace("ё", "е").replace("‑", "-").replace("–", "-")
     products = [k for k, v in TOPIC.items() if re.search(v, q)]
+    if "deposit" not in products and re.search(r"\bай[ -]?депозит", q):
+        products.append("deposit")
     if re.search(
         r"\bрко\b|тариф\w* (?:по |на )?(?:сняти|перевод|платеж)|расчетн\w+ счет", q
     ):
@@ -499,6 +501,15 @@ def interpret(text, now):
     phrase = quote[1] if quote else ""
     if website and banks == ["tochka"] and products == ["deposit"]:
         phrase = site_query.term_filter(text, phrase)
+    if website and banks == ["ubrr"] and products == ["deposit"]:
+        filter_text = text
+        if when.get("clock"):
+            filter_text = re.sub(
+                r"(?<![\d.])(?:[01]?\d|2[0-3]):[0-5]\d\b|\bв (?:[01]?\d|2[0-3])\s*(?:час\w*(?:\s+[0-5]?\d\s*мин\w*)?|утра|вечера|мск|по москве)\b",
+                " ",
+                q,
+            )
+        phrase = site_query.amount_filter(filter_text, phrase)
     return Task(
         title=text[:110],
         goal=text,

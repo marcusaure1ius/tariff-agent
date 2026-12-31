@@ -2,12 +2,12 @@
 
 import re
 from datetime import datetime
-from decimal import Decimal
 
 from . import placement_data, placement_terms, placements, regions, store, territories
 from . import tochka_grid as grid
 from . import ubrr_answers as ubrr
 from .deposit_grid import PROMOTION as UBRR_PROMO
+from .deposit_inputs import DAYS, RUB, rubles
 from .raif_register import TIMES
 
 OFFICE = re.compile(
@@ -26,14 +26,6 @@ DATED = re.compile(
     r"понедельник|вторник|сред[ауе]|четверг|пятниц|суббот|воскресень)\w*\b"
 )
 PLAN = re.compile(r"\bуниверсальн(?:ый|ому|ого|ом|ым)(?:\s*(\+|плюс))?(?!\w)")
-DAYS = re.compile(
-    r"(?<![\d,.-])\b(\d{1,3}|один|одни)\s*(?:день|дня|дней|дн\.?|суток|сутки)(?!\w)"
-)
-RUB = re.compile(
-    r"(?<![\d,.-])\b(\d{1,3}(?: \d{3})+|\d{1,12})([.,]\d{1,2})?\s*"
-    r"(?:(млн|миллион(?:а|ов)?|тыс\.?|тысяч(?:а|и)?|млрд|миллиард(?:а|ов)?)"
-    r"\s*(?:₽|руб(?:\.|лей|ля|ль)?|rub)?|₽|руб(?:\.|лей|ля|ль)?|rub)(?!\w)"
-)
 PERIOD = "Укажите один точный срок в днях, например «Универсальный+ на 30 дней»."
 TODAY = "Эта таблица описывает текущие условия. Для другой даты нужна отдельная редакция банка."
 ONE_CITY = "Укажите один город подачи заявки, например «в Иркутске». Город может отличаться от региона регистрации компании."
@@ -166,22 +158,7 @@ def inputs(q, period_hint):
             None,
             "Укажите один срок в днях и, если нужна проверка суммы, одну сумму в рублях.",
         )
-    amount = None
-    if amounts:
-        value, tail, unit = amounts[0].groups()
-        unit = unit or ""
-        scale = (
-            10**9
-            if unit.startswith(("млрд", "миллиард"))
-            else 10**6
-            if unit.startswith(("млн", "миллион"))
-            else 1000
-            if unit
-            else 1
-        )
-        amount = (
-            Decimal(value.replace(" ", "") + (tail or "").replace(",", ".")) * scale
-        )
+    amount = rubles(amounts[0]) if amounts else None
     return days, amount, None
 
 

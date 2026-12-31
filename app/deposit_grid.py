@@ -48,10 +48,7 @@ def unique(pattern, text):
     return hits[0] if len(hits) == 1 else None
 
 
-def table(page, ceiling):
-    if not page or page.bank != "ubrr":
-        return None
-    text = page.blocks.get(SITE, "")
+def parse_table(text, ceiling):
     description = unique(DESCRIPTION, text)
     if not description or rate(description[1]) != ceiling:
         return None
@@ -96,10 +93,24 @@ def table(page, ceiling):
     ):
         return None
     excerpt = "\n".join(lines[first : first + 1 + len(rows)])
-    return dict(headers=HEADERS, rows=rows), [
-        page.evidence(SITE, description[0]),
-        page.evidence(SITE, excerpt),
-    ]
+    return dict(headers=HEADERS, rows=rows), description[0], excerpt
+
+
+def table(page, ceiling):
+    if not page or page.bank != "ubrr":
+        return None
+    parsed = parse_table(page.blocks.get(SITE, ""), ceiling)
+    if not parsed:
+        return None
+    grid, description, excerpt = parsed
+    return grid, [page.evidence(SITE, description), page.evidence(SITE, excerpt)]
+
+
+def catalogue(text):
+    hit = unique(CATALOG, text)
+    if not hit or text.splitlines().count("айДепозит") != 1 or rate(hit[1]) <= 0:
+        return None
+    return hit
 
 
 def selection(grid, amount, days):
@@ -162,8 +173,8 @@ def special(page, book, now):
 
 def notice(page, detail, promo, now):
     text = page.blocks.get(SITE, "")
-    hit = unique(CATALOG, text)
-    if not hit or text.splitlines().count("айДепозит") != 1 or rate(hit[1]) <= 0:
+    hit = catalogue(text)
+    if not hit:
         return None
     raw = hit[1].replace(".", ",")
     proof = [page.evidence(SITE, hit[0])]

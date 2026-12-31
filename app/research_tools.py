@@ -130,7 +130,7 @@ def banks_for(text, banks):
 
 
 def product_for(text):
-    if deposit_bank(text):
+    if deposit_bank(text) or ubrr_answers.PLAN.search(text.casefold()):
         return "deposit"
     for key in ("tax", "overnight", "savings", "deposit"):
         if re.search(TOPIC[key], text, re.I):
@@ -305,7 +305,13 @@ def site_report(request, data, *, offer=False):
     banks, selected = chosen_banks(request, data)
     now = datetime.now(store.TZ)
     try:
-        since, until, period = site_query.interval(request.question, now)
+        grid_request = (
+            selected == ["ubrr"]
+            and (request.product or product_for(request.question)) == "deposit"
+        )
+        since, until, period = site_query.interval(
+            request.question, now, cash=grid_request
+        )
         area, segment, phrase = site_query.criteria(request, banks_for, banks)
         if (
             not request.independent
@@ -314,6 +320,8 @@ def site_report(request, data, *, offer=False):
             and (request.product or product_for(request.question)) == "deposit"
         ):
             phrase = site_query.term_filter(request.question, phrase)
+        elif not request.independent and not request.query and grid_request:
+            phrase = site_query.amount_filter(request.question, phrase)
     except site_query.Clarify as exc:
         return result([], "", str(exc), unavailable=True)
     if not (

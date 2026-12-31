@@ -3,7 +3,8 @@
 import re
 from datetime import date, datetime, time, timedelta
 
-from . import regions, sources, store, terms
+from . import regions, sources, store, terms, ubrr_history
+from .deposit_inputs import RUB
 
 DATE = (
     r"(?:20\d\d-\d\d-\d\d|\d{1,2}\.\d{1,2}\.20\d\d|\d{1,2}\s+(?:"
@@ -22,9 +23,11 @@ class Clarify(ValueError):
     pass
 
 
-def interval(text, now):
+def interval(text, now, *, cash=False):
     """Return half-open instants in Moscow time, and spell out the selection."""
     q = " ".join(QUOTED.sub(" ", text.casefold().replace("ё", "е")).split())
+    if cash:
+        q = RUB.sub(" ", q)
     today = now.astimezone(store.TZ).date()
     days = list(DAY.finditer(q))
     relative = list(
@@ -116,6 +119,36 @@ def term_filter(question, phrase):
         raise Clarify("В таблице Точки нужен срок от 1 до 365 дней.")
     days = int(found[0])
     return f"{plan} на {days} дн.".strip()
+
+
+def amount_filter(question, phrase):
+    """The observation window is never a deposit duration or a rouble amount."""
+    if phrase and not re.fullmatch(r"ай[ -]?депозит(?:е|у|а|ом)?", phrase.casefold()):
+        return phrase
+    text = " ".join(question.casefold().replace("ё", "е").split())
+    text = DAY.sub(" ", text)
+    text = re.sub(
+        r"\bза (?:последн\w+ )?(?:неделю|сутки|\d{1,4} (?:день|дня|дней|суток))\b",
+        " ",
+        text,
+    )
+    try:
+        days, amount, _ = ubrr_history.dimensions(text)
+    except ValueError:
+        raise Clarify(
+            "Для айДепозита укажите один срок от 1 до 180 дней и одну сумму от 100 тыс. ₽. Любое из двух полей можно опустить."
+        ) from None
+    if not amount and not days:
+        return ubrr_history.PLAN if phrase or re.search(r"ай[ -]?депозит", text) else ""
+    terms = [ubrr_history.PLAN]
+    if amount:
+        terms.append(
+            f"{amount:,.2f}".replace(",", " ").removesuffix(".00").replace(".", ",")
+            + " ₽"
+        )
+    if days:
+        terms.append(f"на {days} дн.")
+    return " ".join(terms)
 
 
 def criteria(request, banks_for, banks):

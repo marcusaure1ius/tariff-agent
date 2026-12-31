@@ -16,7 +16,16 @@ from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
-from app import deposit_answers, deposit_grid, official_pages, source_map, store
+from app import (
+    deposit_answers,
+    deposit_grid,
+    official_pages,
+    page_alerts,
+    page_archive,
+    site_history,
+    source_map,
+    store,
+)
 from qa import editions, release
 from qa.placement_public import add_pdf
 
@@ -118,6 +127,101 @@ def grid_answer(state, amount, days, columns, expected):
     return 1
 
 
+def revised_pages(catalog_html, detail_html, row, col, before, peak):
+    """Edit one HTML cell and, only for a new maximum, both advertised ceilings."""
+    doc = BeautifulSoup(detail_html, "html.parser")
+    tr = doc.select("table tr")[row + 1]
+    cell = tr.select("td,th")[col + 1]
+    require(cell.get_text(strip=True) == before)
+    new = Decimal(before.rstrip("%").replace(",", ".")) + Decimal("0.01")
+    after = f"{new:.2f}%".replace(".", ",")
+    cell.string = after
+    result = []
+    for url, html in ((CATALOG, catalog_html), (DETAIL, str(doc))):
+        if before == peak:
+            label = f"до {peak} годовых"
+            require(label in html)
+            html = html.replace(label, f"до {after} годовых")
+        record = official_pages.sample(html, dict(url=url, kind="page"), url)
+        require(record)
+        result.append(record)
+    return result, after
+
+
+def replay_edit(state, pages, start, end, col, before, after):
+    clone = deepcopy(state)
+    for minutes in (5, 10):
+        stamp = (AT + timedelta(minutes=minutes)).isoformat()
+        role = store.uid()
+        ids = official_pages.merge(clone, "ubrr", pages, stamp, role)
+        check = dict(
+            date=stamp,
+            captureId=role,
+            pageIds=ids,
+            attempts=[
+                dict(url=p["url"], kind="page", at=stamp, channel="tariffs", state="ok")
+                for p in pages
+            ],
+        )
+        notes = list(page_alerts.revisions(clone, check))
+        if minutes == 5:
+            (note,) = notes
+            clone.setdefault("notifications", []).append(note)
+        else:
+            require(not notes)
+    (row,) = note["termChanges"]
+    require(
+        (row["start"], row["end"], row["band"], row["before"], row["after"])
+        == (start, end, col, before, after)
+    )
+    require(row["minimum"] == (100000, *LIMITS)[col])
+    require(row["maximum"] == (*LIMITS, None)[col])
+    current = next(p for p in clone["official_pages"] if p["id"] == note["event"])
+    detail = official_pages.details(current, clone["official_pages"])
+    require(detail["termChanges"] == [row])
+    require(page_archive.verify(clone)["alerts"] == 1)
+
+    def matches(amount, term):
+        query = f"айДепозит на {amount} ₽ на {term} дней"
+        return bool(
+            site_history.site_changes(clone, product="deposit", query=query)[
+                "siteChanges"
+            ]
+        )
+
+    for i, amount in enumerate(AMOUNTS):
+        require(matches(amount, start) == (i == col))
+    for i, amount in enumerate(LIMITS):
+        require(matches(amount, end) == (col in (i, i + 1)))
+    if start > 1:
+        require(not matches(AMOUNTS[col], start - 1))
+    if end < 180:
+        require(not matches(AMOUNTS[col], end + 1))
+
+
+def replay_history(state, days, catalog, detail):
+    """The unmodified calibration visit is the baseline of 70 independent trials."""
+    require(not list(page_alerts.revisions(state, state["checks"]["ubrr"])))
+    require(page_archive.verify(state)["alerts"] == 0)
+    a = editions.original(catalog, FILES[CATALOG][0]).decode()
+    b = editions.original(detail, FILES[DETAIL][0]).decode()
+    starts = [d for d in days if days.get(d - 1) is not days[d]]
+    require(len(starts) == 14)
+    peak = max(
+        (v for d in starts for v in days[d]),
+        key=lambda v: Decimal(v[:-1].replace(",", ".")),
+    )
+    edits = 0
+    for index, start in enumerate(starts):
+        end = (starts + [181])[index + 1] - 1
+        for col, before in enumerate(days[start]):
+            pages, after = revised_pages(a, b, index, col, before, peak)
+            replay_edit(state, pages, start, end, col, before, after)
+            edits += 1
+    require(edits == 70)
+    return edits
+
+
 def run(catalog, detail, documents):
     with tempfile.TemporaryDirectory() as root, patch.object(store, "ROOT", Path(root)):
         state, days = fixture(catalog, detail, documents)
@@ -150,6 +254,7 @@ def run(catalog, detail, documents):
                             state, value, d, [i + int(offset > 0)], cells
                         )
         return dict(
+            syntheticCellEdits=replay_history(state, days, catalog, detail),
             days=len(days),
             inside=inside,
             boundaries=border,

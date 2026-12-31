@@ -5,7 +5,15 @@ import re
 from datetime import datetime
 from functools import lru_cache
 
-from . import page_alerts, regions, site_packages, sources, store, tochka_grid
+from . import (
+    page_alerts,
+    regions,
+    site_packages,
+    sources,
+    store,
+    tochka_grid,
+    ubrr_history,
+)
 from .fingerprints import digest
 
 LIMIT = 100
@@ -92,6 +100,13 @@ def deposit_match(row, phrase):
 
 
 def site_text(note, phrase):
+    if ubrr_history.target(note):
+        rows = ubrr_history.validated(note.get("termChanges"))
+        if phrase:
+            rows = ubrr_history.matching(rows, phrase)
+        if not rows:
+            return None
+        return *ubrr_history.summary(rows), rows
     if (note["bank"], note["url"]) == ("tochka", tochka_grid.URL):
         rows = tochka_grid.validated(note.get("termChanges"))
         if phrase:
@@ -206,6 +221,7 @@ def freshness(state, banks, product, area, segment, now):
                 continue
             if regions.same_area(profile, region, segment):
                 pages[bank, url, profile["region"], profile["segment"]] = False
+    grid_pending = any(k[0] == "ubrr" and k[1] == ubrr_history.DETAIL for k in pages)
     for p in state.get("official_pages", ()):
         if not p.get("active") or not p.get("siteReceipt"):
             continue
@@ -219,6 +235,10 @@ def freshness(state, banks, product, area, segment, now):
             and page_alerts.observed(p, check)
         ):
             pages[key] = True
+            if ubrr_history.target(p) and p.get("gridChecked") == check.get(
+                "captureId"
+            ):
+                grid_pending = False
     absent = sorted(selected - {k[0] for k in pages})
     fresh = sum(pages.values())
     if pages:
@@ -227,10 +247,12 @@ def freshness(state, banks, product, area, segment, now):
             caption += f" Банков без подходящих страниц · {len(absent)}."
     else:
         caption = "Для этой выборки пока нет страниц с поддержкой сравнения. Можно указать прямую ссылку в задании."
+    if grid_pending:
+        caption += " Не подтверждена совместная сверка каталога и таблицы айДепозита УБРиР за последний обход."
     return dict(
         total=len(pages),
         fresh=fresh,
         absent=absent,
         caption=caption,
-        gaps=bool(absent or not pages or fresh != len(pages)),
+        gaps=bool(absent or not pages or fresh != len(pages) or grid_pending),
     )
