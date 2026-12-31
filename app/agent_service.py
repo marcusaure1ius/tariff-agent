@@ -66,6 +66,8 @@ def health():
 
 @app.post("/internal/v1/ask", dependencies=[Depends(authorize)])
 def ask(payload: Question):
+    if bank := research_tools.edition_bank(payload.text):
+        return research_tools.edition_answer(payload.text, bank)
     if research_tools.wants_sites(payload.text):
         return research_tools.site_answer(payload.text)
     if bank := research_tools.deposit_bank(payload.text):
@@ -77,6 +79,8 @@ def ask(payload: Question):
 
 @app.post("/internal/v1/lookup", dependencies=[Depends(authorize)])
 def lookup(payload: Routed):
+    if bank := research_tools.edition_bank(payload.text):
+        return research_tools.edition_answer(payload.text, bank)
     if research_tools.wants_sites(payload.text):
         return research_tools.site_answer(payload.text)
     if bank := research_tools.deposit_bank(payload.text):

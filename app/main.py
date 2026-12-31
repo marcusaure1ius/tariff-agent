@@ -1177,6 +1177,7 @@ def ask(q: Query):
     if (
         research_tools.wants_sites(q.text)
         or research_tools.deposit_bank(q.text)
+        or research_tools.edition_bank(q.text)
         or research_tools.balance_target(q.text)
     ):
         return (

@@ -9,6 +9,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import (
+    account_change,
     agent,
     assistant,
     balance_answers,
@@ -135,6 +136,8 @@ def banks_for(text, banks):
 def product_for(text):
     if deposit_bank(text) or ubrr_answers.PLAN.search(text.casefold()):
         return "deposit"
+    if edition_bank(text):
+        return "savings"
     if target := balance_target(text):
         return target[1]
     for key in ("tax", "overnight", "savings", "deposit"):
@@ -184,6 +187,42 @@ def deposit_answer(question, bank, *, now=None):
     )
 
 
+def edition_bank(question):
+    return account_change.intent(question, banks_for(question, sources.BANKS))
+
+
+def edition_answer(question, bank, *, now=None):
+    text, refs = account_change.answer(
+        snapshots.read("docs", "checks", facts=True),
+        bank,
+        question,
+        now or datetime.now(store.TZ),
+    )
+    return dict(
+        text=text,
+        refs=refs,
+        balanceLookup="savings",
+        balanceBank=bank,
+        editionComparison=True,
+    )
+
+
+def edition_request(request, product):
+    if product != "savings" or any(
+        (
+            request.scenario,
+            request.market,
+            request.independent,
+            request.query,
+            request.area,
+            request.segment,
+        )
+    ):
+        return ""
+    bank = edition_bank(request.question)
+    return bank if not request.banks or request.banks == [bank] else ""
+
+
 def balance_target(question):
     banks = banks_for(question, sources.BANKS)
     product = balance_answers.intent(question, banks)
@@ -223,11 +262,17 @@ def balance_report(request, data, category, selected):
     ):
         return None
     bank = selected[0]
-    if balance_target(request.question) != (bank, category):
+    edition = edition_request(request, category) == bank
+    if edition:
+        text, refs = account_change.answer(
+            data, bank, request.question, datetime.now(store.TZ)
+        )
+    elif balance_target(request.question) == (bank, category):
+        text, refs = balance_answers.answer(
+            data, bank, category, request.question, datetime.now(store.TZ)
+        )
+    else:
         return None
-    text, refs = balance_answers.answer(
-        data, bank, category, request.question, datetime.now(store.TZ)
-    )
     rows = []
     for ref in refs:
         if not public_url(ref["url"]):
@@ -263,6 +308,7 @@ def balance_report(request, data, category, selected):
         measurements={},
         balanceLookup=category,
         example=False,
+        **({"editionComparison": bank} if edition else {}),
     )
 
 

@@ -76,6 +76,7 @@ def comparison_psb(books, check):
     old = psb_balance.read(books[a], a, check)
     new = psb_balance.read(books[b], b, check)
     require(old and new)
+    proof = [*old[1], *new[1]]
     old, new = old[0], new[0]
     # The approved layout includes all column headings and both sets of band
     # labels. Compare continuing accounts separately from newly opened ones.
@@ -87,13 +88,14 @@ def comparison_psb(books, check):
         groups[1].append([x["first"][1], y["first"][1]])
         groups[2].append([x["first"][0], y["first"][0]])
         groups[3].append([x["later"], y["later"]])
-    return groups
+    return groups, proof
 
 
 def comparison_delo(books):
     offers, issues = delo_balance.series(list(books.values()))
     require(not issues and len(offers) == 6)
     result = []
+    proof = []
     for plan in delo_balance.PACKAGES:
         candidates = [o for o in offers if o.variant["packages"] == [plan]]
         (old,) = [
@@ -101,15 +103,25 @@ def comparison_delo(books):
         ]
         (new,) = [o for o in candidates if o.start == delo_balance.START]
         require(old.edition_as_of < new.start and new.edition_as_of == new.start)
+        if proof:
+            require(proof == [*old.proof, *new.proof])
+        else:
+            proof = [*old.proof, *new.proof]
         pairs = []
         for a, b in zip(old.rules.base.tiers, new.rules.base.tiers, strict=True):
             require(a.until == b.until)
             pairs.append([str(a.rate), str(b.rate)])
         result.append(pairs)
-    return result
+    # All three packages are columns of the same two tables.
+    return result, proof
 
 
 def read_pair(bank, check, docs, at):
+    return pair_evidence(bank, check, docs, at)[0]
+
+
+def pair_evidence(bank, check, docs, at):
+    """Retain the exact fragments for chat without expanding stored alerts."""
     urls = PAIRS[bank]
     evidence = placement_data.prepare(
         dict(checks={bank: check}, docs=list(docs)), banks=[bank], product="savings"
@@ -156,12 +168,14 @@ def read_pair(bank, check, docs, at):
         len({m["id"] for m in materials}) == 2
         and len({m["hash"] for m in materials}) == 2
     )
-    groups = comparison_psb(books, check) if bank == "psb" else comparison_delo(books)
+    groups, proof = (
+        comparison_psb(books, check) if bank == "psb" else comparison_delo(books)
+    )
     return dict(
         docs=[m["id"] for m in materials],
         hashes=[m["hash"] for m in materials],
         values=groups,
-    )
+    ), proof
 
 
 def render(values, bank):

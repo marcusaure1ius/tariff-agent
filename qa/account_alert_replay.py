@@ -8,10 +8,72 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app import account_archive, db, inbox, market, store
+from app import (
+    account_archive,
+    account_change,
+    db,
+    inbox,
+    market,
+    research_tools,
+    store,
+)
 from app import account_editions as editions
 from qa.account_replay import inputs, require
 from qa.balance_replay import fixture
+
+QUESTIONS = {
+    "psb": "Что изменится по накопительному счёту ПСБ с 11 января 2027 года?",
+    "delo": "Сравни редакции по накопительному счёту Делобанка с 01.01.2027",
+}
+
+
+def compare(state, bank, at, expected):
+    question = QUESTIONS[bank]
+    require(research_tools.edition_bank(question) == bank)
+    count = 0
+
+    def ask(q, now=at, available=True):
+        nonlocal count
+        count += 1
+        text, refs = account_change.answer(state, bank, q, now)
+        if not available:
+            require(not refs and "%" not in text)
+            return text
+        require([r["url"] for r in refs] == list(editions.PAIRS[bank]))
+        require(
+            all(r["fragments"] and r["date"] == at.date().isoformat() for r in refs)
+        )
+        require(" [1] → [2]" in text)
+        require(("будущие условия" in text) == (now.date() < editions.START[bank]))
+        return text
+
+    if expected == 2:
+        require(ask(question, available=False) == account_change.MISSING)
+        return count
+    current = next(iter(inbox.public_changes(state)))["edition"]
+    overview = ask(question)
+    require("%" not in overview)
+    bands = (
+        [9000, 1000000, 2000000, 12000000]
+        if bank == "psb"
+        else [1, 1000000, 10000000, 60000000]
+    )
+    for i, amount in enumerate(bands):
+        detail = ask(f"{question} Остаток {amount} ₽")
+        for group in current["groups"]:
+            row = group["rows"][i]
+            a, b = row["before"], row["after"]
+            pair = f"{a} → {b}" if row["changed"] else f"{a} (без изменений)"
+            require(f"{group['name']} — {pair}." in detail)
+    if bank == "delo":
+        for group in current["groups"]:
+            answer = ask(f"{question} Пакет «{group['name']}», 2 млн ₽")
+            require(sum(g["name"] in answer for g in current["groups"]) == 1)
+            require(group["name"] in answer)
+    edge = 10000 if bank == "psb" else 50000000
+    require("граница" in ask(f"{question} {edge} ₽", available=False))
+    require(ask(question, at + timedelta(days=1), False) == account_change.MISSING)
+    return count
 
 
 def run(folder):
@@ -60,10 +122,14 @@ def run(folder):
                 last,
                 visit(start + timedelta(days=1)),
             ]
+            questions = 0
             for step, expected in zip(sequence, [1, 1, 1, 2, 2, 3, 3, 3], strict=True):
                 market.save_check(bank, deepcopy(step))
                 state = store.load()
                 require(len(state["notifications"]) == expected)
+                questions += compare(
+                    state, bank, datetime.fromisoformat(step["date"]), expected
+                )
                 require(
                     not state["history"]
                     and not state.get("document_events")
@@ -102,6 +168,7 @@ def run(folder):
             else:
                 require(changes == [0, 0, 0] and "совпали" in feed[0]["body"])
             result[bank] = dict(
+                questions=questions,
                 calls=len(sequence),
                 checks=len(state["check_history"]),
                 notices=len(feed),
