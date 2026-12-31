@@ -88,5 +88,38 @@ await offlineFixture(
     await page.keyboard.press("Enter");
     await monthly.waitFor();
     await fits(page);
+    await page.keyboard.press("Escape");
+    await page.getByText("Задать вопрос").click();
+    const textbox = page.getByPlaceholder("Спросите о тарифах или новостях");
+    const q = "Сообщи, если ставка превысит 2,5 %";
+    await textbox.fill(q);
+    await page.getByRole("button", { name: "Спросить", exact: true }).click();
+    await monthly.waitFor();
+    assert.equal(await text(monthly.locator("caption")), "«Опытный» · п. 4.2");
+    assert.equal(await monthly.locator(".selectedBand").count(), 1);
+    assert.match(await text(rows.nth(1)), /Диапазон из вопроса 1,75 %/);
+    await page.locator(".answerProof summary").click();
+    assert.match(
+      await text(page.locator(".answerProof")),
+      /Учебная тарифная шкала/,
+    );
+    assert.match(await text(page.locator(".siteDraft")), /800 000 ₽ в месяц/);
+    await fits(page);
+    const save = page.getByRole("button", {
+      name: "Сохранить личный черновик",
+    });
+    await textbox.fill(q + "?");
+    assert.ok(await save.isDisabled());
+    await textbox.fill(q);
+    await save.click();
+    await textbox.waitFor({ state: "detached" });
+    const saved = JSON.parse(await page.locator("output").textContent());
+    assert.equal(saved.submissions.length, 1);
+    const [op] = saved.submissions;
+    assert.equal(op.action, "draft");
+    assert.equal(op.team, undefined);
+    assert.equal(op.task.condition.fee.monthly_rub, 800000);
+    assert.equal(op.task.condition.threshold, "2.5");
+    assert.equal(saved.path, "tasks?task=" + "a".repeat(32));
   },
 );

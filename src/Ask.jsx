@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Input } from "@alfalab/core-components-input";
 import { ArrowUp, FileSearch } from "lucide-react";
 import Dictation from "./Dictation";
-import { bandSummary } from "./FeeBands";
+import { bandSummary, FeeBands } from "./FeeBands";
 import { PagePanel } from "./OfficialPages";
 import { SiteDraft, SiteCitation } from "./SiteReply";
 import { api, useApp, Btn, Logo, Panel, External, money } from "./ui";
@@ -50,9 +50,15 @@ export default function Ask({ question = "" }) {
     }
   }
   const lookup =
-    result?.depositLookup || result?.balanceLookup || result?.packageLookup;
+    result?.depositLookup ||
+    result?.balanceLookup ||
+    result?.packageLookup ||
+    result?.transferLookup;
   const sourceBank =
-    result?.depositBank || result?.balanceBank || result?.packageBank;
+    result?.depositBank ||
+    result?.balanceBank ||
+    result?.packageBank ||
+    result?.transferBank;
   if (observedPage)
     return (
       <PagePanel
@@ -69,7 +75,9 @@ export default function Ask({ question = "" }) {
     <Panel title="Спросить агента">
       <small>
         {lookup && result.request === q.trim()
-          ? "Ответ по последней проверке условий банка в Радаре. Модель не вызывалась."
+          ? result?.transferLookup
+            ? "Ответ по тарифному сборнику из Радара. Модель не вызывалась."
+            : "Ответ по последней проверке условий банка в Радаре. Модель не вызывалась."
           : result?.siteHistory && result.request === q.trim()
             ? "Ответ по архиву сайтов на сервере Радара. Модель не вызывалась."
             : db.model
@@ -124,6 +132,7 @@ export default function Ask({ question = "" }) {
         [
           "Сравни «Ноль за обслуживание» Альфы и «Простой» Т-Банка для ЮЛ в Москве за месяц с 500 000 ₽ поступлений и 10 внешними платежами.",
           "Сколько стоит платёж в Т-Банке?",
+          "Какая ставка за переводы физлицам по пакету «Максимум» Райффайзенбанка в Казани в диапазоне для 800 000 ₽ в месяц?",
           "Какие условия РКО на сайте Т-Банка по пакету «Простой»?",
           "Какие тарифы изменились?",
           "Что изменилось на сайте Сбера по депозитам?",
@@ -158,6 +167,18 @@ export default function Ask({ question = "" }) {
                   ),
                 )}
             </div>
+            {result.transferScales?.map((scale) => (
+              <FeeBands
+                key={scale.plan}
+                row={{
+                  tiers: scale.tiers,
+                  currency: "RUB",
+                  packagePrice: { kind: "progressive" },
+                }}
+                caption={"«" + scale.plan + "» · п. " + scale.clause}
+                selectedLower={scale.activeLower}
+              />
+            ))}
             {result.proposal && (
               <div className="sourceProposal">
                 <small>
@@ -219,20 +240,21 @@ export default function Ask({ question = "" }) {
                     Открыть копию в Радаре
                   </button>
                 )}
-                {result.balanceLookup && r.fragments?.length > 0 && (
-                  <details className="answerProof">
-                    <summary>
-                      Фрагменты источника [{r.n}] · {r.fragments.length}
-                    </summary>
-                    {r.fragments.map((piece, index) => (
-                      <blockquote key={index}>
-                        <small>{piece.loc}</small>
-                        {piece.text}
-                        {piece.shortened ? "…" : ""}
-                      </blockquote>
-                    ))}
-                  </details>
-                )}
+                {(result.balanceLookup || result.transferLookup) &&
+                  r.fragments?.length > 0 && (
+                    <details className="answerProof">
+                      <summary>
+                        Фрагменты источника [{r.n}] · {r.fragments.length}
+                      </summary>
+                      {r.fragments.map((piece, index) => (
+                        <blockquote key={index}>
+                          <small>{piece.loc}</small>
+                          {piece.text}
+                          {piece.shortened ? "…" : ""}
+                        </blockquote>
+                      ))}
+                    </details>
+                  )}
                 {result.siteHistory && (
                   <SiteCitation record={r} onOpen={viewPage} />
                 )}
@@ -254,6 +276,7 @@ export default function Ask({ question = "" }) {
               (result.siteHistory ||
                 result.editionComparison ||
                 result.minimumWatch ||
+                result.transferLookup ||
                 result.packageLookup) &&
               result.watch && (
                 <SiteDraft

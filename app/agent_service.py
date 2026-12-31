@@ -66,6 +66,8 @@ def health():
 
 @app.post("/internal/v1/ask", dependencies=[Depends(authorize)])
 def ask(payload: Question):
+    if research_tools.wants_transfer(payload.text):
+        return research_tools.transfer_answer(payload.text)
     if research_tools.wants_packages(payload.text):
         return research_tools.package_answer(payload.text)
     if bank := research_tools.edition_bank(payload.text):
@@ -81,6 +83,8 @@ def ask(payload: Question):
 
 @app.post("/internal/v1/lookup", dependencies=[Depends(authorize)])
 def lookup(payload: Routed):
+    if research_tools.wants_transfer(payload.text):
+        return research_tools.transfer_answer(payload.text)
     if research_tools.wants_packages(payload.text):
         return research_tools.package_answer(payload.text)
     if bank := research_tools.edition_bank(payload.text):

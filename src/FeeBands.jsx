@@ -85,7 +85,7 @@ function ChangedFee({ row, tier }) {
   );
 }
 
-export function FeeBands({ row }) {
+export function FeeBands({ row, caption, selectedLower = null }) {
   if (!row.tiers?.length || row.individual) return null;
   const monthly = row.packagePrice?.kind === "progressive";
   return (
@@ -97,6 +97,7 @@ export function FeeBands({ row }) {
           : "Комиссии по диапазонам"
       }
     >
+      {caption && <caption>{caption}</caption>}
       <thead>
         <tr>
           <th scope="col">{monthly ? "Переводы за месяц, ₽" : "Диапазон"}</th>
@@ -111,9 +112,19 @@ export function FeeBands({ row }) {
       </thead>
       <tbody>
         {row.tiers.map((t, i) => (
-          <tr key={i}>
+          <tr
+            key={i}
+            className={
+              selectedLower != null && t.lower === selectedLower
+                ? "selectedBand"
+                : undefined
+            }
+          >
             <th scope="row">
               {interval(t, monthly)}
+              {selectedLower != null && selectedLower === t.lower && (
+                <small>Диапазон из вопроса</small>
+              )}
               {t.condition && <small>{t.condition}</small>}
             </th>
             <td>

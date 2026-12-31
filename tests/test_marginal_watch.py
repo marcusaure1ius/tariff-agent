@@ -18,7 +18,17 @@ ASK = "Сообщи, если в Казани у Райффайзенбанка 
 WHEN = 1800000000
 
 
+def supply(state, day):
+    from test_transfer_answers import capture
+
+    if not state["docs"]:
+        return
+    doc = next(doc for doc in state["docs"] if doc["start"] <= day)
+    capture(state, doc, day + "T11:15:00+03:00")
+
+
 def read_task(editions, monkeypatch, day):
+    supply(editions, day)
     task = interpret(ASK, WHEN)
     monkeypatch.setattr(store, "now", lambda: day + "T12:00:00+03:00")
     monkeypatch.setattr(research_tools.snapshots, "read", lambda *args: editions)
@@ -187,6 +197,7 @@ def test_scheduled_band_across_gap_informs_only_owner_or_team(
             data["docs"] = []
         if i >= 2:
             day = "2026-12-01"
+        supply(data, day)
         with store.LOCK:
             store.commit(store.defaults(data))
         assert task_runner.dispatch()

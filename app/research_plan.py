@@ -148,6 +148,9 @@ def prepare(req: Request, profile):
         order = ["placement", "coverage"]
     if package and not req.readers:
         order = ["sites", "coverage"]
+    if not req.readers and tools.transfer_request(req, product):
+        product = "rko"
+        order = ["rates", "coverage"]
     if req.readers:
         order = [name for name in req.readers if name in candidates]
         if not order:
@@ -376,6 +379,8 @@ def report(outputs):
                 if lead.get("depositLookup") in ("tochka", "ubrr")
                 else "Откройте пакет и сверьте дату, лимит и комиссию с тарифным сборником."
                 if lead.get("packageLookup")
+                else "Проверьте город обслуживания, исключения из оборота и предел комиссии по указанному пункту сборника."
+                if lead.get("transferLookup")
                 else ACTION[lead["tool"]]
             ),
             sources=len(evidence),

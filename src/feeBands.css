@@ -77,3 +77,20 @@
 .feeBands .changedFee + small {
   font-weight: 500;
 }
+
+.feeBands caption {
+  text-align: left;
+  font-weight: 650;
+  padding: 8px 0 4px;
+}
+
+.feeBands .selectedBand > :is(td, th) {
+  background: #e9f4ff;
+  color: #14385c;
+  padding-inline: 6px;
+}
+.feeBands .selectedBand small {
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}

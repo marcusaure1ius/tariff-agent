@@ -1176,6 +1176,7 @@ def ask(q: Query):
     # Proposals and source URLs stay on the explicit, local confirmation path.
     if (
         research_tools.wants_sites(q.text)
+        or research_tools.wants_transfer(q.text)
         or research_tools.wants_packages(q.text)
         or research_tools.deposit_bank(q.text)
         or research_tools.edition_bank(q.text)

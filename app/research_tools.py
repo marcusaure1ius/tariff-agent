@@ -33,6 +33,7 @@ from . import (
     store,
     task_page,
     task_signals,
+    transfer_answers,
     ubrr_answers,
 )
 from .collect import SIGNAL_TOPICS
@@ -344,6 +345,78 @@ def balance_result(bank, category, text, refs, edition):
         balanceLookup=category,
         example=False,
         **({"editionComparison": bank} if edition else {}),
+    )
+
+
+def wants_transfer(text):
+    return transfer_answers.wants(text, banks_for(text, sources.BANKS))
+
+
+def transfer_answer(text):
+    return transfer_answers.answer(snapshots.read(*snapshots.TARIFFS), text, banks_for)
+
+
+def transfer_request(request, product):
+    if product not in ("", "rko") or any(
+        (
+            request.fee,
+            request.market,
+            request.independent,
+            request.scenario,
+            request.portfolio,
+            request.published,
+            request.query,
+            request.area,
+            request.segment,
+        )
+    ):
+        return False
+    return (
+        not request.banks or request.banks == [transfer_answers.BANK]
+    ) and wants_transfer(request.question)
+
+
+def transfer_report(request, data):
+    bank = transfer_answers.BANK
+    answer = transfer_answers.answer(data, request.question, banks_for)
+    scales = answer.get("transferScales", [])
+    if not scales:
+        return result([], "", answer["text"], transferLookup=True, gaps=True)
+    ref = answer["refs"][0]
+    entries = []
+    for scale in scales:
+        volume = scale["monthly"]
+        title = " · ".join(
+            [sources.BANKS[bank][0], scale["plan"], "п. " + scale["clause"]]
+        )
+        lines = []
+        for t in scale["tiers"]:
+            if volume and scale["activeLower"] != t["lower"]:
+                continue
+            label = transfer_answers.interval(t)
+            lines.append(f"{label} · {transfer_answers.fmt(t['percent'])} %")
+        detail = "Ставка на часть переводов физлицам"
+        if volume:
+            detail += f" при {transfer_answers.fmt(volume)} ₽ в месяц"
+        entries.append(
+            cite(
+                bank,
+                title,
+                detail
+                + ". "
+                + ". ".join(lines)
+                + ". Верхняя граница включена. Учитываются предыдущие переводы за месяц. Итоговая комиссия зависит от состава операций и исключений.",
+                ref["url"],
+                "rate",
+                ref["date"],
+                ref["loc"],
+            )
+        )
+    return result(
+        entries,
+        answer["text"].splitlines()[0],
+        transferLookup=True,
+        gaps=bool(answer.get("incomplete")),
     )
 
 
@@ -745,6 +818,8 @@ def execute(request: Read):
     query = request.question
     product = request.product or product_for(query)
     items = []
+    if tool == "rates" and transfer_request(request, product):
+        return transfer_report(request, data)
     if tool == "browser":
         if len(selected) != 1 or selected[0] not in sources.BANKS:
             raise ValueError("Выберите один банк из реестра")
@@ -1043,9 +1118,14 @@ def execute(request: Read):
         ]
         rows = change_notes.annotate(data, regions.group_events(scoped))
     else:
-        day = store.now()[:10]
+        current = store.now()
+        day = current[:10]
         rows = store.active_rows(data, day, region=area, segment=segment)
         if request.fee:
+            if request.fee.monthly_rub is not None:
+                rows = transfer_answers.eligible_rows(
+                    data, rows, observations.instant(current)
+                )
             return fee_watch.read(
                 request.fee, selected, rows, banks, date.fromisoformat(day), cite
             )

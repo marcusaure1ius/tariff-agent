@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Context } from "../src/ui";
+import Ask from "../src/Ask";
 import { Changes, Rate } from "../src/Overview";
 import { DailyFindings } from "../src/ChangeNotes";
 import "../src/styles.css";
@@ -106,9 +107,61 @@ const historical = {
   },
 };
 
+const submissions = [];
+window.fetch = async (url, options) => {
+  const result = (body) => ({ ok: true, json: async () => body });
+  if (url === "/api/ask") {
+    return result({
+      transferLookup: true,
+      transferBank: "demo",
+      text: "По учебному сборнику в Казани ставка на часть суммы составляет 1,75 % [1].",
+      transferScales: [
+        {
+          plan: "Опытный",
+          tiers: examples[0].tiers,
+          clause: "4.2",
+          monthly: 800000,
+          activeLower: 450000,
+        },
+      ],
+      refs: [
+        {
+          n: 1,
+          title: "Учебный сборник",
+          bank: "demo",
+          url: "https://example.invalid/t.pdf",
+          loc: "Стр. 6",
+          date: "2026-12-28",
+          fragments: [{ loc: "Стр. 6", text: "Учебная тарифная шкала" }],
+        },
+      ],
+      watch: {
+        title: "Опытный · Казань · ставка выше 2,5 %",
+        banks: ["demo"],
+        area: "Казань",
+        products: ["rko"],
+        sources: ["rates"],
+        when: { kind: "event", interval: 60 },
+        condition: {
+          kind: "fee_above",
+          threshold: "2.5",
+          fee: { service: "person", plan: "Опытный", monthly_rub: 800000 },
+        },
+      },
+    });
+  }
+  if (url === "/api/tasks") {
+    submissions.push(JSON.parse(options.body));
+    return result({ id: "a".repeat(32), status: "draft" });
+  }
+  throw Error("unexpected action");
+};
+
 function Example() {
   const [current, set] = useState(0);
+  const [output, saved] = useState(null);
   const db = {
+    account: current === "ask" ? {} : null,
     banks: { demo: ["Условный банк"] },
     services: { person: ["Переводы физлицам"] },
     docs: [],
@@ -123,6 +176,7 @@ function Example() {
         show: ({ row }) => set(row),
         bankName: () => "Условный банк",
         close: () => set(null),
+        go: (path) => saved({ path, submissions }),
       }}
     >
       {examples.map((_, i) => (
@@ -134,7 +188,13 @@ function Example() {
         <Changes compact />
         <DailyFindings items={[historical]} />
       </div>
-      {current != null && <Rate row={examples[current] || current} />}
+      <button onClick={() => set("ask")}>Задать вопрос</button>
+      <output hidden>{JSON.stringify(output)}</output>
+      {current === "ask" ? (
+        <Ask />
+      ) : (
+        current != null && <Rate row={examples[current] || current} />
+      )}
     </Context.Provider>
   );
 }
