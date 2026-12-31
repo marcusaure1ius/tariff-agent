@@ -16,7 +16,7 @@ from app import (
     store,
 )
 from qa import editions, release
-from qa.placement_public import add_pdf
+from qa.placement_public import add_document
 
 AT = datetime.fromisoformat("2026-12-30T19:00:00+03:00")
 TOCHKA = "46d0daed63ca1ab9187c62ba292665556692d6a427127dc4e900562746423893"
@@ -64,8 +64,11 @@ def fixture(folders, rows, at):
             ),
         )
         role = check["captureId"]
-        if raw[:4] == b"%PDF":
-            check["files"].append(add_pdf(data, bank, role, url, raw, stamp))
+        if raw[:4] == b"%PDF" or r.get("kind") == "docx":
+            fmt = "docx" if r.get("kind") == "docx" else "pdf"
+            check["files"].append(
+                add_document(data, bank, role, url, raw, stamp, expected=fmt)
+            )
             kind = "file"
         else:
             kind = "terms" if url == bspb_rules.REGISTER else "page"

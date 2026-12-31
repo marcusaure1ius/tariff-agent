@@ -6,9 +6,9 @@ can support a reply. The same reading is available to background research.
 """
 
 import re
-from decimal import Decimal
 
 from . import (
+    account_answers,
     bspb_rules,
     observations,
     placement_data,
@@ -17,8 +17,8 @@ from . import (
     sources,
     store,
 )
+from .balance_inputs import amount_label, numbers, percent
 from .deposit_answers import normal
-from .deposit_inputs import RUB, rubles
 from .savings import HUNDRED, money
 from .source_map import TOPIC
 
@@ -33,10 +33,6 @@ OTHER_DAY = re.compile(
     r"вчера|завтра|прошл|до этого|раньше|на дату|за последн|истор|"
     r"\b(?:январ|феврал|март|апрел|ма[йяе]|июн|июл|август|сентябр|октябр|ноябр|декабр)\w*\b|"
     r"\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|\b20\d{2}[-/]\d\d[-/]\d\d\b|\b20\d\d год"
-)
-SHARE = re.compile(r"(?<![\d.,-])\b(0|[1-9]\d{0,2})(?:([,.]\d{1,6}))?\s*%(?!\w)")
-APPROXIMATE = re.compile(
-    r"(?:\b(?:от|до|больше|меньше|свыше|более|менее|порядка|минус|около|примерно|между|почти|максимум|минимум)\s+|[~<>≤≥+-]\s*)\d"
 )
 FOREIGN = re.compile(
     r"[$€¥£]|евро|доллар|юан|тенге|фунт|валют|\b(?:usd|eur|cny|by[nr]|kzt)\b"
@@ -67,6 +63,8 @@ def intent(question, banks):
         if re.search(r"накопительн\w*\s+счет", q):
             return ""
         return "tax"
+    if account_answers.matches(bank, q) and "налог" not in q:
+        return "savings"
     return ""
 
 
@@ -93,8 +91,10 @@ def read(state, bank, product, now):
             continue
         if conflict or placement_terms.conflicts(offer, issues):
             return row, [], True
-        if offer.quality(now)[0] in {
-            "example",
+        status = offer.quality(now)[0]
+        if status == "example" and offer.code != "vtb-illustration":
+            continue
+        if status in {
             "archive",
             "stale",
             "failed",
@@ -112,46 +112,6 @@ def read(state, bank, product, now):
         ):
             chosen.append(offer)
     return row, chosen, False
-
-
-def amount_label(amount):
-    return (
-        f"{amount:,.2f}".replace(",", " ").removesuffix(".00").replace(".", ",") + " ₽"
-    )
-
-
-def percent(rate):
-    return format(rate.normalize(), "f").replace(".", ",") + "%"
-
-
-def numbers(q):
-    amounts = list(RUB.finditer(q))
-    shares = list(SHARE.finditer(q))
-    residue = SHARE.sub(" ", RUB.sub(" ", q))
-    # In «6% от 100 тыс. ₽» the preposition introduces the basis, not a range.
-    exact = q
-    if (
-        len(amounts) == len(shares) == 1
-        and q[shares[0].end() : amounts[0].start()].strip() == "от"
-    ):
-        exact = q[: shares[0].end()] + " " + q[amounts[0].start() :]
-    if (
-        len(amounts) > 1
-        or len(shares) > 1
-        or APPROXIMATE.search(exact)
-        or re.search(r"\d|%|₽|млн|тыс|млрд|миллион|миллиард|тысяч", residue)
-    ):
-        raise ValueError
-    amount = rubles(amounts[0]) if amounts else None
-    if amount is not None and not 0 < amount <= Decimal("99999999999999.99"):
-        raise ValueError
-    share = None
-    if shares:
-        m = shares[0]
-        share = Decimal(m[1] + (m[2] or "").replace(",", "."))
-        if not 0 < share <= 100:
-            raise ValueError
-    return amount, share
 
 
 def reserve(q, offer, amount, share):
@@ -254,6 +214,29 @@ def reference_title(bank, url, page, product):
             bspb_rules.RULES: "Правила обслуживания",
             bspb_rules.SERVICE: "Шкала на минимальный остаток",
         }.get(url, "Условия копилки")
+    if product == "savings":
+        if bank == "ubrr":
+            return (
+                "Пакеты и ставки"
+                if page
+                else (
+                    "Соглашение к договору комплексного обслуживания"
+                    if "dkbo" in url
+                    else "Соглашение к договору банковского счёта"
+                )
+            )
+        if bank == "psb":
+            return "Базовые ставки по счёту «Деньги в деле»"
+        if bank == "sovcom":
+            return "Порядок начисления процентов"
+        if bank == "vtb":
+            return "Пример расчёта банка"
+        if bank == "delo":
+            return (
+                "Январский справочник"
+                if url.endswith("01012027.pdf")
+                else "Справочник филиала «Дело»"
+            )
     if bank == "sber":
         return "Описание счёта-копилки" if page else "Условия вклада до востребования"
     if bank == "alfa":
@@ -274,9 +257,10 @@ def references(bank, product, proof, now):
         if (
             p.get("bank") != bank
             or not p.get("active")
-            or not p.get("quote")
-            or not p.get("loc")
-            or not p.get("id")
+            or not all(
+                isinstance(p.get(k), str) and p[k].strip()
+                for k in ("quote", "loc", "id")
+            )
             or p.get("kind") not in {"book", "page"}
             or not isinstance(url, str)
             or not url.startswith("https://")
@@ -289,9 +273,7 @@ def references(bank, product, proof, now):
             return []
         group = grouped.setdefault(
             url,
-            dict(
-                key=p["id"], at=observed, kind=p["kind"], places=[], sample=p["quote"]
-            ),
+            dict(key=p["id"], at=observed, kind=p["kind"], places=[], fragments=[]),
         )
         if (
             group["key"] != p["id"]
@@ -301,6 +283,10 @@ def references(bank, product, proof, now):
             return []
         if p["loc"] not in group["places"]:
             group["places"].append(p["loc"])
+        quote = p["quote"].strip()
+        piece = dict(loc=p["loc"], text=quote[:1200], shortened=len(quote) > 1200)
+        if piece not in group["fragments"]:
+            group["fragments"].append(piece)
     if len(grouped) > 12:
         return []
     refs = []
@@ -311,7 +297,10 @@ def references(bank, product, proof, now):
             bank=bank,
             url=url,
             title=reference_title(bank, url, page, product),
-            excerpt=" ".join(group["sample"].split())[:360],
+            excerpt=" ".join(
+                " ".join(part["text"] for part in group["fragments"]).split()
+            )[:360],
+            fragments=group["fragments"],
             loc=", ".join(group["places"]),
             date=group["at"].astimezone(store.TZ).date().isoformat(),
         )
@@ -341,11 +330,23 @@ def package_summary(notice):
 
 def answer(state, bank, product, question, now):
     q = normal(question)
-    if bank not in sources.BANKS or product != "tax" or intent(q, [bank]) != product:
+    if (
+        bank not in sources.BANKS
+        or product not in {"tax", "savings"}
+        or intent(q, [bank]) != product
+    ):
         return "Уточните банк и продукт.", []
     if OTHER_DAY.search(q):
         return (
             "Здесь можно проверить текущие условия. Для другой даты нужна отдельная редакция.",
+            [],
+        )
+    if re.search(
+        r"\bфиз(?:ическ\w* )?лиц\w*|\bфизик\w*|\bчастн\w* лиц\w*|для населения|\bb2c\b|для граждан",
+        q,
+    ):
+        return (
+            "Здесь собраны условия для бизнеса. Для частных лиц нужна отдельная проверка.",
             [],
         )
     if FOREIGN.search(q):
@@ -353,15 +354,26 @@ def answer(state, bank, product, question, now):
     now = now.astimezone(store.TZ)
     row, chosen, conflict = read(state, bank, product, now)
     notice = row.get("notice") or {}
-    if conflict or len(chosen) > 1 or row.get("proof") and (chosen or notice):
+    if (
+        conflict
+        or (len(chosen) > 1 and not (bank == "delo" and product == "savings"))
+        or row.get("proof")
+        and (chosen or notice)
+    ):
         return (
             "Есть разные условия или новая редакция на проверке. Уточните их в источниках банка.",
             [],
         )
     if chosen:
-        text, proof = describe(q, chosen[0])
-        if not proof:
-            return text, []
+        text, proof = (
+            account_answers.term(q, chosen)
+            if product == "savings"
+            else describe(q, chosen[0])
+        )
+    elif bank == "psb" and product == "savings" and notice.get("balanceSheets"):
+        text, proof = account_answers.psb(q, notice, now.date())
+    elif bank == "sovcom" and product == "savings" and notice.get("proof"):
+        text, proof = notice["summary"] + " " + notice["action"], notice["proof"]
     elif bank == "tochka" and notice.get("reserveMode") == "tasks":
         text = notice["summary"] + " " + notice["action"]
         proof = notice["proof"]
@@ -372,7 +384,18 @@ def answer(state, bank, product, question, now):
         text = row["reason"].rstrip(".") + "."
         proof = row["proof"]
     else:
+        if product == "savings":
+            extra = (
+                " Есть архивная редакция. Её условия нельзя считать действующими."
+                if row.get("archive")
+                else ""
+            )
+            return "Текущие условия по счёту не подтверждены. " + row[
+                "reason"
+            ] + extra, []
         return UNKNOWN + row["reason"], []
+    if not proof:
+        return text, []
     refs = references(bank, product, proof, now)
     if not refs:
         return "Не удалось связать условия с последними копиями источников.", []

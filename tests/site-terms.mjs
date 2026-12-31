@@ -183,10 +183,29 @@ await offlineFixture(
     await grid.waitFor();
     await panel.getByRole("button", { name: "Закрыть" }).click();
     await panel.getByText(/Отчисления зависят/).waitFor();
-    await panel.getByPlaceholder("Спросите о тарифах или новостях").fill(saved);
+    const edit = panel.getByPlaceholder("Спросите о тарифах или новостях");
+    await edit.fill("Ставка по накопительному счёту тестового банка?");
+    await panel.getByRole("button", { name: "Спросить", exact: true }).click();
+    const proof = panel.locator("details.answerProof");
+    await proof.locator("summary").waitFor();
+    assert.equal(await proof.locator("blockquote").first().isVisible(), false);
+    await proof.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await proof.locator("blockquote").first().waitFor();
+    assert.equal(await proof.locator("blockquote").count(), 2);
+    assert.match(await proof.innerText(), /Таблица входящих остатков/);
+    assert.match(await proof.innerText(), /<em>Сноска<\/em>/);
+    assert.match(await proof.innerText(), /годовых…/);
+    assert.equal(await proof.locator("em").count(), 0);
+    assert.equal(
+      await proof.evaluate((e) => e.scrollWidth > e.clientWidth + 1),
+      false,
+    );
+    await edit.fill(saved);
     await panel.getByText(/Предыдущий ответ/).waitFor();
     await panel.getByRole("button", { name: "Спросить", exact: true }).click();
     await panel.getByText(/Учебная сумма · 750 000/).waitFor();
+    assert.equal(await panel.locator("details.answerProof").count(), 0);
     await panel
       .getByRole("link", { name: /айДепозит · ставки по суммам/ })
       .waitFor();

@@ -550,6 +550,26 @@ form textarea {
   display: block;
   margin-top: 6px;
 }
+.answerProof {
+  margin: 6px 0 12px;
+  overflow-wrap: anywhere;
+}
+.answerProof summary {
+  color: #315aca;
+  cursor: pointer;
+}
+.answerProof blockquote {
+  border-left: 2px solid #d7deed;
+  margin: 10px 0;
+  padding: 0 0 0 12px;
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.48;
+}
+.answerProof blockquote small {
+  display: block;
+  margin-bottom: 4px;
+}
 .siteDraft {
   display: grid;
   justify-items: start;

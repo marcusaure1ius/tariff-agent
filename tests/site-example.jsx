@@ -123,6 +123,36 @@ const db = { banks: { demo: ["Тестовый банк"] }, history: [] };
 window.fetch = async (r, options) => {
   if (r === "/api/ask" && options.method === "POST") {
     const { text } = JSON.parse(options.body);
+    if (text.includes("накопительному счёту"))
+      return {
+        ok: true,
+        json: async () => ({
+          text: "Учебный счёт. Дата начала действия не установлена. [1]",
+          balanceLookup: "savings",
+          balanceBank: "demo",
+          refs: [
+            {
+              n: 1,
+              bank: "demo",
+              url: "https://example.invalid/terms.pdf",
+              title: "Приложение об остатке",
+              loc: "Стр. 1, Стр. 2",
+              date: "2026-12-20",
+              fragments: [
+                {
+                  loc: "Стр. 1",
+                  text: "Таблица входящих остатков\nУсловие взято из учебного документа.",
+                },
+                {
+                  loc: "Стр. 2",
+                  text: "<em>Сноска</em> " + "годовых".repeat(35),
+                  shortened: true,
+                },
+              ],
+            },
+          ],
+        }),
+      };
     if (text.includes("налоговая копилка"))
       return {
         ok: true,

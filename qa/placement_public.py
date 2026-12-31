@@ -1,4 +1,4 @@
-"""Materialize an already-pinned public PDF in an isolated replay directory."""
+"""Materialize an already-pinned public bank document in an isolated replay directory."""
 
 import hashlib
 
@@ -8,10 +8,14 @@ from app.documents import read_file
 
 
 def add_pdf(state, bank, role, url, data, at):
+    return add_document(state, bank, role, url, data, at, expected="pdf")
+
+
+def add_document(state, bank, role, url, data, at, *, expected):
     key = hashlib.sha256(data).hexdigest()
     kind, body = read_file(data)
-    if kind != "pdf":
-        raise ValueError("Ожидается PDF")
+    if kind not in {"pdf", "docx"} or kind != expected:
+        raise ValueError("Неверный формат документа банка")
     receipt = dict(
         id=role,
         url=url,
@@ -32,7 +36,7 @@ def add_pdf(state, bank, role, url, data, at):
     )
     (store.ROOT / "files").mkdir(exist_ok=True)
     store.save_text(key, body)
-    (store.ROOT / "files" / (key + ".pdf")).write_bytes(data)
+    (store.ROOT / "files" / (key + "." + kind)).write_bytes(data)
     fingerprints.describe(item, fingerprints.manifest(store.ROOT, item, body, data))
     state["docs"].append(item)
     return receipt

@@ -189,7 +189,7 @@ export default function Ask({ question = "" }) {
               </small>
             )}
             {result.refs?.map((r) => (
-              <p className="citation" key={r.n}>
+              <div className="citation" key={r.n + ":" + r.url}>
                 <External href={r.url}>
                   [{r.n}] {r.bank && db.banks[r.bank] ? bankName(r.bank) : ""}{" "}
                   {r.title}
@@ -204,10 +204,24 @@ export default function Ask({ question = "" }) {
                     Открыть копию в Радаре
                   </button>
                 )}
+                {result.balanceLookup && r.fragments?.length > 0 && (
+                  <details className="answerProof">
+                    <summary>
+                      Фрагменты источника [{r.n}] · {r.fragments.length}
+                    </summary>
+                    {r.fragments.map((piece, index) => (
+                      <blockquote key={index}>
+                        <small>{piece.loc}</small>
+                        {piece.text}
+                        {piece.shortened ? "…" : ""}
+                      </blockquote>
+                    ))}
+                  </details>
+                )}
                 {result.siteHistory && (
                   <SiteCitation record={r} onOpen={viewPage} />
                 )}
-              </p>
+              </div>
             ))}
             {lookup && db.banks[sourceBank] && (
               <button
