@@ -26,6 +26,7 @@ const editions = {
 const db = {
   banks: {
     psb: ["ПСБ"],
+    raif: ["Райффайзенбанк"],
     delo: ["Делобанк"],
     tbank: ["Т-Банк"],
     sber: ["Сбер"],
@@ -159,7 +160,13 @@ function Example() {
     >
       <main className="tasks" style={{ maxWidth: 900, padding: 8 }}>
         <TaskEditor
-          key={nightSeed ? "limits" : "editions"}
+          key={
+            nightSeed?.condition?.fee
+              ? "fee"
+              : nightSeed
+                ? "limits"
+                : "editions"
+          }
           seed={{ task: nightSeed || editionTemplate(editions) }}
           team=""
           groups={[]}
@@ -171,6 +178,33 @@ function Example() {
         />
         <button type="button" onClick={() => open(true)}>
           Открыть пример чата
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const t = initial(
+              "Следи за комиссией за переводы физлицам в Казани",
+            );
+            setNightSeed({
+              ...t,
+              products: ["rko"],
+              sources: ["rates"],
+              banks: ["raif"],
+              area: "Казань",
+              when: { ...t.when, kind: "event" },
+              condition: {
+                kind: "fee_above",
+                threshold: "2.5",
+                fee: {
+                  service: "person",
+                  plan: "Максимум",
+                  monthly_rub: 800000,
+                },
+              },
+            });
+          }}
+        >
+          Пример шкалы
         </button>
         {chat && <Ask />}
         <output hidden>{JSON.stringify(saved)}</output>

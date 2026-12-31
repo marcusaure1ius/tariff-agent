@@ -168,6 +168,53 @@ await offlineFixture(
       assert.equal(row.task.condition.kind, "changed");
       assert.deepEqual(row.task.banks, ["sber"]);
     }
+    await page.getByText("Пример шкалы").click();
+    const monthly = page.getByLabel("Переводы за месяц, ₽");
+    const band = page.getByLabel("Следить за ставкой в диапазоне");
+    const service = page.getByLabel("Услуга РКО");
+    assert.ok(await band.isChecked());
+    assert.equal(await monthly.inputValue(), "800000");
+    await noOverflow();
+    await band.uncheck();
+    assert.equal(await monthly.count(), 0);
+    await draft.click();
+    assert.deepEqual((await saved()).task.condition.fee, {
+      service: "person",
+      plan: "Максимум",
+    });
+    await band.check();
+    for (const value of [
+      "",
+      "0",
+      "-4",
+      "1,5",
+      "8 00",
+      "10 0000",
+      "1 000 000 000 000",
+      "3e5",
+    ]) {
+      await monthly.fill(value);
+      assert.ok((await draft.isDisabled()) && (await approve.isDisabled()));
+      assert.ok(await page.getByRole("alert").isVisible());
+    }
+    await monthly.fill("800 000");
+    await noOverflow();
+    await draft.click();
+    assert.deepEqual((await saved()).task.condition.fee, {
+      service: "person",
+      plan: "Максимум",
+      monthly_rub: 800000,
+    });
+    await service.selectOption("own");
+    assert.equal(await monthly.count(), 0);
+    assert.equal(await band.count(), 0);
+    await draft.click();
+    assert.deepEqual((await saved()).task.condition.fee, {
+      service: "own",
+      plan: "Максимум",
+    });
+    await service.selectOption("person");
+    assert.ok(!(await band.isChecked()));
     await noOverflow();
   },
 );

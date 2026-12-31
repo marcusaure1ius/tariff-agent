@@ -6,9 +6,9 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
-from . import fingerprints, resolution, terms
+from . import fingerprints, progressive_changes, resolution, terms
 from .model_gateway import Strict
 
 KINDS = {"fee_above", "fee_below"}
@@ -31,6 +31,17 @@ Service = Literal[
 class Selection(Strict):
     service: Service
     plan: str = Field(default="", max_length=150)
+    monthly_rub: int | None = Field(
+        default=None, strict=True, gt=0, le=999999999999, exclude_if=lambda x: x is None
+    )
+
+    @model_validator(mode="after")
+    def marginal_fee(self):
+        if self.monthly_rub is not None and self.service != "person":
+            raise ValueError(
+                "Сумма для диапазона доступна только для переводов физическим лицам."
+            )
+        return self
 
     @field_validator("plan")
     @classmethod
@@ -71,6 +82,43 @@ BOUND = re.compile(
 )
 
 
+# A monthly volume only selects the marginal rate. It never determines
+# the entire commission. Ambiguous requests stay editable without an alarm.
+MONEY = re.compile(
+    r"₽|\$|€|(?<![а-яa-z])(?:руб(?:лей|ля|ль|лях|ли)?|rub|usd|eur|евро|доллар\w*|юан\w*|cny)\b"
+)
+MONTHLY = re.compile(
+    r"\b(?:в диапазоне|для диапазона|на ступени|для ступени|в ступени)\s+(?:для|при)\s+(?:сумме\s+|объеме\s+)?"
+    r"([1-9]\d{0,2}(?: \d{3}){1,3}|[1-9]\d{0,11})\s*(?:₽|руб(?:\.|лей|ля|ль)?)\s+(?:в|за)\s+месяц\b"
+)
+
+
+def selection(q, service, plan):
+    if service != "person":
+        return Selection(service=service, plan=plan)
+    mentions = list(MONEY.finditer(q))
+    ranges = list(MONTHLY.finditer(q))
+    if not ranges:
+        if mentions or re.search(
+            r"\b(?:диапазон|ступен|шкал|оборот\w* за месяц|сумм\w* за месяц|прогрессивн)",
+            q,
+        ):
+            return None
+        return Selection(service=service, plan=plan)
+    if len(ranges) != 1 or len(mentions) != 1:
+        return None
+    match = ranges[0]
+    text = q[: match.start()] + " " + q[match.end() :]
+    if re.search(
+        r"\b(?:или|либо|кроме|не для|включительно|миллион\w*|млн\b|тысяч\w*|тыс\b|диапазон\w*|ступен\w*)",
+        text,
+    ):
+        return None
+    return Selection(
+        service=service, plan=plan, monthly_rub=int(match[1].replace(" ", ""))
+    )
+
+
 def parse(q, original=None):
     bounds = list(BOUND.finditer(q))
     if len(bounds) != 1 or re.search(r"\b(?:не|или равно)\s*$", q[: bounds[0].start()]):
@@ -90,7 +138,9 @@ def parse(q, original=None):
     name = plan[1] if plan else ""
     if original and name and len(q) == len(original):
         name = original[plan.start(1) : plan.end(1)]
-    fee = Selection(service=services[0], plan=name)
+    fee = selection(q, services[0], name)
+    if not fee:
+        return None
     if (fee.unit == "%") != match[4].startswith(("%", "процент")):
         return None
     threshold = Decimal(match[2].replace(" ", "") + "." + (match[3] or "0"))
@@ -114,6 +164,8 @@ BASIS = {
 
 
 def value(row, spec, day):
+    if spec.monthly_rub is not None:
+        return None
     package = row.get("packagePrice")
     if package is not None:
         if (
@@ -180,6 +232,76 @@ def basis(row):
     )
 
 
+def marginal(row, spec, day):
+    if (
+        not progressive_changes.checked(row)
+        or row.get("warning")
+        or not row.get("quote")
+        or not row.get("loc")
+        or not all(row.get(k) for k in terms.PROFILE)
+        or row.get("product") not in (None, "", "rko")
+        or not row.get("exception")
+        or any(
+            row.get(k) not in (None, "", False)
+            for k in ("minimum", "maximum", "fixed", "percent", "limit", "individual")
+        )
+    ):
+        return None
+    try:
+        if date.fromisoformat(row["start"]) > day or (
+            row.get("end") and date.fromisoformat(row["end"]) < day
+        ):
+            return None
+    except (ValueError, TypeError, KeyError):
+        return None
+    for band in row["tiers"]:
+        if spec.monthly_rub > band["lower"] and (
+            band["upper"] is None or spec.monthly_rub <= band["upper"]
+        ):
+            return band
+    return None
+
+
+def quote(row, spec, day):
+    if spec.monthly_rub is None:
+        amount = value(row, spec, day)
+        if amount is None:
+            return None
+        caption = (row.get("packagePrice") or {}).get("caption")
+        qualifier = f"{caption} · " if caption else ""
+        return (
+            amount,
+            qualifier,
+            "",
+            ["fee-v1", resolution.scope(row["bank"], row)],
+            basis(row),
+        )
+    band = marginal(row, spec, day)
+    if band is None:
+        return None
+    formatted = progressive_changes.format_number
+    amount = format(Decimal(str(band["percent"])), "f")
+    mark = f"для {formatted(spec.monthly_rub)} ₽ в месяц"
+    low = band["lower"]
+    high = band["upper"]
+    bounds = f"свыше {formatted(low)} ₽" if low else ""
+    if high is not None:
+        bounds += (" " if bounds else "") + f"до {formatted(high)} ₽ включительно"
+    cap = formatted(row["packagePrice"]["capRub"])
+    qualifier = (
+        f"Только на часть суммы {bounds}. Учитываются предыдущие переводы за календарный месяц. "
+        f"Предел комиссии по пункту {row['clause']} составляет {cap} ₽ в месяц. "
+        "Это ставка в диапазоне. Итоговая комиссия зависит от операций. "
+    )
+    # A price revision in any band leaves eligibility intact. Moving a
+    # boundary or a footnote would start a new comparison series.
+    same_terms = dict(
+        row, tiers=[dict(lower=t["lower"], upper=t["upper"]) for t in row["tiers"]]
+    )
+    series = ["fee-band-v1", resolution.scope(row["bank"], row), spec.monthly_rub]
+    return amount, qualifier, " · " + mark, series, basis(same_terms)
+
+
 def read(spec, selected, rows, banks, day, cite):
     label = terms.SERVICES[spec.service][0]
     observed = []
@@ -195,10 +317,11 @@ def read(spec, selected, rows, banks, day, cite):
             )
         ):
             continue
-        amount = value(row, spec, day)
-        if amount is None:
+        quoted = quote(row, spec, day)
+        if quoted is None:
             skipped += 1
             continue
+        amount, qualifier, mark, series, anchor = quoted
         title = " · ".join(
             [
                 banks[bank][0],
@@ -209,18 +332,16 @@ def read(spec, selected, rows, banks, day, cite):
                 row["variant"],
             ]
         )
-        caption = (row.get("packagePrice") or {}).get("caption")
-        qualifier = f"{caption} · " if caption else ""
         reading = cite(
             bank,
-            title,
+            title + mark,
             f"{amount.replace('.', ',')} {spec.unit} · {qualifier}{row['quote']}",
             row.get("source") or "",
             "rate",
             row["start"],
             row.get("cell") or row.get("loc"),
-            series=fingerprints.digest(["fee-v1", resolution.scope(bank, row)]),
-            basis=basis(row),
+            series=fingerprints.digest(series),
+            basis=anchor,
             amount=amount,
             unit=spec.unit,
         )
@@ -235,6 +356,8 @@ def read(spec, selected, rows, banks, day, cite):
     if too_many:
         active = []
     missing = sorted(set(selected) - {v["bank"] for v in active})
+    if spec.monthly_rub is not None:
+        label += f". Ставка в диапазоне для {progressive_changes.format_number(spec.monthly_rub)} ₽ в месяц"
     summary = f"{label}. Подходящих условий · {len(active)}."
     if too_many:
         summary = "Слишком много условий. Уточните банк, пакет или регион."
@@ -309,7 +432,12 @@ def observe(condition, old, steps):
     if changes:
         bound = format(condition.threshold, "f").replace(".", ",")
         direction = "ниже" if below else "выше"
-        message = f"Комиссия стала {direction} {bound} {unit}. " + changes[0]
+        subject = (
+            "Ставка в диапазоне"
+            if condition.fee.monthly_rub is not None
+            else "Комиссия"
+        )
+        message = f"{subject} стала {direction} {bound} {unit}. " + changes[0]
         if len(changes) > 1:
             message += f". Ещё пересечений · {len(changes) - 1}."
     elif not previous:

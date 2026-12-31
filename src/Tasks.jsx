@@ -301,7 +301,12 @@ function Summary({ row, runId, busy, change, edit }) {
               fees[t.condition.fee.service][1] +
               (t.condition.fee.plan
                 ? " · " + t.condition.fee.plan
-                : " · Все пакеты")
+                : " · Все пакеты") +
+              (t.condition.fee.monthly_rub != null
+                ? " · Ставка в диапазоне для " +
+                  Number(t.condition.fee.monthly_rub).toLocaleString("ru-RU") +
+                  " ₽ в месяц"
+                : "")
             : t.condition.bank
               ? " · " +
                 bankName(t.condition.bank) +

@@ -5,6 +5,8 @@ import json
 import os
 import tempfile
 from collections import Counter
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,10 +14,13 @@ from app import (
     db,
     desk,
     exchange,
+    fee_watch,
     raif_transfers,
     reading,
     recheck,
     regions,
+    research_tools,
+    sources,
     store,
     terms,
 )
@@ -115,12 +120,60 @@ def simulate(raw):
             if item.service == "person":
                 require(item.amount is None and len(item.conditions["tiers"]) == 4)
     require(ids == {r["id"] for r in prices})
+    as_of = date.fromisoformat(doc["start"])
+    rows = store.active_rows(state, doc["start"])
+    observed = 0
+    for row in rows:
+        if row["service"] != "person":
+            continue
+        bands = RAIF[row["plan"]]
+        left = 0
+        for upper, expected in bands:
+            for amount in [left + 1, upper] if upper is not None else [left + 1]:
+                selected = fee_watch.Selection(
+                    service="person", plan=row["plan"], monthly_rub=amount
+                )
+                quote = fee_watch.quote(row, selected, as_of)
+                require(
+                    quote
+                    and Decimal(quote[0]) == Decimal(str(expected))
+                    and row["clause"] in quote[1]
+                )
+                observed += 1
+            left = upper
+    require(observed == 7 * 207)
+    report = fee_watch.read(
+        fee_watch.Selection(service="person", monthly_rub=800000),
+        ["raif"],
+        rows,
+        sources.BANKS,
+        as_of,
+        research_tools.cite,
+    )
+    items = report["items"] + report["feeMore"]
+    require(
+        not report["gaps"]
+        and len(items) == 207
+        and len({r["series"] for r in items}) == 207
+    )
+    require(
+        all(
+            item["url"] == URL and item["location"] in {"Стр. 6", "Стр. 10"}
+            for item in items
+        )
+    )
+    require(
+        Counter(Decimal(i["amount"]) for i in items)
+        == {Decimal("2"): 69, Decimal("2.5"): 69, Decimal(0): 69}
+    )
     return dict(
         originals=1,
         cities=len(places),
         added=stats["added"],
         retained=len(original),
         bands=sum(len(r["tiers"]) for r in transfer),
+        marginal_probes=observed,
+        monitored=len(items),
         alerts=0,
     )
 

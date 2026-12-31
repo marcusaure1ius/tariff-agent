@@ -291,7 +291,17 @@ export default function TaskEditor({
     value.products[0] === "overnight";
   const watching = metricOf(c?.kind);
   const editionProblem = editionError(value.edition, editions);
+  const marginal = c?.fee?.monthly_rub != null;
+  const monthlyAmount = marginal ? String(c.fee.monthly_rub).trim() : "";
+  const volumeProblem =
+    marginal &&
+    !/^(?:[1-9]\d{0,11}|[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3}){1,3})$/.test(
+      monthlyAmount,
+    )
+      ? "Введите целую сумму от 1 до 999 999 999 999 ₽. Пробелами можно отделять тысячи."
+      : "";
   const watchError =
+    volumeProblem ||
     editionProblem ||
     (!watching
       ? ""
@@ -358,6 +368,17 @@ export default function TaskEditor({
       return;
     const task = {
       ...value,
+      ...(marginal
+        ? {
+            condition: {
+              ...c,
+              fee: {
+                ...c.fee,
+                monthly_rub: Number(monthlyAmount.replace(/\s/g, "")),
+              },
+            },
+          }
+        : {}),
       steps: Number(value.steps),
       tokens: Number(value.tokens),
       terms: { ...t, days: Number(t.days) },
@@ -664,7 +685,7 @@ export default function TaskEditor({
                     required
                     onChange={(service) =>
                       event({
-                        fee: { ...c.fee, service },
+                        fee: { service, plan: c.fee.plan || "" },
                         threshold:
                           fees[service]?.[1] === unit ? c.threshold : "",
                       })
@@ -698,6 +719,63 @@ export default function TaskEditor({
                       Для одного пакета укажите его точное название.
                     </small>
                   </label>
+                  {c.fee.service === "person" && (
+                    <>
+                      <label className="taskSwitch taskWide">
+                        <input
+                          type="checkbox"
+                          checked={marginal}
+                          onChange={(e) =>
+                            event({
+                              fee: e.target.checked
+                                ? { ...c.fee, monthly_rub: "" }
+                                : {
+                                    service: c.fee.service,
+                                    plan: c.fee.plan || "",
+                                  },
+                            })
+                          }
+                        />
+                        Следить за ставкой в диапазоне
+                      </label>
+                      {marginal && (
+                        <>
+                          <label className="taskWide">
+                            Переводы за месяц, ₽
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={20}
+                              placeholder="800 000"
+                              value={c.fee.monthly_rub}
+                              required
+                              aria-invalid={!!volumeProblem}
+                              aria-describedby="feeVolumeHelp"
+                              onChange={(e) =>
+                                event({
+                                  fee: {
+                                    ...c.fee,
+                                    monthly_rub: e.target.value,
+                                  },
+                                })
+                              }
+                            />
+                          </label>
+                          <small id="feeVolumeHelp" className="taskWide">
+                            Сверим ставку для части суммы в выбранном диапазоне.
+                            Итоговая комиссия зависит от предыдущих переводов.
+                            Сейчас доступны подтверждённые шкалы
+                            Райффайзенбанка.
+                          </small>
+                          {volumeProblem && (
+                            <p className="rsError taskWide" role="alert">
+                              {volumeProblem}
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
                   <small className="taskWide">
                     Сравним подтверждённые комиссии отдельно по банку, пакету,
                     региону и сегменту. Для пакетов сравним указанную банком
