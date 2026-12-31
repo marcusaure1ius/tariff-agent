@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from . import account_change, exchange, fee_watch, indices
+from . import account_change, exchange, fee_watch, indices, news_watch
 from . import model_gateway as gateway
 from . import research_tools as tools
 from .public_http import RemoteFailure
@@ -19,6 +19,9 @@ class Request(gateway.Strict):
     banks: list[str] = Field(default_factory=list, max_length=20)
     product: Literal["rko", "savings", "deposit", "overnight", "tax", ""] = ""
     query: str = Field(default="", max_length=150)
+    newsFilter: news_watch.Selection | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     area: str = Field(default="", max_length=90)
     segment: Literal["", "ИП", "ЮЛ"] = ""
     independent: bool = Field(default=False, strict=True)
@@ -55,6 +58,10 @@ class Request(gateway.Strict):
 
     @model_validator(mode="after")
     def validate_request(self):
+        if self.newsFilter and (
+            not self.independent or self.published or "news" not in self.readers
+        ):
+            raise ValueError("Выберите публикации для фильтра Market Watch")
         if self.edition:
             self.edition.scope(self)
             if (
@@ -127,7 +134,10 @@ def prepare(req: Request, profile):
     product = req.product or (
         req.scenario.product if req.scenario else tools.product_for(req.question)
     )
-    package = tools.package_request(req, product)
+    filtered_feed = req.newsFilter and req.readers == ["news"]
+    if filtered_feed:
+        product = req.product
+    package = False if filtered_feed else tools.package_request(req, product)
     if package:
         product = "rko"
     primary = tools.plan(req.question, product, bool(req.scenario))
@@ -256,7 +266,8 @@ def read_request(req, state, tool):
         tool=tool,
         question=req.question,
         banks=req.banks or ([state["skillBank"]] if state.get("skillBank") else []),
-        product=state["product"],
+        product=req.product if tool == "news" and req.newsFilter else state["product"],
+        newsFilter=req.newsFilter if tool == "news" else None,
         query=req.query,
         area=req.area,
         segment=req.segment,

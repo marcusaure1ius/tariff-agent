@@ -99,6 +99,9 @@ class Read(BaseModel):
     area: str = Field(default="", max_length=90)
     segment: Literal["", "ИП", "ЮЛ"] = ""
     independent: bool = Field(default=False, strict=True)
+    newsFilter: news_watch.Selection | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     newsWatch: news_watch.Cursor | None = Field(
         default=None, exclude_if=lambda x: x is None
     )
@@ -508,12 +511,32 @@ def chosen_banks(request, data):
 
 
 def market_report(request, data):
-    banks, selected = chosen_banks(request, data)
-    product = request.product or product_for(request.question)
+    selector = request.newsFilter
+    if selector is not None:
+        banks = sources.registry(data)
+        selected = set(request.banks)
+        if selected - banks.keys():
+            raise ValueError("Банк не входит в реестр")
+        product = request.product
+        phrase = news_archive.normalize(selector.phrase)
+    else:
+        banks, selected = chosen_banks(request, data)
+        product = request.product or product_for(request.question)
 
     def candidates():
         for n in news_archive.reviewed(data["news"], banks):
-            if (
+            match = {}
+            if selector is not None:
+                if not news_archive.matches(
+                    n, selector.topic, selected, product, None, None
+                ):
+                    continue
+                if phrase:
+                    field = news_archive.search_field(n, phrase)
+                    if not field:
+                        continue
+                    match["matchedField"] = field
+            elif (
                 (not request.independent and n.get("topic") not in SIGNAL_TOPICS)
                 or n.get("duplicate")
                 or (product and product not in n.get("directions", []))
@@ -527,7 +550,7 @@ def market_report(request, data):
                 )
             ):
                 continue
-            if (n.get("bank") or len(selected) != len(banks)) and n.get(
+            elif (n.get("bank") or len(selected) != len(banks)) and n.get(
                 "bank"
             ) not in selected:
                 continue
@@ -543,6 +566,7 @@ def market_report(request, data):
                 n.get("source") or "Публикация",
                 reason=(n.get("reason") or "")[:250],
                 event=n.get("event", ""),
+                **match,
                 **(
                     {"_newsKey": news_watch.fingerprint(n)} if request.newsWatch else {}
                 ),

@@ -30,6 +30,8 @@ import TaskEditor, {
   notices,
   noticeOf,
   sitesOnly,
+  newsOnly,
+  newsTopics,
 } from "./TaskEditor";
 import { studyLink } from "./ResearchSpace";
 import {
@@ -313,33 +315,45 @@ function Summary({ row, runId, busy, change, edit }) {
         <div>
           <small>Продукты</small>
           <strong>
-            {t.products.map((p) => products[p]).join(", ") || "Из вопроса"}
+            {t.products.map((p) => products[p]).join(", ") ||
+              (newsOnly(t) && t.newsFilter ? "Все направления" : "Из вопроса")}
           </strong>
         </div>
         <div>
           <small>{t.group || "Банки"}</small>
           <strong>
             {t.banks.map((k) => bankName(k)).join(", ") ||
-              (rankOf(t.condition?.kind) || t.condition?.fee
+              (rankOf(t.condition?.kind) ||
+              t.condition?.fee ||
+              (newsOnly(t) && t.newsFilter)
                 ? "Все банки"
                 : "По цели исследования")}
           </strong>
         </div>
       </div>
+      {t.newsFilter && (
+        <p>
+          Market Watch · {newsTopics[t.newsFilter.topic]}
+          {t.newsFilter.phrase && " · «" + t.newsFilter.phrase + "»"}
+        </p>
+      )}
       {t.sources?.includes("sites") && (
         <p>Изменения на сайте · {t.query || "Все подходящие условия"}</p>
       )}
       {t.edition && <p>Сравнение сборников · {editionLabel(t.edition)}</p>}
-      {!t.edition && !sitesOnly(t) && t.products.some((x) => x !== "rko") && (
-        <p>
-          {t.products.length === 1 &&
-            t.products.includes("tax") &&
-            "На расчётном счёте · "}
-          {Number(t.terms.amount).toLocaleString("ru-RU")} {t.terms.currency} ·{" "}
-          {t.products.every((x) => x === "overnight") ? 1 : t.terms.days} дн. ·{" "}
-          {t.terms.start || "На дату запуска"}
-        </p>
-      )}
+      {!t.edition &&
+        !sitesOnly(t) &&
+        !newsOnly(t) &&
+        t.products.some((x) => x !== "rko") && (
+          <p>
+            {t.products.length === 1 &&
+              t.products.includes("tax") &&
+              "На расчётном счёте · "}
+            {Number(t.terms.amount).toLocaleString("ru-RU")} {t.terms.currency}{" "}
+            · {t.products.every((x) => x === "overnight") ? 1 : t.terms.days}{" "}
+            дн. · {t.terms.start || "На дату запуска"}
+          </p>
+        )}
       {t.products.includes("tax") &&
         (!t.sources?.length ||
           t.sources.includes("placement") ||

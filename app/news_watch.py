@@ -1,9 +1,9 @@
 """Assignment-only Market Watch cursor. Publication dates can precede discovery."""
 
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from . import market_watch, news_archive, rss_updates
 from .fingerprints import digest
@@ -12,6 +12,35 @@ from .fingerprints import digest
 LIMIT = 32000
 WINDOW = 12
 Code = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class Selection(BaseModel):
+    """Repeat the visible archive filters. Products and banks live on the assignment."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    phrase: str = Field(default="", max_length=160)
+    topic: Literal[
+        "main",
+        "all",
+        "tariff",
+        "market",
+        "product",
+        "review",
+        "ignore",
+        "innovation",
+        "partnership",
+        "promo",
+    ] = "main"
+
+    @field_validator("phrase")
+    @classmethod
+    def usable(cls, value):
+        value = value.strip()
+        if value and (
+            not news_archive.normalize(value) or any(ord(c) < 32 for c in value)
+        ):
+            raise ValueError("Уточните фразу для поиска публикаций")
+        return value
 
 
 class Cursor(BaseModel):

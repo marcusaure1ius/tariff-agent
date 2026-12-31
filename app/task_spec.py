@@ -13,6 +13,7 @@ from . import (
     comparison_groups,
     fee_watch,
     indices,
+    news_watch,
     regions,
     research_tools,
     sber_overnight,
@@ -181,6 +182,9 @@ class Task(Strict):
     banks: list[Bank] = Field(default_factory=list, max_length=20)
     group: str = Field(default="", max_length=90)
     sources: list[Source] = Field(default_factory=list, max_length=6)
+    newsFilter: news_watch.Selection | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     query: str = Field(default="", max_length=150)
     area: str = Field(default="", max_length=90)
     segment: Literal["", "ИП", "ЮЛ"] = ""
@@ -210,6 +214,14 @@ class Task(Strict):
 
     @model_validator(mode="after")
     def coherent(self):
+        if (
+            self.newsFilter
+            and "news" not in self.sources
+            and not (self.condition and self.condition.kind == "news")
+        ):
+            raise ValueError(
+                "Для фильтров ленты добавьте публикации в источники задания"
+            )
         if self.edition and (
             self.banks != [self.edition.bank]
             or self.sources != ["placement"]
@@ -345,14 +357,14 @@ class Task(Strict):
         for product in self.products or [""]:
             scenario = None
             readers = self.required(product)
-            sites_only = readers == ["sites"] and not (
+            sources_only = readers in (["sites"], ["news"]) and not (
                 self.skill
                 or self.browser
                 or self.connector
                 or self.page
                 or self.portfolio
             )
-            if product in sources.DIRECTIONS and not self.edition and not sites_only:
+            if product in sources.DIRECTIONS and not self.edition and not sources_only:
                 scenario = Scenario(
                     product=product,
                     amount=self.terms.amount,
@@ -378,6 +390,7 @@ class Task(Strict):
                 area=self.area,
                 segment=self.segment,
                 readers=readers,
+                newsFilter=self.newsFilter,
                 fee=self.condition.fee if self.condition else None,
                 scenario=scenario,
                 edition=self.edition,

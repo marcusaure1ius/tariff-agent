@@ -1,4 +1,5 @@
 import { useDirectory } from "./ComparisonGroups";
+import { adjacentEvents } from "./useNewsFilters";
 import { PortfolioInput } from "./PortfolioFields";
 import Dictation from "./Dictation";
 import TaskCashflow, { flowError } from "./TaskCashflow";
@@ -51,6 +52,30 @@ export const rankOf = (kind) => kind === "rank" || kind === "rank_enter";
 const rateOf = (kind) =>
   ["rate_above", "rate_below", "rate_at_least", "rate_at_most"].includes(kind);
 const metricOf = (kind) => rankOf(kind) || rateOf(kind);
+export const newsTopics = {
+  main: "Сигналы рынка",
+  tariff: "Тарифы",
+  product: "Продукты",
+  market: "Рынок и регулирование",
+  review: "На проверку",
+  ignore: "Вне темы",
+  ...adjacentEvents,
+  all: "Вся лента",
+};
+
+export function newsOnly(task) {
+  const filter = task.condition?.kind;
+  return (
+    (!filter || filter === "news" || filter === "changed") &&
+    ((task.sources?.length === 1 && task.sources[0] === "news") ||
+      (!task.sources?.length && filter === "news")) &&
+    !task.page &&
+    !task.portfolio &&
+    !task.skill &&
+    !task.browser &&
+    !task.connector
+  );
+}
 export function sitesOnly(task) {
   return (
     task.sources?.length === 1 &&
@@ -301,7 +326,12 @@ export default function TaskEditor({
     )
       ? "Введите целую сумму от 1 до 999 999 999 999 ₽. Пробелами можно отделять тысячи."
       : "";
+  const readsNews = value.sources.includes("news") || c?.kind === "news";
+  const filter = value.newsFilter;
   const watchError =
+    (filter && !readsNews
+      ? "Добавьте публикации в источники или уберите фильтры Market Watch."
+      : "") ||
     volumeProblem ||
     editionProblem ||
     (!watching
@@ -905,7 +935,10 @@ export default function TaskEditor({
             <Menu
               label="Группа сравнения"
               choices={{
-                "": "Выбрать вручную или из вопроса",
+                "":
+                  filter && newsOnly(value)
+                    ? "Выбрать вручную или все банки"
+                    : "Выбрать вручную или из вопроса",
                 ...(detached
                   ? { saved: value.group + " · сохранённый состав" }
                   : {}),
@@ -925,7 +958,7 @@ export default function TaskEditor({
                   {value.banks.length
                     ? "Банки · " +
                       value.banks.map((k) => bankNames[k]).join(", ")
-                    : rankOf(c?.kind) || c?.fee
+                    : rankOf(c?.kind) || c?.fee || (filter && newsOnly(value))
                       ? "Все банки"
                       : "Все банки или выбор из вопроса"}
                 </span>
@@ -945,7 +978,62 @@ export default function TaskEditor({
                 Сбросить выбор
               </button>
             </details>
-            {placement && !sitesOnly(value) && (
+            {filter ? (
+              <fieldset className="taskBlock">
+                <legend>Фильтры Market Watch</legend>
+                <div className="taskFields">
+                  <Menu
+                    label="Тематика публикаций"
+                    choices={newsTopics}
+                    value={filter.topic}
+                    onChange={(topic) =>
+                      set({ newsFilter: { ...filter, topic } })
+                    }
+                  />
+                  <label>
+                    Фраза в ленте
+                    <input
+                      maxLength={160}
+                      value={filter.phrase}
+                      placeholder="Все публикации по теме"
+                      onChange={(e) =>
+                        set({
+                          newsFilter: { ...filter, phrase: e.target.value },
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+                <small>
+                  В ленте учитываются выбранные банки и продукты. Без выбора
+                  агент следит за всеми банками и направлениями. Он ищет фразу в
+                  заголовке, описании, пояснении и названии источника без
+                  ограничения по дате.
+                </small>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => set({ newsFilter: null })}
+                >
+                  Убрать фильтры Market Watch
+                </button>
+              </fieldset>
+            ) : (
+              readsNews && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() =>
+                    set({
+                      newsFilter: { phrase: value.query || "", topic: "all" },
+                    })
+                  }
+                >
+                  Настроить фильтры Market Watch
+                </button>
+              )
+            )}
+            {placement && !sitesOnly(value) && !newsOnly(value) && (
               <div className="taskFields">
                 <label>
                   {currency
@@ -1030,9 +1118,11 @@ export default function TaskEditor({
                 change={(tax_flows) => terms({ tax_flows })}
               />
             )}
-            {value.products.includes("overnight") && !sitesOnly(value) && (
-              <small>Базовый срок овернайта всегда один день.</small>
-            )}
+            {value.products.includes("overnight") &&
+              !sitesOnly(value) &&
+              !newsOnly(value) && (
+                <small>Базовый срок овернайта всегда один день.</small>
+              )}
             {value.portfolio && !value.portfolio.terms.region.trim() && (
               <p role="status">
                 Укажите город или регион для индекса. Для общих условий введите
@@ -1118,15 +1208,19 @@ export default function TaskEditor({
               </p>
             )}
             <div className="taskFields">
-              <label>
-                Фраза в документах, публикациях и изменениях на сайтах
-                <input
-                  maxLength={150}
-                  placeholder="Например, налоговый резерв"
-                  value={value.query}
-                  onChange={(e) => set({ query: e.target.value })}
-                />
-              </label>
+              {(!filter || !newsOnly(value)) && (
+                <label>
+                  {filter
+                    ? "Фраза в документах и изменениях на сайтах"
+                    : "Фраза в документах, публикациях и изменениях на сайтах"}
+                  <input
+                    maxLength={150}
+                    placeholder="Например, налоговый резерв"
+                    value={value.query}
+                    onChange={(e) => set({ query: e.target.value })}
+                  />
+                </label>
+              )}
               <label>
                 Шагов на продукт
                 <input
