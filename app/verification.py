@@ -262,6 +262,8 @@ def reason(row, d, pages, *, city_contract=None):
     if row.get("readerRule") == city_packages.METHOD:
         if city_packages.confirmed(row, city_contract):
             return ""
+        if row.get("service") == "person":
+            return "Сверьте границы диапазонов и колонку пакета в оригинале PDF"
         return "Сверьте тарифную зону, колонку пакета и условия оплаты"
     if row.get("tiers") or any(
         row.get(k) is not None
@@ -390,6 +392,8 @@ def approve_verified(state, d, pages, rows=None):
                 r["proof"]["checked"].extend(workbook.CHECKED)
             if r.get("readerRule") == city_packages.METHOD:
                 r["proof"]["checked"].extend(["regional_section", "contract_period"])
+                if r["service"] == "person":
+                    r["proof"]["checked"].extend(["pdf_grid", "progressive_bands"])
             remember(state, d, r, True)
             total += 1
             break

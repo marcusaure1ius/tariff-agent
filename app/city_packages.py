@@ -1,14 +1,14 @@
 """Explicit geographic package tables in the small business tariff book.
 
 Only a native table whose layout, conditions and surrounding book match a
-reviewed publication can qualify. The title date and the two monthly price
-lines can change. Never generalize the remote-service residual zone to Russia.
+reviewed publication can qualify. The title date, monthly fees and supported
+transfer percentages can change. Never generalize the remote-service residual zone to Russia.
 """
 
 import hashlib
 import re
 
-from . import regions, terms
+from . import raif_transfers, regions, terms
 
 LABELS = ("Максимум", "Оптимум", "Суперноль")
 HEADER = "«МАКСИМУМ» «ОПТИМУМ» «СУПЕРНОЛЬ»"
@@ -23,7 +23,7 @@ def page(n):
     return f"Стр. {n}"
 
 
-def template(pages):
+def template(pages, *, transfers=False):
     clean = []
     for loc, text in pages.items():
         if loc == page(1):
@@ -40,6 +40,8 @@ def template(pages):
                 ("MONTH_" + m[1]) if (m := MONTHLY.fullmatch(line)) else line
                 for line in text.splitlines()
             )
+        if transfers:
+            text = raif_transfers.mask(loc, text)
         clean.extend([loc, text])
     return hashlib.sha256("\x00".join(clean).encode()).hexdigest()
 
@@ -83,7 +85,9 @@ def packages(pages, profile=None):
         )
     ):
         return
-    if template(pages) != FROZEN:
+    base = template(pages) == FROZEN
+    transfers = template(pages, transfers=True) == raif_transfers.LAYOUT
+    if not base and not transfers:
         return
     for part, first in [(1, 5), (2, 9)]:
         loc = page(first)
@@ -92,6 +96,7 @@ def packages(pages, profile=None):
         if not info or HEADER not in text.splitlines():
             continue
         scope, names = info
+        schedules = raif_transfers.extract(pages, part) if transfers else None
         label = f"1.{part}."
         line = next(
             (
@@ -159,6 +164,14 @@ def packages(pages, profile=None):
                     variant="Договор с 06.04.2022",
                     readerRule=METHOD,
                 )
+                if schedules:
+                    yield raif_transfers.transfer(
+                        common, pages, part, column, schedules
+                    )
+                # Only the percentages can vary in this alternative layout.
+                # The contract rechecks the complete changed grid below.
+                if not base and not schedules:
+                    continue
                 caption = "Полный месяц с движением по счёту"
                 if column == 2:
                     caption += " · зачисления оплачиваются отдельно"
@@ -225,6 +238,9 @@ def contract(doc, pages):
     ):
         return {}
     expected = {}
+    transfer_cells = None
+    changed = template(pages) != FROZEN
+    reread = {}
     for r in packages(pages, doc.get("profile")):
         if (doc.get("start") and r["start"] != doc["start"]) or not r.get("quote"):
             continue
@@ -232,6 +248,22 @@ def contract(doc, pages):
         # two-column span and rejects even a plausible price in the wrong package.
         labels = re.findall(r"«([^»]+)»", r["context"][1]["quote"])
         pos = labels.index(r["plan"].upper())
+        if changed or r["service"] == "person":
+            if transfer_cells is None:
+                transfer_cells = raif_transfers.evidence(doc, pages, LABELS)
+            section = r["packagePrice"]["section"]
+            grid = transfer_cells.get(section)
+            if not grid:
+                continue
+            if changed:
+                if section not in reread:
+                    reread[section] = raif_transfers.extract(pages, section)
+                if grid != reread[section]:
+                    continue
+        if r["service"] == "person":
+            if grid[pos] == r["tiers"]:
+                expected[terms.signature(r)] = r
+            continue
         values = r["quote"].splitlines()[-1].split("руб.")[:-1]
         if r["service"] == "monthly":
             values[0] = values[0].rsplit("Пакету", 1)[-1]
@@ -257,7 +289,12 @@ def confirmed(row, expected):
         return False
     return not (
         row.get("end")
-        or row.get("tiers")
+        or (row.get("tiers") and "tiers" not in truth)
+        or row.get("status") not in (None, "review")
+        or row.get("reusedFrom")
+        or row.get("cellText")
+        or row.get("limitUnit") != truth.get("limitUnit")
+        or row.get("supplements", []) != truth.get("supplements", [])
         or row.get("individual")
         or row.get("cell")
         or row.get("ocr")
@@ -267,7 +304,5 @@ def confirmed(row, expected):
         or any(
             row.get(k) is not None for k in ("fixed", "minimum", "maximum", "percent")
         )
-        or any(
-            row.get(k) and k not in truth for k in ("limit", "limitUnit", "supplements")
-        )
+        or row.get("limit") != truth.get("limit")
     )

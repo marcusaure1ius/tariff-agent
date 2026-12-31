@@ -83,15 +83,20 @@ try {
     assert(restored > 0);
     console.log("Ссылок на уже полученные строки ·", restored);
     const rows = data.rows.filter((r) => r.bank === "raif");
-    assert.equal(rows.length, 345);
+    assert.equal(rows.length, 552);
+    assert.equal(rows.filter((r) => r.service === "person").length, 207);
+    assert.equal(
+      rows.filter((r) => ["monthly", "payment"].includes(r.service)).length,
+      345,
+    );
     // Two pairs of plan prices share their evidence. Group by clause text
-    // separately from the ten combinations of PDF page, service and plan.
+    // separately from combinations of PDF page, service and plan.
     assert.equal(
       new Set(rows.map((x) => [x.loc, x.service, x.plan].join("|"))).size,
-      10,
+      16,
     );
     assert.equal(new Set(rows.map((x) => x.region)).size, 69);
-    assert.equal(new Set(rows.map((x) => x.clauseRef)).size, 8);
+    assert.equal(new Set(rows.map((x) => x.clauseRef)).size, 14);
     assert.equal(
       new Set(data.clauses.map((c) => JSON.stringify(c))).size,
       data.clauses.length,
@@ -165,6 +170,10 @@ try {
       .locator('table.matrix[aria-busy="false"] tbody button')
       .filter({ hasText: "Оптимум" })
       .filter({ hasText: "платежей в месяц" });
+    const transfers = page
+      .locator('table.matrix[aria-busy="false"] tbody button')
+      .filter({ hasText: "Оптимум" })
+      .filter({ hasText: "в месяц без комиссии" });
     for (const [city, fee, limit, rate, source] of [
       ["Москва", "2900", "60", "25", "5"],
       ["Казань", "1990", "100", "49", "9"],
@@ -202,11 +211,27 @@ try {
       }
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
+      const transfer = transfers.filter({ hasText: city });
+      await transfer.click();
+      const scale = dialog.getByRole("table", {
+        name: "Комиссия за переводы по частям суммы",
+      });
+      await scale.waitFor();
+      assert.equal(await scale.locator("tbody tr").count(), 4);
+      assert.match(await scale.innerText(), /2,5\s*%/);
+      assert(
+        (await dialog
+          .locator('a[href$="#page=' + (Number(source) + 1) + '"]')
+          .count()) > 0,
+      );
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
     }
     await choose(page, "Все регионы", "Все регионы");
     await cells.filter({ hasText: "и ещё" }).first().waitFor();
     assert.equal(await cells.count(), 2);
     assert.equal(await payments.count(), 2);
+    assert.equal(await transfers.count(), 2);
     await cells.first().click();
     const dialog = page.locator("dialog[open]");
     const cities = dialog

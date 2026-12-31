@@ -123,7 +123,7 @@ def check_cities(data, route):
         ("Казань", "1990", 100, "49", 9),
     ):
         values = rates(region=city)
-        assert len(values) == 2
+        assert len(values) == 3
         by = {item["service"]: item for item in values}
         assert {q["region"] for q in values} == {city}
         for q in values:
@@ -135,16 +135,35 @@ def check_cities(data, route):
         p = by["payment"]
         assert p["amount"] == amount and p["evidence"]["locator"] == f"Стр. {start + 1}"
         assert p["conditions"]["limit"] == limit and p["conditions"]["supplements"]
+        transfer = by["person"]
+        assert transfer["evidence"]["locator"] == f"Стр. {start + 1}"
+        assert transfer["unit"] == "%" and transfer["amount"] is None
+        rule = transfer["conditions"]
+        assert rule["packagePrice"]["kind"] == "progressive"
+        assert rule["packagePrice"]["capRub"] == 3_000_000
+        assert [
+            (item["lower"], item["upper"], item["percent"]) for item in rule["tiers"]
+        ] == [
+            (0, 500000, 0),
+            (500000, 1500000, 2.5),
+            (1500000, 6000000, 4.5),
+            (6000000, None, 10),
+        ]
+        assert [s["loc"] for s in rule["supplements"]] == (
+            ["Стр. 7"] if city == "Москва" else []
+        )
     assert not rates(region="Тверь")
     assert not rates(region="Москва", as_of="2026-10-31")
     rows = []
-    for offset in (0, 100, 200, 300):
+    for offset in range(0, 600, 100):
         rows.extend(rates(plan="", offset=offset, limit=100))
-    assert len(rows) == len({q["id"] for q in rows}) == 345
+    assert len(rows) == len({q["id"] for q in rows}) == 552
+    assert len([q for q in rows if q["service"] == "person"]) == 207
+    assert len([q for q in rows if q["service"] in {"monthly", "payment"}]) == 345
     assert len({q["region"] for q in rows}) == 69
     assert {q["evidence"]["sha256"] for q in rows} == {digest}
     print(
-        "Региональный сборник · 69 городов · суммы, лимиты, сноски, даты и 4 страницы выдачи совпали",
+        "Региональный сборник · 69 городов · суммы, ступени, лимиты, сноски, даты и 6 страниц выдачи совпали",
         flush=True,
     )
 

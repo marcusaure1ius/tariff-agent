@@ -61,6 +61,12 @@ export function Evidence({ row, children }) {
             Агент сверил источник, пакет, регион, сегмент, сумму и единицу
             измерения с оригиналом.
           </div>
+          {row.proof.checked?.includes("pdf_grid") && (
+            <div>
+              В PDF отдельно сверены названия пакетов, границы объединённых
+              ячеек и ставки каждой ступени.
+            </div>
+          )}
           <div>
             {row.proof.effective.loc} · {row.proof.effective.quote}
           </div>
@@ -105,7 +111,13 @@ export function Evidence({ row, children }) {
               {items.map((item, i) => (
                 <div key={i}>
                   <small>
-                    {item.loc}
+                    {row.doc && /^Стр\. \d+$/.test(item.loc) ? (
+                      <External href={fileTarget(row.doc, item.loc)}>
+                        {item.loc}
+                      </External>
+                    ) : (
+                      item.loc
+                    )}
                     {item.column && " · столбец " + item.column}
                   </small>
                   <div>

@@ -22,6 +22,7 @@ import {
 } from "./ui";
 
 import { Evidence, fileTarget } from "./Evidence";
+import { FeeBands } from "./FeeBands";
 import { MarketBrief } from "./MarketBrief";
 import { useNewsFilters, adjacentEvents } from "./useNewsFilters";
 import { useNewsArchive } from "./useNewsArchive";
@@ -377,7 +378,9 @@ export function Rate({ row: r }) {
         </b>
       </div>
       <h2>
-        {r.before !== undefined && money(r.before, r.service, r.unit) + " → "}
+        {r.before != null &&
+          !r.tiers?.length &&
+          money(r.before, r.service, r.unit) + " → "}
         {r.individual
           ? "Индивидуально"
           : r.tiers?.length
@@ -499,6 +502,7 @@ export function Rate({ row: r }) {
           </p>
         )}
         <Evidence row={r}>
+          {!r.packagePrice && <FeeBands row={r} />}
           {r.packagePrice && (
             <div className="price-basis">
               <strong>
@@ -510,6 +514,7 @@ export function Rate({ row: r }) {
                 {regionLabel(r)} · {r.segment === "Все" ? "ИП и ЮЛ" : r.segment}{" "}
                 · с {dayLabel(r.start)}
               </small>
+              <FeeBands row={r} />
               {r.packagePrice.details?.map((detail) => (
                 <small key={detail}>{detail}</small>
               ))}
@@ -617,9 +622,6 @@ export function Rate({ row: r }) {
                     · {r[k]} {k === "limit" && r.limitUnit}
                   </p>
                 ),
-            )}
-            {r.tiers?.length > 0 && (
-              <pre>{JSON.stringify(r.tiers, null, 2)}</pre>
             )}
             {db.history
               .filter(

@@ -191,6 +191,11 @@ def remember(s, d, r, auto=False):
     )
 
 
+def reader_for(bank):
+    # Only the reviewed regional PDF reader changed in this edition.
+    return READER + "-raif-2" if bank == "raif" else READER
+
+
 def prepare_rows(s, d, rows):
     bank = d["bank"]
     capture = d.get("capture")
@@ -363,7 +368,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             bank=bank,
             hash=sha,
             textKey=key,
-            reader=READER,
+            reader=reader_for(bank),
             kind=kind,
             title=title[:220],
             url=url if url.startswith("https://") else "",

@@ -189,7 +189,7 @@ def run(apply=False, *, bank=None, limit=None):
             or d.get("kind") == "zip"
             or placement_only(d)
             or not d.get("capture")
-            or d.get("reader") == store.READER
+            or d.get("reader") == store.reader_for(d["bank"])
         ):
             continue
         if limit is not None and summary["checked"] >= limit:
@@ -230,7 +230,7 @@ def run(apply=False, *, bank=None, limit=None):
                 d["start"] = day
                 summary["dates"] += 1
         selected = merge(state, d, fresh)
-        d.update(reader=store.READER, ocr=scans)
+        d.update(reader=store.reader_for(d["bank"]), ocr=scans)
         if d["kind"] in ("xlsx", "xls"):
             tables.add(d["id"])
         if changed:
@@ -256,7 +256,7 @@ def run(apply=False, *, bank=None, limit=None):
                 action="reread",
                 doc=d["id"],
                 date=store.now(),
-                reader=store.READER,
+                reader=d["reader"],
                 previous=previous,
                 archive=prior,
                 **delta,
@@ -282,7 +282,7 @@ def run(apply=False, *, bank=None, limit=None):
             store.commit(live)
     return dict(
         mode="apply" if apply else "preview",
-        reader=store.READER,
+        reader=store.reader_for(bank),
         **summary,
         errors=errors,
     )

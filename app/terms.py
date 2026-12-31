@@ -243,6 +243,14 @@ def number_in(text, value):
         return False
     if value == 0 and re.search(r"бесплатно|не взимается", text, re.I):
         return True
+    # In a complete interval the currency and inclusive endpoint belong to
+    # the upper bound, even if its final group looks like a separate fee.
+    text = re.sub(
+        r"\b(от \d{1,3}(?: \d{3})* до )(\d{1,3}(?: \d{3})+)(?= рублей\s+включительно\b)",
+        lambda m: m[1] + m[2].replace(" ", ""),
+        text,
+        flags=re.I,
+    )
     # PDF tables can put a boundary and a three-digit fee into adjacent columns.
     text = re.sub(
         r"(свыше|более|до) (\d{1,3}(?: \d{3})+) (\d{3})(?= руб| ₽)",
