@@ -121,5 +121,26 @@ await offlineFixture(
     assert.equal(op.task.condition.fee.monthly_rub, 800000);
     assert.equal(op.task.condition.threshold, "2.5");
     assert.equal(saved.path, "tasks?task=" + "a".repeat(32));
+    await page.getByText("Задать вопрос").click();
+    await textbox.fill("Ставка по депозиту на 30 дней");
+    await textbox.press("Enter");
+    await page.locator(".answerProof summary").click();
+    const links = page.locator(".answerProof a");
+    assert.equal(await links.count(), 2);
+    assert.equal(
+      await links.first().getAttribute("href"),
+      "/api/file/" + "b".repeat(32) + "#page=15",
+    );
+    assert.equal(
+      await links.last().getAttribute("href"),
+      "/api/file/" + "b".repeat(32) + "#page=14",
+    );
+    await fits(page);
+    await textbox.fill("Ставка по депозиту, повреждён документ");
+    await textbox.press("Enter");
+    await links.first().waitFor({ state: "detached" });
+    assert.equal(await page.locator(".answerProof blockquote").count(), 3);
+    assert.equal(await page.locator(".siteDraft").count(), 0);
+    await fits(page);
   },
 );

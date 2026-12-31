@@ -148,12 +148,12 @@ def read(
                 ORDER BY pos), '[]'::jsonb)
               FROM jsonb_array_elements(payload) WITH ORDINALITY AS books(d, pos)
               WHERE d->'active'='true'::jsonb AND (
-                d->>'bank'='vtb' OR d->>'hash' = ANY(%s)
+                d->>'bank' IN ('vtb', 'ozon') OR d->>'hash' = ANY(%s)
                 OR (d->>'bank'='sber' AND d->>'url' = ANY(%s))
               )
             ) ELSE payload END
         """
-        editions = [*scenarios.EDITIONS.values(), *(x[2] for x in SUPPORT.values())]
+        editions = [*scenarios.reviewed_editions(), *(x[2] for x in SUPPORT.values())]
         # Also retain competing active editions of the same two Prime files.
         params[:0] = [editions, [sber_limits.BOOK, SUPPORT["sber"][0]]]
         if "docs" in collections and "check_history" not in collections:

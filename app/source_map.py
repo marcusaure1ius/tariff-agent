@@ -155,7 +155,14 @@ PSB_FOLDER = (
 )
 PSB_DECEMBER = PSB_FOLDER + "tarify_s_28122026.docx"
 PSB_JANUARY = PSB_FOLDER + "tarify_s_11012027.docx"
+OZON_BOOK = "https://finance.ozon.ru/documents/businesstariffs"
 PLACEMENT_FILES = {
+    "ozon": {
+        OZON_BOOK: [
+            "Сборник РКО · накопительный счёт и срочные депозиты",
+            ["savings", "deposit"],
+        ],
+    },
     "raif": {
         raif_register.RULES: [
             "Срочные депозиты для организаций и ИП · общие условия",

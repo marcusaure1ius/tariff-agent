@@ -12,6 +12,7 @@ from . import (
     bspb_rules,
     observations,
     overnight_answers,
+    ozon_answers,
     placement_data,
     placement_terms,
     placements,
@@ -212,6 +213,12 @@ def describe(q, offer):
 
 
 def reference_title(bank, url, page, product):
+    if bank == "ozon" and product in {"savings", "deposit"}:
+        return (
+            "Депозит · две шкалы ставок"
+            if product == "deposit"
+            else "Базовая ставка накопительного счёта"
+        )
     if product == "overnight":
         return overnight_answers.reference(bank, url)
     if bank == "bspb" and product == "tax":
@@ -313,6 +320,8 @@ def references(bank, product, proof, now):
         )
         if page:
             entry["page"] = group["key"]
+        elif bank == "ozon" and url == ozon_answers.OZON_BOOK:
+            entry["file"] = group["key"]
         refs.append(entry)
     return refs
 
@@ -379,6 +388,8 @@ def answer(state, bank, product, question, now):
             if product == "savings"
             else describe(q, chosen[0])
         )
+    elif bank == "ozon" and product == "savings" and notice.get("proof"):
+        text, proof = ozon_answers.account(q, notice)
     elif bank == "psb" and product == "savings" and notice.get("balanceSheets"):
         text, proof = account_answers.psb(q, notice, now.date())
     elif bank == "sovcom" and product == "savings" and notice.get("proof"):

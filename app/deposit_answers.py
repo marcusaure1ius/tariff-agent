@@ -3,7 +3,15 @@
 import re
 from datetime import datetime
 
-from . import placement_data, placement_terms, placements, regions, store, territories
+from . import (
+    ozon_answers,
+    placement_data,
+    placement_terms,
+    placements,
+    regions,
+    store,
+    territories,
+)
 from . import tochka_grid as grid
 from . import ubrr_answers as ubrr
 from .deposit_grid import PROMOTION as UBRR_PROMO
@@ -46,6 +54,8 @@ def intent(question, banks):
     if len(banks) != 1 or not DEPOSIT.search(q) or EXCLUDE.search(q):
         return ""
     bank = banks[0]
+    if bank == "ozon" and ozon_answers.deposit_request(q):
+        return bank
     if bank == "ubrr" and (
         ubrr.PROMO.search(q)
         or ubrr.PLAN.search(q)
@@ -174,6 +184,8 @@ def terms(q, notice, *, bank="tochka"):
             "Ставки в этой таблице относятся к рублям. Для другой валюты их применять нельзя.",
             None,
         )
+    if bank == "ozon":
+        return ozon_answers.deposit(q, notice, inputs)
     if product == "promo":
         return ubrr.campaign(q, notice)
     if re.search(
@@ -226,14 +238,19 @@ def terms(q, notice, *, bank="tochka"):
 
 def answer(state, bank, question, now):
     q = normal(question)
-    if bank not in ("raif", "tochka", "ubrr") or intent(q, [bank]) != bank:
+    if bank not in ("raif", "tochka", "ubrr", "ozon") or intent(q, [bank]) != bank:
         return "Уточните банк, продукт и вопрос по условиям.", None
     if DATED.search(q):
         return TODAY, None
     row = in_scope(state, bank, now)
     notice = row.get("notice")
     if not notice:
-        name = {"tochka": "Точки", "raif": "Райффайзенбанка", "ubrr": "УБРиР"}[bank]
+        name = {
+            "tochka": "Точки",
+            "raif": "Райффайзенбанка",
+            "ubrr": "УБРиР",
+            "ozon": "Озон Банка",
+        }[bank]
         return f"Сейчас нет проверенной таблицы {name} для этого вопроса. " + row[
             "reason"
         ], None
@@ -246,6 +263,13 @@ def answer(state, bank, question, now):
     if not proof:
         return "Не удалось сверить строку с документом банка.", None
     at = datetime.fromisoformat(proof["last"]).astimezone(store.TZ)
+    if bank == "ozon":
+        from .balance_answers import references
+
+        refs = references(bank, "deposit", ozon_answers.proof(notice, 15), now)
+        if len(refs) != 1 or refs[0]["url"] != url:
+            return "Не удалось сверить диапазоны по оригиналу сборника.", None
+        return text + f" Проверено {at:%d.%m.%Y в %H:%M} МСК.", refs[0]
     title = "Срок подачи заявки" if bank == "raif" else "Ставки по срокам депозита"
     if bank == "ubrr":
         title = (
@@ -267,6 +291,8 @@ def answer(state, bank, question, now):
 
 
 def scenario_line(notice):
+    if notice.get("program") == "ozon-deposit":
+        return ozon_answers.line(notice)
     if ubrr.scenario_proof(notice):
         return ubrr.line(notice["grid"], notice["selection"])
     if notice.get("program") != "tochka-universal" or not notice.get("termTable"):

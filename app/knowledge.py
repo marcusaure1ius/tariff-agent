@@ -147,7 +147,7 @@ def comparison_coverage(s, banks, *, rates=None):
         rates = store.active_rows(s)
     paired = {bank: set() for bank in rules}
     paired.setdefault("alfa", set())
-    reviewed = set(scenarios.EDITIONS.values()) | {x[2] for x in ext.SUPPORT.values()}
+    reviewed = set(scenarios.reviewed_editions()) | {x[2] for x in ext.SUPPORT.values()}
     archived = {
         (d["bank"], d["key"])
         for d in s["docs"]

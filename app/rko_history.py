@@ -6,6 +6,7 @@ from datetime import date
 from . import (
     fingerprints,
     observations,
+    ozon_terms,
     profiles,
     regions,
     scenarios,
@@ -35,6 +36,7 @@ def reference(doc):
     if chosen and doc.get("region") and regions.canonical(chosen) != area:
         area = regions.canonical(chosen) if area == regions.NATIONAL else ""
     areas = RAIF if raif else [area] if area else []
+    reissue = doc["bank"] == "ozon" and doc["hash"] == ozon_terms.DOCUMENT[0]
     return dict(
         id=doc["id"],
         source=doc.get("url", ""),
@@ -44,7 +46,9 @@ def reference(doc):
         scopeNote="Раздел I.1, стр. 5. Договоры с 6 апреля 2022 года, для указанных в разделе городов."
         if raif
         else "",
-        issue=(
+        issue=ozon_terms.PUBLISHED.isoformat()
+        if reissue
+        else (
             "2026-12-11" if doc["hash"] == scenarios.EDITIONS["SP377"] else "2026-11-13"
         )
         if doc["hash"] in {scenarios.EDITIONS[k] for k in scenarios.ALFA}
@@ -52,7 +56,7 @@ def reference(doc):
         received=doc["date"],
         start=iso(doc.get("start")) or ("2026-11-01" if raif else ""),
         end=iso(doc.get("end")),
-        locs=["Стр. 1"] if raif or doc["bank"] == "alfa" else [],
+        locs=["Стр. 1"] if raif or reissue or doc["bank"] == "alfa" else [],
     )
 
 

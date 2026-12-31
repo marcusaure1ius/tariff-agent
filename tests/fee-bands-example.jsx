@@ -111,6 +111,30 @@ const submissions = [];
 window.fetch = async (url, options) => {
   const result = (body) => ({ ok: true, json: async () => body });
   if (url === "/api/ask") {
+    const { text } = JSON.parse(options.body);
+    if (text.startsWith("Ставка по депозиту")) {
+      return result({
+        depositLookup: true,
+        depositBank: "demo",
+        text: "В учебном сборнике две ставки [1].",
+        refs: [
+          {
+            n: 1,
+            title: "Сроки по депозиту",
+            bank: "demo",
+            url: "https://example.invalid/demo.pdf",
+            loc: "Стр. 15, Стр. 14",
+            date: "2026-12-30",
+            file: text.includes("повреждён") ? "../bad" : "b".repeat(32),
+            fragments: [
+              { loc: "Стр. 15", text: "С опцией." },
+              { loc: "Стр. 14", text: "Без опции." },
+              { loc: "Стр. 14#примечание", text: "Другой блок." },
+            ],
+          },
+        ],
+      });
+    }
     return result({
       transferLookup: true,
       transferBank: "demo",

@@ -431,7 +431,7 @@ def split(task, text):
 
 
 def portrait_task(d, t):
-    from .scenarios import EDITIONS
+    from .scenarios import reviewed_editions
 
     pages = {
         "sber": {1, 2, 3, 4, 5},
@@ -441,7 +441,7 @@ def portrait_task(d, t):
         "ozon": {11, 12, 13, 14, 15, 16},
     }
     bank = d.get("bank")
-    if bank not in pages or d.get("hash") != EDITIONS[bank]:
+    if bank not in pages or reviewed_editions().get(d.get("hash")) != bank:
         return False
     return t["loc"] in {f"Стр. {i}" for i in pages[bank]}
 

@@ -1031,6 +1031,8 @@ def execute(request: Read):
                 if bank == "raif"
                 else "Условия УБРиР по суммам, срокам и продуктам."
                 if bank == "ubrr"
+                else "Ставки для бизнеса в сборнике Озон Банка."
+                if bank == "ozon"
                 else "Ставки по срокам депозита на сайте банка.",
                 text,
                 compared=0,
@@ -1087,7 +1089,19 @@ def execute(request: Read):
             grid_proof = (
                 ubrr_answers.scenario_proof(notice) if request.scenario else None
             )
-            proof = grid_proof or notice["proof"][0]
+            document_reference = notice.get("program") in {
+                "ozon-deposit",
+                "ozon-savings",
+            }
+            if document_reference:
+                from . import ozon_answers
+
+                source = ozon_answers.proof(
+                    notice, 15 if category == "deposit" else 14
+                )[0]
+            else:
+                source = notice["proof"][0]
+            proof = grid_proof or source
             if not public_url(proof.get("url")):
                 continue
             items.append(
@@ -1097,7 +1111,9 @@ def execute(request: Read):
                     " ".join(
                         part
                         for part in (
-                            "Ориентир с сайта.",
+                            "Сведения из сборника банка."
+                            if document_reference
+                            else "Ориентир с сайта.",
                             deposit_answers.scenario_line(notice)
                             if request.scenario
                             else None,

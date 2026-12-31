@@ -405,7 +405,7 @@ def report(outputs):
                 else "Сверьте лимиты, доступность на тарифе и ставку в банке перед размещением."
                 if lead.get("balanceLookup") == "overnight"
                 else "Уточните окончательную ставку в банке перед расчётом дохода."
-                if lead.get("depositLookup") in ("tochka", "ubrr")
+                if lead.get("depositLookup") in ("tochka", "ubrr", "ozon")
                 else "Откройте пакет и сверьте дату, лимит и комиссию с тарифным сборником."
                 if lead.get("packageLookup")
                 else "Проверьте город обслуживания, исключения из оборота и предел комиссии по указанному пункту сборника."

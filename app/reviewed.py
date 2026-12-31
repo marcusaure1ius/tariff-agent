@@ -69,7 +69,8 @@ def calculator(state, day, q):
         or day > store.now()[:10]
     ):
         return {}
-    if not any(d.get("hash") in scenarios.EDITIONS.values() for d in state["docs"]):
+    editions = scenarios.reviewed_editions()
+    if not any(d.get("hash") in editions for d in state["docs"]):
         return {}
     segment = q.segment or "ЮЛ"
     if segment not in ("ИП", "ЮЛ"):

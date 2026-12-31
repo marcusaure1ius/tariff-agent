@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Input } from "@alfalab/core-components-input";
 import { ArrowUp, FileSearch } from "lucide-react";
 import Dictation from "./Dictation";
+import { fileTarget } from "./Evidence";
 import { bandSummary, FeeBands } from "./FeeBands";
 import { PagePanel } from "./OfficialPages";
 import { SiteDraft, SiteCitation } from "./SiteReply";
@@ -240,7 +241,9 @@ export default function Ask({ question = "" }) {
                     Открыть копию в Радаре
                   </button>
                 )}
-                {(result.balanceLookup || result.transferLookup) &&
+                {(result.balanceLookup ||
+                  result.transferLookup ||
+                  result.depositLookup) &&
                   r.fragments?.length > 0 && (
                     <details className="answerProof">
                       <summary>
@@ -248,7 +251,16 @@ export default function Ask({ question = "" }) {
                       </summary>
                       {r.fragments.map((piece, index) => (
                         <blockquote key={index}>
-                          <small>{piece.loc}</small>
+                          <small>
+                            {/^[0-9a-f]{32}$/u.test(r.file || "") &&
+                            /^Стр\. \d+$/u.test(piece.loc || "") ? (
+                              <External href={fileTarget(r.file, piece.loc)}>
+                                {piece.loc}
+                              </External>
+                            ) : (
+                              piece.loc
+                            )}
+                          </small>
                           {piece.text}
                           {piece.shortened ? "…" : ""}
                         </blockquote>

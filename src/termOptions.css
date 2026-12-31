@@ -1,0 +1,62 @@
+.plOptions {
+  max-width: 620px;
+  margin: 12px 0;
+  container-type: inline-size;
+}
+.plActiveBand {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  background-color: #eef4ff;
+  border-radius: 10px;
+  padding: 12px 16px;
+  color: #192f53;
+  font-variant-numeric: tabular-nums;
+}
+.plActiveBand span {
+  display: block;
+  font-size: 13px;
+  color: #415777;
+}
+.plActiveBand b {
+  display: block;
+  margin-top: 4px;
+  font-size: 19px;
+}
+.plOptions .plScroll {
+  max-height: none;
+  margin-top: 9px;
+}
+.plGrid.plOptions .plTable {
+  min-width: 0;
+}
+.plOptions .plTable tbody th {
+  position: static;
+  color: inherit;
+  background-color: inherit;
+}
+.plOptions .plTable tbody tr[aria-current] > * {
+  font-weight: 700;
+  background-color: #e5efff;
+  color: #123d82;
+}
+@container (max-width: 355px) {
+  .plActiveBand {
+    grid-template-columns: auto;
+    gap: 5px;
+  }
+  .plActiveBand > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .plActiveBand b {
+    margin: 0;
+    font-size: 15px;
+  }
+  .plOptions .plTable :is(th, td) {
+    white-space: normal;
+    padding: 8px 4px;
+  }
+}

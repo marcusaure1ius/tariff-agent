@@ -280,6 +280,15 @@ def auto_original(book, check):
 
 
 def notice(bank, product, files, now, *, check=None):
+    if bank == "ozon" and product in ("deposit", "savings"):
+        from . import ozon_terms
+
+        return ozon_terms.notice(
+            product,
+            recent(files, product, ozon_terms.OZON_BOOK, now, "book"),
+            check or {},
+            now,
+        )
     if bank == "bspb" and product in ("deposit", "overnight"):
         from . import bspb_deposits, bspb_rules
 

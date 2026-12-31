@@ -416,6 +416,10 @@ def public_terms(bank, name, notice, scenario):
         from . import placement_notices
 
         indication["eligibility"] = placement_notices.classic_eligibility(scenario)
+    if notice.get("program") == "ozon-deposit" and bank == "ozon":
+        from . import ozon_selection
+
+        indication["bandSelection"] = ozon_selection.selection(notice, scenario)
     if notice.get("termTable") and scenario.product == "deposit":
         from . import tochka_grid
 

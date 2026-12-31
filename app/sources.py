@@ -6,6 +6,7 @@ from .source_map import (
     BUSINESS_NEWS,
     EXPANSION,
     NEWSROOMS,
+    OZON_BOOK,
     PLACEMENT_FILES,
     PLACEMENT_PAGES,
     PLACEMENTS,
@@ -63,7 +64,7 @@ DIRECT = {
     "sber": "https://www.sberbank.ru/common/img/uploaded/mmb/tariffs/package.pdf",
     "delo": "https://delo.ru/documents/tariffs_officialy.pdf",
     "tbank": "https://cdn.tbank.ru/static/documents/business-tariffs-all.pdf",
-    "ozon": "https://finance.ozon.ru/documents/businesstariffs",
+    "ozon": OZON_BOOK,
     "raif": "https://www.raiffeisen.ru/static/common/business/tariff_book.pdf",
 }
 EXTRA = {"alfa": ["alfabank.st"], "ozon": ["ozon.ru", "ozone.ru"]}
@@ -244,6 +245,8 @@ def placement_topics(bank, url):
 def shared_rko(bank, url):
     """General tariff indexes and multi-product books still feed RKO."""
     key = canonical(url)
+    if bank == "ozon" and key == canonical(OZON_BOOK):
+        return True
     return key == canonical(BOOK_INDEX.get(bank, "")) or (
         bank == "alfa" and any(key == canonical(u) for u in COLLECTIONS[bank])
     )

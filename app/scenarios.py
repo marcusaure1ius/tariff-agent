@@ -65,6 +65,13 @@ ASSUMPTIONS = (
 )
 
 
+def reviewed_editions():
+    """Index pinned releases by bytes. Several books may share a price schedule."""
+    from .ozon_rko import REISSUE
+
+    return {**{v: k for k, v in EDITIONS.items()}, REISSUE: "ozon"}
+
+
 def charge(amount, rate):
     return (Decimal(amount) * Decimal(rate) / 100).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
@@ -72,10 +79,22 @@ def charge(amount, rate):
 
 
 def calculate(s, q, *, all_bases=False, as_of=None, schedule=None, bases_only=False):
-    from . import vtb_portfolio
+    from . import ozon_rko, vtb_portfolio
 
     today = as_of or store.now()[:10]
-    hashes = {v: k for k, v in EDITIONS.items()}
+    hashes = reviewed_editions()
+    ozon_books = [
+        d
+        for d in s["docs"]
+        if d.get("bank") == "ozon"
+        and d.get("active")
+        and not d.get("duplicateOf")
+        and not d.get("detached")
+        and (
+            d.get("hash") in {EDITIONS["ozon"], ozon_rko.REISSUE}
+            or d.get("url") == ozon_rko.OZON_BOOK
+        )
+    ]
     books = {}
     for d in s["docs"]:
         key = hashes.get(d.get("hash"))
@@ -99,6 +118,13 @@ def calculate(s, q, *, all_bases=False, as_of=None, schedule=None, bases_only=Fa
                 not source.get("detached") and "/active/" in source["url"]
                 for source in [d, *d.get("origins", [])]
             )
+        ):
+            continue
+        if key == "ozon" and (
+            len(ozon_books) != 1
+            or ozon_books[0] is not d
+            or d.get("referenceOnly")
+            or (d["hash"] == ozon_rko.REISSUE and not ozon_rko.available(s, d, today))
         ):
             continue
         if key == "vtb" and not (

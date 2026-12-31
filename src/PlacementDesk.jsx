@@ -25,6 +25,8 @@ import {
   shiftDay,
   effectiveRate,
 } from "./placementModel";
+import { TermOptions } from "./TermOptions";
+import { fileTarget } from "./Evidence";
 import "./placementDesk.css";
 
 function Field({ label, unit, children }) {
@@ -1047,7 +1049,17 @@ function BalanceSources({ proof }) {
       <dl>
         {items.map((p, i) => (
           <React.Fragment key={p.loc + "-" + i}>
-            <dt>{p.heading || p.loc}</dt>
+            <dt>
+              {p.kind === "book" &&
+              /^[a-f0-9]{32}$/u.test(p.id) &&
+              /^Стр\. \d+$/u.test(p.loc) ? (
+                <External href={fileTarget(p.id, p.loc)}>
+                  {p.heading || p.loc}
+                </External>
+              ) : (
+                p.heading || p.loc
+              )}
+            </dt>
             <dd className={p.kind === "page" ? "plWebQuote" : undefined}>
               {readableQuote(p.quote)}
             </dd>
@@ -1072,6 +1084,10 @@ export function PublicTerms({ notice, compact = false }) {
       </div>
       <p>{notice.summary}</p>
       {notice.editionNote && <p className="plCampaign">{notice.editionNote}</p>}
+      {!!notice.bankPlans?.length && (
+        <p className="savMeta">Пакеты · {notice.bankPlans.join(", ")}</p>
+      )}
+      {!!notice.termBands?.length && <TermOptions notice={notice} />}
       {notice.conditions?.length > 0 && (
         <details className="plConditions">
           <summary>Как работает размещение</summary>
