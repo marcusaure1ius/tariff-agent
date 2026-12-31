@@ -169,7 +169,23 @@ await offlineFixture(
     }
     await page.getByRole("button", { name: "Задать вопрос" }).click();
     await panel.getByRole("button", { name: /Какая ставка у Точки/ }).waitFor();
-    await panel.getByRole("button", { name: /айДепозиту/ }).click();
+    const saved = await panel
+      .getByRole("button", { name: /айДепозиту/ })
+      .innerText();
+    await panel.getByRole("button", { name: /налоговая копилка/ }).click();
+    await panel
+      .getByText(/Отчисления зависят от предстоящих платежей/)
+      .waitFor();
+    assert.equal(await panel.getByRole("link").count(), 2);
+    assert.equal(await panel.getByText(/Открыть копию в Радаре/).count(), 1);
+    await panel.getByText(/Модель не вызывалась/).waitFor();
+    await panel.getByText(/Открыть копию в Радаре/).click();
+    await grid.waitFor();
+    await panel.getByRole("button", { name: "Закрыть" }).click();
+    await panel.getByText(/Отчисления зависят/).waitFor();
+    await panel.getByPlaceholder("Спросите о тарифах или новостях").fill(saved);
+    await panel.getByText(/Предыдущий ответ/).waitFor();
+    await panel.getByRole("button", { name: "Спросить", exact: true }).click();
     await panel.getByText(/Учебная сумма · 750 000/).waitFor();
     await panel
       .getByRole("link", { name: /айДепозит · ставки по суммам/ })

@@ -70,6 +70,8 @@ def ask(payload: Question):
         return research_tools.site_answer(payload.text)
     if bank := research_tools.deposit_bank(payload.text):
         return research_tools.deposit_answer(payload.text, bank)
+    if target := research_tools.balance_target(payload.text):
+        return research_tools.balance_answer(payload.text, *target)
     return assistant.ask(payload.text, snapshots.dashboard())
 
 
@@ -79,6 +81,8 @@ def lookup(payload: Routed):
         return research_tools.site_answer(payload.text)
     if bank := research_tools.deposit_bank(payload.text):
         return research_tools.deposit_answer(payload.text, bank)
+    if target := research_tools.balance_target(payload.text):
+        return research_tools.balance_answer(payload.text, *target)
     return assistant.fallback(
         payload.text, snapshots.dashboard(), intent=payload.intent
     )

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import (
     agent,
     assistant,
+    balance_answers,
     browser_grants,
     change_notes,
     deposit_answers,
@@ -132,6 +133,8 @@ def banks_for(text, banks):
 def product_for(text):
     if deposit_bank(text) or ubrr_answers.PLAN.search(text.casefold()):
         return "deposit"
+    if target := balance_target(text):
+        return target[1]
     for key in ("tax", "overnight", "savings", "deposit"):
         if re.search(TOPIC[key], text, re.I):
             return key
@@ -176,6 +179,88 @@ def deposit_answer(question, bank, *, now=None):
         refs=[ref] if ref else [],
         depositLookup=True,
         depositBank=bank,
+    )
+
+
+def balance_target(question):
+    banks = banks_for(question, sources.BANKS)
+    product = balance_answers.intent(question, banks)
+    return (banks[0], product) if product else None
+
+
+def balance_answer(question, bank, product, *, now=None):
+    text, refs = balance_answers.answer(
+        snapshots.read(*PLACEMENT_KEYS, facts=True),
+        bank,
+        product,
+        question,
+        now or datetime.now(store.TZ),
+    )
+    return dict(
+        text=text + "".join(f" [{r['n']}]" for r in refs),
+        refs=refs,
+        balanceLookup=product,
+        balanceBank=bank,
+    )
+
+
+def balance_report(request, data, category, selected):
+    if (
+        category not in {"tax", "savings"}
+        or len(selected) != 1
+        or any(
+            (
+                request.scenario,
+                request.market,
+                request.independent,
+                request.query,
+                request.area,
+                request.segment,
+            )
+        )
+    ):
+        return None
+    bank = selected[0]
+    if balance_target(request.question) != (bank, category):
+        return None
+    text, refs = balance_answers.answer(
+        data, bank, category, request.question, datetime.now(store.TZ)
+    )
+    rows = []
+    for ref in refs:
+        if not public_url(ref["url"]):
+            return result(
+                [],
+                "",
+                "Проверьте ссылку на источник.",
+                compared=0,
+                measurements={},
+                example=False,
+            )
+        rows.append(
+            cite(
+                bank,
+                ref["title"],
+                text if len(refs) == 1 and len(text) <= 540 else ref["excerpt"],
+                ref["url"],
+                "estimate",
+                ref["date"],
+                ref["loc"],
+                comparable=False,
+                rate=None,
+                income=None,
+                rank=None,
+                returned="",
+            )
+        )
+    return result(
+        rows,
+        text,
+        text,
+        compared=0,
+        measurements={},
+        balanceLookup=category,
+        example=False,
     )
 
 
@@ -647,6 +732,8 @@ def execute(request: Read):
                 depositLookup=bank,
                 example=False,
             )
+        if response := balance_report(request, data, category, selected):
+            return response
         scenario = request.scenario or Scenario(
             product=category,
             amount=1000000,

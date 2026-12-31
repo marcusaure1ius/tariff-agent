@@ -123,6 +123,34 @@ const db = { banks: { demo: ["Тестовый банк"] }, history: [] };
 window.fetch = async (r, options) => {
   if (r === "/api/ask" && options.method === "POST") {
     const { text } = JSON.parse(options.body);
+    if (text.includes("налоговая копилка"))
+      return {
+        ok: true,
+        json: async () => ({
+          text: "Учебный пример. Отчисления зависят от предстоящих платежей. [1] [2]",
+          balanceLookup: "tax",
+          balanceBank: "demo",
+          refs: [
+            {
+              n: 1,
+              bank: "demo",
+              url: base.url,
+              title: "Как работает копилка",
+              loc: "На сайте банка",
+              page: id,
+              date: "2026-12-20",
+            },
+            {
+              n: 2,
+              bank: "demo",
+              url: "https://example.invalid/terms.pdf",
+              title: "Правила копилки",
+              loc: "Стр. 2",
+              date: "2026-12-20",
+            },
+          ],
+        }),
+      };
     const office = text.includes("Иркутске");
     const byAmount = text.includes("айДепозиту") && text.includes("750 тыс.");
     if (!office && !byAmount && !text.includes("Универсальному+"))

@@ -48,12 +48,14 @@ export default function Ask({ question = "" }) {
       wait(false);
     }
   }
+  const lookup = result?.depositLookup || result?.balanceLookup;
+  const sourceBank = result?.depositBank || result?.balanceBank;
   if (observedPage)
     return <PagePanel id={observedPage} onDismiss={() => viewPage(null)} />;
   return (
     <Panel title="Спросить агента">
       <small>
-        {result?.depositLookup && result.request === q.trim()
+        {lookup && result.request === q.trim()
           ? "Ответ по последней проверке условий банка в Радаре. Модель не вызывалась."
           : result?.siteHistory && result.request === q.trim()
             ? "Ответ по архиву сайтов на сервере Радара. Модель не вызывалась."
@@ -114,6 +116,7 @@ export default function Ask({ question = "" }) {
           "Какая ставка у Точки по «Универсальному+» на 30 дней?",
           "Какая ставка по «айДепозиту» УБРиР на 750 тыс. ₽ на 30 дней?",
           "До скольки принимают заявки на депозит Райффайзенбанка в Иркутске?",
+          "Как работает налоговая копилка Точки?",
           "Какие продукты запустили?",
           "Добавь банк Хлынов https://www.bank-hlynov.ru/business/rko-dlya-biznesa/",
         ].map((t) => (
@@ -126,7 +129,7 @@ export default function Ask({ question = "" }) {
       ) : (
         result && (
           <div>
-            {result.depositLookup && result.request !== q.trim() && (
+            {lookup && result.request !== q.trim() && (
               <p role="status">Предыдущий ответ на вопрос «{result.request}»</p>
             )}
             <div className="answer">
@@ -192,7 +195,7 @@ export default function Ask({ question = "" }) {
                   {r.title}
                   {r.loc && " · " + r.loc} {r.date}
                 </External>
-                {result.depositLookup && r.page && (
+                {lookup && r.page && (
                   <button
                     type="button"
                     className="link siteCitation"
@@ -206,16 +209,16 @@ export default function Ask({ question = "" }) {
                 )}
               </p>
             ))}
-            {result.depositLookup && db.banks[result.depositBank] && (
+            {lookup && db.banks[sourceBank] && (
               <button
                 type="button"
                 className="link siteCitation"
                 onClick={() => {
                   close();
-                  go("sources", result.depositBank);
+                  go("sources", sourceBank);
                 }}
               >
-                Источники и статус проверки · {bankName(result.depositBank)}
+                Источники и статус проверки · {bankName(sourceBank)}
               </button>
             )}
             {db.account && result.siteHistory && result.watch && (
