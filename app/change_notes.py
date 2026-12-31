@@ -3,7 +3,7 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from . import observations, resolution, terms
+from . import observations, progressive_changes, resolution, terms, ural_packages
 
 
 def display(number):
@@ -62,6 +62,25 @@ def implication(event):
         suffix = unit
     how = "выше" if delta > 0 else "ниже"
     text = f"{label} на {display(abs(delta))} {suffix} {how}."
+    price = event.get("packagePrice") or {}
+    if price.get("kind") == "calendar":
+        return (
+            f"Плата за полный месяц с движением по счёту на {display(abs(delta))} {suffix} {how}.",
+            "Сверьте город и дату договора, операции по счетам и месяц открытия или закрытия.",
+        )
+    if price.get("kind") == "overage":
+        return (
+            text,
+            "Проверьте число внешних платежей и лимит своего пакета в этом городе.",
+        )
+    if price.get("kind") == "base":
+        impact = f"Базовая плата на {display(abs(delta))} {suffix} {how}."
+        if price.get("preferential"):
+            return (
+                impact + " По льготным условиям плата за месяц может составить 1 ₽.",
+                "Сопоставьте остатки, покупки по корпоративной карте и зарплатные переводы за прошлый месяц с порогами пакета.",
+            )
+        return impact, defaults
     if not isinstance(event.get("beforeRules"), dict):
         return text, defaults
     old = dict(event, amount=event["before"], **event["beforeRules"])
@@ -92,6 +111,49 @@ def implication(event):
     return text, action
 
 
+def payment_amendment(old, new, event):
+    """Compare the actual two footnotes. Never infer a new price or a waiver."""
+    if (
+        event.get("bank") != "uralsib"
+        or event.get("service") != "payment"
+        or event.get("before") != event.get("amount")
+        or event.get("kind") != "Условия"
+    ):
+        return None
+
+    def footnote(source, row_id):
+        row = next(
+            (r for r in source["rows"] if r.get("id") == row_id and r.get("approved")),
+            None,
+        )
+        if (
+            not row
+            or row.get("readerRule") != ural_packages.METHOD
+            or "workbook_cell" not in (row.get("proof") or {}).get("checked", [])
+            or row.get("service") != "payment"
+            or row.get("plan") != event.get("plan")
+            or row.get("limit") != event.get("limit")
+        ):
+            return None
+        notes = [
+            n.get("quote")
+            for n in row.get("footnotes", ())
+            if n.get("loc") == ural_packages.loc(84)
+        ]
+        return notes[0] if len(notes) == 1 else None
+
+    prior = footnote(old, event.get("previousRow"))
+    current = footnote(new, event.get("id"))
+    addition = 'Исключение: переводы, сформированные в сервисе "Цифровая зарплата".'
+    if not prior or current != prior + " " + addition:
+        return None
+    return (
+        "Цена платежа сверх лимита прежняя. В примечание 6 добавили исключение для переводов через «Цифровую зарплату».",
+        "Сверьте порядок оплаты зарплатных переводов с договором на сервис. По этой сноске нельзя определить их стоимость.",
+        dict(loc=ural_packages.loc(84), quote=addition),
+    )
+
+
 def explain(state, docs, event):
     if not event.get("approved") or not event.get("eventKey") or not event.get("start"):
         return None
@@ -116,6 +178,17 @@ def explain(state, docs, event):
         return None
     warning = bool(observations.document_warning(state, new))
     impact, action = implication(event)
+    extra = {}
+    if event.get("bandChanges"):
+        edits = progressive_changes.analysis(docs, event)
+        if not edits:
+            return None
+        extra = dict(bandChanges=edits, bandSummary=progressive_changes.describe(edits))
+        impact = "Новые ставки применяются только к части суммы в каждом изменившемся диапазоне."
+        action = "Сверьте город обслуживания и сумму переводов с начала месяца. Отдельно проверьте исключения для зарплатных выплат."
+    amendment = payment_amendment(old, new, event)
+    if amendment:
+        impact, action, next_["amendment"] = amendment
     if warning:
         action = "Проверить новую редакцию повторно не удалось. Перед решением откройте сборник на сайте банка."
     return dict(
@@ -132,6 +205,7 @@ def explain(state, docs, event):
         impact=impact,
         action=action,
         warning=warning,
+        **extra,
     )
 
 

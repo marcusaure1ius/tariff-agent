@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query
 from pydantic import Field
 
 from . import (
+    account_change,
     book_skills,
     comparison_groups,
     connectors,
@@ -15,11 +16,13 @@ from . import (
     research,
     snapshots,
     sources,
+    tax_draft,
     workspaces,
 )
 from . import identity_db as repo
 from .model_gateway import Strict
-from .task_spec import Key, Prompt, Task, interpret
+from .site_query import Clarify
+from .task_spec import AreaError, Key, Prompt, Task, interpret
 
 router = APIRouter(prefix="/api/tasks", tags=["Поручения"])
 Team = Annotated[str, Field(min_length=1, max_length=64)]
@@ -301,6 +304,7 @@ def directory(team: str = Query(default="", max_length=64)):
         return dict(
             items=[entry(r) for r in rows],
             groups=comparison_groups.visible(c, actor, space),
+            editions=account_change.options(),
             team=space,
             canEdit=not space or workspaces.editor(actor, space),
         )
@@ -316,6 +320,8 @@ def get(key: Key, run: Key | None = None):
 def draft(request: Prompt):
     try:
         return interpret(request.text, identity.now())
+    except (AreaError, Clarify, account_change.Clarify, tax_draft.Clarify) as exc:
+        raise identity.AccessError(str(exc), 422) from None
     except ValueError:
         raise identity.AccessError(
             "Не удалось распознать дату, сумму или условие. Уточните запрос или заполните форму.",
@@ -325,12 +331,12 @@ def draft(request: Prompt):
 
 @router.post("")
 def update(item: Command):
-    if (
-        isinstance(item, Save)
-        and item.task.banks
-        and set(item.task.banks) - sources.registry(snapshots.read("sources")).keys()
-    ):
-        raise identity.AccessError("Выберите банки из реестра.", 422)
+    if isinstance(item, Save):
+        requested = set(item.task.banks)
+        if item.task.condition and item.task.condition.bank:
+            requested.add(item.task.condition.bank)
+        if requested and requested - sources.registry(snapshots.read("sources")).keys():
+            raise identity.AccessError("Выберите банки из реестра.", 422)
     with repo.connect(write=True) as c:
         actor = workspaces.user(c)
         now = identity.now()

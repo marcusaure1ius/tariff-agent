@@ -16,12 +16,16 @@ from . import (
     crawl,
     db,
     extraction,
+    extraction_stats,
     feed,
     market,
     polza,
     process_capture,
+    processor_signal,
     publications,
     roster,
+    rss_schedule,
+    rss_updates,
     store,
     telemetry,
 )
@@ -31,7 +35,7 @@ from .sources import feeds, registry
 logger = logging.getLogger(__name__)
 
 
-def enqueue(target, scheduled=None, *, planned=None, created=None):
+def enqueue(target, scheduled=None, *, planned=None, created=None, rss_at=None):
     with store.LOCK:
         s = store.load(
             "jobs",
@@ -39,7 +43,16 @@ def enqueue(target, scheduled=None, *, planned=None, created=None):
             "sources",
             *(["queue"] if target in ("extract", "drain") else []),
         )
-        if scheduled:
+        if rss_at is not None:
+            if (
+                target != "news"
+                or scheduled
+                or os.getenv("RADAR_SCHEDULER", "on") != "on"
+            ):
+                return None
+            if not rss_schedule.ready(s["schedule"], s["jobs"], rss_at):
+                return None
+        elif scheduled:
             previous = next(
                 (x for x in s["jobs"] if x.get("scheduled") == scheduled), None
             )
@@ -50,7 +63,9 @@ def enqueue(target, scheduled=None, *, planned=None, created=None):
                 (
                     x
                     for x in s["jobs"]
-                    if x["status"] in ("queued", "running") and x["target"] == target
+                    if x["status"] in ("queued", "running")
+                    and x["target"] == target
+                    and not x.get("rssMinutes")
                 ),
                 None,
             )
@@ -83,6 +98,9 @@ def enqueue(target, scheduled=None, *, planned=None, created=None):
             for t in s["queue"]:
                 if t.get("attempts", 0) >= 3:
                     t["attempts"] = 0
+        if rss_at is not None:
+            job["rssMinutes"] = rss_schedule.interval(s["schedule"])
+            job["stage"] = "В очереди · новостные ленты"
         s["jobs"].insert(0, job)
         if scheduled:
             job["scheduleAtCreation"] = {
@@ -104,18 +122,21 @@ def update(jid, **fields):
         return job
 
 
-def run_one(key):
-    s = store.load("sources", "news", "checks")
+def run_one(key, *, rules_only=False):
+    s = store.load("sources", "checks")
     try:
         if key in feeds(s):
             url = feeds(s)[key]
-            entries = collect.read_news(key, url, {n["url"] for n in s["news"]})
-            result = dict(
-                count=len(entries),
-                logs=[[url, "Новых записей · " + str(len(entries))]],
-                press=entries,
-                failed=[],
+            s["news"] = process_capture.recent(key, s)
+            result = rss_updates.report(
+                key,
+                url,
+                {n["url"] for n in s["news"]},
+                rss_updates.index(key, s["news"]),
+                classify=not rules_only,
             )
+        elif rules_only:
+            raise ValueError("Новостной ленты больше нет в реестре")
         else:
 
             def save(bank, url, body, title, **scope):
@@ -156,10 +177,28 @@ def execute(jid):
 
 def _execute(jid):
     previous = next(j for j in store.LOCK.read("jobs")["jobs"] if j["id"] == jid)
+    if previous.get("rssMinutes"):
+        schedule = store.load("schedule")["schedule"]
+        if (
+            os.getenv("RADAR_SCHEDULER", "on") != "on"
+            or rss_schedule.interval(schedule) != previous["rssMinutes"]
+            or datetime.fromisoformat(store.now()).astimezone(store.TZ).weekday()
+            not in schedule["days"]
+        ):
+            update(
+                jid,
+                status="cancelled",
+                stage="Проверка лент отменена",
+                current=None,
+                finished=store.now(),
+            )
+            return
     job = update(
         jid,
         status="running",
-        stage="Сбор документов и новостей",
+        stage="Проверка новостных лент"
+        if previous.get("rssMinutes")
+        else "Сбор документов и новостей",
         started=previous.get("started") or store.now(),
     )
 
@@ -174,8 +213,14 @@ def _execute(jid):
         with telemetry.span("source") as span:
             span.set_attribute("bank", key)
             try:
+                polling = bool(job.get("rssMinutes"))
                 if os.getenv("RADAR_COLLECTOR") == "external":
-                    n = process_capture.run(jid, key)
+                    if polling:
+                        n = process_capture.run(jid, key, rss_only=True)
+                    else:
+                        n = process_capture.run(jid, key)
+                elif polling:
+                    n = run_one(key, rules_only=True)
                 else:
                     n = run_one(key)
                 span.set_attribute("failed_sources", n)
@@ -202,6 +247,7 @@ def _execute(jid):
                 pending=check.get("skipped", 0),
                 roster=check.get("roster") or roster.coverage(state, key, check),
                 error=err,
+                **({"rssWindow": check["rssWindow"]} if check.get("rssWindow") else {}),
             )
             if key not in j["done"]:
                 j["done"].append(key)
@@ -218,6 +264,27 @@ def _execute(jid):
                 polza.tracked(task), [k for k in job["keys"] if k not in job["done"]]
             )
         )
+    if job.get("rssMinutes"):
+        # An RSS-only read publishes through the live news/inbox projections.
+        # Never rewrite the morning digest or start billable downstream work.
+        current = next(j for j in store.LOCK.read("jobs")["jobs"] if j["id"] == jid)
+        summary = rss_schedule.summary(current)
+        partial = bool(
+            current["errors"]
+            or summary["gaps"]
+            or summary["checked"] != summary["total"]
+        )
+        update(
+            jid,
+            current=None,
+            stage="Ленты проверены с пробелами"
+            if partial
+            else "Новостные ленты проверены",
+            status="partial" if partial else "done",
+            partial=partial,
+            finished=store.now(),
+        )
+        return
     if not job.get("datesChecked") and job["target"] not in (
         "drain",
         "extract",
@@ -235,10 +302,10 @@ def _execute(jid):
     ):
         update(jid, stage="Классификация новостей")
         feed.enrich(int(os.getenv("NEWS_BATCH", "200")))
-        fresh = store.load("news", "sources")
+        fresh = store.load("sources")
         for key in {
             n.get("bank")
-            for n in fresh["news"]
+            for n in store.LOCK.articles()
             if n["topic"] == "tariff" and n.get("observed", "") >= job["created"]
         }:
             if (
@@ -266,12 +333,12 @@ def _execute(jid):
     ):
         update(jid, stage="Разбор тарифных условий")
         with store.LOCK:
-            s = store.load()
+            s = store.load("docs", "queue")
             extraction.enqueue(s)
             store.commit(s)
-        batch = int(os.getenv("MODEL_BATCH", "24"))
-        if job["scheduled"]:
-            batch = int(os.getenv("DAILY_BATCH", "240"))
+            report = extraction_stats.Pass(len(s["queue"]))
+        del s
+        batch = processor_signal.batch(bool(job["scheduled"]))
         if job["target"] in ("drain", "portraits"):
 
             def progress(total, reason):
@@ -290,24 +357,44 @@ def _execute(jid):
                 day=job["created"][:10],
                 progress=progress,
                 portraits=job["target"] == "portraits",
+                report=report,
             ) + previous.get("processed", 0)
         else:
-            count = extraction.process(batch)
-        update(jid, extracted=True, processed=count)
+            count = extraction.process(batch, report=report)
+        # Keep the final pass separate from the cumulative restart counter.
+        details = report.summary(
+            store.load("queue")["queue"],
+            None if job["target"] in ("drain", "portraits") else batch,
+            portraits=job["target"] == "portraits",
+        )
+        details["at"] = store.now()
+        update(jid, extracted=True, processed=count, extractionSummary=details)
     final = update(jid, stage="Формирование обзора", current=None)
+    # Even if the split queue is now empty, the last reader may have
+    # identified an incomplete clause it could not split again.
+    summary = final.get("extractionSummary") or {}
+    incomplete = bool(summary.get("incomplete"))
+    # For a fresh pass we already read the queue just before publication.
+    # On resuming after an interruption we must check the live queue again.
+    pending = bool(
+        summary["after"]
+        if not job.get("extracted") and "after" in summary
+        else store.load("queue")["queue"]
+    )
     if (
         not job["scheduled"]
         or job["scheduled"][:10] < store.now()[:10]
         or store.now()[11:16] >= store.load("schedule")["schedule"]["publish"]
     ):
-        market.publish(partial=bool(final["errors"] or store.load("queue")["queue"]))
+        market.publish(partial=bool(final["errors"] or incomplete or pending))
     partial = bool(
         final["errors"]
-        or store.load("queue")["queue"]
+        or incomplete
+        or pending
         or any(r["pending"] for r in final.get("results", {}).values())
     )
     if job["target"] == "portraits":
-        partial = bool(final["errors"] or final.get("pause"))
+        partial = bool(final["errors"] or incomplete or final.get("pause"))
     update(
         jid,
         status="partial" if partial else "done",
@@ -321,7 +408,7 @@ def _execute(jid):
 
 def tick(dt):
     dt = dt.astimezone(store.TZ)
-    s = store.defaults(store.LOCK.read("jobs", "schedule", "digests"))
+    s = store.defaults(store.LOCK.read("jobs", "schedule"))
     schedule = s["schedule"]
     today = dt.date().isoformat()
     if dt.weekday() not in schedule["days"]:
@@ -340,13 +427,13 @@ def tick(dt):
             planned=start.isoformat(),
             created=dt.isoformat(timespec="seconds"),
         )
-    if dt.strftime("%H:%M") >= schedule["publish"] and not any(
-        d["day"] == today and d.get("cutoff") for d in s["digests"]
+    if dt.strftime("%H:%M") >= schedule["publish"] and not store.LOCK.published(
+        today, cutoff=True
     ):
         with store.LOCK:
-            current = store.load()
-            if any(d["day"] == today and d.get("cutoff") for d in current["digests"]):
+            if store.LOCK.published(today, cutoff=True):
                 return
+            current = store.load("jobs")
             runs = [
                 j
                 for j in current["jobs"]
@@ -363,6 +450,10 @@ def tick(dt):
                 cutoff=schedule["publish"],
                 outstanding=pending,
             )
+    # Full runs and the morning cutoff always have precedence. Recheck under
+    # the enqueue lock because a concurrent tick may just have started work.
+    if rss_schedule.ready(schedule, s["jobs"], dt):
+        enqueue("news", created=dt.isoformat(timespec="seconds"), rss_at=dt)
 
 
 def loop(stop):
@@ -376,17 +467,19 @@ def loop(stop):
         return
     connection = None
     if db.url():
-        connection = db.connect()
+        connection = db.dedicated()
         connection.autocommit = True
         if not connection.execute("select pg_try_advisory_lock(80361857)").fetchone()[
             0
         ]:
+            connection.close()
+            file.close()
             return
     telemetry.configure()
     scheduler = BackgroundScheduler(timezone=store.TZ)
 
     def clock():
-        (store.ROOT / ".heartbeat").touch()
+        processor_signal.publish()
         if os.getenv("RADAR_SCHEDULER", "on") == "on":
             tick(datetime.now(store.TZ))
 

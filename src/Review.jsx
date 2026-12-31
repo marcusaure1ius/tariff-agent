@@ -10,6 +10,7 @@ import {
 import { Btn, External, Logo, Panel, Select, useApp } from "./ui";
 import { fileTarget } from "./Evidence";
 import "./review.css";
+import QueueState, { extractionState } from "./QueueState";
 import { SectionData } from "./SectionData";
 
 const format = (v) =>
@@ -43,24 +44,16 @@ function rate(r) {
 }
 
 export function ExtractionPanel() {
-  const { db, busy, submit, close } = useApp();
+  const { db, busy, submit, close, activity } = useApp();
   const b = db.budget;
-  const left = Math.max(0, b.limit - b.spent - b.reserved);
-  const reason = !db.pending
-    ? "В очереди нет задач."
-    : db.running
-      ? "Уже выполняется задание."
-      : !b.enabled
-        ? "Для разбора нужен ключ Polza.ai."
-        : !left
-          ? "Дневной лимит исчерпан."
-          : "";
+  const {
+    balance: left,
+    budgetLimit,
+    blocked: reason,
+  } = extractionState(db, activity);
   return (
     <Panel title="Разбор документов">
-      <p>
-        Агент ищет условия в документах и сверяет их с источником. Вы увидите
-        вопросы, если данные расходятся или нужно уточнить исключение.
-      </p>
+      <QueueState db={db} activity={activity} />
       <dl className="extractStats">
         <div>
           <dt>Задач в очереди</dt>
@@ -72,7 +65,7 @@ export function ExtractionPanel() {
             <dd>{format(b.groupRows)}</dd>
           </div>
         )}
-        {b.stalled > 0 && (
+        {!db.extractionQueue && b.stalled > 0 && (
           <div>
             <dt>Из них отложено после ошибок</dt>
             <dd>{format(b.stalled)}</dd>
@@ -80,7 +73,7 @@ export function ExtractionPanel() {
         )}
         <div>
           <dt>Дневной лимит</dt>
-          <dd>{format(b.limit)} ₽</dd>
+          <dd>{format(budgetLimit)} ₽</dd>
         </div>
         <div>
           <dt>Потрачено за день</dt>

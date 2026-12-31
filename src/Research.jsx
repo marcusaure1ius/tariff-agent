@@ -1,9 +1,15 @@
+import { RateText } from "./RateMovement";
+import { QuoteMovement } from "./QuoteMovement";
 import { PortfolioReport } from "./CostDetail";
 import { useDirectory } from "./ComparisonGroups";
 import { PortfolioInput } from "./PortfolioFields";
 import Dictation from "./Dictation";
 import { ResearchSpace, ShareReport, Report, studyLink } from "./ResearchSpace";
-import { ChangeEvidence } from "./ChangeNotes";
+import {
+  ChangeEvidence,
+  TransitionIntro,
+  isNewTransition,
+} from "./ChangeNotes";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -35,6 +41,7 @@ const category = {
   discovered: "Найден файл",
   rate: "Условие РКО",
   change: "Изменение РКО",
+  site: "Наблюдение на сайте",
   scheduled: "Вступит в силу",
   monitoring: "Проверка источника",
   news: "Market Watch",
@@ -451,6 +458,35 @@ export function ResearchForm({
   );
 }
 
+export function SiteCompare({ item }) {
+  const { show } = useApp();
+  if (item.kind !== "site" || !/^[a-f0-9]{32}$/.test(item.page)) return null;
+  return (
+    <button
+      className="link"
+      type="button"
+      onClick={() =>
+        show({
+          type: "official",
+          id: item.page,
+          ...(item.packagePlan ? { initialPlan: item.packagePlan } : {}),
+        })
+      }
+    >
+      {item.packagePlan ? "Открыть пакет в архиве" : "Сравнить редакции"}
+    </button>
+  );
+}
+
+export function isNewPublication(x) {
+  return x.kind === "news" && x.newPublication === true;
+}
+
+export function PublicationMarker({ item }) {
+  if (!isNewPublication(item)) return null;
+  return <span className="rsDiscovery">Новое для задания</span>;
+}
+
 export function Evidence({ item: x, readOnly = false }) {
   const { db, submit, busy } = useApp();
   const [added, setAdded] = useState(false);
@@ -458,10 +494,19 @@ export function Evidence({ item: x, readOnly = false }) {
   return (
     <div className="rsSource">
       <div className="rsMeta">
+        <PublicationMarker item={x} />
         {[
-          category[x.kind] || x.kind,
+          isNewTransition(x) ? "Изменение РКО" : category[x.kind] || x.kind,
           bank !== x.title && bank,
-          x.date && dayLabel(x.date + "T12:00:00+03:00"),
+          x.observedAt
+            ? date(x.observedAt * 1000, true) + " МСК"
+            : x.kind === "news" && !x.date
+              ? "Дата публикации неизвестна"
+              : (!isNewTransition(x) || !x.effective) &&
+                x.date &&
+                (x.kind === "news" ? "Опубликовано " : "") +
+                  dayLabel(x.date + "T12:00:00+03:00"),
+          x.kind === "site" && x.scope,
         ]
           .filter(Boolean)
           .join(" · ")}
@@ -472,7 +517,19 @@ export function Evidence({ item: x, readOnly = false }) {
           {x.filename || x.url.split("/").at(-1).split("?")[0]}
         </p>
       )}
-      <p>{x.text}</p>
+      <TransitionIntro item={x} />
+      <QuoteMovement item={x} />
+      <p>
+        <RateText item={x} />
+      </p>
+      {x.kind === "site" && (
+        <>
+          <small>Условия и дату действия проверьте в тарифном сборнике.</small>
+          <div className="rsLinks">
+            <SiteCompare item={x} />
+          </div>
+        </>
+      )}
       {x.columns && (
         <small>
           Строка содержит несколько ячеек. Сверьте заголовок нужного пакета в
@@ -552,6 +609,7 @@ function Scenario({ data }) {
 }
 
 function Timeline({ row }) {
+  const { bankName } = useApp();
   return (
     <section className="rsLog">
       <h3>Ход исследования</h3>
@@ -594,12 +652,69 @@ function Timeline({ row }) {
             {data.items.map((x, j) => (
               <Evidence key={j} item={x} />
             ))}
-            {data.count > data.items.length && (
+            {!!data.feeMore?.length && (
+              <details>
+                <summary>
+                  Остальные проверенные комиссии · {data.feeMore.length}
+                </summary>
+                {data.feeMore.map((item) => (
+                  <Evidence key={item.series} item={item} />
+                ))}
+              </details>
+            )}
+            {!!data.rateMore?.length && (
+              <details>
+                <summary>
+                  Остальные изменения действующих условий ·{" "}
+                  {data.rateMore.length}
+                </summary>
+                {data.rateMore.map((x, j) => (
+                  <Evidence item={x} key={j} />
+                ))}
+              </details>
+            )}
+            {!!data.transitionMore?.length && (
+              <details>
+                <summary>
+                  Остальные изменения РКО · {data.transitionMore.length}
+                </summary>
+                {data.transitionMore.map((x, j) => (
+                  <Evidence item={x} key={j} />
+                ))}
+              </details>
+            )}
+            {!!data.quoteMore?.length && (
+              <details>
+                <summary>
+                  Остальные изменения расчёта · {data.quoteMore.length}
+                </summary>
+                {data.quoteMore.map((item, j) => (
+                  <Evidence key={j} item={item} />
+                ))}
+              </details>
+            )}
+            {!!data.unconfirmedBanks?.length && (
               <p>
-                Показаны первые {data.items.length} из {count(data.count)}. Для
-                более точной выборки укажите банк и продукт.
+                Нет подтверждённого расчёта ·{" "}
+                {data.unconfirmedBanks.map((bank) => bankName(bank)).join(", ")}
               </p>
             )}
+            {!!data.missingBanks?.length && (
+              <p>
+                Нет сопоставимых комиссий ·{" "}
+                {data.missingBanks.map(bankName).join(", ")}
+              </p>
+            )}
+            {data.count > data.items.length &&
+              !data.feeMore?.length &&
+              !data.quoteMore?.length &&
+              !data.rateMore?.length &&
+              !data.transitionMore?.length && (
+                <p>
+                  Показаны первые {data.items.length} из {count(data.count)}.
+                  Для более точной выборки укажите банк и продукт.
+                </p>
+              )}
             {!data.items.length && !data.unavailable && (
               <p>У подходящих условий пока нет источника.</p>
             )}

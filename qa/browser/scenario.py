@@ -10,6 +10,27 @@ import time
 from pathlib import Path
 
 
+async def start_browser(create):
+    """Retry a timeout only before the first navigation to the local fixture."""
+    for attempt in (1, 2):
+        session = create(attempt)
+        try:
+            await asyncio.wait_for(session.start(), timeout=30)
+        except TimeoutError:
+            await asyncio.wait_for(session.kill(), timeout=10)
+            if attempt == 2:
+                raise
+            print(
+                "Browser Use · Chrome не запустился за 30 с. Второй запуск с чистым профилем.",
+                flush=True,
+            )
+        except BaseException:
+            await asyncio.wait_for(session.kill(), timeout=10)
+            raise
+        else:
+            return session
+
+
 async def main(profile):
     os.environ.update(
         ANONYMIZED_TELEMETRY="false",
@@ -31,18 +52,21 @@ async def main(profile):
         if not chrome:
             raise RuntimeError("Google Chrome отсутствует в образе Ubuntu")
         print("Browser Use · системный Chrome для локальной фикстуры", flush=True)
-    browser = Browser(
-        executable_path=chrome,
-        headless=True,
-        user_data_dir=profile + "/browser",
-        enable_default_extensions=False,
-        allowed_domains=[url],
-        keep_alive=False,
-    )
+
+    def create(attempt):
+        return Browser(
+            executable_path=chrome,
+            headless=True,
+            user_data_dir=str(Path(profile) / f"browser-{attempt}"),
+            enable_default_extensions=False,
+            allowed_domains=[url],
+            keep_alive=False,
+        )
+
+    browser = await start_browser(create)
     steps = []
     page = None
     try:
-        await asyncio.wait_for(browser.start(), timeout=30)
         page = await browser.new_page(url)
 
         async def await_control(selector):
@@ -55,7 +79,41 @@ async def main(profile):
                 except Exception:
                     pass
                 await asyncio.sleep(0.15)
-            raise RuntimeError("Не найден элемент " + selector)
+            tab = await page.evaluate(
+                """() => document.querySelector('.plTabs [aria-pressed="true"]')?.dataset.product || '-'"""
+            )
+            raise RuntimeError(f"Не найден элемент {selector}, активная вкладка {tab}")
+
+        async def click_control(selector):
+            # A result scroll is scheduled in requestAnimationFrame. Wait for the
+            # viewport to settle before the Actor obtains its click coordinates.
+            await await_control(selector)
+            ready = await page.evaluate(
+                """(selector) => new Promise(resolve => {
+                  let previous = "", frames = 0;
+                  const check = () => {
+                    const el = document.querySelector(selector);
+                    if (!el || ++frames > 90) return resolve(false);
+                    const rect = el.getBoundingClientRect();
+                    const x = rect.x + rect.width/2, y = rect.y + rect.height/2;
+                    const hit = el.contains(document.elementFromPoint(x, y));
+                    if (!hit || frames === 1) {
+                      el.scrollIntoView({block:"center", inline:"nearest", behavior:"instant"});
+                      previous = "";
+                    } else {
+                      const position = [x, y, rect.width, rect.height].join(",");
+                      if (previous === position && !el.disabled) return resolve(true);
+                      previous = position;
+                    }
+                    requestAnimationFrame(check);
+                  };
+                  requestAnimationFrame(check);
+                })""",
+                selector,
+            )
+            if ready.lower() != "true":
+                raise RuntimeError("Элемент перекрыт или смещается " + selector)
+            await (await await_control(selector)).click()
 
         await (await await_control("input[name=username]")).fill("radar")
         await (await await_control("input[name=password]")).fill(
@@ -66,7 +124,7 @@ async def main(profile):
         await await_control("button.navTrigger")
         if (
             await page.evaluate(
-                "() => document.querySelector('button.navTrigger').offsetWidth > 0"
+                "() => String(document.querySelector('button.navTrigger').offsetWidth > 0)"
             )
             == "true"
         ):
@@ -78,9 +136,7 @@ async def main(profile):
         steps.append("Матрица")
         # The async scenario above the matrix can move the row during a click.
         await await_control(".scenario .assumptions")
-        rate = await await_control("table.matrix tbody button")
-        await rate.scroll_into_view()
-        await rate.click()
+        await click_control("table.matrix tbody button")
         await await_control('dialog[open] a[href^="/api/file/"]')
         text = await page.evaluate(
             "() => document.querySelector('dialog[open]').innerText"
@@ -91,6 +147,7 @@ async def main(profile):
         )
         assert re.fullmatch(r"/api/file/[a-f0-9]{32}#page=1", href)
         steps.append("Ставка, дата и ссылка на документ")
+        print("RADAR_PROOF browser_use rko 791")
         await (await await_control('dialog[open] [aria-label="Закрыть"]')).click()
         await page.set_viewport_size(1440, 920)
         await page.goto(url + "/#savings")
@@ -108,9 +165,7 @@ async def main(profile):
             ("overnight", "70,00"),
             ("tax", "6000,00"),
         ):
-            tab = await await_control('.plTabs button[data-product="' + product + '"]')
-            await tab.scroll_into_view()
-            await tab.click()
+            await click_control('.plTabs button[data-product="' + product + '"]')
             await await_control(
                 '.plTabs button[aria-pressed="true"][data-product="' + product + '"]'
             )
@@ -125,20 +180,21 @@ async def main(profile):
                 await fill_field("Сумма размещения", "365000")
             if product != "overnight":
                 await fill_field("Срок", "10")
-            toggle = await await_control(".plTrial input[type=checkbox]")
-            await toggle.scroll_into_view()
-            await toggle.click()
+            await click_control(".plTrial input[type=checkbox]")
             if product != "tax":
                 await fill_field("Своя ставка годовых", "7")
-            submit = await await_control(".plForm button[type=submit]")
-            await submit.scroll_into_view()
-            await submit.click()
+            await click_control(".plForm button[type=submit]")
             await await_control(".plOwn .plStats")
+            field = "В резерв" if product == "tax" else "Доход"
             detail = await page.evaluate(
-                "() => document.querySelector('.plOwn .plStats').innerText"
+                """() => Array.from(document.querySelectorAll('.plOwn .plStats > div'))
+                    .filter(x=>x.querySelector('span').innerText===%s)
+                    .map(x=>x.querySelector('strong').innerText).join('|')"""
+                % repr(field)
             )
-            assert expected in re.sub(r"\s+", "", detail), (product, detail)
+            assert expected + "₽" == re.sub(r"\s+", "", detail), (product, detail)
             steps.append(product)
+            print("RADAR_PROOF browser_use", product, expected)
         print("Browser Use · " + " → ".join(steps) + " OK")
     except Exception:
         print("Последний успешный шаг", steps[-1] if steps else "нет")

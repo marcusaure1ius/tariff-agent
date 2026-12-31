@@ -233,3 +233,50 @@ def test_sporadic_scoped_failure_stays_visible_until_a_rate_is_verified():
     store.approve(d["id"], d["rows"][0]["id"], {})
     [r] = main.tariffs(region="Казань", as_of=date(2027, 1, 18))
     assert r["amount"] == 25 and "warning" not in r
+
+
+def test_multiple_named_areas_do_not_turn_into_an_unscoped_answer():
+    add("Казань", "2027-01-01", 25)
+    add("Москва", "2027-01-01", 35)
+    q = "Платёж в другой банк для ИП в Москве и Казани на 15.01.2027"
+    answer = assistant.fallback(q, store.load())
+    assert not answer.get("rows") and "один регион" in answer["text"]
+
+
+def test_question_names_do_not_change_registration_zones():
+    from app import rko_history, territories
+
+    pairs = {
+        "в Кирове": "Киров",
+        "для Кирова": "Киров",
+        "в Кировской области": "Кировская область",
+        "в Химках": "Химки",
+        "в Люберцах": "Люберцы",
+        "в Мытищах": "Мытищи",
+        "из Королева": "Королёв",
+        "в Одинцове": "Одинцово",
+        "в Орле": "Орёл",
+        "в Нижнем Новгороде": "Нижний Новгород",
+        "в Великом Новгороде": "Великий Новгород",
+        "во Владимире": "Владимир",
+        "в Калужской области": "Калужская область",
+        "для Калуги": "Калуга",
+        "в Твери": "Тверь",
+        "в Набережных Челнах": "Набережные Челны",
+        "по России": "Россия",
+        "по РФ": "Россия",
+        "в Щёлкове": "Щелково",
+        "в Астрахани": "Астрахань",
+    }
+    for text, name in pairs.items():
+        assert regions.question_areas("Сравнить условия " + text, {}) == {name}, text
+    assert (
+        regions.question_areas("Сравни удельную цену и динамику удельной стоимости", {})
+        == set()
+    )
+    assert regions.question_areas("Удельная комиссия за платёж", {}) == set()
+    assert regions.question_areas("В Химках и Краснодаре", {}) == {"Химки", "Краснодар"}
+    for city in set(territories.CITIES).union(rko_history.RAIF):
+        assert regions.question_areas("Регион " + city, {}) == {city}, city
+    assert "Химки" not in regions.REGISTRATION
+    assert "Киров" not in regions.REGISTRATION

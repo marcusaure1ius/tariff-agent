@@ -300,6 +300,9 @@ def synchronize(client, plan, previous, branch, apply=False):
         cache["tasks"][key] = ref
         reconcile(client, plan, key, old, index.get(key, []), ref, apply)
     link_facts(cache, raw)
+    for name in board.LOCAL_SECTIONS:
+        if name in previous:
+            cache[name] = previous[name]
     cache["asOf"] = board.now()
     return cache
 

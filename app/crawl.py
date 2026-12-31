@@ -10,14 +10,47 @@ from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
-from bs4 import BeautifulSoup
+import httpx
+from bs4 import BeautifulSoup, NavigableString
 
-from . import official_pages, publications, regions, supplement
-from .browser import Browser, valid_url
+from . import (
+    link_order,
+    official_pages,
+    press_cards,
+    publications,
+    raif_register,
+    regions,
+    supplement,
+)
+from .browser import Browser, installer, valid_url
 from .catalog import category, navigation
-from .collect import error_text, fetch, trusted
+from .collect import (
+    BrowserTimeout,
+    document_error,
+    download_report,
+    error_text,
+    fetch,
+    trusted,
+)
 from .documents import clean
-from .sources import EXTRA, inventory, registry
+from .sources import EXTRA, PRESS, inventory, registry
+
+
+def fetch_retry(url, domains):
+    # After a full timeout go straight to the independent browser attempt.
+    # Keep one retry for short interruptions. Every URL is still checked.
+    start = time.monotonic()
+    try:
+        return fetch(url, domains)
+    except Exception as exc:
+        if "HTTP 4" in str(exc) or (
+            isinstance(exc, (httpx.TimeoutException, TimeoutError))
+            and time.monotonic() - start >= 12
+        ):
+            raise
+    time.sleep(0.5)
+    return fetch(url, domains)
+
 
 DOC = re.compile(
     r"/(?:documents?|file)/[a-f0-9-]{4,}$|\.(?:pdf|xlsx?|docx)(?:$|[?#])|/links/tariffs/|/documents/businesstariffs",
@@ -38,12 +71,74 @@ PRODUCT = re.compile(
 )
 
 
-def banking_links(html, base, domains, press=False, cards=None):
+def page_tables(doc, u, profile=None):
+    """Extract each public tariff table with adjacent labels and footnotes."""
+    htmltables = []
+    for i, t in enumerate(doc.select("table")):
+        content = "\n".join(
+            " | ".join(clean(td.get_text(" ", strip=True)) for td in tr.select("th,td"))
+            for tr in t.select("tr")
+        )
+        if (
+            re.search("₽|%|руб", content)
+            and TERMS.search(content)
+            and len(content) > 80
+        ):
+            scope = profile or {}
+            labels = []
+            if t.caption:
+                labels.append(clean(t.caption.get_text(" ", strip=True)))
+            intro = t.find_previous_sibling(["h2", "h3", "h4"])
+            if intro:
+                labels.append(clean(intro.get_text(" ", strip=True)))
+            for sibling in t.find_next_siblings(limit=3):
+                note = clean(sibling.get_text(" ", strip=True))
+                if not re.match(r"^(?:\*|\(\d+\)|лимит)", note, re.I):
+                    break
+                content += "\n" + note[:1600]
+            if labels:
+                content = "\n".join([*labels, content])
+            htmltables.append(
+                (
+                    u,
+                    i,
+                    content[:120000],
+                    scope.get("region", ""),
+                    scope.get("segment", ""),
+                )
+            )
+    return htmltables
+
+
+def banking_links(
+    html,
+    base,
+    domains,
+    press=False,
+    cards=None,
+    *,
+    file_captions=None,
+    filtered=None,
+    listed=None,
+):
     # HTMLParser otherwise decodes the "&reg" prefix in raw "&regionID=" as ®.
-    if isinstance(html, bytes):
-        html = html.decode("utf-8", "replace")
-    html = re.sub(r"&(?=[a-zA-Z0-9_-]{1,80}=)", "&amp;", html)
-    soup = BeautifulSoup(html, "html.parser")
+    if isinstance(html, BeautifulSoup):
+        soup = html
+    else:
+        if isinstance(html, bytes):
+            html = html.decode("utf-8", "replace")
+        html = re.sub(r"&(?=[a-zA-Z0-9_-]{1,80}=)", "&amp;", html)
+        soup = BeautifulSoup(html, "html.parser")
+    if press and (listing := press_cards.listing(soup, base, domains)) is not None:
+        if listed is not None:
+            listed.update(listing)
+        for i, (link, fields) in enumerate(listing.items()):
+            if i >= press_cards.WINDOW:
+                break
+            if cards is not None:
+                cards[link] = fields
+            yield "news", link, fields["title"]
+        return
     if tag := soup.select_one("base[href]"):
         proposed = urljoin(base, tag["href"])
         if trusted(proposed, domains):
@@ -55,9 +150,17 @@ def banking_links(html, base, domains, press=False, cards=None):
         href = urldefrag(urljoin(base, raw)).url
         if not valid_url(href) or not trusted(href, domains) or href == base:
             continue
+        if installer(href):
+            if filtered is not None:
+                filtered.add(href)
+            continue
         title = clean(
             a.get_text(" ", strip=True) or a.get("title", "") or a.get("aria-label", "")
         )[:260]
+        # A frozen index can point to the same file twice, once in an archive.
+        # Keep both captions for validation without following excluded links.
+        if file_captions is not None and href in file_captions and title:
+            file_captions[href].add(title)
         path = urlsplit(href).path
         if "/cashservice/business/" in path or (
             "tbank.ru" in base
@@ -105,18 +208,81 @@ def banking_links(html, base, domains, press=False, cards=None):
                     yield "product", href, title
 
 
+def product_text(doc):
+    """Page chrome alone cannot attest that a product address was readable."""
+    container = doc.select_one("main,[role=main]") or doc.body or doc
+    for node in container.descendants:
+        if type(node) is not NavigableString or not str(node).strip():
+            continue
+        if not any(
+            parent.name in {"head", "title", "nav", "footer", "form", "svg"}
+            or (
+                parent.name == "header"
+                and parent.find_parent(["main", "section", "article"]) is None
+            )
+            or parent.has_attr("hidden")
+            or parent.get("aria-hidden") == "true"
+            or parent.get("role") in {"navigation", "banner", "contentinfo"}
+            for parent in node.parents
+        ):
+            return True
+    return False
+
+
+def complete_newsroom(bank, url, resolved, cards):
+    """The business journal publishes a fully dated list in its HTML.
+
+    Its separate business press centre needs JavaScript. Keep rendering it
+    and fall back to Chromium if the journal changes shape or redirects.
+    """
+    return (
+        bank == "tbank"
+        and url == resolved == PRESS["tbank"]
+        and len(cards) >= 10
+        and all(
+            c.get("title") and c.get("date") and c.get("dateSource") == "card"
+            for c in cards.values()
+        )
+    )
+
+
+def rko_edition(title):
+    """A discovery hint only. Approval still checks the actual book and its provenance."""
+    text = " ".join(title.casefold().split())
+    if "тариф" not in text or not re.search(r"\bрко\b|расч[её]тно-кассов", text):
+        return None
+    dates = re.findall(r"\b(с|до) (\d{2}\.\d{2}\.20\d\d)\b", text)
+    if len(dates) != 1 or "архив" in text:
+        return None
+    try:
+        return (
+            dates[0][0] == "до",
+            -datetime.strptime(dates[0][1], "%d.%m.%Y").toordinal(),
+        )
+    except ValueError:
+        return None
+
+
 def file_queue(files, saved, priority, pending, scoped, origins, budget):
     """Revisit primary books and regional editions while guaranteeing progress through deferred links."""
     candidates = [u for u in files if u not in saved]
     order = {v: i for i, (kind, v, _) in enumerate(pending) if kind == "file"}
 
+    editions = {
+        u: e for u in candidates if u in origins and (e := rko_edition(files[u]))
+    }
+    newest_end = min((e for e in editions.values() if e[0]), default=None)
+
     def strength(u):
         title = files[u].casefold()
         is_tariff = "тариф" in title or "tarif" in urlsplit(u).path.casefold()
+        edition = editions.get(u)
+        latest = edition is not None and (not edition[0] or edition == newest_end)
         return (
             u not in priority,
-            not (scoped.get(u) and is_tariff),
+            not ((scoped.get(u) and is_tariff) or latest),
             not (is_tariff and u in origins),
+            edition if latest else (False, 0),
             "полн" not in title,
             not is_tariff,
         )
@@ -135,7 +301,52 @@ def file_queue(files, saved, priority, pending, scoped, origins, budget):
     )
 
 
-def collect(bank, state, save, progress=lambda *a: None):
+class DiscoveryTimeouts:
+    """A pause applies only to this bank run, host and transport workload.
+
+    Never suppress a registered address. Even on a persistently slow origin
+    the first carried URL of each queue must advance on the next pass.
+    """
+
+    def __init__(self, configured, pending):
+        self.fixed = {s["url"] for s in configured}
+        self.waiting = {}
+        self.paused = []
+        self.streak = {}
+        for kind, url, _ in pending:
+            if url not in self.fixed and valid_url(url):
+                self.waiting.setdefault(self.key(kind, url), set()).add(url)
+
+    @staticmethod
+    def key(kind, url):
+        return (kind == "file", urlsplit(url).hostname)
+
+    def postpone(self, kind, url):
+        if url in self.fixed:
+            return False
+        key = self.key(kind, url)
+        waiting = self.waiting.get(key)
+        if waiting and url in waiting:
+            self.waiting.pop(key)
+            return False
+        if self.streak.get(key, 0) < 3:
+            return False
+        self.paused.append(url)
+        return True
+
+    def finish(self, kind, url, double_timeout=False):
+        key = self.key(kind, url)
+        if not double_timeout:
+            self.streak.pop(key, None)
+        elif url not in self.fixed:
+            self.streak[key] = self.streak.get(key, 0) + 1
+
+
+def timed_out(error):
+    return isinstance(error, (httpx.TimeoutException, BrowserTimeout, TimeoutError))
+
+
+def collect(bank, state, save, progress=lambda *a: None, *, on_step=lambda *a: None):
     label, roots = registry(state)[bank]
     configured = inventory(state, bank)
     domains = [urlsplit(u).hostname.removeprefix("www.") for u in roots] + EXTRA.get(
@@ -143,6 +354,7 @@ def collect(bank, state, save, progress=lambda *a: None):
     )
 
     files = {s["url"]: s["title"] for s in configured if s["kind"] == "file"}
+    priority_books = set(files)
     pages = {s["url"]: s["kind"] for s in configured if s["kind"] != "file"}
     regular = set(pages)
     filtered = set()
@@ -165,9 +377,13 @@ def collect(bank, state, save, progress=lambda *a: None):
         return False
 
     pending = state.get("checks", {}).get(bank, {}).get("pending", [])
+    timeouts = DiscoveryTimeouts(configured, pending)
     carried_titles = {u: title for kind, u, title in pending if kind != "file"}
     for kind, u, title in pending:
         if not valid_url(u) or not trusted(u, domains) or u in regular or u in files:
+            continue
+        if installer(u):
+            filtered.add(u)
             continue
         if outside(kind, u, title):
             continue
@@ -210,7 +426,9 @@ def collect(bank, state, save, progress=lambda *a: None):
     attempts = []
     resolved = set()
 
-    def record(url, msg, error=False, *, kind="file", method="", profile=None):
+    def record(
+        url, msg, error=False, *, kind="file", method="", profile=None, story_count=None
+    ):
         scope = profile or {}
         attempts.append(
             dict(
@@ -226,12 +444,14 @@ def collect(bank, state, save, progress=lambda *a: None):
                 ),
             )
         )
+        if story_count is not None:
+            attempts[-1]["storyLinks"] = story_count
         logs.append([url, msg])
         if error:
             failed.append(url)
         progress(bank, msg)
 
-    def accept(u, body, title, method="HTTP", profile=None):
+    def accept(u, body, title, method="HTTP", profile=None, *, direct_failure=None):
         if not body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
             raise ValueError("Вместо документа получен ответ другого формата")
         scope = {
@@ -243,78 +463,73 @@ def collect(bank, state, save, progress=lambda *a: None):
         msg = save(bank, u, body, title, **scope)
         resolved.add(key)
         saved.add(u)
+        if direct_failure:
+            msg = download_report(direct_failure, msg)
         record(u, msg, method=method, profile=scope)
 
-    def data(u):
-        for attempt in range(2):
-            try:
-                return fetch(u, domains)
-            except Exception as e:
-                if attempt or "HTTP 4" in str(e):
-                    raise
-                time.sleep(0.5)
-
-    def scan(html, u, kind, profile=None):
+    def scan(html, u, kind, profile=None, *, listed=None, attachments=False):
         if isinstance(html, bytes):
             html = html.decode("utf-8", "replace")
+        if kind == "press":
+            html = re.sub(r"&(?=[a-zA-Z0-9_-]{1,80}=)", "&amp;", html)
         doc = BeautifulSoup(html, "html.parser")
         for tag in doc.select("script,style,noscript,template"):
             tag.decompose()
         visible = clean(doc.get_text(" ", strip=True))
-        if not visible and not doc.select_one("a[href],iframe[src],embed[src]"):
-            raise ValueError("На странице нет доступного текста")
         if re.search(
             "проверяем браузер|access denied|antibot challenge|captcha|доступ ограничен",
             visible[:320],
             re.I,
         ):
             raise ValueError("Сайт ограничил доступ к странице")
+        if profile and profile.get("url") == raif_register.REGISTER and kind == "page":
+            # This index also carries hundreds of unrelated corporate files.
+            # The two relevant PDFs have direct, separately tracked requests.
+            page = official_pages.sample(html, profile, u)
+            if not page:
+                raise ValueError("Не удалось сверить раздел депозитов в реестре банка")
+            page_text[profile["url"], page["region"], page["segment"]] = page
+            return {}
+        if kind in ("page", "terms") and profile and profile.get("directions"):
+            if not product_text(doc):
+                # A wrapper can contain no text but still deliver a document.
+                if not attachments and not any(
+                    typ == "file" for typ, *_ in banking_links(doc, u, domains)
+                ):
+                    raise ValueError("На странице нет доступного текста")
+        elif (
+            not visible
+            and not doc.select_one("a[href],iframe[src],embed[src],object[data]")
+            and not attachments
+        ):
+            raise ValueError("На странице нет доступного текста")
         if (
             kind in ("page", "terms")
             and profile
             and (page := official_pages.sample(html, profile, u))
         ):
-            page_text[profile["url"], page["region"], page["segment"]] = page
-        if kind != "press" and (item := supplement.extract(bank, u, html)):
+            slot = profile["url"], page["region"], page["segment"]
+            page_text[slot] = official_pages.capture_page(
+                page_text.get(slot), page, profile, html
+            )
+        if (
+            kind in ("page", "terms")
+            and not (profile and (profile.get("region") or profile.get("segment")))
+            and (item := supplement.extract(bank, u, html))
+        ):
             references[item["url"]] = item
         if kind in ("terms", "page") and "<table" in html.lower():
-            for i, t in enumerate(doc.select("table")):
-                content = "\n".join(
-                    " | ".join(
-                        clean(td.get_text(" ", strip=True)) for td in tr.select("th,td")
-                    )
-                    for tr in t.select("tr")
-                )
-                if (
-                    re.search("₽|%|руб", content)
-                    and TERMS.search(content)
-                    and len(content) > 80
-                ):
-                    scope = profile or {}
-                    labels = []
-                    if t.caption:
-                        labels.append(clean(t.caption.get_text(" ", strip=True)))
-                    intro = t.find_previous_sibling(["h2", "h3", "h4"])
-                    if intro:
-                        labels.append(clean(intro.get_text(" ", strip=True)))
-                    for sibling in t.find_next_siblings(limit=3):
-                        note = clean(sibling.get_text(" ", strip=True))
-                        if not re.match(r"^(?:\*|\(\d+\)|лимит)", note, re.I):
-                            break
-                        content += "\n" + note[:1600]
-                    if labels:
-                        content = "\n".join([*labels, content])
-                    htmltables.append(
-                        (
-                            u,
-                            i,
-                            content[:120000],
-                            scope.get("region", ""),
-                            scope.get("segment", ""),
-                        )
-                    )
+            htmltables.extend(page_tables(doc, u, profile))
         cards = {}
-        for typ, link, title in banking_links(html, u, domains, kind == "press", cards):
+        for typ, link, title in banking_links(
+            doc if kind == "press" else html,
+            u,
+            domains,
+            kind == "press",
+            cards,
+            filtered=filtered,
+            listed=listed,
+        ):
             if typ == "news":
                 entry = news.setdefault(
                     link, dict(url=link, title=title, source=label, bank=bank)
@@ -325,6 +540,14 @@ def collect(bank, state, save, progress=lambda *a: None):
             elif typ == "file":
                 files.setdefault(link, title)
                 if kind in ("terms", "page"):
+                    # A rediscovered book may have moved to the archive since
+                    # the last check. Keep the title from its actual referrer.
+                    if (
+                        link not in priority_books
+                        and link not in origins
+                        and title.strip()
+                    ):
+                        files[link] = title
                     origins.setdefault(link, u)
                 areas = regions.declaration(title, heading=True)
                 selected = (profile or {}).get("region", "")
@@ -356,34 +579,63 @@ def collect(bank, state, save, progress=lambda *a: None):
                         ),
                     )
 
+        return cards
+
     def process(u, kind, render, profile=None):
+        stories = set()
+        listed = set()
         profile = profile or {}
         success = False
+        http_timeout = double_timeout = False
         message = ""
         method = "HTTP"
         scoped = bool(profile.get("region") or profile.get("segment"))
         if not scoped:
+            on_step(kind, "HTTP")
             try:
-                body, final = data(u)
+                body, final = fetch_retry(u, domains)
                 if body.startswith((b"%PDF", b"PK", b"\xd0\xcf")):
+                    if profile.get("url") == raif_register.REGISTER and kind == "page":
+                        raise ValueError("Вместо реестра депозитов получен файл")
                     if kind == "press":
                         raise ValueError("Вместо пресс-центра получен файл")
                     accept(u, body, "Документ")
+                    timeouts.finish(kind, u)
                     return
-                scan(body, final, kind, profile)
+                articles = scan(body, final, kind, profile, listed=listed)
+                if profile.get("url") == raif_register.REGISTER and kind == "page":
+                    render = False
+                del body
+                stories.update(articles)
+                if kind == "press" and complete_newsroom(bank, u, final, articles):
+                    render = False
+                    message = "HTTP · заголовки и даты получены из разметки"
                 success = True
             except Exception as e:
+                http_timeout = timed_out(e)
                 message = error_text(e)
         if render or not success or scoped:
             cause = message
+            on_step(kind, "Chromium")
             try:
                 html, final, attachments = browser.visit(
                     u, profile.get("region", ""), profile.get("segment", "")
                 )
-                if kind == "press":
+                if kind == "press" or (
+                    kind == "page" and profile.get("url") == raif_register.REGISTER
+                ):
                     attachments = {}
                 if html or not attachments:
-                    scan(html, final, kind, profile)
+                    stories.update(
+                        scan(
+                            html,
+                            final,
+                            kind,
+                            profile,
+                            listed=listed,
+                            attachments=bool(attachments),
+                        )
+                    )
                 for link, content in attachments.items():
                     accept(link, content, "Документ из браузера", "Chromium", profile)
                 method = "Chromium"
@@ -392,21 +644,40 @@ def collect(bank, state, save, progress=lambda *a: None):
                 ) + "страница получена в браузере"
                 success = True
             except Exception as e:
+                double_timeout = http_timeout and timed_out(e)
                 method = (
                     "HTTP" if success else "Chromium" if scoped else "HTTP + Chromium"
                 )
-                message = (
-                    "HTTP доступен · " if success else cause + " · " if cause else ""
-                ) + error_text(e)
+                detail = error_text(e)
+                if success:
+                    message = "HTTP доступен · " + detail
+                elif cause and cause != detail:
+                    message = cause + " · " + detail
+                else:
+                    message = detail
                 if scoped:
                     success = False
             message += " " + " ".join(
                 filter(None, [profile.get("region"), profile.get("segment")])
             )
+        timeouts.finish(kind, u, double_timeout)
+        # Count distinct article URLs in this source across HTTP and Chromium.
+        # Previously seen articles still demonstrate that the listing is readable.
+        story_count = len(stories) if kind == "press" and success else None
+        if story_count is not None:
+            note = (
+                f"Ссылок на публикации · {story_count}"
+                if story_count
+                else "Страница открылась, ссылки на публикации не найдены"
+            )
+            if listed - stories:
+                note = f"Взято карточек из списка банка · {story_count} из {len(listed | stories)}. Лимит на одну страницу · {press_cards.WINDOW}."
+            message = " · ".join(filter(None, [message.strip(), note]))
         record(
             u,
             message.strip() or "HTTP · проверено",
             not success,
+            story_count=story_count,
             kind=kind,
             method=method,
             profile=profile,
@@ -416,23 +687,13 @@ def collect(bank, state, save, progress=lambda *a: None):
         initial = set(pages)
         maxpages = int(os.getenv("CRAWL_PAGES", "12"))
         maxfiles = int(os.getenv("CRAWL_FILES", "16"))
-        # Give old queued links a turn even if roots fill the entire budget.
-        # Keep all configured primary pages when they fit.
-        waiting = {u: n for n, (k, u, t) in enumerate(pending) if k != "file"}
-
-        def priority(pair):
-            url, kind = pair
-            rotate = len(regular) >= maxpages
-            if not rotate and url in regular:
-                return (0, 0)
-            if url in waiting:
-                return (1, waiting[url])
-            return (2, kind not in ("terms", "press"))
-
-        for i, (u, kind) in enumerate(sorted(pages.items(), key=priority)):
-            if i >= maxpages:
+        plan = link_order.order(pages, regular, pending, maxpages)
+        requested_pages = set()
+        for i, (u, kind) in enumerate(plan.entries):
+            if i >= maxpages or timeouts.postpone(kind, u):
                 deferred.append([kind, u, carried_titles.get(u, "")])
                 continue
+            requested_pages.add(u)
             profiles = [s for s in configured if s["url"] == u]
             for profile in profiles or [{}]:
                 process(
@@ -456,19 +717,25 @@ def collect(bank, state, save, progress=lambda *a: None):
                 deferred.extend([k, v, n] for k, v, n in new)
                 break
             budget -= 1
+            if timeouts.postpone(typ, u):
+                deferred.append([typ, u, t])
+                continue
             process(u, typ, False)
-        priority_books = {s["url"] for s in configured if s["kind"] == "file"}
         for i, u in enumerate(
             file_queue(files, saved, priority_books, pending, linked, origins, maxfiles)
         ):
-            if i >= maxfiles:
+            if i >= maxfiles or timeouts.postpone("file", u):
                 deferred.append(["file", u, files[u]])
                 continue
+            on_step("file", "HTTP")
+            double_timeout = False
             try:
-                body, _ = data(u)
+                body, _ = fetch_retry(u, domains)
                 for profile in scopes(u):
                     accept(u, body, profile.get("caption") or files[u], profile=profile)
             except Exception as e:
+                direct_failure = document_error(e)
+                on_step("file", "Chromium")
                 try:
                     html, final, attachments = browser.visit(u)
                     if not attachments:
@@ -481,18 +748,25 @@ def collect(bank, state, save, progress=lambda *a: None):
                                 profile.get("caption") or files[u],
                                 "Chromium",
                                 profile,
+                                direct_failure=direct_failure,
                             )
-                except Exception:
+                except Exception as browser_error:
+                    double_timeout = timed_out(e) and timed_out(browser_error)
                     for profile in scopes(u):
                         record(
                             u,
-                            error_text(e),
+                            download_report(
+                                direct_failure, document_error(browser_error)
+                            ),
                             True,
                             method="HTTP + Chromium",
                             profile=profile,
                         )
+            timeouts.finish("file", u, double_timeout)
     filtered.difference_update(files, initial, pages, found)
     return dict(
+        pagePriority=plan.summary(requested_pages),
+        timeoutDeferred=timeouts.paused,
         filteredNavigation=len(filtered),
         count=len(resolved),
         attempts=attempts,

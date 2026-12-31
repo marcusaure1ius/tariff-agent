@@ -42,6 +42,7 @@ class Request(Record):
     sources: list[dict[str, Any]] = Field(default_factory=list)
     pending: list[tuple[str, str, str]] = Field(default_factory=list)
     known_urls: list[str] = Field(default_factory=list)
+    known_rss: dict[Digest, Digest] = Field(default_factory=dict)
     regional_links: dict[str, list[dict[str, str]]] = Field(default_factory=dict)
 
     @property

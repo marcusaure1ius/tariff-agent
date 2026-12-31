@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from itertools import chain
 from urllib.parse import urldefrag
 
-from . import store
+from . import ocr, store
 
 
 def instant(value):
@@ -34,11 +34,33 @@ def channel(kind):
     )
 
 
+def parse_reason(reason):
+    if reason in ocr.PDF_ISSUES:
+        return ". ".join(ocr.PDF_ISSUES[reason])
+    return {
+        "DocumentBundle": "Получен ZIP с вложениями. Нужен отдельный тарифный сборник.",
+        "LegacyWord": "Файл DOC старого формата. Нужна копия DOCX или PDF.",
+    }.get(
+        reason,
+        "Файл получен, но извлечь данные не удалось. Проверьте формат документа.",
+    )
+
+
 def sources(result, is_feed):
     """Collapse transports only for the same URL, scope and purpose."""
     records = {}
 
-    def add(url, kind, state, reason, region="", segment="", method="", time=None):
+    def add(
+        url,
+        kind,
+        state,
+        reason,
+        region="",
+        segment="",
+        method="",
+        time=None,
+        stories=None,
+    ):
         row = dict(
             url=url,
             kind=kind,
@@ -50,7 +72,10 @@ def sources(result, is_feed):
             method=method,
             at=time or result["date"],
         )
+        if kind == "press" and state == "ok" and type(stories) is int and stories >= 0:
+            row["storyLinks"] = stories
         records[(url, kind, region, segment)] = row
+        return row
 
     for item in result.get("attempts", []):
         add(
@@ -62,6 +87,7 @@ def sources(result, is_feed):
             item.get("segment", ""),
             item.get("method", ""),
             item.get("at"),
+            item.get("storyLinks"),
         )
     logs = dict(result.get("logs", []))
     if is_feed and logs:
@@ -76,38 +102,64 @@ def sources(result, is_feed):
                 "error",
                 logs.get(url, "Ошибка получения"),
             )
+    timeout_wait = set(result.get("timeoutDeferred", []))
+    # A failed or older collector can carry over the queue without ever
+    # reaching a link budget. Only a completed new report distinguishes it.
+    waiting_reason = (
+        "Достигнут лимит ссылок на этот обход. Запрос не отправляли."
+        if "timeoutDeferred" in result
+        else "Ссылка ожидает следующего обхода. Запрос не отправляли."
+    )
     for kind, url, _title in result.get("pending", []):
         if url not in known:
             add(
                 url,
                 kind,
                 "deferred",
-                "Ссылка ожидает следующего обхода. Запрос не отправляли.",
+                "После трёх тайм-аутов подряд на этом сайте запрос отложили до следующего обхода."
+                if url in timeout_wait
+                else waiting_reason,
             )
+    scoped_failures = set()
     for item in result.get("files", []):
         url = item["url"]
         region, segment = item.get("region", ""), item.get("segment", "")
         previous = records.get((url, "file", region, segment), {})
-        add(
+        failure = item.get("parseFailure")
+        message = item.get("bundleNote") or "Документ получен"
+        if failure:
+            scoped_failures.add((url, failure))
+            message = item.get("bundleNote") or parse_reason(failure)
+            if failure == "PdfOcrPartial" and item.get("pendingOcr"):
+                message = ocr.pending_message(item["pendingOcr"])
+        elif previous.get("state") == "parse_error":
+            # Multiple editions from one scoped address in the same run.
+            # A readable file must not erase a different failed revision.
+            continue
+        row = add(
             url,
             "file",
-            "ok",
-            "Документ получен",
+            "parse_error" if failure else "ok",
+            message,
             region,
             segment,
             previous.get("method", ""),
             time=item.get("observed"),
         )
+        if failure in ocr.PDF_ISSUES:
+            row["parseCode"] = failure
+    # Old receipts stored only [url, type]. New ones distinguish two editions
+    # from the same address requested for different regions or segments.
     for url, reason in result.get("processingErrors", []):
+        if (url, reason) in scoped_failures:
+            continue
         for record in records.values():
             if record["url"] == url or record["url"] == urldefrag(url).url:
-                record.update(
-                    state="parse_error",
-                    reason={
-                        "DocumentBundle": "Получен ZIP с вложениями. Нужен отдельный тарифный сборник.",
-                        "LegacyWord": "Файл DOC старого формата. Нужна копия DOCX или PDF.",
-                    }.get(reason, "Не удалось разобрать документ · " + reason),
-                )
+                record.update(state="parse_error", reason=parse_reason(reason))
+                if reason in ocr.PDF_ISSUES:
+                    record["parseCode"] = reason
+                else:
+                    record.pop("parseCode", None)
     return list(records.values())
 
 
@@ -152,8 +204,12 @@ def update(result, previous, *, is_feed, tables):
         counts = Counter(r["state"] for r in group)
         prior = old.get(name, {})
         attempted = any(r["state"] != "deferred" for r in group)
-        success = latest(*(r["at"] for r in group if r["state"] == "ok"))
-        concrete = counts["ok"] > 0
+        # Old captures have no per-page article counter. Keep their semantics.
+        blank = sum(r.get("storyLinks") == 0 for r in group)
+        success = latest(
+            *(r["at"] for r in group if r["state"] == "ok" and r.get("storyLinks") != 0)
+        )
+        concrete = counts["ok"] > blank
         received = latest(
             *(
                 r["at"]
@@ -173,7 +229,8 @@ def update(result, previous, *, is_feed, tables):
                 received = received or stamp
                 attempted = True
         elif name == "news" and (
-            result.get("pressCount") or (is_feed and not result.get("failed"))
+            (result.get("pressCount") and not any("storyLinks" in r for r in group))
+            or (is_feed and not result.get("failed"))
         ):
             concrete = True
             success = stamp
@@ -195,8 +252,10 @@ def update(result, previous, *, is_feed, tables):
             errors += len(result.get("failed", []))
             pending += result.get("skipped", 0)
         state = (
-            ("partial" if errors or pending else "checked")
+            ("partial" if errors or pending or blank else "checked")
             if concrete
+            else "partial"
+            if any(r.get("parseCode") == "PdfOcrPartial" for r in group)
             else "failed"
             if errors
             else "empty"
@@ -215,6 +274,8 @@ def update(result, previous, *, is_feed, tables):
             deferred=pending,
             parseErrors=counts["parse_error"],
         )
+        if blank:
+            entries[name]["withoutArticles"] = blank
     result["freshness"] = entries
     result["lastSuccess"] = entries["news" if is_feed else "tariffs"]["lastSuccess"]
     result["tableCount"] = tables
@@ -239,7 +300,9 @@ def document_warning(state, doc):
     link = urldefrag(doc.get("url", "")).url
     if not link:
         return None
-    profile = doc.get("profile") or {}
+    profile = doc.get("profile")
+    if not isinstance(profile, dict):
+        profile = {}
     bank = doc["bank"]
     last_check = state.get("checks", {}).get(bank, {})
     # Look back through checks where this file was actually requested. A deferred
@@ -269,7 +332,7 @@ def document_warning(state, doc):
                     status=record["state"],
                     attemptedAt=record.get("at") or check.get("date"),
                     observed=doc["date"],
-                    reason=record["reason"],
+                    reason=record.get("reason", ""),
                 )
             if record["state"] == "ok":
                 return None
@@ -296,6 +359,7 @@ def document_warning(state, doc):
 
 
 CAUSES = {
+    **ocr.PDF_ISSUES,
     "zip": (
         "Архив с несколькими файлами",
         "Нужна ссылка на конкретный сборник с датой действия.",
@@ -329,8 +393,32 @@ CAUSES = {
         "Сайт перенаправляет по кругу",
         "Сверьте конечный адрес публичного документа.",
     ),
+    "emptyPage": (
+        "На странице нет читаемого текста",
+        "Адрес открылся, но прочитать содержимое не удалось. Сверьте страницу в журнале и проверьте, есть ли прямая ссылка на документ банка.",
+    ),
+    "redirectOrigin": (
+        "Сайт перенаправил на другой адрес",
+        "Сверьте конечный адрес с реестром официальных источников банка.",
+    ),
+    "responseFormat": (
+        "По ссылке не получен документ",
+        "Проверьте, ведёт ли ссылка на тарифный сборник. Банк мог перенести документ в новый раздел.",
+    ),
+    "downloadLimit": (
+        "Загрузка превысила лимит Радара",
+        "Проверьте размер документа и журнал сборщика. Сайт мог быть доступен.",
+    ),
+    "network": (
+        "Нет соединения с сайтом",
+        "Проверьте доступность адреса из сети сборщика.",
+    ),
+    "server": (
+        "Сайт вернул ошибку сервера",
+        "Сверьте результат следующего обхода с журналом этого адреса.",
+    ),
     "transport": (
-        "Не удалось получить ответ",
+        "Ошибка при запросе к источнику",
         "Подробности запроса есть в журнале источника.",
     ),
 }
@@ -339,6 +427,8 @@ CAUSES = {
 def failure_cause(record):
     reason = record.get("reason", "").lower()
     if record["state"] == "parse_error":
+        if record.get("parseCode") in ocr.PDF_ISSUES:
+            return record["parseCode"]
         if "zip" in reason or "documentbundle" in reason:
             return "zip"
         if (
@@ -355,14 +445,42 @@ def failure_cause(record):
         return "limit"
     if "http 404" in reason or "http 410" in reason:
         return "notFound"
-    if any(k in reason for k in ["http 401", "http 403", "ограничил доступ"]):
+    if any(
+        k in reason
+        for k in [
+            "http 401",
+            "http 403",
+            "ограничил доступ",
+            "проверка браузера на сайте",
+        ]
+    ):
         return "access"
+    if "на странице нет доступного текста" in reason:
+        return "emptyPage"
     if "сертификат" in reason or "err_cert" in reason:
         return "certificate"
     if "тайм-аут" in reason or "ожидания" in reason or "timeout" in reason:
         return "timeout"
     if "много перенаправлений" in reason:
         return "redirect"
+    if "переадресация за пределы" in reason:
+        return "redirectOrigin"
+    if "превышен лимит" in reason:
+        return "downloadLimit"
+    if any(k in reason for k in ("нет документа", "ответ другого формата")):
+        return "responseFormat"
+    if any(
+        k in reason
+        for k in (
+            "сетевой адрес сайта",
+            "установить соединение",
+            "соединение прервано",
+            "err_name_not_resolved",
+        )
+    ):
+        return "network"
+    if any(k in reason for k in ("http 500", "http 502", "http 503", "http 504")):
+        return "server"
     return "transport"
 
 
@@ -376,3 +494,54 @@ def causes(check, channel):
         dict(code=code, label=CAUSES[code][0], hint=CAUSES[code][1], count=n)
         for code, n in counts.most_common()
     ]
+
+
+class PriceSources:
+    """Resolve each document once per request and keep unavailable quotes out of ranks."""
+
+    def __init__(self, state):
+        self.state = state
+        self.docs = {d["id"]: d for d in state["docs"] if d.get("id")}
+        self.checked = {}
+        self.gaps = {}
+
+    def current(self, row):
+        valid = True
+        backed = False
+        for ref in (*row.get("evidence", ()), *row.get("support", ())):
+            uid = ref.get("doc")
+            if uid is None and row.get("estimate") and row["bank"] == "sber":
+                # The ATM estimate cites a notice separately from the two
+                # required books. It cannot stand in for either document.
+                from .portrait_tariffs import SBER_NOTICE
+
+                if ref.get("url") == SBER_NOTICE:
+                    continue
+            doc = self.docs.get(uid)
+            if not doc or doc["bank"] != row["bank"]:
+                return False
+            backed = True
+            if uid not in self.checked:
+                self.checked[uid] = document_warning(self.state, doc)
+            warning = self.checked[uid]
+            if not warning:
+                continue
+            valid = False
+            # No raw error text or source URL is required to explain the exclusion.
+            entry = self.gaps.setdefault(
+                uid,
+                dict(
+                    bank=doc["bank"],
+                    doc=uid,
+                    status=warning["status"],
+                    attemptedAt=warning.get("attemptedAt"),
+                    observed=doc.get("date"),
+                    plans=[],
+                ),
+            )
+            if row["plan"] not in entry["plans"]:
+                entry["plans"].append(row["plan"])
+        return valid and backed
+
+    def summary(self):
+        return sorted(self.gaps.values(), key=lambda d: (d["bank"], d["doc"]))

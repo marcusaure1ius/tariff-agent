@@ -178,6 +178,150 @@ def test_round_at_payment_not_each_day_or_per_calendar_year():
         assert [p["yearDays"] for p in result["periods"]] == [365, 366]
 
 
+@pytest.mark.parametrize("product", ["deposit", "overnight", "savings", "tax"])
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_three_day_half_cent_and_neighbours(product, offset):
+    # At 999,973 the credit is exactly 901.615. A one-cent change of
+    # principal must only move the payout on the low side of the tie.
+    cents = 99997300 + offset
+    amount = D(cents) / 100
+    args = dict(amount=amount, days=3, start="2026-12-01")
+    terms = dict(product=product, basis=366, payment="end")
+    if product == "deposit":
+        terms.update(terms=[dict(days=3, rate=11)])
+    elif product == "overnight":
+        args.update(start="2026-12-25", days=1)  # Friday to Monday
+        terms.update(shift=True, windows=[dict(start="09:00", end="18:00", rate=11)])
+    else:
+        terms.update(base=flat(11))
+        if product == "tax":
+            args.update(amount=0, reserve=amount)
+            terms.update(transfer="each")
+    result = calculate(scenario(product, **args), Rules(**terms))
+    assert result["days"] == 3
+    assert (
+        result["income"] == result["periods"][0]["paid"] == exact(cents, 1100, (3, 366))
+    )
+    if offset == 0:
+        assert result["periods"][0]["accrued"] == D("901.615000")
+
+
+@pytest.mark.parametrize(
+    "product,rate", [("deposit", 13), ("savings", 11), ("tax", 11)]
+)
+def test_single_round_after_multiple_months(product, rate):
+    args = dict(amount="1000002.50", days=73, start="2026-01-01")
+    rules = dict(product=product, payment="end")
+    if product == "deposit":
+        rules.update(terms=[dict(days=73, rate=rate)])
+    else:
+        rules.update(base=flat(rate))
+        if product == "tax":
+            args.update(reserve=args["amount"])
+            rules.update(transfer="each")
+    result = calculate(scenario(product, **args), Rules(**rules))
+    assert result["income"] == exact(100000250, rate * 100, (73, 365))
+    assert [p["paid"] for p in result["periods"] if p["paid"] is not None] == [
+        result["income"]
+    ]
+
+
+def test_payout_uses_exact_interpolated_rate():
+    s = scenario("deposit", amount="999917.50", days=3)
+    rules = Rules(
+        product="deposit",
+        interpolate=True,
+        terms=[dict(days=1, rate=10), dict(days=7, rate=11)],
+    )
+    result = calculate(s, rules)
+    # 31/3 percent for 3 days. Rounding the rate first loses one cent.
+    assert result["interpolated"] and isinstance(result["rate"], D)
+    assert result["income"] == exact(99991750, 3100, (1, 365)) == D("849.25")
+
+
+def test_payout_uses_exact_monthly_average_and_progressive_tiers():
+    s = scenario(
+        "savings",
+        amount=100,
+        start="2026-12-01",
+        days=3,
+        flows=[dict(day="2026-12-03", kind="sales", amount=25)],
+    )
+    # Opening balances of 100, 100 and 125 give a repeating mean of 325/3.
+    for base, expected in (
+        (flat("36.5"), D("0.33")),
+        (
+            Scale(progressive=True, tiers=[Tier(until=100, rate=0), Tier(rate="36.5")]),
+            D("0.03"),
+        ),
+    ):
+        result = calculate(s, Rules(product="savings", method="average", base=base))
+        assert result["income"] == expected
+        assert isinstance(result["periods"][0]["base"], D)
+        assert isinstance(result["rate"], D)
+
+
+@pytest.mark.parametrize(
+    "offset,expected", [(-1, "901.61"), (0, "901.62"), (1, "901.62")]
+)
+def test_display_precision_does_not_change_payout(offset, expected):
+    s = scenario("deposit", amount=D(9999730000 + offset) / 100, days=3)
+    r = Rules(product="deposit", basis=366, terms=[dict(days=3, rate="0.11")])
+    result = calculate(s, r)
+    assert result["periods"][0]["accrued"] == D("901.615000")
+    assert result["income"] == D(expected)
+
+
+@pytest.mark.parametrize("product", ["deposit", "savings"])
+def test_half_cent_spanning_changes_in_year_length(product):
+    # No payout between the two fractions of a year, even at month end.
+    s = scenario(product, amount="1001925", days=3, start="2023-12-29")
+    terms = (
+        dict(terms=[dict(days=3, rate=13)])
+        if product == "deposit"
+        else dict(base=flat(13))
+    )
+    result = calculate(s, Rules(product=product, payment="end", **terms))
+    assert [p["yearDays"] for p in result["periods"]] == [365, 366]
+    assert [p["paid"] for p in result["periods"]] == [None, D("1069.58")]
+    assert result["income"] == exact(100192500, 1300, (2, 365), (1, 366))
+
+
+@pytest.mark.parametrize("product", ["deposit", "savings"])
+def test_half_cent_credit_is_capitalized_only_after_payment(product):
+    s = scenario(product, amount="999973", days=4, start="2026-01-28")
+    terms = (
+        dict(terms=[dict(days=4, rate=11)])
+        if product == "deposit"
+        else dict(base=flat(11))
+    )
+    result = calculate(
+        s, Rules(product=product, payment="monthly", compound=True, basis=366, **terms)
+    )
+    first, second = result["periods"]
+    assert first["paid"] == D("901.62")
+    assert second["base"] == D("1000874.62")
+    assert second["paid"] == exact(100087462, 1100, (1, 366))
+    assert result["income"] == first["paid"] + second["paid"]
+
+
+def test_average_balance_limit_applies_to_the_mean_instead_of_the_sum():
+    rules = Rules(
+        product="savings",
+        method="average",
+        base=Scale(above=100, tiers=[Tier(until=110, rate="36.5"), Tier(rate=0)]),
+    )
+    s = scenario(amount=100, days=3, start="2026-12-01")
+    assert not calculate(s, rules)["availableForPlacement"]
+    changed = scenario(
+        amount=100,
+        days=3,
+        start="2026-12-01",
+        flows=[dict(day="2026-12-03", kind="sales", amount=25)],
+    )
+    assert calculate(changed, rules)["income"] == D("0.33")
+
+
 def test_deposit_term_and_early_exit_separate_and_paid_once():
     params = dict(
         product="deposit",

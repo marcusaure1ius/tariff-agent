@@ -1,4 +1,5 @@
 import { settingsStore } from "./ui";
+import { bandSummary } from "./FeeBands";
 import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -17,6 +18,7 @@ import {
   External,
 } from "./ui";
 import "./insights.css";
+import { PaymentOption } from "./PaymentOption";
 import { Advice, useAdvice } from "./PortraitAdvice";
 
 import {
@@ -24,20 +26,25 @@ import {
   fit,
   label,
   pick as selectPrice,
+  pricingVersion,
   available,
+  comparable,
   cause,
 } from "./portraitModel";
 const format = (n) =>
   Number(n).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
 const signed = (n) => (n > 0 ? "+" : "") + money(n);
 const delta = (a, b) =>
-  a && b ? Math.round((Number(b.total) - Number(a.total)) * 100) / 100 : null;
+  comparable(a) && comparable(b)
+    ? Math.round((Number(b.total) - Number(a.total)) * 100) / 100
+    : null;
 export const preferenceKey = "radar.portraits.v1";
 const arrayOptions = (values) => Object.fromEntries(values.map((v) => [v, v]));
 const bankOptions = (db) =>
   Object.fromEntries(Object.entries(db.banks).map(([k, v]) => [k, v[0]]));
 export function useLoad(path, version) {
   const [value, set] = useState(null),
+    [loaded, mark] = useState(null),
     [error, fail] = useState("");
   useEffect(() => {
     if (!path) return;
@@ -46,16 +53,24 @@ export function useLoad(path, version) {
       .then((v) => {
         if (!stale) {
           set(v);
+          if (path === "profiles") mark(version);
           fail("");
         }
       })
       .catch((e) => {
-        if (!stale) fail(e.message);
+        if (!stale) {
+          if (path === "profiles") {
+            set(null);
+            mark(version);
+          }
+          fail(e.message);
+        }
       });
     return () => {
       stale = true;
     };
   }, [path, version]);
+  if (path === "profiles" && loaded !== version) return [null, ""];
   return [value, error];
 }
 export function Sources({ refs }) {
@@ -85,18 +100,62 @@ function Diff({ base, rival }) {
   );
 }
 
+function TransferBoundary({ item }) {
+  if (!item) return null;
+  const title = item.service === "own" ? "себе" : "другому физлицу";
+  const rate = format(Number(item.rate)) + "%";
+  return (
+    <section
+      className="paymentOption"
+      aria-label="Комиссия при пересечении лимита"
+    >
+      <strong>
+        Перевод {title} · {money(item.amount)}
+      </strong>
+      <div>
+        {item.count > 1 && (
+          <>
+            Операция {item.number} из {item.count}.{" "}
+          </>
+        )}
+        Из общего лимита {money(item.limit)} осталось {money(item.remaining)}.
+      </div>
+      <dl>
+        <dt>
+          С превышения · {rate} от {money(item.excess)}
+        </dt>
+        <dd>{money(item.excessFee)}</dd>
+        <dt>
+          Со всей операции · {rate} от {money(item.amount)}
+        </dt>
+        <dd>{money(item.entireFee)}</dd>
+      </dl>
+      <span>
+        В таблице показана комиссия с превышения. Нужно уточнить у банка, с
+        какой суммы он берёт комиссию при переходе через лимит.
+      </span>
+    </section>
+  );
+}
+
 function PriceCell({ quote, field, values }) {
   if (!quote) return <td>—</td>;
   const v = values[field === "transfers" ? "payments" : field];
   const limit = quote.limits?.[field];
-  const amount = (n) => (field === "transfers" ? format(n) + " шт." : money(n));
+  const amount = (n) => (field === "transfers" ? format(n) + " шт." : money(n));
   return (
     <td>
       {money(quote.costs[field])}
       {v > 0 && limit !== undefined && (
         <small>
-          Без комиссии · {limit === null ? "без лимита" : amount(limit)}
-          {limit !== null && v > limit && <> · сверх {amount(v - limit)}</>}
+          {limit === 0 ? (
+            "Без бесплатного лимита"
+          ) : (
+            <>
+              Без комиссии · {limit === null ? "без лимита" : amount(limit)}
+              {limit !== null && v > limit && <> · сверх {amount(v - limit)}</>}
+            </>
+          )}
         </small>
       )}
     </td>
@@ -169,8 +228,9 @@ export function Details({
   const pick = (b, name) => selectPrice(rows, b, name, access);
   const a = pick("alfa", base),
     b = pick(bank, rival);
+  const canCompare = comparable(a) && comparable(b);
   const recommendation = useAdvice(
-    a && b
+    canCompare
       ? {
           profile: values,
           access,
@@ -223,8 +283,8 @@ export function Details({
           Сохранить как новый портрет
         </Btn>
         {changed && (
-          <span className="tag amber">
-            Свой сценарий · мониторинг исходного портрета сохранён
+          <span className="profileDraft">
+            Свой сценарий. Радар продолжает следить за исходным портретом.
           </span>
         )}
       </div>
@@ -235,8 +295,8 @@ export function Details({
           поступления. Сначала ИП переводит себе в тот же банк. Другим физлицам
           — по реквизитам в другой банк. Переводы каждого типа равными частями,
           снятие в своём банкомате за один раз или по дням в пределах лимита
-          карты. Без промо, предоплаты, трат по карте и стоимости её выпуска и
-          обслуживания.
+          карты. Без промо, предоплаты и трат по карте. Для ВТБ учитываем
+          ежемесячную плату за одну физическую карту в сумме снятия.
         </p>
       </details>
       {error ? (
@@ -245,7 +305,17 @@ export function Details({
         <p>Рассчитываем…</p>
       ) : (
         <>
-          {a && b && (
+          {b?.estimate && (
+            <>
+              <p className="productHint">
+                {b.cashNotice && "Снятие рассчитано по уведомлению банка. "}
+                {b.transferBoundary && "Один перевод пересекает общий лимит. "}
+                До проверки комиссии сравнение цен и рекомендации недоступны.
+              </p>
+              <TransferBoundary item={b.transferBoundary} />
+            </>
+          )}
+          {canCompare && (
             <>
               <p className="portraitReason">{cause(a, b, data.labels)}</p>
               <Advice
@@ -265,21 +335,25 @@ export function Details({
             </>
           )}
           <div className="scroll">
-            <table className="insTable breakdown">
+            <table
+              className="insTable breakdown"
+              aria-label="Состав расходов за месяц"
+              role="table"
+            >
               <thead>
                 <tr>
-                  <th>Состав расходов</th>
-                  <th>
+                  <th scope="col">Состав расходов</th>
+                  <th scope="col">
                     Альфа-Банк<small>{a ? label(a) : "—"}</small>
                   </th>
-                  <th>
+                  <th scope="col">
                     {bank ? bankName(bank) : "Конкурент"}
                     <small>
                       {b ? label(b) : "—"}
                       {b?.estimate && " · предварительно"}
                     </small>
                   </th>
-                  <th>Разница</th>
+                  <th scope="col">Разница</th>
                 </tr>
               </thead>
               <tbody>
@@ -287,7 +361,7 @@ export function Details({
                   .filter(([k]) => k !== "own" || values.segment === "ИП")
                   .map(([k, v]) => (
                     <tr key={k}>
-                      <td>{v}</td>
+                      <td role="rowheader">{v}</td>
                       {[a, b].map((quote, i) => (
                         <PriceCell
                           key={i}
@@ -297,7 +371,7 @@ export function Details({
                         />
                       ))}
                       <td>
-                        {a && b
+                        {canCompare
                           ? signed(
                               Math.round((b.costs[k] - a.costs[k]) * 100) / 100,
                             )
@@ -307,7 +381,7 @@ export function Details({
                   ))}
                 {values.segment === "ИП" && (
                   <tr className="subtotal">
-                    <td>Из них все переводы ФЛ</td>
+                    <td role="rowheader">Все переводы физлицам</td>
                     {[a, b].map((r, i) => (
                       <td key={i}>
                         {r
@@ -316,7 +390,7 @@ export function Details({
                       </td>
                     ))}
                     <td>
-                      {a && b
+                      {canCompare
                         ? signed(
                             Math.round(
                               (Number(b.costs.own) +
@@ -333,7 +407,7 @@ export function Details({
               </tbody>
               <tfoot>
                 <tr>
-                  <td>Итого за месяц</td>
+                  <td role="rowheader">Итого за месяц</td>
                   <td>{a ? money(a.total) : "—"}</td>
                   <td>{b ? money(b.total) : "—"}</td>
                   <td>
@@ -358,6 +432,7 @@ export function Details({
                 </p>
               </details>
             )}
+          <PaymentOption option={b?.paymentOption} />
           {[a, b].filter(Boolean).map((r) => (
             <p key={r.bank} className="productHint">
               <b>{bankName(r.bank)}</b> · без доплаты {r.active - r.paid.length}{" "}
@@ -409,6 +484,7 @@ export function Details({
                 >
                   <span>
                     {bankName(r.bank)} · {label(r)}
+                    {r.estimate && " · предварительно"}
                   </span>
                   <b>{money(r.total)}</b>
                   <ChevronRight size={14} />
@@ -438,13 +514,7 @@ export function Details({
 
 export function usePortraits() {
   const { db } = useApp();
-  const version = db.docs
-    .filter((d) => d.active)
-    .map(
-      (d) => d.id + ":" + d.rows.filter((r) => r.status === "rejected").length,
-    )
-    .join(",");
-  return useLoad("profiles", db.today + version);
+  return useLoad("profiles", pricingVersion(db));
 }
 
 export function MonthlyCosts({ data, error }) {
@@ -460,7 +530,7 @@ export function MonthlyCosts({ data, error }) {
   const item = presets.find((r) => r.id === choice);
   if (!item) return null;
   const p = item.profile;
-  const rows = data.prices.filter((r) => r.profile === choice);
+  const rows = data.prices.filter((r) => r.profile === choice && comparable(r));
   const prices = [...new Set(rows.map((r) => r.bank))].map((bank) =>
     rows.find((r) => r.bank === bank),
   );
@@ -670,7 +740,10 @@ export function Alerts({ featured = [] }) {
       {items.map((r, i) => {
         const detail =
           r.type === "missing"
-            ? r.plan + " · нужна сверка редакции для расчёта"
+            ? r.plan +
+              (r.partial
+                ? " · для части сценариев нет подтверждённой цены"
+                : " · нужна сверка редакции для расчёта")
             : r.type === "profile"
               ? label(r) +
                 " · " +
@@ -685,18 +758,19 @@ export function Alerts({ featured = [] }) {
                 " · " +
                 (db.services[r.service]?.[0] || r.group) +
                 " · " +
-                (r.before !== r.amount
-                  ? money(r.before, r.service, r.unit) +
-                    " → " +
-                    money(r.amount, r.service, r.unit)
-                  : r.kind === "Лимит"
-                    ? "Лимит " +
-                      (r.beforeRules?.limit == null
-                        ? "—"
-                        : format(r.beforeRules.limit)) +
+                (bandSummary(r) ||
+                  (r.before !== r.amount
+                    ? money(r.before, r.service, r.unit) +
                       " → " +
-                      (r.limit == null ? "—" : format(r.limit))
-                    : r.kind) +
+                      money(r.amount, r.service, r.unit)
+                    : r.kind === "Лимит"
+                      ? "Лимит " +
+                        (r.beforeRules?.limit == null
+                          ? "—"
+                          : format(r.beforeRules.limit)) +
+                        " → " +
+                        (r.limit == null ? "—" : format(r.limit))
+                      : r.kind)) +
                 (r.start ? " · с " + dayLabel(r.start) : "") +
                 (r.areas?.length > 1
                   ? " · " + r.areas.map((x) => x.region).join(", ")
@@ -729,7 +803,7 @@ export function Alerts({ featured = [] }) {
                 go(
                   r.type === "rate"
                     ? "history"
-                    : r.type === "missing"
+                    : r.type === "missing" && !r.partial
                       ? "docs"
                       : "profiles",
                 );

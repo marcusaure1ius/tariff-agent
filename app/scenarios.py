@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import store
+from . import observations, sber_limits, store
 
 # A changed book, even at the same URL, requires rechecking columns and footnotes.
 EDITIONS = {
@@ -23,7 +23,7 @@ EDITIONS = {
     "vtb": "bd0d30c6b5a1dd1c005ca336aca8f52741a0ad6b60c26ed233be1e093570ba90",
     "tochka": "c2f2303ca713e9a2a59ab5e5845bea80410fc3f0df5451840f7cf835985b4e48",
     "license": "818b1cbfccc7d43f2f28a8872d6338beecda247a52a28eef60b49d27413ad21c",
-    "sber": "ca62c7b7ed05b3aeea2557e7b083f9df1739a7ef9b43122a44910bf93374a906",
+    "sber": sber_limits.PRIME,
     "raif": "797c81374632751129cb700cedc4db3b83e0439144de0682167bf9051596c823",
     "ozon": "89b5ca95a02276b3a5d2c34be4e33a2edf603b00151bd62c7ec7de09bdd1a549",
     "tbank": "570d582505a5cf47634cff11b7417639c6c1aba8c413faacd73b297de9299fd9",
@@ -41,6 +41,10 @@ ALFA = {
     "SP188": ("Все, что надо", 11990, 500, 19, 9, 33),
 }
 DEFAULT = ALFA["SP384"][0]
+RISK_NOTE = (
+    "Цена не включает обязательный при подключении «Индикатор риска». "
+    "Плата зависит от даты первого подключения, льготного периода и наличия счёта списания."
+)
 
 
 class Scenario(BaseModel):
@@ -61,15 +65,36 @@ ASSUMPTIONS = (
 )
 
 
+def reviewed_editions():
+    """Index pinned releases by bytes. Several books may share a price schedule."""
+    from .ozon_rko import REISSUE
+
+    return {**{v: k for k, v in EDITIONS.items()}, REISSUE: "ozon"}
+
+
 def charge(amount, rate):
     return (Decimal(amount) * Decimal(rate) / 100).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
 
 
-def calculate(s, q, *, all_bases=False, as_of=None):
+def calculate(s, q, *, all_bases=False, as_of=None, schedule=None, bases_only=False):
+    from . import ozon_rko, vtb_portfolio
+
     today = as_of or store.now()[:10]
-    hashes = {v: k for k, v in EDITIONS.items()}
+    hashes = reviewed_editions()
+    ozon_books = [
+        d
+        for d in s["docs"]
+        if d.get("bank") == "ozon"
+        and d.get("active")
+        and not d.get("duplicateOf")
+        and not d.get("detached")
+        and (
+            d.get("hash") in {EDITIONS["ozon"], ozon_rko.REISSUE}
+            or d.get("url") == ozon_rko.OZON_BOOK
+        )
+    ]
     books = {}
     for d in s["docs"]:
         key = hashes.get(d.get("hash"))
@@ -93,6 +118,18 @@ def calculate(s, q, *, all_bases=False, as_of=None):
                 not source.get("detached") and "/active/" in source["url"]
                 for source in [d, *d.get("origins", [])]
             )
+        ):
+            continue
+        if key == "ozon" and (
+            len(ozon_books) != 1
+            or ozon_books[0] is not d
+            or d.get("referenceOnly")
+            or (d["hash"] == ozon_rko.REISSUE and not ozon_rko.available(s, d, today))
+        ):
+            continue
+        if key == "vtb" and not (
+            vtb_portfolio.LEGACY_START <= today <= vtb_portfolio.LEGACY_END
+            and (d.get("date") or "")[:10] <= today
         ):
             continue
         books[key] = d
@@ -139,6 +176,7 @@ def calculate(s, q, *, all_bases=False, as_of=None):
                 transfers=transfers,
                 credit=credit,
                 total=total,
+                **({"missingFee": RISK_NOTE} if key == "SP313" else {}),
                 note=note,
                 evidence=evidence,
             )
@@ -160,10 +198,16 @@ def calculate(s, q, *, all_bases=False, as_of=None):
             )
             note = "Зачисления по частям суммы по п. 2.3.1. До 750 тыс. ₽ — 1%, далее до 2 млн ₽ — 2,25%, сверх — 3,5%."
             pages.extend([(key, 29), (key, 30)])
+        if key == "SP313":
+            note = "Подключение для новых клиентов. " + RISK_NOTE
+            pages.extend([(key, 4), (key, 15)])
         if key in ("SP385", "SP308", "SP188"):
             note = "Для действующих клиентов. Новое подключение ограничено."
             pages.append((key, 4))
         add(key, plan, monthly, free, price, pages, note, credit)
+
+    if bases_only:
+        return bases, []
 
     def refs(key, *pages):
         return [(key, page) for page in pages]
@@ -172,8 +216,8 @@ def calculate(s, q, *, all_bases=False, as_of=None):
         "sber",
         "Бизнес Прайм",
         490 if income < 50000 else 0,
-        5,
-        129,
+        sber_limits.FIRST,
+        sber_limits.EXCESS,
         refs("sber", 1, 4, 5),
         "Минимальные лимиты, один счёт, с третьего периода. От 50 тыс. ₽ поступлений в прошлом месяце подписка бесплатна.",
     )
@@ -273,8 +317,19 @@ def calculate(s, q, *, all_bases=False, as_of=None):
                 + (" Зачисления облагаются комиссией 0,99%." if percent else ""),
                 charge(income, "0.99") if percent else Decimal(0),
             )
+    if today > vtb_portfolio.LEGACY_END:
+        if q.region == "Москва":
+            schedule = schedule or vtb_portfolio.Schedule(s, today)
+            if schedule.day != today:
+                raise ValueError("Дата проверки не совпадает с датой расчёта")
+            offers.extend(schedule.offers(n))
     if all_bases:
+        # Internal observations retain the archived amount. Full portraits
+        # screen it only after all supporting documents have been attached.
         return bases, offers
+    sources = observations.PriceSources(s)
+    bases = [r for r in bases if sources.current(r)]
+    offers = [r for r in offers if sources.current(r)]
     base = (
         next((r for r in bases if r["plan"] == q.plan), None)
         if q.plan
@@ -288,13 +343,17 @@ def calculate(s, q, *, all_bases=False, as_of=None):
     if error:
         offers = []
         base = None
+    sber_limits.annotate(s, offers, n, today)
     for offer in offers:
-        offer["delta"] = offer["total"] - base["total"]
+        offer["delta"] = (
+            None if base.get("missingFee") else offer["total"] - base["total"]
+        )
     return dict(
         plans=[r["plan"] for r in bases],
         profile=q.model_dump(),
         assumptions=ASSUMPTIONS,
         base=base,
         offers=sorted(offers, key=lambda x: x["total"]),
+        excludedSources=sources.summary(),
         error=error,
     )

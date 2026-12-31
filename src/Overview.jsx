@@ -1,3 +1,7 @@
+import { NewsDraft } from "./NewsDraft";
+import { regionLabel } from "./rateAreas";
+import SiteChanges, { RevisionChoices } from "./SiteChanges";
+import { SectionData } from "./SectionData";
 import React, { useState } from "react";
 import {
   ArrowRight,
@@ -19,15 +23,64 @@ import {
 } from "./ui";
 
 import { Evidence, fileTarget } from "./Evidence";
+import { BandEdits, bandSummary, FeeBands } from "./FeeBands";
 import { MarketBrief } from "./MarketBrief";
-import { NewsFilters, useNewsFilters, adjacentEvents } from "./NewsFilters";
+import { useNewsFilters, adjacentEvents } from "./useNewsFilters";
+import { useNewsArchive } from "./useNewsArchive";
+import { deferred } from "./deferred";
+
+const NewsFilters = deferred(() => import("./NewsFilters"), "NewsFilters");
+
+function PackageDiscount({ price }) {
+  const terms = price.priorMonth;
+  return (
+    <div className="package-discount">
+      <b>Когда плата снижается до {money(price.preferential)}</b>
+      <p>
+        За предыдущий календарный месяц достаточно выполнить одно из условий.
+      </p>
+      <ul>
+        <li>
+          Остаток на начало каждого дня составлял не меньше{" "}
+          {money(terms.minOpeningBalance)}.
+        </li>
+        <li>
+          По корпоративной карте оплатили покупки на сумму от{" "}
+          {money(terms.cardPurchases)}.
+        </li>
+        <li>
+          По зарплатному договору, заключённому после{" "}
+          {dayLabel(terms.payrollAgreementAfter)}, перечислили от{" "}
+          {money(terms.payroll)} как минимум на {terms.accounts} счетов
+          сотрудников.
+        </li>
+      </ul>
+      <p>
+        Льгота не действует для счетов участников закупок и клиентов с
+        соглашением о начислении процентов на остаток.
+      </p>
+      {price.promotion && <p>{price.promotion}</p>}
+    </div>
+  );
+}
 
 export function Changes({ compact = false }) {
   const { data, go, show, db, bankName } = useApp();
   const [key, set] = useState("all");
+  if (
+    !compact &&
+    new URLSearchParams(location.hash.split("?")[1]).get("tab") === "sites"
+  ) {
+    return (
+      <SectionData view="sites">
+        <SiteChanges />
+      </SectionData>
+    );
+  }
   const items = data.history.filter((r) => key === "all" || r.service === key);
   return (
     <section className="card">
+      {!compact && <RevisionChoices sites={false} />}
       <div className="spread">
         <h2>{compact ? "Последние изменения" : "Изменения тарифов"}</h2>
         {compact ? (
@@ -73,22 +126,30 @@ export function Changes({ compact = false }) {
               </span>
               <span className="sub">
                 {db.services[r.service][0]}
-                {!compact && " · " + r.plan}
-                {r.areas?.length > 1 &&
-                  " · " + r.areas.map((x) => x.region).join(", ")}
+                {(!compact || r.packagePrice) && " · " + r.plan}
+                {r.areas?.length > 1 && " · " + regionLabel(r)}
               </span>
-              <span className="flex numbers">
-                {money(r.before, r.service, r.unit)}
-                <ArrowRight size={14} />
-                <strong
-                  className={r.amount === r.before ? "" : up ? "plus" : "minus"}
-                >
-                  {money(r.amount, r.service, r.unit)}{" "}
-                  {r.amount != null &&
-                    r.before != null &&
-                    r.amount !== r.before && <Icon size={15} />}
-                </strong>
-              </span>
+              {r.bandChanges?.length ? (
+                <BandEdits row={r} />
+              ) : (
+                <span className="flex numbers">
+                  {money(r.before, r.service, r.unit)}
+                  <ArrowRight size={14} />
+                  <strong
+                    className={
+                      r.amount === r.before ? "" : up ? "plus" : "minus"
+                    }
+                  >
+                    {money(r.amount, r.service, r.unit)}{" "}
+                    {r.amount != null &&
+                      r.before != null &&
+                      r.amount !== r.before && <Icon size={15} />}
+                  </strong>
+                </span>
+              )}
+              {r.packagePrice?.caption && (
+                <small>{r.packagePrice.caption}</small>
+              )}
               {r.kind && (
                 <small>
                   {r.kind} ·{" "}
@@ -128,6 +189,58 @@ function NewsDate({ item }) {
   );
 }
 
+const reasons = {
+  bank: "Банк",
+  product: "Направление",
+  topic: "Тематика",
+  undated: "Нет даты публикации",
+  period: "Вне периода",
+};
+const matchesBy = {
+  title: "в заголовке",
+  summary: "в описании",
+  meaning: "в пояснении",
+  source: "в названии источника",
+};
+
+function SearchSummary({ phrase, search, showAll }) {
+  if (!search || !phrase) return null;
+  const counts = Object.entries(reasons).filter(
+    ([key]) => search.excluded?.[key] > 0,
+  );
+  return (
+    <div className="newsMatchSummary" role="status">
+      <strong>
+        «{phrase}» · во всей ленте {search.beforeFilters}
+      </strong>
+      {!!counts.length && (
+        <>
+          <p>Что скрыли фильтры</p>
+          <ul>
+            {counts.map(([key, title]) => (
+              <li key={key}>
+                {title} · {search.excluded[key]}
+              </li>
+            ))}
+          </ul>
+          {counts.length > 1 && (
+            <small>Для каждой публикации указана первая причина.</small>
+          )}
+          <button className="link" onClick={showAll}>
+            Показать все совпадения
+          </button>
+        </>
+      )}
+      {!search.beforeFilters && (
+        <p>
+          В сохранённых публикациях такой фразы нет. Попробуйте часть заголовка
+          или проверьте, когда обновлялся источник.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function News({ compact = false }) {
   const { db, data, go } = useApp();
   const {
@@ -137,15 +250,31 @@ export function News({ compact = false }) {
   } = useNewsFilters(data.news, db.today);
   const story =
     !compact && new URLSearchParams(location.hash.split("?")[1]).get("story");
-  const items = story ? data.news.filter((x) => x.id === story) : selection;
-  const ids = new Set(items.map((n) => n.id));
-  const picks = (db.intelligence?.highlights || []).filter(
-    (n) => n.kind !== "found" && ids.has(n.id),
+  const total = data.newsCount ?? data.news.length;
+  const archive = useNewsArchive(
+    !compact && (total > data.news.length || !!controls.q),
+    controls,
+    story,
+    [total, data.news[0]?.id, db.job?.finished].join("/"),
   );
+  const items =
+    archive?.items ??
+    (story ? data.news.filter((x) => x.id === story) : selection);
+  const found = archive?.total ?? items.length;
+  const empty =
+    !items.length && !archive?.loading && !archive?.error && !archive?.refresh;
+  const ids = new Set(items.map((n) => n.id));
+  const picks = archive
+    ? archive.highlights
+    : (db.intelligence?.highlights || []).filter(
+        (n) => n.kind !== "found" && ids.has(n.id),
+      );
   const filtered = !!(
+    controls.q ||
     controls.banks.length ||
     controls.dates.dateFrom ||
-    controls.topic !== "main"
+    controls.topic !== "main" ||
+    controls.product !== "any"
   );
   return (
     <>
@@ -154,7 +283,9 @@ export function News({ compact = false }) {
           Ко всей ленте Market Watch
         </button>
       )}
-      {!compact && !story && <MarketBrief items={picks} filtered={filtered} />}
+      {!compact && !story && picks && (
+        <MarketBrief items={picks} filtered={filtered} />
+      )}
       {!compact && !story && <NewsFilters {...controls} />}
       <section className={compact ? "card" : "card newsPage"}>
         <div className="spread">
@@ -169,22 +300,40 @@ export function News({ compact = false }) {
             </button>
           ) : (
             <span className="newsCount" role="status">
-              Найдено {items.length}
+              {archive?.loading && !items.length
+                ? "Загружаем…"
+                : (controls.q ? "По фильтрам · " : "Найдено ") + found}
             </span>
           )}
         </div>
-        {story && !items.length && (
-          <Empty>Публикация больше недоступна в ленте.</Empty>
+        {!story && !archive?.error && (
+          <SearchSummary
+            phrase={controls.q}
+            search={archive?.search}
+            showAll={showAll}
+          />
         )}
-        {!story && !items.length && (
+        {!story &&
+          archive?.search &&
+          !archive.loading &&
+          !archive.error &&
+          !archive.refresh && <NewsDraft controls={controls} />}
+        {archive?.refresh && (
+          <div className="archiveControl">
+            <span>Лента изменилась</span>
+            <button className="link" onClick={archive.reload}>
+              Обновить
+            </button>
+          </div>
+        )}
+        {story && empty && <Empty>Публикация больше недоступна в ленте.</Empty>}
+        {!story && !controls.q && empty && (
           <Empty>
             {!compact && data.news.length
               ? "По выбранным фильтрам новостей нет."
               : "Пока нет новостей."}
             {!compact && data.news.length > 0 && (
-              <button onClick={showAll}>
-                Посмотреть всю ленту · {data.news.length}
-              </button>
+              <button onClick={showAll}>Посмотреть всю ленту · {total}</button>
             )}
             {compact && (
               <button onClick={() => go("news")}>Открыть ленту →</button>
@@ -220,6 +369,40 @@ export function News({ compact = false }) {
             ) : (
               <b>{n.title}</b>
             )}
+            {!compact && controls.q && matchesBy[n.matchedField] && (
+              <small className="newsMatchField">
+                Совпадение {matchesBy[n.matchedField]}
+                {n.matchedField === "meaning" && n.meaning
+                  ? " · " + n.meaning
+                  : ""}
+              </small>
+            )}
+            {!compact && n.rssEdit && (
+              <details className="method storyReason storyEdit">
+                <summary>
+                  Обновлено в источнике · {date(n.rssEdit.at, true)} МСК
+                </summary>
+                {n.rssEdit.title !== n.title && (
+                  <p>
+                    <b>Прежний заголовок</b> {n.rssEdit.title}
+                  </p>
+                )}
+                {(n.rssEdit.summary || "") !== (n.summary || "") && (
+                  <>
+                    <p>
+                      <b>Было</b> {n.rssEdit.summary || "Без описания"}
+                    </p>
+                    <p>
+                      <b>Стало</b> {n.summary || "Без описания"}
+                    </p>
+                  </>
+                )}
+                <small>
+                  По тому же адресу. Показана последняя правка. Всего замечено
+                  правок · {n.rssEdit.number}.
+                </small>
+              </details>
+            )}
             {!compact && n.reason && (
               <details className="method storyReason">
                 <summary>Почему в ленте</summary>
@@ -241,6 +424,24 @@ export function News({ compact = false }) {
             )}
           </article>
         ))}
+        {archive?.error && (
+          <div className="archiveControl" role="alert">
+            <span>{archive.error}</span>
+            <button className="link" onClick={archive.more || archive.reload}>
+              Повторить
+            </button>
+          </div>
+        )}
+        {archive?.more && !archive.error && (
+          <div className="archiveControl">
+            <small>
+              Показано {items.length} из {found}
+            </small>
+            <Btn disabled={archive.loading} onClick={archive.more}>
+              {archive.loading ? "Загружаем…" : "Показать ещё"}
+            </Btn>
+          </div>
+        )}
       </section>
     </>
   );
@@ -257,7 +458,9 @@ export function Rate({ row: r }) {
         </b>
       </div>
       <h2>
-        {r.before !== undefined && money(r.before, r.service, r.unit) + " → "}
+        {r.before != null &&
+          !r.tiers?.length &&
+          money(r.before, r.service, r.unit) + " → "}
         {r.individual
           ? "Индивидуально"
           : r.tiers?.length
@@ -265,7 +468,7 @@ export function Rate({ row: r }) {
             : r.amount === null
               ? "Нужно уточнить"
               : r.unit
-                ? r.amount + " " + r.unit
+                ? money(r.amount, r.service, r.unit)
                 : money(r.amount, r.service)}
       </h2>
       <div>
@@ -277,6 +480,12 @@ export function Rate({ row: r }) {
           <div className="changeEvidence">
             <p>{r.analysis.scope}</p>
             <p>{r.analysis.impact}</p>
+            {r.analysis.after?.amendment && (
+              <p>
+                <b>{r.analysis.after.amendment.loc}</b> ·{" "}
+                {r.analysis.after.amendment.quote}
+              </p>
+            )}
             <p className={r.analysis.warning ? "checkWarning" : "checkNext"}>
               {r.analysis.action}
             </p>
@@ -310,11 +519,12 @@ export function Rate({ row: r }) {
           </div>
         )}
         {r.areas?.length > 1 && (
-          <details className="sourceContext" open>
+          <details className="sourceContext" open={r.areas.length <= 4}>
             <summary>
               {r.previous
                 ? "Ставка изменилась в нескольких регионах"
-                : "Регионы с одинаковой ставкой"}
+                : "Регионы с одинаковой ставкой"}{" "}
+              · {r.areas.length}
             </summary>
             {r.areas.map((a) => (
               <div className="spread" key={a.eventKey || a.id}>
@@ -371,7 +581,40 @@ export function Rate({ row: r }) {
             <b>{r.selectionReason}</b>
           </p>
         )}
-        <Evidence row={r} />
+        <Evidence row={r}>
+          {!r.packagePrice && <FeeBands row={r} />}
+          {r.packagePrice && (
+            <div className="price-basis">
+              <strong>
+                {r.packagePrice.kind === "base"
+                  ? "Базовая плата за месяц"
+                  : r.packagePrice.caption}
+              </strong>
+              <small>
+                {regionLabel(r)} · {r.segment === "Все" ? "ИП и ЮЛ" : r.segment}{" "}
+                · с {dayLabel(r.start)}
+              </small>
+              <FeeBands row={r} />
+              {r.packagePrice.details?.map((detail) => (
+                <small key={detail}>{detail}</small>
+              ))}
+              {r.packagePrice.registration && (
+                <details className="registration-scope">
+                  <summary>Где действует пакет</summary>
+                  <small>
+                    {r.packagePrice.registration.listed
+                      ? "Только при регистрации в одном из регионов списка"
+                      : "За исключением клиентов, зарегистрированных в одном из регионов списка"}
+                  </small>
+                  <small>{r.packagePrice.registration.areas.join(", ")}</small>
+                </details>
+              )}
+              {r.packagePrice.priorMonth && (
+                <PackageDiscount price={r.packagePrice} />
+              )}
+            </div>
+          )}
+        </Evidence>
         {r.doc && (
           <div className="flex">
             {" "}
@@ -421,20 +664,25 @@ export function Rate({ row: r }) {
             ))}
           </div>
         )}
-        {r.note && <p>{r.note}</p>}
+        {r.note && !r.packagePrice && <p>{r.note}</p>}
         {r.doc && (
           <>
-            <small>
-              {r.segment || "Сегмент не указан"} ·{" "}
-              {r.region || "Регион не указан"}
-            </small>
-            <small>
-              {r.start
-                ? "С " + dayLabel(r.start)
-                : "Начало действия не указано"}{" "}
-              {r.end && "до " + r.end}
-            </small>
+            {!r.packagePrice && (
+              <>
+                <small>
+                  {r.segment || "Сегмент не указан"} ·{" "}
+                  {r.region || "Регион не указан"}
+                </small>
+                <small>
+                  {r.start
+                    ? "С " + dayLabel(r.start)
+                    : "Начало действия не указано"}{" "}
+                  {r.end && "до " + r.end}
+                </small>
+              </>
+            )}
             {r.exception &&
+              r.exception !== r.packagePrice?.details?.join(" ") &&
               r.exception !== r.footnotes?.map((x) => x.quote).join("\n") && (
                 <p>{r.exception}</p>
               )}
@@ -455,9 +703,6 @@ export function Rate({ row: r }) {
                   </p>
                 ),
             )}
-            {r.tiers?.length > 0 && (
-              <pre>{JSON.stringify(r.tiers, null, 2)}</pre>
-            )}
             {db.history
               .filter(
                 (x) =>
@@ -475,7 +720,13 @@ export function Rate({ row: r }) {
               )
               .map((x) => (
                 <p key={x.id}>
-                  {date(x.date)} · {x.before} → {x.amount} · {x.kind}
+                  {date(x.date)} ·{" "}
+                  {bandSummary(x) ||
+                    (x.before != null && x.amount != null
+                      ? money(x.before, x.service, x.unit) +
+                        " → " +
+                        money(x.amount, x.service, x.unit)
+                      : x.kind)}
                 </p>
               ))}
           </>

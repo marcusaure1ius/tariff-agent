@@ -66,11 +66,35 @@ def health():
 
 @app.post("/internal/v1/ask", dependencies=[Depends(authorize)])
 def ask(payload: Question):
+    if research_tools.wants_transfer(payload.text):
+        return research_tools.transfer_answer(payload.text)
+    if research_tools.wants_packages(payload.text):
+        return research_tools.package_answer(payload.text)
+    if bank := research_tools.edition_bank(payload.text):
+        return research_tools.edition_answer(payload.text, bank)
+    if research_tools.wants_sites(payload.text):
+        return research_tools.site_answer(payload.text)
+    if bank := research_tools.deposit_bank(payload.text):
+        return research_tools.deposit_answer(payload.text, bank)
+    if target := research_tools.balance_target(payload.text):
+        return research_tools.balance_answer(payload.text, *target)
     return assistant.ask(payload.text, snapshots.dashboard())
 
 
 @app.post("/internal/v1/lookup", dependencies=[Depends(authorize)])
 def lookup(payload: Routed):
+    if research_tools.wants_transfer(payload.text):
+        return research_tools.transfer_answer(payload.text)
+    if research_tools.wants_packages(payload.text):
+        return research_tools.package_answer(payload.text)
+    if bank := research_tools.edition_bank(payload.text):
+        return research_tools.edition_answer(payload.text, bank)
+    if research_tools.wants_sites(payload.text):
+        return research_tools.site_answer(payload.text)
+    if bank := research_tools.deposit_bank(payload.text):
+        return research_tools.deposit_answer(payload.text, bank)
+    if target := research_tools.balance_target(payload.text):
+        return research_tools.balance_answer(payload.text, *target)
     return assistant.fallback(
         payload.text, snapshots.dashboard(), intent=payload.intent
     )

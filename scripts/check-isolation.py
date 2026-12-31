@@ -79,9 +79,12 @@ def check():
          has_table_privilege('radar_capture','capture_results','insert'),
          has_table_privilege('radar_reader','radar','select'),
          has_table_privilege('radar_reader','radar','update'),
-         has_table_privilege('radar_reader','capture_blobs','select')""",
+         has_table_privilege('radar_reader','capture_blobs','select'),
+         has_column_privilege('radar_capture','capture_attempts','progress','update'),
+         has_column_privilege('radar_capture','capture_attempts','request_id','update'),
+         has_column_privilege('radar_reader','capture_attempts','progress','select')""",
     )
-    assert grants == "f|t|t|f|f", grants
+    assert grants == "f|t|t|f|f|t|f|f", grants
     for role in ("collector", "agent", "processor", "web"):
         docker(
             "exec",

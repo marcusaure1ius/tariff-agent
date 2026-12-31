@@ -1,10 +1,15 @@
+import { isRateChange, RateText } from "./RateMovement";
+import { EditionLinks, isNewTransition, TransitionIntro } from "./ChangeNotes";
 import { PortfolioReport } from "./CostDetail";
 import Dictation from "./Dictation";
+import { TaxPlan } from "./TaskCashflow";
 import React, { useEffect, useState } from "react";
 import {
   Archive,
   ArrowRight,
   CalendarClock,
+  Check,
+  ListFilter,
   ChevronDown,
   CirclePause,
   FilePlus2,
@@ -12,19 +17,32 @@ import {
   Pencil,
   Play,
 } from "lucide-react";
-import { api, Btn, useApp } from "./ui";
+import { api, Btn, useApp, dayLabel } from "./ui";
+import { editionLabel } from "./EditionFields";
 import TaskEditor, {
+  editionTemplate,
   initial,
   products,
   modes,
   days,
   formats,
   conditions,
+  rankOf,
+  fees,
   notices,
   noticeOf,
+  sitesOnly,
+  newsOnly,
+  newsTopics,
 } from "./TaskEditor";
 import { studyLink } from "./ResearchSpace";
-import { Evidence } from "./Research";
+import {
+  Evidence,
+  SiteCompare,
+  isNewPublication,
+  PublicationMarker,
+} from "./Research";
+import { QuoteMovement, isQuoteChange } from "./QuoteMovement";
 import "./tasks.css";
 
 const states = {
@@ -79,7 +97,35 @@ function Status({ value }) {
   return <span className={"taskState " + value}>{states[value] || value}</span>;
 }
 
-function Delivered({ run, format, team }) {
+function SelectionPanel({
+  active,
+  onChange,
+  label,
+  total,
+  size,
+  description,
+  children,
+}) {
+  return (
+    <div className="taskNews">
+      <button type="button" aria-pressed={active} onClick={onChange}>
+        {active ? (
+          <Check size={16} aria-hidden />
+        ) : (
+          <ListFilter size={16} aria-hidden />
+        )}
+        {label}
+      </button>
+      <span role="status">
+        {description} · {size}
+        {total > size ? " из " + total : ""}
+      </span>
+      <small>{children}</small>
+    </div>
+  );
+}
+export function Delivered({ run, format, team }) {
+  const [filters, setFilters] = useState({});
   const [data, read] = useState([]);
   const [error, fail] = useState("");
   const { bankName } = useApp();
@@ -111,8 +157,56 @@ function Delivered({ run, format, team }) {
         </p>
       )}
       {run.studies.map((s, i) => {
-        const r = data[i];
-        const matches = r?.outputs.flatMap((x) => x.items) || [];
+        const r = data[i]?.id === s.study ? data[i] : null;
+        const placement = r?.outputs.find((x) => x.tool === "placement");
+        const all =
+          r?.outputs.flatMap((x) => {
+            if (x.tool === "placement")
+              return x.items.concat(x.quoteMore || []);
+            if (x.tool === "changes")
+              return x.items.concat(x.transitionMore || []);
+            if (x.tool === "rates") return x.items.concat(x.rateMore || []);
+            return x.items;
+          }) || [];
+        const fresh = all.filter(isNewPublication);
+        const total = Math.max(
+          fresh.length,
+          r?.outputs.find((o) => o.tool === "news")?.newPublications || 0,
+        );
+        const changes = all.filter(isQuoteChange);
+        const quoteTotal = Math.max(
+          changes.length,
+          placement?.quoteChanges || 0,
+        );
+        const amendments = all.filter(isNewTransition);
+        const feeChanges = r?.outputs.find((row) => row.tool === "changes");
+        const amendmentTotal = Math.max(
+          amendments.length,
+          feeChanges?.newTransitions || 0,
+        );
+        const activeFees = r?.outputs.find((row) => row.tool === "rates");
+        const updated = all.filter(isRateChange);
+        const rateTotal = Math.max(
+          updated.length,
+          activeFees?.rateChanges || 0,
+        );
+        const selection = filters[s.study];
+        const options = {
+          news: fresh,
+          quotes: changes,
+          changes: amendments,
+          rates: updated,
+        };
+        const filtered = !!options[selection]?.length;
+        const matches = filtered ? options[selection] : all;
+        const news = selection === "news";
+        const quotes = selection === "quotes";
+        const rko = selection === "changes";
+        const toggle = (type) =>
+          setFilters((before) => ({
+            ...before,
+            [s.study]: before[s.study] === type ? null : type,
+          }));
         return (
           <section key={s.study}>
             <div className="taskHeading">
@@ -125,11 +219,98 @@ function Delivered({ run, format, team }) {
             {r?.report ? (
               <>
                 <p>{r.report.title}</p>
-                {r.outputs
-                  .filter((x) => x.portfolio)
-                  .map((o) => (
-                    <PortfolioReport key={o.tool} result={o.portfolio} />
-                  ))}
+                {!!placement?.unconfirmedBanks?.length && (
+                  <p className="rsNote">
+                    Нет подтверждённого расчёта ·{" "}
+                    {placement.unconfirmedBanks
+                      .map((bank) => bankName(bank))
+                      .join(", ")}
+                  </p>
+                )}
+                {!!feeChanges?.unverifiedTransitions && (
+                  <p className="rsNote">
+                    Изменений РКО на сверке · {feeChanges.unverifiedTransitions}
+                    . Они не учитываются в уведомлениях.
+                  </p>
+                )}
+                {!!activeFees?.unconfirmedBanks?.length && (
+                  <p className="rsNote">
+                    Нет подтверждённых условий РКО ·{" "}
+                    {activeFees.unconfirmedBanks
+                      .map((code) => bankName(code))
+                      .join(", ")}
+                  </p>
+                )}
+                {!!activeFees?.missingRates && (
+                  <p className="rsNote">
+                    Не удалось повторно проверить · {activeFees.missingRates}.
+                    Сохранили предыдущие значения.
+                  </p>
+                )}
+                {!!updated.length && (
+                  <SelectionPanel
+                    active={selection === "rates"}
+                    onChange={() => toggle("rates")}
+                    label="Только изменения действующих условий"
+                    total={rateTotal}
+                    size={updated.length}
+                    description="Новых и изменившихся условий РКО"
+                  >
+                    Сравниваем с последней успешной проверкой каждого условия в
+                    этом задании.
+                    {rateTotal > updated.length &&
+                      " Чтобы увидеть остальные, уточните банк, регион или услугу."}
+                  </SelectionPanel>
+                )}
+                {!!amendments.length && (
+                  <SelectionPanel
+                    active={rko}
+                    onChange={() => toggle("changes")}
+                    label="Только новые изменения РКО"
+                    total={amendmentTotal}
+                    size={amendments.length}
+                    description="Изменений РКО"
+                  >
+                    Задание впервые обнаружило эти изменения. Сверьте даты
+                    действия и обе редакции условий.
+                  </SelectionPanel>
+                )}
+                {!!fresh.length && (
+                  <SelectionPanel
+                    active={news}
+                    onChange={() => toggle("news")}
+                    label="Только новые публикации"
+                    total={total}
+                    size={fresh.length}
+                    description={news ? "Показаны новые" : "Новые в отчёте"}
+                  >
+                    Агент впервые нашёл эти материалы или их обновления при этой
+                    проверке. Источник мог опубликовать их раньше.
+                  </SelectionPanel>
+                )}
+                {!!changes.length && (
+                  <SelectionPanel
+                    active={quotes}
+                    onChange={() => toggle("quotes")}
+                    label="Только изменения расчёта"
+                    total={quoteTotal}
+                    size={changes.length}
+                    description="Предложений с изменениями"
+                  >
+                    Сравниваем с прошлым подтверждённым расчётом задания. Доход
+                    может меняться из-за дат размещения. Условия проверьте в
+                    документе банка.
+                  </SelectionPanel>
+                )}
+                {filtered &&
+                  format !== "table" &&
+                  matches.map((x, j) => <Evidence item={x} key={j} readOnly />)}
+                {!filtered &&
+                  r.outputs
+                    .filter((x) => x.portfolio)
+                    .map((o) => (
+                      <PortfolioReport key={o.tool} result={o.portfolio} />
+                    ))}
                 {format === "table" && !!matches.length && (
                   <div className="taskTableWrap">
                     <table>
@@ -146,6 +327,7 @@ function Delivered({ run, format, team }) {
                           <tr key={k}>
                             <td>{x.bank ? bankName(x.bank) : "—"}</td>
                             <td>
+                              <PublicationMarker item={x} />
                               {x.url ? (
                                 <a
                                   href={x.url}
@@ -159,17 +341,37 @@ function Delivered({ run, format, team }) {
                               )}
                             </td>
                             <td>
-                              {x.text}
+                              <TransitionIntro item={x} hideDate />
+                              <QuoteMovement item={x} />
+                              <RateText item={x} />
+                              {isNewTransition(x) && (
+                                <EditionLinks note={x.analysis} />
+                              )}
                               {x.rank && <b> · Место {x.rank}</b>}
+                              {x.kind === "site" && (
+                                <div>
+                                  <SiteCompare item={x} />
+                                </div>
+                              )}
                             </td>
-                            <td>{x.date || "—"}</td>
+                            <td>
+                              {isNewTransition(x) && x.effective ? (
+                                <>
+                                  Дата начала ·{" "}
+                                  {dayLabel(x.effective + "T12:00:00+03:00")}
+                                </>
+                              ) : (
+                                x.date || "—"
+                              )}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 )}
-                {format === "report" &&
+                {!filtered &&
+                  format === "report" &&
                   r.report.highlights.map((x) => (
                     <Evidence
                       key={x.step + "." + x.item}
@@ -177,11 +379,13 @@ function Delivered({ run, format, team }) {
                       readOnly
                     />
                   ))}
-                {format === "brief" &&
+                {!filtered &&
+                  format === "brief" &&
                   r.report.highlights.slice(0, 2).map((h) => {
                     const x = r.outputs[h.step - 1].items[h.item];
                     return (
                       <p key={h.step + "." + h.item}>
+                        <PublicationMarker item={x} />
                         {x.url ? (
                           <a href={x.url} target="_blank" rel="noreferrer">
                             {x.title}
@@ -189,7 +393,12 @@ function Delivered({ run, format, team }) {
                         ) : (
                           x.title
                         )}{" "}
-                        · {x.text}
+                        · <RateText item={x} /> <SiteCompare item={x} />
+                        <TransitionIntro item={x} />
+                        {isNewTransition(x) && (
+                          <EditionLinks note={x.analysis} />
+                        )}
+                        <QuoteMovement item={x} />
                       </p>
                     );
                   })}
@@ -249,26 +458,49 @@ function Summary({ row, runId, busy, change, edit }) {
         <div>
           <small>Продукты</small>
           <strong>
-            {t.products.map((p) => products[p]).join(", ") || "Из вопроса"}
+            {t.products.map((p) => products[p]).join(", ") ||
+              (newsOnly(t) && t.newsFilter ? "Все направления" : "Из вопроса")}
           </strong>
         </div>
         <div>
           <small>{t.group || "Банки"}</small>
           <strong>
             {t.banks.map((k) => bankName(k)).join(", ") ||
-              (t.condition?.kind === "rank"
+              (rankOf(t.condition?.kind) ||
+              t.condition?.fee ||
+              (newsOnly(t) && t.newsFilter)
                 ? "Все банки"
                 : "По цели исследования")}
           </strong>
         </div>
       </div>
-      {t.products.some((x) => x !== "rko") && (
+      {t.newsFilter && (
         <p>
-          {Number(t.terms.amount).toLocaleString("ru-RU")} {t.terms.currency} ·{" "}
-          {t.products.every((x) => x === "overnight") ? 1 : t.terms.days} дн. ·{" "}
-          {t.terms.start || "На дату запуска"}
+          Market Watch · {newsTopics[t.newsFilter.topic]}
+          {t.newsFilter.phrase && " · «" + t.newsFilter.phrase + "»"}
         </p>
       )}
+      {t.sources?.includes("sites") && (
+        <p>Изменения на сайте · {t.query || "Все подходящие условия"}</p>
+      )}
+      {t.edition && <p>Сравнение сборников · {editionLabel(t.edition)}</p>}
+      {!t.edition &&
+        !sitesOnly(t) &&
+        !newsOnly(t) &&
+        t.products.some((x) => x !== "rko") && (
+          <p>
+            {t.products.length === 1 &&
+              t.products.includes("tax") &&
+              "На расчётном счёте · "}
+            {Number(t.terms.amount).toLocaleString("ru-RU")} {t.terms.currency}{" "}
+            · {t.products.every((x) => x === "overnight") ? 1 : t.terms.days}{" "}
+            дн. · {t.terms.start || "На дату запуска"}
+          </p>
+        )}
+      {t.products.includes("tax") &&
+        (!t.sources?.length ||
+          t.sources.includes("placement") ||
+          !!t.terms.tax_flows?.length) && <TaxPlan terms={t.terms} />}
       <p>Уведомления · {notices[noticeOf(t)]}</p>
       {t.page && (
         <a href={t.page} target="_blank" rel="noreferrer">
@@ -278,13 +510,32 @@ function Summary({ row, runId, busy, change, edit }) {
       {t.condition && (
         <p>
           {conditions[t.condition.kind]}
-          {t.condition.bank
+          {t.condition.fee
             ? " · " +
-              bankName(t.condition.bank) +
+              fees[t.condition.fee.service][0] +
               " · " +
-              t.condition.threshold +
-              (t.condition.kind === "rank" ? "" : " %")
-            : ""}
+              String(t.condition.threshold).replace(".", ",") +
+              " " +
+              fees[t.condition.fee.service][1] +
+              (t.condition.fee.plan
+                ? " · " + t.condition.fee.plan
+                : " · Все пакеты") +
+              (t.condition.fee.monthly_rub != null
+                ? " · Ставка в диапазоне для " +
+                  Number(t.condition.fee.monthly_rub).toLocaleString("ru-RU") +
+                  " ₽ в месяц"
+                : "")
+            : t.condition.bank
+              ? " · " +
+                bankName(t.condition.bank) +
+                " · " +
+                String(t.condition.threshold).replace(".", ",") +
+                (rankOf(t.condition.kind)
+                  ? t.portfolio
+                    ? " по расходам на РКО"
+                    : " по доходу"
+                  : " %")
+              : ""}
         </p>
       )}
       <small>
@@ -511,7 +762,13 @@ export default function Tasks() {
     fail("");
     tell("");
     try {
-      edit({ task: await api("tasks/draft", { text: prompt }) });
+      const task = await api("tasks/draft", { text: prompt });
+      // A missing location in a natural-language draft is not a choice
+      // of the example region in the visual calculator.
+      if (task.portfolio && !task.area) {
+        task.portfolio.terms.region = "";
+      }
+      edit({ task });
     } catch (e) {
       fail(e.message);
     } finally {
@@ -575,6 +832,7 @@ export default function Tasks() {
           seed={seed}
           list={tools}
           groups={list?.groups || []}
+          editions={list?.editions || {}}
           team={team}
           busy={busy}
           cancel={() => {
@@ -608,6 +866,19 @@ export default function Tasks() {
                   подтверждения.
                 </small>
                 <div className="taskButtons">
+                  {!!Object.keys(list.editions || {}).length && (
+                    <Btn
+                      view="outlined"
+                      disabled={busy || voice}
+                      onClick={() => {
+                        fail("");
+                        tell("");
+                        edit({ task: editionTemplate(list.editions) });
+                      }}
+                    >
+                      Редакции счетов
+                    </Btn>
+                  )}
                   <Btn
                     view="outlined"
                     icon={FilePlus2}

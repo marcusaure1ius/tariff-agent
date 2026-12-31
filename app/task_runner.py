@@ -135,7 +135,14 @@ def evaluate(c, row, current, reports, spec):
         )
     baseline = json.loads(current["baseline"]) if current["baseline"] else None
     steps = [o for r in reports for o in r["outputs"]]
-    stamp, alert, message, gap = task_signals.evaluate(spec.condition, baseline, steps)
+    if spec.edition:
+        stamp, alert, message, gap = task_signals.edition_update(
+            spec.condition, baseline, steps, spec.edition
+        )
+    else:
+        stamp, alert, message, gap = task_signals.evaluate(
+            spec.condition, baseline, steps
+        )
     return "partial" if partial or gap else "done", message, alert, stamp
 
 
@@ -167,7 +174,7 @@ def reconcile():
             (row["id"],),
         )
         try:
-            reports = [research.present(s, c) for s in steps]
+            reports = [research.present(s, c, monitor=True) for s in steps]
             status, message, alert, stamp = outcome(c, row, current, reports)
         except identity.AccessError:
             status, message, alert, stamp = (
@@ -178,9 +185,30 @@ def reconcile():
             )
         now = identity.now()
         observation = research.encode(stamp) if stamp is not None else None
+        recorded = observation
+        if stamp and (
+            any(
+                k in stamp
+                for k in ("newsSeen", "placementSeen", "rkoEvents", "rateSeen")
+            )
+        ):
+            # Keep the full cursor once. The individual additions are already
+            # recorded in the immutable research output of each run.
+            history = dict(stamp)
+            if "rkoEvents" in history:
+                history["rkoEventTotal"] = len(history.pop("rkoEvents"))
+            if "rateSeen" in history:
+                history["rateTotal"] = len(history.pop("rateSeen"))
+            if "newsSeen" in history:
+                history["newsTotal"] = len(history.pop("newsSeen"))
+            if "placementSeen" in history:
+                history["placementTotals"] = {
+                    k: len(v) for k, v in history.pop("placementSeen").items()
+                }
+            recorded = research.encode(history)
         c.run(
             """UPDATE assignment_runs SET status=?,finished=?,message=?,alert=?,observation=? WHERE id=?""",
-            (status, now, message, int(alert), observation, row["id"]),
+            (status, now, message, int(alert), recorded, row["id"]),
         )
         if current["version"] == row["version"]:
             state = "completed" if current["status"] == "running" else current["status"]

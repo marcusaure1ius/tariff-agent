@@ -180,7 +180,30 @@ def enrich(bank, pages, rows, plan="", ocr=None, profile=None):
         for lines in groups.values()
         for i, (loc, text) in enumerate(lines)
     }
-    packed = set()
+    section_rows = []
+    if bank in ("vtb", "uralsib"):
+        from .verification import WORKBOOKS
+
+        section_rows = list(WORKBOOKS[bank].packages(pages, profile))
+        if section_rows:
+            covered = {x["loc"] for x in section_rows}
+            rows[:] = [r for r in rows if r["loc"] not in covered]
+    if bank == "raif":
+        from .city_packages import packages as city_rates
+
+        section_rows = list(city_rates(pages, profile))
+        if section_rows:
+            # The older extractor knew only Moscow and put it in the plan name.
+            rows[:] = [
+                r
+                for r in rows
+                if not (
+                    r.get("loc") == "Стр. 5"
+                    and r.get("service") == "monthly"
+                    and r.get("plan", "").endswith(" · Москва")
+                )
+            ]
+    packed = {r["loc"] for r in section_rows if r.get("cell")}
     if bank == "bspb":
         from .workbook import packages
 
@@ -224,7 +247,7 @@ def enrich(bank, pages, rows, plan="", ocr=None, profile=None):
         item
         for row in rows
         for item in regions.expand(row, hints.get("region", []), profile)
-    ]
+    ] + section_rows
 
 
 def evidence_text(row):

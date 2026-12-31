@@ -78,3 +78,46 @@ def test_fail_closed(client, monkeypatch):
     monkeypatch.delenv("RADAR_HASH")
     assert signin(client).status_code == 401
     assert client.get("/api/overview").status_code == 401
+
+
+@pytest.mark.parametrize(
+    "path,kind,allow",
+    [
+        ("/assets/controls-deaBEg_-.js", "text/javascript", True),
+        ("/assets/ui-cdZ_x0_w.js", "application/javascript", True),
+        ("/login/assets/index-N-aR_C04.css", "text/css", True),
+        ("/assets/hello.js", "text/javascript", False),
+        ("/assets/ui-12345678.js", "application/json", False),
+        ("/assets/index-12345678.js.html", "text/javascript", False),
+        ("/assets/ui-12345678.js", "text/css", False),
+        ("/api/file/index-12345678.js", "text/javascript", False),
+        ("/assets/sub/index-12345678.js", "text/javascript", False),
+        ("/login/", "text/html", False),
+        ("/", "text/html", False),
+    ],
+)
+def test_private_bundle_cache(path, kind, allow):
+    for method, status, cookie in (
+        ("GET", 200, False),
+        ("HEAD", 200, False),
+        ("POST", 200, False),
+        ("GET", 200, True),
+        ("GET", 401, False),
+        ("GET", 404, False),
+        ("GET", 206, False),
+    ):
+        response = main.Response(
+            status_code=status, media_type=kind, headers={"Vary": "Accept-Encoding"}
+        )
+        if cookie:
+            response.set_cookie("session", "changed")
+        main.browser_cache(response, method, path)
+        eligible = allow and method != "POST" and status == 200 and not cookie
+        if eligible:
+            assert (
+                response.headers["cache-control"] == "private, max-age=86400, immutable"
+            )
+            assert response.headers["vary"] == "Accept-Encoding, Cookie"
+        else:
+            assert response.headers["cache-control"] == "private, no-store"
+            assert response.headers["vary"] == "Accept-Encoding"

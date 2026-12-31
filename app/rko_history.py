@@ -3,16 +3,19 @@
 from collections import defaultdict
 from datetime import date
 
-from . import fingerprints, observations, profiles, regions, scenarios, sources
+from . import (
+    fingerprints,
+    observations,
+    ozon_terms,
+    profiles,
+    regions,
+    scenarios,
+    sources,
+    territories,
+    vtb_portfolio,
+)
 
-# Raiffeisen's audited I.1 geography is specific to this edition and section.
-RAIF = (
-    "Москва|Архангельское|Балашиха|Барвиха|Белая Дача|Быково|Видное|Дзержинский|"
-    "Долгопрудный|Домодедово|Железнодорожный|Жуковка|Жуковский|Зеленоград|Королёв|"
-    "Красногорск|Котельники|Красково|Люберцы|Малаховка|Мытищи|Немчиновка|Одинцово|"
-    "Подольск|Путилково|Реутов|Сходня|Томилино|Удельная|Химки|Шереметьево|Щелково|"
-    "Юбилейный|Санкт-Петербург"
-).split("|")
+RAIF = territories.RAIF
 CALENDAR = "rko_days"
 OFFERS = "rko_offers"
 BUILTINS = {p["id"]: p["profile"] for p in profiles.presets()}
@@ -33,15 +36,19 @@ def reference(doc):
     if chosen and doc.get("region") and regions.canonical(chosen) != area:
         area = regions.canonical(chosen) if area == regions.NATIONAL else ""
     areas = RAIF if raif else [area] if area else []
+    reissue = doc["bank"] == "ozon" and doc["hash"] == ozon_terms.DOCUMENT[0]
     return dict(
         id=doc["id"],
+        source=doc.get("url", ""),
         hash=doc["hash"],
         title=doc["title"][:240],
         areas=areas,
         scopeNote="Раздел I.1, стр. 5. Договоры с 6 апреля 2022 года, для указанных в разделе городов."
         if raif
         else "",
-        issue=(
+        issue=ozon_terms.PUBLISHED.isoformat()
+        if reissue
+        else (
             "2026-12-11" if doc["hash"] == scenarios.EDITIONS["SP377"] else "2026-11-13"
         )
         if doc["hash"] in {scenarios.EDITIONS[k] for k in scenarios.ALFA}
@@ -49,7 +56,7 @@ def reference(doc):
         received=doc["date"],
         start=iso(doc.get("start")) or ("2026-11-01" if raif else ""),
         end=iso(doc.get("end")),
-        locs=["Стр. 1"] if raif or doc["bank"] == "alfa" else [],
+        locs=["Стр. 1"] if raif or reissue or doc["bank"] == "alfa" else [],
     )
 
 
@@ -87,6 +94,7 @@ class Capture:
         self.day = stamp[:10]
         self.stamp = stamp
         self.state = state
+        self.schedule = vtb_portfolio.Schedule(state, self.day)
         self.docs = {
             d["id"]: d
             for d in state["docs"]
@@ -126,6 +134,13 @@ class Capture:
             if doc_id not in references:
                 proof = self.proofs[doc_id]
                 references[doc_id] = dict(proof, locs=proof["locs"].copy())
+            if rule := row.get("registration"):
+                references[doc_id].update(
+                    areas=vtb_portfolio.registration_scope(rule),
+                    start=rule["start"],
+                    scopeNote=rule["zone"]
+                    + ". Расчёт по адресу регистрации и обслуживания.",
+                )
             refs = references[doc_id]["locs"]
             if e["loc"] not in refs:
                 refs.append(e["loc"])
@@ -143,9 +158,12 @@ class Capture:
             access=row["access"],
             limits=row["limits"].copy(),
             estimate=row.get("estimate", False),
+            **({"missingFee": row["missingFee"]} if row.get("missingFee") else {}),
             evidence=list(references.values()),
             note=row["note"],
         )
+        if rule := row.get("registration"):
+            item["registration"] = rule.copy()
         key = fingerprints.digest(item)
         self.prices[key] = item
         self.rows[profile].append(key)
@@ -154,6 +172,18 @@ class Capture:
         days = self.state.setdefault(CALENDAR, {})
         if days.get(self.day, {}).get("observed", "") > self.stamp:
             return
+        gaps = {}
+        if published := self.schedule.publication:
+            doc, start, packages = published
+            for key, profile in BUILTINS.items():
+                if profile["person"] > 150000:
+                    gaps[key] = {"vtb": vtb_portfolio.ABOVE}
+                    self.inputs[key] = profile.copy()
+                    continue
+                for package in packages:
+                    row = vtb_portfolio.quote(profile, doc, start, package)
+                    if row:
+                        self.collect(dict(id=key, profile=profile), row)
         archive = self.state.setdefault(OFFERS, {})
         archive.update(self.prices)
         old = days.get(self.day)
@@ -164,6 +194,8 @@ class Capture:
             warnings=self.warnings,
             local=local_terms(self.state, self.day),
         )
+        if gaps:
+            days[self.day]["issues"] = gaps
         if old:
             candidates = {key for row in old["refs"].values() for key in row}
             for day in days.values():
@@ -180,8 +212,11 @@ def record(state, stamp):
     capture = Capture(state, stamp)
     for preset in profiles.presets():
         p = profiles.Profile(**preset["profile"])
-        for row in profiles.compare(state, p, as_of=stamp[:10]):
-            capture.collect(preset, row)
+        for row in profiles.observed(
+            state, p, as_of=stamp[:10], schedule=capture.schedule
+        ):
+            if not row.get("registration"):
+                capture.collect(preset, row)
     capture.finish()
 
 
@@ -197,6 +232,8 @@ def scope(row, record, region, day):
         if not doc["areas"]:
             return "В сборнике не подтверждён регион"
         if region not in doc["areas"] and regions.NATIONAL not in doc["areas"]:
+            if row.get("registration"):
+                return "Другая зона регистрации. Нужен подтверждённый адрес регистрации в регионе сравнения"
             return "Сборник относится к другому региону"
         if not doc["start"]:
             return "Дата вступления в силу не подтверждена"

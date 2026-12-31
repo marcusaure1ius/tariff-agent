@@ -37,6 +37,8 @@ services:
     cpus: 0.35
     command: [postgres, -c, shared_buffers=48MB, -c, work_mem=2MB, -c, max_connections=32]
     environment:
+      MALLOC_MMAP_THRESHOLD_: "4194304"
+      MALLOC_TRIM_THRESHOLD_: "4194304"
       POSTGRES_USER: radar_test
       POSTGRES_DB: radar_test
       POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:?test password required}
@@ -71,6 +73,9 @@ services:
     environment:
       <<: *core
       MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+      MALLOC_TRIM_THRESHOLD_: "131072"
+      RADAR_DB_POOL_SIZE: "8"
       RADAR_HOST: radar-test.aimolniya.ru
       RADAR_ACCESS: ${TEST_ACCESS:-legacy}
       RADAR_VAULT_KEY: ${TEST_VAULT_KEY:-}

@@ -7,7 +7,7 @@ from decimal import Decimal
 from urllib.parse import urldefrag, urlsplit
 
 from . import fingerprints as fp
-from . import observations, regions, terms
+from . import observations, progressive_changes, regions, terms
 from .sources import placement_only
 
 KIND = {"upload": 0, "page": 1, "book": 2}
@@ -51,8 +51,9 @@ def groups(state, only=None, *, warnings=False):
     for order, doc in enumerate(reversed(state["docs"])):
         if doc.get("duplicateOf") or (only and doc["bank"] != only[0]):
             continue
-        if not (kind := source_type(doc)):
-            continue
+        # A folder may have thousands of candidates but few comparable rows.
+        # Classify the source only once there is an approved fact in scope.
+        kind = None
         warning = None
         checked = False
         for r in doc["rows"]:
@@ -61,6 +62,10 @@ def groups(state, only=None, *, warnings=False):
             key = scope(doc["bank"], r)
             if only and key != only:
                 continue
+            if kind is None:
+                kind = source_type(doc)
+                if not kind:
+                    break
             if warnings and not checked:
                 warning = observations.document_warning(state, doc)
                 checked = True
@@ -166,7 +171,7 @@ def decide(facts, day, decisions=None):
     top = levels[0]
     best = top[0]
     ruling = None
-    if len({(fp.rule(f), f.get("end")) for f in top}) > 1:
+    if len(top) > 1 and len({(fp.rule(f), f.get("end")) for f in top}) > 1:
         question = fp.digest(
             [
                 "conflict-v1",
@@ -231,8 +236,10 @@ def transition(old, row, day):
     timestamp = max(
         old.get("verified") or old["observed"], row.get("verified") or row["observed"]
     )
+    edits = progressive_changes.changes(old, row)
     return dict(
         row,
+        **({"bandChanges": edits} if edits else {}),
         eventKey=fp.digest(["transition-v1", key, day, fp.rule(old), fp.rule(row)]),
         date=timestamp,
         start=day,
@@ -379,7 +386,10 @@ def notify(s, changes):
     ]
     index = {n.get("id"): n for n in notes}
     for change in changes:
-        if not noteworthy(change["before"], change["amount"]):
+        bands = change.get("bandChanges", [])
+        if not noteworthy(change["before"], change["amount"]) and not any(
+            noteworthy(band["before"], band["after"]) for band in bands
+        ):
             continue
         change["attention"] = True
         if examples := portrait_impact(change):
@@ -387,6 +397,15 @@ def notify(s, changes):
         change["impact"] = (
             "Для оценки влияния на место банка нужны сопоставимые условия других банков и данные по операциям выбранного портрета."
         )
+        summary = (
+            progressive_changes.describe(bands)
+            if bands
+            else f"{change['before']} → {change['amount']} {change.get('unit', '')}"
+        )
+        if bands:
+            change["impact"] = (
+                "Ставка действует только на часть суммы в своём диапазоне. Проверьте объём переводов с начала месяца."
+            )
         ident = "rate:" + change["eventKey"]
         note = dict(
             id=ident,
@@ -404,7 +423,7 @@ def notify(s, changes):
             row=change["id"],
             source=change.get("source"),
             loc=change.get("loc"),
-            body=f"{change['plan']} · {change['before']} → {change['amount']} {change.get('unit', '')} · с {change['start']}",
+            body=f"{change['plan']} · {summary} · с {change['start']}",
         )
         if ident in index:
             index[ident].update(note)

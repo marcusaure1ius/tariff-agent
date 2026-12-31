@@ -9,20 +9,23 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { Input } from "@alfalab/core-components-input";
-import { api, Btn, useApp, Logo, money, Select } from "./ui";
+import { api, Btn, useApp, Logo, money, Select, External } from "./ui";
 import { Details, preferenceKey, useLoad } from "./Insights";
 import {
   available,
   cause,
   cent,
   choices,
+  comparable,
   compare,
   fit,
   label,
   minimum,
   titleFor,
+  pricingVersion,
 } from "./portraitModel";
 import { Advice, useAdvice } from "./PortraitAdvice";
+import { PriceSources } from "./PriceSources";
 import { Simulation, Timeline } from "./PortraitLab";
 
 const bands = {
@@ -75,7 +78,6 @@ function Summary({ results, onPick, mode, data, query, simulate }) {
             <div className="briefMeta">
               <Logo bank={best.bank} />
               {bankName(best.bank)} · {titleFor(p)}
-              {best.estimate && " · предварительно"}
             </div>
             <h3>
               {gap === 0
@@ -212,7 +214,7 @@ function SaveForm({ profile, onSaved, close }) {
   );
 }
 
-function Matrix({ results, banks, current, choose, view }) {
+function Matrix({ results, banks, current, choose, view, vtb }) {
   const { bankName } = useApp();
   return (
     <div className="scroll portraitScroll">
@@ -275,7 +277,31 @@ function Matrix({ results, banks, current, choose, view }) {
               </td>
               {banks.map((k) => {
                 const r = offers[k];
-                const diff = alfa && r ? cent(r.total - alfa.total) : null;
+                const diff =
+                  comparable(alfa) && comparable(r)
+                    ? cent(r.total - alfa.total)
+                    : null;
+                const reason =
+                  k === "vtb" && (vtb?.note || vtb?.missing?.[p.id]);
+                if (!r && reason)
+                  return (
+                    <td key={k} data-title={bankName(k)}>
+                      <details
+                        className="portraitGap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <summary>Нет расчёта</summary>
+                        <small>
+                          {reason}{" "}
+                          {vtb?.document && (
+                            <External href={vtb.document.url}>
+                              Сборник ВТБ
+                            </External>
+                          )}
+                        </small>
+                      </details>
+                    </td>
+                  );
                 if (!r)
                   return (
                     <td
@@ -317,11 +343,15 @@ function Matrix({ results, banks, current, choose, view }) {
                       }}
                     >
                       <b>
-                        {view === "cost" || !delta ? money(r.total) : delta}
+                        {r.estimate && view !== "cost"
+                          ? "—"
+                          : view === "cost" || !delta
+                            ? money(r.total)
+                            : delta}
                       </b>
                       <small>
                         {label(r)}
-                        {r.estimate && <small>Предварительно</small>}
+                        {r.estimate && <small>Оценка вне рейтинга</small>}
                       </small>
                     </button>
                   </td>
@@ -360,17 +390,7 @@ export function Profiles() {
   const [version, refresh] = useState(0);
   const [data, error] = useLoad(
     "profiles",
-    [
-      db.today,
-      db.digest.created,
-      version,
-      ...db.docs
-        .filter((d) => d.active)
-        .map(
-          (d) =>
-            d.id + ":" + d.rows.filter((r) => r.status === "rejected").length,
-        ),
-    ].join(","),
+    [db.digest.created, version, pricingVersion(db)].join(","),
   );
   const [prefs] = useState(() =>
     JSON.parse(settingsStore.getItem(preferenceKey) || "{}"),
@@ -413,6 +433,10 @@ export function Profiles() {
   }, [data, id]);
   if (!data)
     return <section className="card">{error || "Загружаем портреты…"}</section>;
+  const incomplete = data.prices.find(
+    (r) =>
+      r.missingFee && (!access || r.access === access || r.access === "all"),
+  );
   const quotes = data.prices.filter((r) => available(r, access));
   const active = Object.keys(db.banks).filter((k) =>
     quotes.some((r) => r.bank === k),
@@ -426,7 +450,8 @@ export function Profiles() {
     ),
   );
   const historical = Object.keys(db.banks).filter(
-    (k) => all.includes(k) || historicBanks.has(k),
+    (k) =>
+      historicBanks.has(k) || quotes.some((r) => r.bank === k && comparable(r)),
   );
   const items = data.presets.filter(
     (x) =>
@@ -435,6 +460,7 @@ export function Profiles() {
       (!mine || x.name),
   );
   const current = items.find((p) => p.id === id) || items[0];
+  const vtbGap = data.vtb?.missing?.[current?.id];
   const plans = (k) => choices(quotes.filter((r) => r.bank === k).map(label));
   const a = plans("alfa")[base] ? base : mode,
     b = plans(selectedBank)[rival] ? rival : mode;
@@ -447,6 +473,9 @@ export function Profiles() {
   const results = items.map((p) =>
     compare(p, quotes, banks, access, mode, { alfa: a, [selectedBank]: b }),
   );
+  const sberEstimate =
+    results.find((r) => r.offers.sber?.estimate && r.p.id === current?.id) ||
+    results.find((r) => r.offers.sber?.estimate);
   const choose = (p, k, scroll = false) => {
     setId(p.id);
     save(null);
@@ -538,12 +567,32 @@ export function Profiles() {
   return (
     <div className="portraitPage">
       {nav}
-      {tab !== "matrix" && data.prices.some((r) => r.estimate) && (
+      <PriceSources rows={data.excludedSources} />
+      {incomplete && (
         <p className="productHint">
-          Сбер · стоимость портретов со снятием наличных предварительная.
-          Комиссия взята из уведомления банка.
+          Пакет «{incomplete.plan}» исключён из сравнения.{" "}
+          {incomplete.missingFee}{" "}
+          {incomplete.docs?.[0] && (
+            <External
+              href={
+                "/api/file/" +
+                encodeURIComponent(incomplete.docs[0]) +
+                "#page=15"
+              }
+            >
+              Условия на стр. 15
+            </External>
+          )}
         </p>
       )}
+      {tab !== "matrix" &&
+        data.prices.some((r) => r.bank === "sber" && r.estimate) && (
+          <p className="productHint">
+            Сбер · при снятии наличных или пересечении лимита одной операцией
+            показываем оценку. В динамике и симуляторе учитываем цены с
+            подтверждёнными комиссиями.
+          </p>
+        )}
       {tab === "sim" ? (
         <Simulation seed={seed} data={data} mode={mode} access={access} />
       ) : (
@@ -655,8 +704,17 @@ export function Profiles() {
               />
             ) : (
               <>
+                {access !== "new" && data.vtb?.note && scope !== "pair" && (
+                  <p className="productHint">
+                    {data.vtb.note}{" "}
+                    <button className="link" onClick={() => go("sources")}>
+                      Проверить источники
+                    </button>
+                  </p>
+                )}
                 <Matrix
                   results={results}
+                  vtb={access === "new" ? null : data.vtb}
                   banks={banks}
                   current={current}
                   choose={choose}
@@ -676,13 +734,17 @@ export function Profiles() {
                     </button>
                   )}
                 </p>
-                {results.some(({ offers }) => offers.sber?.estimate) && (
+                {sberEstimate && (
                   <p className="productHint">
-                    Сбер участвует в рейтинге с предварительной оценкой.
-                    Комиссию за снятие взяли из уведомления банка.{" "}
+                    Сбер ·{" "}
+                    {sberEstimate.offers.sber.cashNotice &&
+                      "комиссия за снятие взята из уведомления банка. "}
+                    {sberEstimate.offers.sber.transferReview &&
+                      "Нужно уточнить комиссию за перевод, который пересёк лимит. "}
+                    Оценка не влияет на место Альфы.{" "}
                     <button
                       className="link"
-                      onClick={() => choose(current, "sber", true)}
+                      onClick={() => choose(sberEstimate.p, "sber", true)}
                     >
                       Посмотреть расчёт
                     </button>
@@ -722,12 +784,15 @@ export function Profiles() {
                   <p>
                     Москва, активный месяц без промо. ИП переводит себе внутри
                     банка, другим физлицам — по реквизитам в другой банк. Для
-                    снятия выбран банкомат своего банка. У Райффайзенбанка
-                    учитываем дневной лимит карты «Мир». По типу клиента
-                    исключаем пакеты с известными ограничениями. Для «Ноль за
-                    обслуживание» нужно проверить выручку до 350 млн ₽ и другие
-                    требования. Для остальных пакетов доступность подключения
-                    требует проверки. Прочерк означает, что полного расчёта нет.
+                    снятия выбран банкомат своего банка. Для ВТБ предполагаем
+                    регистрацию в Москве и действующий пакет. Плата за одну
+                    физическую карту входит в стоимость снятия. У
+                    Райффайзенбанка учитываем дневной лимит карты «Мир». По типу
+                    клиента исключаем пакеты с известными ограничениями. Для
+                    «Ноль за обслуживание» нужно проверить выручку до 350 млн ₽
+                    и другие требования. Для остальных пакетов доступность
+                    подключения требует проверки. Прочерк означает, что полного
+                    расчёта нет.
                   </p>
                 </details>
               </>
@@ -737,6 +802,14 @@ export function Profiles() {
             <>
               <div className="card pairPanel">
                 <h2>Разбор портрета · {titleFor(current)}</h2>
+                {access !== "new" && selectedBank === "vtb" && vtbGap && (
+                  <p className="productHint">
+                    {vtbGap}{" "}
+                    <External href={data.vtb.document.url}>
+                      Сборник ВТБ
+                    </External>
+                  </p>
+                )}
                 <div className="pair">
                   <div>
                     <Logo bank="alfa" />

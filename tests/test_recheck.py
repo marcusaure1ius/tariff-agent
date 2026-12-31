@@ -145,3 +145,30 @@ def test_same_blob_two_region_tables_keep_their_own_citations():
     assert a["hash"] == b["hash"] and a["textKey"] != b["textKey"]
     assert store.pages(a) == {"Таблица 2": "body"}
     assert store.pages(b) == {"Таблица 1": "body"}
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_native_date_can_be_recovered_without_redating_a_decision(
+    monkeypatch, rejected
+):
+    d = legacy(monkeypatch, rejected=rejected)
+    with store.LOCK:
+        state = store.load()
+        doc = state["docs"][0]
+        doc["start"] = ""
+        doc["rows"][0]["start"] = ""
+        store.commit(state)
+    preview = recheck.run()
+    assert preview.get("dates", 0) == int(not rejected)
+    assert not store.load()["docs"][0]["start"]
+    recheck.run(True)
+    stored = store.load()["docs"][0]
+    assert stored["id"] == d["id"]
+    if rejected:
+        assert not stored["start"]
+        assert stored["rows"][0]["status"] == "rejected"
+        assert not stored["rows"][0]["start"]
+    else:
+        assert stored["start"] == "2027-01-01"
+        assert stored["rows"][0]["approved"]
+        assert stored["rows"][0]["proof"]["effective"]["loc"]

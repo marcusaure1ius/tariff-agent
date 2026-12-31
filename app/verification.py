@@ -7,11 +7,21 @@ from urllib.parse import urlsplit
 
 from openpyxl.utils import column_index_from_string
 
+from . import (
+    city_packages,
+    package_fees,
+    reading,
+    regions,
+    resolution,
+    terms,
+    ural_packages,
+    vtb_packages,
+)
 from . import fingerprints as fp
-from . import reading, regions, resolution, terms
 from .collect import trusted
 from .sources import EXTRA, canonical, inventory, registry
 
+WORKBOOKS = {"vtb": vtb_packages, "uralsib": ural_packages}
 VERSION = "proof-1"
 REVIEW = "Нужна проверка условий"
 MISSING = "Уточнить область действия"
@@ -228,7 +238,11 @@ def applicability(row, d, pages):
             )
             if row["segment"] == expected:
                 supported.add("segment")
-    if row.get("cell") and d["bank"] == "bspb" and row["service"] == "person":
+    if (
+        row.get("cell")
+        and d["bank"] == "bspb"
+        and (row["service"] == "person" or package_fees.verified(row, d, pages))
+    ):
         supported.update({"segment", "plan"})
     if profile.get("region") and region != regions.canonical(profile["region"]):
         return False
@@ -237,20 +251,31 @@ def applicability(row, d, pages):
     return len(supported) == 3
 
 
-def reason(row, d, pages):
+def reason(row, d, pages, *, city_contract=None):
     if d.get("kind") == "docx":
         return "Сверьте оформление, приложения и сноски документа Word"
     if row.get("ocr") or row.get("method") in ("ocr", "vision"):
         return "Сверьте распознанное число со сканом"
     if row.get("needsContext"):
         return row["needsContext"]
-    if row.get("exception") or row.get("footnotes") or row.get("supplements"):
-        return "Уточните, на кого распространяются условия и сноски"
+
+    if row.get("readerRule") == city_packages.METHOD:
+        if city_packages.confirmed(row, city_contract):
+            return ""
+        if row.get("service") == "person":
+            return "Сверьте границы диапазонов и колонку пакета в оригинале PDF"
+        return "Сверьте тарифную зону, колонку пакета и условия оплаты"
     if row.get("tiers") or any(
         row.get(k) is not None
         for k in ("limit", "fixed", "percent", "maximum", "minimum")
     ):
         return "Уточните лимиты и порядок применения диапазонов"
+    if row.get("packagePrice"):
+        if not package_fees.verified(row, d, pages):
+            return "Проверьте колонку пакета и связанные сноски"
+        return "" if applicability(row, d, pages) else MISSING
+    if row.get("exception") or row.get("footnotes") or row.get("supplements"):
+        return "Уточните, на кого распространяются условия и сноски"
     if row.get("note") or row.get("individual") or not applicability(row, d, pages):
         return MISSING
     if not independent(row, pages):
@@ -262,7 +287,19 @@ def approve_verified(state, d, pages, rows=None):
     """Only the processor can attach capture provenance. Do not trust user or LLM flags."""
     from .store import remember
 
-    if not registered(state, d):
+    linked = None
+    workbook = WORKBOOKS.get(d["bank"])
+    if workbook and workbook.BOOK.fullmatch(d.get("url") or ""):
+        linked = workbook.publication(state, d, pages)
+        if not linked:
+            return 0
+        # Older receipts can lack a parent. Only bind an identical revision
+        # found in a later collection, leaving the original receipt intact.
+        parent = linked.get("source") or linked.get("parent")
+        bound = dict(d, capture=dict(d["capture"], parent=parent)) if parent else d
+        if not registered(state, bound):
+            return 0
+    elif not registered(state, d):
         return 0
     header = "\n".join(list(pages.values())[:2])
     matches = [
@@ -271,8 +308,17 @@ def approve_verified(state, d, pages, rows=None):
         if terms.effective(v)
     ]
     day = terms.effective(header)
+    if linked:
+        day = linked.get("day") or terms.effective(linked["quote"])
+        matches = [(linked["loc"], day)]
+        expected = {
+            terms.signature(r): r for r in workbook.packages(pages, d.get("profile"))
+        }
+        if not expected:
+            return 0
     if not day or not matches:
         return 0
+    city_contract = city_packages.contract(d, pages) if d["bank"] == "raif" else None
     pending = defaultdict(list)
     for r in d["rows"]:
         if (
@@ -301,20 +347,28 @@ def approve_verified(state, d, pages, rows=None):
                 )
             continue
         for r in candidates:
-            if issue := reason(r, d, pages):
-                r["checkReason"] = issue
-                continue
-            loc = matches[0][0]
-            date_evidence = next(
-                (
-                    line
-                    for line in pages[loc].splitlines()
-                    if terms.effective(line) == day
-                ),
-                "",
-            )
-            if not date_evidence:
-                continue
+            if linked:
+                if not workbook.confirmed(r, expected):
+                    if r.get("readerRule") == workbook.METHOD:
+                        r["checkReason"] = workbook.PROMPT
+                    continue
+                effective = linked
+            else:
+                if issue := reason(r, d, pages, city_contract=city_contract):
+                    r["checkReason"] = issue
+                    continue
+                loc = matches[0][0]
+                date_evidence = next(
+                    (
+                        line
+                        for line in pages[loc].splitlines()
+                        if terms.effective(line) == day
+                    ),
+                    "",
+                )
+                if not date_evidence:
+                    continue
+                effective = dict(loc=loc, quote=date_evidence[:500])
             r.pop("checkReason", None)
             r["proof"] = dict(
                 version=VERSION,
@@ -327,10 +381,47 @@ def approve_verified(state, d, pages, rows=None):
                     "unit",
                     "rules",
                 ],
-                effective=dict(loc=loc, quote=date_evidence[:500]),
+                effective=effective,
                 digest=d["hash"],
             )
+            if r.get("packagePrice"):
+                r["proof"]["checked"].extend(
+                    ["package_column", "linked_notes", "price_basis"]
+                )
+            if linked:
+                r["proof"]["checked"].extend(workbook.CHECKED)
+            if r.get("readerRule") == city_packages.METHOD:
+                r["proof"]["checked"].extend(["regional_section", "contract_period"])
+                if r["service"] == "person":
+                    r["proof"]["checked"].extend(["pdf_grid", "progressive_bands"])
             remember(state, d, r, True)
             total += 1
             break
     return total
+
+
+def reconcile(state, bank):
+    """The capture processor saves books before it commits the matching index."""
+    from . import store
+
+    reader = WORKBOOKS[bank]
+
+    count = 0
+    for doc in reversed(state["docs"]):
+        if doc.get("bank") != bank or not doc.get("active") or doc.get("referenceOnly"):
+            continue
+        todo = [
+            r
+            for r in doc["rows"]
+            if r.get("readerRule") == reader.METHOD
+            and r.get("status") == "review"
+            and not r.get("approved")
+        ]
+        if not todo:
+            continue
+        try:
+            pages = store.pages(doc)
+        except (OSError, KeyError, ValueError):
+            continue
+        count += approve_verified(state, doc, pages, todo)
+    return count

@@ -184,6 +184,18 @@ def test_run_is_blind_and_rejects_cached_response_wrong_build_and_missing_case()
             q.run(raw, digest, SHA, lambda data: fresh(data) | replace, {})
 
 
+def test_candidate_cannot_reorder_answers_in_a_sealed_batch():
+    corpus = manifest([case("c"), case("a")])
+    pred = q.Predictions(
+        revision=SHA,
+        dataset=DIGEST,
+        nonce=DIGEST,
+        results={"a": q.Result(), "c": q.Result()},
+    )
+    with pytest.raises(ValueError, match="порядок"):
+        q.evaluate(corpus, pred, SHA, DIGEST, DIGEST, {})
+
+
 def test_all_products_pass_simulation_and_one_failure_is_sufficient():
     # In-memory regression only. Never exported or pinned as acceptance evidence.
     cases = []

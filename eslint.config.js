@@ -6,7 +6,12 @@ export default [
   { ignores: ["dist/**", "data/**", ".local/**", ".venv/**", "**/.cache/**"] },
   js.configs.recommended,
   {
-    files: ["src/**/*.{jsx,js}", "planning/*.js"],
+    files: [
+      "src/**/*.{jsx,js}",
+      "tests/*.jsx",
+      "planning/*.js",
+      "qa/review_check.js",
+    ],
     languageOptions: {
       globals: globals.browser,
       parserOptions: { ecmaFeatures: { jsx: true } },

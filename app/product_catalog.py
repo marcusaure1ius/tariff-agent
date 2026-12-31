@@ -7,7 +7,7 @@ from functools import lru_cache
 from urllib.parse import urljoin, urlsplit
 
 from . import store
-from .catalog import listing
+from .catalog import listings
 from .collect import trusted
 from .market_watch import editorial
 from .sources import CATALOGS, registry
@@ -466,19 +466,23 @@ def launch(n):
     )
 
 
-def entries(s, today):
+def entries(s, today, *, listed=None):
     banks = registry(s)
     known = set()
     captured = set()
-    index = {
-        (bank, url.rstrip("/"), family(title)): title
+    # Keep repeated labels and original order. The lookup can still select
+    # the last full caption without rebuilding each URL and family twice.
+    pages = {
+        bank: [(url, title, family(title)) for url, title in indexed_pages(bank)]
         for bank in INDEX
         if today.isoformat() >= INDEX_DATE
-        for url, title in indexed_pages(bank)
     }
-    for p in s["products"]:
-        if not listing(p):
-            continue
+    index = {
+        (bank, url.rstrip("/"), key): title
+        for bank, rows in pages.items()
+        for url, title, key in rows
+    }
+    for p in listings(s, listed):
         bank, url, title = p["bank"], p["url"], p["title"]
         link = (bank, url.rstrip("/"))
         if (
@@ -517,12 +521,11 @@ def entries(s, today):
                 ),
             )
 
-    for bank in INDEX:
-        if bank not in s.get("checks", {}) or today.isoformat() < INDEX_DATE:
+    for bank, rows in pages.items():
+        if bank not in s.get("checks", {}):
             continue
-        for url, title in indexed_pages(bank):
+        for url, title, key in rows:
             link = (bank, url.rstrip("/"))
-            key = family(title)
             if link in known or not key:
                 continue
             if (*link, key) not in captured:
@@ -571,9 +574,9 @@ def entries(s, today):
             )
 
 
-def matrix(s, today):
+def matrix(s, today, *, listed=None):
     grouped = defaultdict(lambda: defaultdict(list))
-    for key, p in entries(s, today):
+    for key, p in entries(s, today, listed=listed):
         grouped[key][p["bank"]].append(p)
     rows = []
     for key in DISPLAY_ORDER:

@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE / "board.json"
 CACHE = HERE / ".cache" / "github.json"
 STATES = ("todo", "ready", "doing", "review", "done")
+LOCAL_SECTIONS = ("technical", "monitoring", "deployment", "reviews", "stageSpace")
 
 
 def now():
@@ -103,6 +104,26 @@ def current():
     validate(d)
     d["github"] = read(CACHE) if CACHE.exists() else {}
     return d
+
+
+def technical_state(snapshot):
+    local_state("technical", snapshot)
+
+
+def local_state(name, snapshot):
+    if name not in LOCAL_SECTIONS:
+        raise ValueError("Неизвестный раздел доски")
+    # Stored alongside the local GitHub snapshot. No test logs or credentials
+    # are included. The read-only HTTP server needs no repository access.
+    import fcntl
+
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    with CACHE.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cached = read(CACHE) if CACHE.exists() else {}
+        cached[name] = snapshot
+        write(CACHE, cached)
+        render()
 
 
 def html(d):

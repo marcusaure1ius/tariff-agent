@@ -4,6 +4,7 @@ import re
 
 from openpyxl.utils import get_column_letter
 
+from . import package_fees
 from .reading import FEE, scalar
 
 MARKS = re.compile(r"\((\d{1,3})\)")
@@ -41,6 +42,11 @@ def packages(pages, notes):
         ):
             service = "opening"
             typ, period, unit, segment = "Стандарт", "открытие", "₽", ""
+        elif cells[0] == "1.1.9.09.61" and name.startswith(
+            "SMS – информирование о счетах"
+        ):
+            service = "notifications"
+            typ, period, unit, segment = "Стандарт", "месяц", "₽/мес.", ""
         elif (
             name.casefold()
             == "переводы со счета коммерческой корпоративной организации на счета физических лиц"
@@ -60,6 +66,10 @@ def packages(pages, notes):
                 continue
             cell = cells[i].strip()
             value = MARKS.sub("", cell).strip()
+            if service == "monthly" and cell.endswith(", (33)"):
+                value = value.removesuffix(",").strip()
+            if service == "notifications":
+                value = value.removesuffix(" в месяц")
             if value.casefold() == "бесплатно":
                 amount = 0
             elif service == "person" and (
@@ -108,5 +118,6 @@ def packages(pages, notes):
                     )
             if row.get("footnotes"):
                 row["exception"] = "\n".join(x["quote"] for x in row["footnotes"])
+            package_fees.annotate(row, pages)
             output.append(row)
     return output

@@ -6,6 +6,7 @@ from .source_map import (
     BUSINESS_NEWS,
     EXPANSION,
     NEWSROOMS,
+    OZON_BOOK,
     PLACEMENT_FILES,
     PLACEMENT_PAGES,
     PLACEMENTS,
@@ -63,7 +64,7 @@ DIRECT = {
     "sber": "https://www.sberbank.ru/common/img/uploaded/mmb/tariffs/package.pdf",
     "delo": "https://delo.ru/documents/tariffs_officialy.pdf",
     "tbank": "https://cdn.tbank.ru/static/documents/business-tariffs-all.pdf",
-    "ozon": "https://finance.ozon.ru/documents/businesstariffs",
+    "ozon": OZON_BOOK,
     "raif": "https://www.raiffeisen.ru/static/common/business/tariff_book.pdf",
 }
 EXTRA = {"alfa": ["alfabank.st"], "ozon": ["ozon.ru", "ozone.ru"]}
@@ -184,7 +185,8 @@ COLLECTIONS.update(
         "https://uralsib.ru/api/directory-engine/files/rates/102-661_1_pdvo7qc3.xlsx": "Тарифы РКО ЮЛ и ИП с 30.11.2026"
     },
     fora={
-        "https://www.forabank.ru/user-upload/rko-fayly/tarif-fora-vse-vklyucheno.pdf": "Фора · Всё включено"
+        "https://www.forabank.ru/user-upload/rko-fayly/tarif-fora-vse-vklyucheno.pdf": "Фора · Всё включено",
+        "https://www.forabank.ru/user-upload/rko-fayly/tarif-fora-udachny.pdf": "Фора · Удачный",
     },
     sovcom={"https://sovcombank.ru/document/17708": "Тарифный план Базовый"},
 )
@@ -228,6 +230,9 @@ def _placement_map(bank):
         result.setdefault(canonical(url), []).extend(products)
     for url, (_, products) in PLACEMENT_FILES.get(bank, {}).items():
         result.setdefault(canonical(url), []).extend(products)
+    if bank == "alfa":
+        for url in COLLECTIONS[bank]:
+            result.setdefault(canonical(url), []).extend(("tax", "savings"))
     return {key: tuple(dict.fromkeys(value)) for key, value in result.items()}
 
 
@@ -237,6 +242,16 @@ def placement_topics(bank, url):
     return _placement_map(bank).get(canonical(url), ())
 
 
+def shared_rko(bank, url):
+    """General tariff indexes and multi-product books still feed RKO."""
+    key = canonical(url)
+    if bank == "ozon" and key == canonical(OZON_BOOK):
+        return True
+    return key == canonical(BOOK_INDEX.get(bank, "")) or (
+        bank == "alfa" and any(key == canonical(u) for u in COLLECTIONS[bank])
+    )
+
+
 def placement_only(doc):
     """Route a known edition or its HTML tables away from the RKO parser.
 
@@ -244,10 +259,7 @@ def placement_only(doc):
     tariff index may serve both RKO and deposits.
     """
     bank, url = doc.get("bank"), doc.get("url")
-    return bool(
-        placement_topics(bank, url)
-        and canonical(url) != canonical(BOOK_INDEX.get(bank, ""))
-    )
+    return bool(placement_topics(bank, url) and not shared_rko(bank, url))
 
 
 def inventory(state, bank):

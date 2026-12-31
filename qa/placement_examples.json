@@ -1,0 +1,156 @@
+[
+  {
+    "at": "2026-12-29T18:59:29+03:00",
+    "bank": "sber",
+    "kind": "page",
+    "sha256": "5268780b1c522054a20aeba69975eddc666c6e1b8f11729004d078b59f5b05d6",
+    "url": "https://www.sberbank.ru/ru/s_m_business/deposits/moneybox"
+  },
+  {
+    "at": "2026-12-29T18:59:39+03:00",
+    "bank": "raif",
+    "kind": "page",
+    "sha256": "b95b67d56b65fd03297c7546f45d8a245b3adde1d29dd9f6225f745001739346",
+    "url": "https://www.raiffeisen.ru/business/dist/piggy-bank/"
+  },
+  {
+    "at": "2026-12-29T18:59:47+03:00",
+    "bank": "bspb",
+    "kind": "page",
+    "sha256": "82fa1cd48674f21d9fa01ef33bd105994452f6d57930a2d2d45cc770d824e81d",
+    "url": "https://www.bspb.ru/business/settlement-service/tariffs"
+  },
+  {
+    "at": "2026-12-29T21:06:54+03:00",
+    "bank": "tbank",
+    "kind": "page",
+    "sha256": "c59c64889cccc38ae9ab65a8e24e4c21914672bd2f4e4795105d16fb74dea1be",
+    "url": "https://www.tbank.ru/business/cashbox/"
+  },
+  {
+    "at": "2026-12-29T21:46:26+03:00",
+    "bank": "bspb",
+    "kind": "page",
+    "sha256": "d65d67f03c2a145c9ccaf962708191924d9e28b3fb5a12cc6855520173e1f6f9",
+    "url": "https://www.bspb.ru/business/settlement-service/kopilka"
+  },
+  {
+    "at": "2026-12-29T21:47:39+03:00",
+    "bank": "sber",
+    "kind": "book",
+    "sha256": "36d2fccf489655a5ef297ec1f526cb5618e53a2ff206f7fb5ff29736e4867f0d",
+    "url": "https://www.sberbank.ru/common/img/uploaded/legal/docs/assets/usloviya-depozita-do-vostrebovaniya-kopilka.pdf"
+  },
+  {
+    "at": "2026-12-29T21:47:40+03:00",
+    "bank": "tbank",
+    "kind": "book",
+    "sha256": "19b22add5daa27f734733c856e39bb71ab59d34348fe2c6e849dba908e95b72a",
+    "url": "https://cdn.tbank.ru/static/documents/business-tariff-deposit-overnight.pdf"
+  },
+  {
+    "at": "2026-12-29T21:47:40+03:00",
+    "bank": "tbank",
+    "kind": "book",
+    "sha256": "40eea26f39b8fe385c98d31f5255940bbe30a471299c296be27cc35b267f1b16",
+    "url": "https://cdn.tbank.ru/static/documents/business-tariff-deposit.pdf"
+  },
+  {
+    "at": "2026-12-29T21:47:40+03:00",
+    "bank": "ubrr",
+    "kind": "page",
+    "sha256": "697abba0943e78c39eb00cfd901bd69ae9d33fb76ba7a9e70e315ef80065eee6",
+    "url": "https://www.ubrr.ru/dlya-biznesa/rasschetno-kassovoe-obsluzhivanie/nachislenie-procentov-na-ostatki-na-schetah"
+  },
+  {
+    "at": "2026-12-29T21:47:44+03:00",
+    "bank": "wb",
+    "kind": "book",
+    "sha256": "49aa2c93bdfc3e69103466b896f9763a51fda04d60bad2355e36454ccb9023f3",
+    "url": "https://wb-bank.ru/documents/product-percent-rates-for-business-deposits-30-12-2026.pdf"
+  },
+  {
+    "at": "2026-12-29T21:47:44+03:00",
+    "bank": "wb",
+    "kind": "book",
+    "sha256": "55ddc5ff9668e58308e34233badbc489b12bd3e7cac19a8e1d4bcfa997d8ee33",
+    "url": "https://wb-bank.ru/documents/product-percent-rates-for-business-deposits.pdf"
+  },
+  {
+    "at": "2026-12-29T21:47:45+03:00",
+    "bank": "wb",
+    "kind": "book",
+    "sha256": "ca0d1ed39be0d66ca0ecb48b163c0e2459cf0ada65eb55d3cdb088fa2a3691a6",
+    "url": "https://wb-bank.ru/documents/deposit-overnight.pdf"
+  },
+  {
+    "at": "2026-12-29T21:47:45+03:00",
+    "bank": "wb",
+    "kind": "book",
+    "sha256": "e1a317d7ed92cf5cc5a81baa53ede35530f4535a51327e22d93b2b179b610d9e",
+    "url": "https://wb-bank.ru/documents/deposit-classic.pdf"
+  },
+  {
+    "at": "2026-12-29T21:48:56+03:00",
+    "bank": "bspb",
+    "kind": "book",
+    "sha256": "22be90d32d86892b4202526516b65d973d767cc8349ab16d500354b1bd8a70f0",
+    "url": "https://s3.ru-msk.k2.cloud/bucket-cms-prod/Usloviya_okazaniya_uslugi_Nalogovaya_kopilka_eb7063e584.pdf"
+  },
+  {
+    "at": "2026-12-29T23:42:38+03:00",
+    "bank": "modul",
+    "kind": "page",
+    "sha256": "8efa4834180acd2eefcfda77b8a28512e1beb02b09687aa8690c64c8093d0fa7",
+    "url": "https://sup.modulbank.ru/deposit"
+  },
+  {
+    "at": "2026-12-30T03:58:02+03:00",
+    "bank": "ubrr",
+    "kind": "book",
+    "sha256": "9f37b3f068f7b743205e970e99972ce3ec29eac16fcc240a390966cf04fa892f",
+    "url": "https://www.ubrr.ru/sites/default/files/ds_k_dbs_ezhednevn.pdf"
+  },
+  {
+    "at": "2026-12-30T03:58:03+03:00",
+    "bank": "ubrr",
+    "kind": "book",
+    "sha256": "27d5a18763ea9852aeee49a2fdb4b766d42003967c966d2ccbf4d24a712a83ae",
+    "url": "https://www.ubrr.ru/sites/default/files/ds_k_dkbo_ezhednevn_.pdf"
+  },
+  {
+    "at": "2026-12-30T05:02:12+03:00",
+    "bank": "tbank",
+    "kind": "book",
+    "sha256": "e789c838046cfab7fd45ab49c8c5510f3d9ad49b2bc91749ddb4d9ae2d5eb1fd",
+    "url": "https://cdn.tbank.ru/static/documents/43d45d85-75f9-4b72-9e53-e976b765be7f.pdf"
+  },
+  {
+    "at": "2026-12-30T05:02:15+03:00",
+    "bank": "tbank",
+    "kind": "book",
+    "sha256": "be7e09e87d6070631607ac2686ab7d8e9337d43ed97beb786bc550475655fe6c",
+    "url": "https://cdn.tbank.ru/static/documents/business-tariff-tpd-classic-cny.pdf"
+  },
+  {
+    "at": "2026-12-30T08:00:31+03:00",
+    "bank": "bspb",
+    "kind": "book",
+    "sha256": "2ee9d061b73d1e3ae9eca9f3dcccf2292723ac269c1bf78aea168cd7cd822c02",
+    "url": "https://s3.ru-msk.k2.cloud/bucket-cms-prod/pravila_rko_s_05_11_2026_e64d5bc471.pdf"
+  },
+  {
+    "at": "2026-12-30T16:51:50+03:00",
+    "bank": "delo",
+    "kind": "book",
+    "sha256": "fd56145514dc39efd37e394e610c382de1e4dfd108813d2885b3db77a76a5d53",
+    "url": "https://delo.ru/documents/%D0%A2%D0%B0%D1%80%D0%B8%D1%84%D0%BD%D1%8B%D0%B9_%D1%81%D0%BF%D1%80%D0%B0%D0%B2%D0%BE%D1%87%D0%BD%D0%B8%D0%BA_%D0%9F%D0%90%D0%9E_%D0%91%D0%B0%D0%BD%D0%BA_%D0%A1%D0%B8%D0%BD%D0%B0%D1%80%D0%B0.pdf"
+  },
+  {
+    "at": "2026-12-30T16:54:03+03:00",
+    "bank": "delo",
+    "kind": "book",
+    "sha256": "f79ec4d4a67b18e929262228478972e0433f2581495a5d7af83bcf089c628730",
+    "url": "https://cdn.sinara.ru/files/tarifnyj_spravochnik_01012027.pdf"
+  }
+]

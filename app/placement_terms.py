@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
-from . import observations, placement_data
+from . import bspb_rules, observations, store
 from .operating_days import DAY
 from .savings import Rules, Scale, Tier, flat
 
@@ -60,6 +60,53 @@ class Offer:
     caution: str = ""
     example: bool = False
     conditional: bool = False
+    variant: dict | None = None
+    edition_as_of: date | None = None
+    # Some scenarios combine a dated rate with a service whose start is unknown.
+    # Restrict the calculation window without backdating the undated service.
+    rate_from: date | None = None
+    balance_difference: tuple = ()
+    # The transfer procedure can be dated even when the bank publishes
+    # the rate grid separately, with no effective date for interest.
+    transfer_from: date | None = None
+    rate_seen: date | None = None
+    # Internal lower bound for an undated estimate. It is never an effective
+    # date, a change point or evidence that the contract was in force.
+    estimate_from: date | None = None
+    # When a later source extends a previously usable scenario, retain
+    # the version supported before that extra condition was observed.
+    earlier: "Offer | None" = None
+
+    def for_day(self, day):
+        if self.applies(day):
+            return self
+        if self.earlier and self.estimate_from and day < self.estimate_from:
+            return self.earlier if self.earlier.applies(day) else None
+        return None
+
+    def observed_window(self, now):
+        """Bound undated assumptions by the day their supporting set was complete."""
+        if self.start or self.edition_as_of or self.transfer_from:
+            return self
+        days = []
+        for material in self.sources:
+            # The book separately certifies the effective date of the interest
+            # rate. Only the undated transfer service needs an observation.
+            if self.rate_from and material.kind == "book":
+                continue
+            first = observations.instant(material.first)
+            if first is None or (now is not None and first > now):
+                raise ValueError("Нет подтверждённой даты первого наблюдения")
+            days.append(first.astimezone(store.TZ).date())
+        if self.estimate_from:
+            days.append(self.estimate_from)
+        if not days:
+            raise ValueError("Нет даты наблюдения для предварительной оценки")
+        first_day = max(days)
+        earlier = self.earlier.observed_window(now) if self.earlier else None
+        if earlier and earlier.estimate_from == first_day:
+            earlier = None
+        return replace(self, estimate_from=first_day, earlier=earlier)
 
     @property
     def product(self):
@@ -70,38 +117,76 @@ class Offer:
         return self.code + "-" + "-".join(m.item["hash"][:12] for m in self.sources)
 
     def applies(self, dt):
-        return (not self.start or self.start <= dt) and (not self.end or dt <= self.end)
+        return (
+            (not self.start or self.start <= dt)
+            and (not self.end or dt <= self.end)
+            and (not self.edition_as_of or self.edition_as_of <= dt)
+            and (not self.rate_from or self.rate_from <= dt)
+            and (not self.transfer_from or self.transfer_from <= dt)
+            and (not self.rate_seen or self.rate_seen <= dt)
+            and (not self.estimate_from or self.estimate_from <= dt)
+        )
 
     def quality(self, now):
+        states = {m.reading_status(now) for m in self.sources}
+        if "archive" in states:
+            return (
+                "archive",
+                "Сохранённая редакция. Для текущего сравнения нужна действующая версия.",
+            )
+        if "failed" in states:
+            return (
+                "failed",
+                "При последней проверке источник не удалось прочитать. Сохранён предыдущий документ.",
+            )
+        if any(m.receipt_missing for m in self.sources):
+            return (
+                "waiting",
+                "Адрес открылся, но получение этой редакции файла не подтверждено. Сохранена предыдущая версия.",
+            )
+        if "waiting" in states:
+            return (
+                "waiting",
+                "Проверка источника не завершена или время получения не подтверждено.",
+            )
+        if "stale" in states:
+            return "stale", "Источник не перечитывали сутки или дольше."
         if self.example:
             return (
                 "example",
                 "Пример из описания продукта. Актуальная тарифная шкала не подтверждена.",
             )
-        if not self.start:
+        if self.rate_from and not self.start:
+            return (
+                "undated",
+                f"Ставка действует с {self.rate_from:%d.%m.%Y}. Банк не указал, с какой даты доступны эти условия автопополнения.",
+            )
+        if (
+            not self.start
+            and not self.edition_as_of
+            and not (self.transfer_from or self.rate_seen)
+        ):
             return (
                 "undated",
                 "В документе нет даты начала действия. Нужна сверка редакции.",
             )
-        if any(not m.item["active"] for m in self.sources):
-            return (
-                "archive",
-                "Сохранённая редакция. Для текущего сравнения нужна действующая версия.",
+        if self.transfer_from or self.rate_seen:
+            procedure = (
+                f"Порядок отчислений действует с {self.transfer_from:%d.%m.%Y}."
+                if self.transfer_from
+                else "Начало действия порядка отчислений не установлено."
             )
-        for m in self.sources:
-            visit = m.attempt
-            if visit.get("state") in placement_data.ISSUE:
-                return (
-                    "failed",
-                    "При последней проверке источник не удалось прочитать. Сохранён предыдущий документ.",
-                )
-            if visit.get("state") != "ok" or visit.get("deferredAt"):
-                return (
-                    "waiting",
-                    "Проверка источника не завершена. Доступен расчёт по сохранённым условиям.",
-                )
-            if not visit.get("at") or observations.age(visit["at"], now):
-                return "stale", "Документ проверяли больше суток назад."
+            grid = (
+                f"Шкалу впервые увидели {self.rate_seen:%d.%m.%Y}. Банк не указал дату начала действия ставок. Доход дан для оценки."
+                if self.rate_seen
+                else "На выбранную дату нет подтверждённой шкалы. Можно рассчитать сумму резерва."
+            )
+            return "undated", f"{procedure} {grid}"
+        if not self.start and self.edition_as_of:
+            return (
+                "estimate",
+                f"Справочник по состоянию на {self.edition_as_of:%d.%m.%Y}. Дата вступления в силу не указана. Доход рассчитан для действующего договора.",
+            )
         if self.conditional:
             return (
                 "estimate",
@@ -118,13 +203,21 @@ class Offer:
             title=self.title,
             product=self.product,
             validFrom=self.start,
+            editionAsOf=self.edition_as_of,
             validTo=self.end,
             proof=self.proof,
             description=self.description,
             caution=self.caution,
+            balanceDifference=self.balance_difference,
+            rateFrom=self.rate_from,
+            estimateFrom=self.estimate_from,
+            transferFrom=self.transfer_from,
+            rateSeen=self.rate_seen,
             status=state,
             reason=reason,
             rules=self.rules.model_dump(mode="json"),
+            variant=self.variant,
+            example=self.example,
             verified=state == "verified",
             comparable=state == "verified",
         )
@@ -267,6 +360,11 @@ def sber(m):
 
 
 def bspb(m):
+    # Losing the dated register must not let this reviewed appendix start
+    # earlier than when it was known to apply, or before we first saw it.
+    first = observations.instant(m.item.get("first") or m.item.get("date"))
+    if first is None:
+        raise ValueError("Нет времени получения приложения")
     proof = (
         required(m, r"ежедневно по рабочим дням \(в\s*9:00 местного времени [^\n]+", 2),
         required(m, r"за предыдущий рабочий\s+день, за исключением", 2),
@@ -299,6 +397,7 @@ def bspb(m):
         "В 09:00 по местному времени в рабочий день банк резервирует долю допустимых поступлений предыдущего рабочего дня. При нехватке средств на начало дня перевод пропускается.",
         (m,),
         "Сумму можно вернуть на свой счёт в банке. Исключены собственные переводы, возвраты, наличные, кредитные средства и проценты. Для дохода на минимальный остаток нужна отдельная ставка.",
+        estimate_from=max(bspb_rules.EFFECTIVE, first.astimezone(store.TZ).date()),
     )
 
 
@@ -307,6 +406,13 @@ def bspb_grid(page):
         page,
         r"Процентные ставки на минимальный остаток по счету\s+до 100 000 ₽\s+Не начисляется\s+100 000 [–—-] 500 000 ₽\s+\d{1,2}(?:,\d{1,2})?% годовых\s+500 000 [–—-] 2 000 000 ₽\s+\d{1,2}(?:,\d{1,2})?% годовых\s+от 2 000 000 ₽\s+Не начисляется",
     )
+    if (
+        page.blocks["На сайте банка"].count(
+            "Процентные ставки на минимальный остаток по счету"
+        )
+        != 1
+    ):
+        raise ValueError("Неоднозначная таблица ставок")
     low, high = re.findall(r"(\d{1,2}(?:,\d{1,2})?)% годовых", row["quote"])
     scale = Scale(
         tiers=tuple(
@@ -322,12 +428,19 @@ def bspb_grid(page):
     return row, scale
 
 
-def with_bspb_grid(offer, page):
-    """The terms refer to the public grid. Neither an old page nor an FAQ can supply a missing bracket."""
-    if page.attempt.get("state") != "ok" or page.attempt.get("deferredAt"):
+def with_bspb_grid(offer, page, now):
+    """Join a separately observed rate only to the exact, recently read appendix."""
+    if (
+        page.bank != "bspb"
+        or not page.current_at(bspb_rules.SERVICE, now)
+        or not offer.sources[0].current_at(bspb_rules.APPENDIX, now)
+    ):
         return offer
     row, scale = bspb_grid(page)
     m = offer.sources[0]
+    observed = observations.instant(page.first)
+    if not observed:
+        raise ValueError("Нет даты наблюдения шкалы")
     proof = (
         row,
         required(m, r"фактический минимальный входящий\s+ежедневный остаток", 2),
@@ -358,7 +471,8 @@ def with_bspb_grid(offer, page):
     return replace(
         offer,
         rules=rules,
-        sources=(m, page),
+        sources=offer.sources + (page,),
+        rate_seen=observed.astimezone(store.TZ).date(),
         proof=offer.proof + proof,
         caution=offer.caution.split(" Для дохода")[0]
         + " По минимальному входящему остатку за месяц применяем шкалу сайта. Для сценария считаем выплату на третий рабочий день, а окончание периода — закрытием счёта. За неполный последний месяц при закрытии дохода нет.",
@@ -485,17 +599,63 @@ def modul(m):
     return records
 
 
-def extract(materials):
+def extract(materials, *, now=None):
     """An unrecognized or partially readable edition leaves this product incomplete."""
+    from . import business_balances, business_deposits, delo_balance
+
     offers = []
+    delo_books = []
+    schedules = []
+    pages = []
     wb_docs = []
     tax_pages = []
+    tax_registers = []
+    tax_collections = []
+    moneyboxes = []
+    contracts = []
     wb_rates = []
     issues = []
     for m in materials:
         key = m.item["hash"]
         try:
-            if m.kind == "book" and m.bank == "wb":
+            if (
+                m.bank == "sber"
+                and m.kind == "page"
+                and m.url.rstrip("/") == business_balances.MONEYBOX
+                and m.item["active"]
+            ):
+                moneyboxes.append(m)
+                continue
+            if m.bank == "tbank" and m.url == business_deposits.BUSINESS:
+                if m.item["active"]:
+                    contracts.append(m)
+                continue
+            if m.bank == "delo" and m.kind == "book" and "savings" in m.topics:
+                delo_books.append(m)
+                continue
+            if m.bank == "ubrr" and m.item.get("active") and "savings" in m.topics:
+                if m.kind == "book" and m.url in business_balances.UBRR:
+                    schedules.append(m)
+                elif (
+                    m.kind == "page"
+                    and m.url.rstrip("/") == business_balances.UBRR_SOURCE
+                ):
+                    pages.append(m)
+                continue
+            if (
+                m.kind == "page"
+                and m.bank in business_balances.PAGES
+                and m.url.rstrip("/") == business_balances.PAGES[m.bank]
+            ):
+                offers.append(business_balances.reserve(m))
+                continue
+            if (
+                m.kind == "book"
+                and m.bank == "tbank"
+                and m.url in business_deposits.SHAPES
+            ):
+                offers.extend(business_deposits.extract(m))
+            elif m.kind == "book" and m.bank == "wb":
                 if key in {OVERNIGHT, CLASSIC}:
                     wb_docs.append(m)
                 elif data := wb_rate_sheet(m):
@@ -506,13 +666,13 @@ def extract(materials):
                 offers.append(sber(m))
             elif m.kind == "book" and m.bank == "bspb" and key == BSPB:
                 offers.append(bspb(m))
-            elif (
-                m.kind == "page"
-                and m.bank == "bspb"
-                and "tax" in m.topics
-                and m.item["active"]
-            ):
-                tax_pages.append(m)
+            elif m.bank == "bspb" and "tax" in m.topics and m.item["active"]:
+                if m.kind == "page" and m.url == bspb_rules.REGISTER:
+                    tax_registers.append(m)
+                elif m.kind == "book" and m.url == bspb_rules.RULES:
+                    tax_collections.append(m)
+                elif m.kind == "page" and m.url == bspb_rules.SERVICE:
+                    tax_pages.append(m)
             elif (
                 m.kind == "page"
                 and m.bank == "modul"
@@ -524,6 +684,31 @@ def extract(materials):
                 offers.append(vtb_example(m))
         except (ValueError, KeyError, ArithmeticError):
             issues.append(m)
+    if delo_books:
+        scoped, problems = delo_balance.series(delo_books)
+        offers.extend(scoped)
+        issues.extend(problems)
+    if len(contracts) > 1:
+        issues.extend(contracts)
+    if len(contracts) == 1:
+        agreement = contracts[0]
+        for i, offer in enumerate(offers):
+            if offer.bank != "tbank" or offer.product != "overnight":
+                continue
+            if not all(
+                src.reading_status(now) == "read" for src in (*offer.sources, agreement)
+            ):
+                continue
+            try:
+                offers[i] = business_deposits.add_business_day(offer, agreement)
+            except (ValueError, KeyError, ArithmeticError):
+                issues.append(agreement)
+                break
+    if schedules:
+        try:
+            offers.append(business_balances.ubrr(pages, schedules))
+        except (ValueError, KeyError, ArithmeticError):
+            issues.extend(schedules)
     for doc in wb_docs:
         for rate in wb_rates:
             try:
@@ -531,14 +716,60 @@ def extract(materials):
                     offers.append(offer)
             except (ValueError, KeyError, ArithmeticError):
                 issues.append(doc)
-    if len(tax_pages) == 1:
-        for i, o in enumerate(offers):
-            if o.code == "bspb-tax" and o.sources[0].item["active"]:
-                try:
-                    offers[i] = with_bspb_grid(o, tax_pages[0])
-                except (ValueError, KeyError, ArithmeticError):
-                    issues.append(tax_pages[0])
-    return offers, issues
+    if len(moneyboxes) == 1:
+        page = moneyboxes[0]
+        current = [
+            i
+            for i, o in enumerate(offers)
+            if o.code == "sber-demand" and o.sources[0].item["active"]
+        ]
+        if len(current) == 1:
+            i = current[0]
+            book = offers[i]
+            if business_balances.current_pair(book, page, now):
+                difference = business_balances.balance_difference(book, page)
+                if difference:
+                    offers[i] = replace(book, balance_difference=difference)
+                if "tax" in page.topics and "tax" in book.sources[0].topics:
+                    try:
+                        offers.append(business_balances.sber_reserve(offers[i], page))
+                    except (ValueError, KeyError, ArithmeticError):
+                        issues.append(page)
+    for i, o in enumerate(tuple(offers)):
+        if o.code != "bspb-tax" or not o.sources[0].item["active"]:
+            continue
+        procedure = bspb_rules.attach(o, tax_registers, tax_collections, now)
+        offers[i] = procedure
+        if len(tax_pages) == 1:
+            try:
+                joined = with_bspb_grid(procedure, tax_pages[0], now)
+                if joined.rate_seen:
+                    offers.append(joined)
+            except (ValueError, KeyError, ArithmeticError):
+                issues.append(tax_pages[0])
+    bounded = []
+    for o in offers:
+        try:
+            bounded.append(o.observed_window(now))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            for material in o.sources:
+                if not any(material is item for item in issues):
+                    issues.append(material)
+    return bounded, issues
+
+
+def edition_count(offers):
+    identities = set()
+    for offer in offers:
+        sources = offer.sources
+        if (
+            offer.code == "bspb-tax"
+            and offer.rate_seen
+            and sources[-1].url == bspb_rules.SERVICE
+        ):
+            sources = sources[:-1]
+        identities.add((offer.code, tuple(m.item["hash"] for m in sources)))
+    return len(identities)
 
 
 def group_offers(offers):
@@ -550,9 +781,17 @@ def group_offers(offers):
 
 def choose(versions, dt):
     # A special rate publication overrides a general table only inside its window.
-    pool = [o for o in versions if o.applies(dt)]
+    pool = [choice for o in versions if (choice := o.for_day(dt))]
     if not pool:
         return None, False
+    # A grid first observed later must never leak into a historical
+    # projection. When present, it extends the same appendix, not a
+    # competing contract. Keep genuinely competing appendices visible.
+    extended = {o.sources[0].item["id"] for o in pool if o.rate_seen}
+    if extended:
+        pool = [
+            o for o in pool if o.rate_seen or o.sources[0].item["id"] not in extended
+        ]
     current = [o for o in pool if all(m.item["active"] for m in o.sources)]
     pool = current or pool
     priority = max((bool(o.end), o.start or date.min) for o in pool)

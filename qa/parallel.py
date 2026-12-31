@@ -7,11 +7,33 @@ Only aggregate timings, counts and pass/fail are logged.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 import httpx
 
 STAGE = "https://radar-test.aimolniya.ru"
+
+
+def logout(client):
+    """Retry only the idempotent session cleanup during a gateway outage."""
+    if str(client.base_url).rstrip("/") not in {STAGE, "http://127.0.0.1:18731"}:
+        raise ValueError("Expected the test origin")
+    for delay in (0, 2, 6, 10):
+        if delay:
+            sleep(delay)
+        try:
+            reply = client.post(
+                "/api/logout", json={}, follow_redirects=False, timeout=6
+            )
+        except httpx.TransportError:
+            continue
+        if reply.status_code in {502, 503, 504}:
+            continue
+        reply.raise_for_status()
+        if reply.json().get("ok") is not True:
+            raise ValueError("Сервер не подтвердил завершение тестовой сессии")
+        return
+    raise RuntimeError("Не удалось закрыть тестовую сессию после повторных попыток")
 
 
 def exercise(commit, *, base=STAGE):
@@ -83,7 +105,7 @@ def exercise(commit, *, base=STAGE):
                 "questions",
             )
         finally:
-            client.post("/api/logout").raise_for_status()
+            logout(client)
 
 
 if __name__ == "__main__":

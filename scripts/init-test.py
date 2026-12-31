@@ -35,9 +35,9 @@ def provision():
             GRANT USAGE ON SCHEMA public TO radar_capture, radar_reader;
             GRANT SELECT ON capture_requests,capture_blobs,capture_results,capture_attempts TO radar_capture;
             GRANT INSERT ON capture_blobs,capture_results,capture_attempts TO radar_capture;
-            GRANT UPDATE(finished_at,error) ON capture_attempts TO radar_capture;
+            GRANT UPDATE(finished_at,error,progress) ON capture_attempts TO radar_capture;
             GRANT USAGE,SELECT ON SEQUENCE capture_attempts_id_seq TO radar_capture;
-            GRANT SELECT ON radar,fragments,concepts,spend TO radar_reader;
+            GRANT SELECT ON radar,radar_journal,radar_news,fragments,concepts,spend TO radar_reader;
         """)
     print("Test storage ready")
 

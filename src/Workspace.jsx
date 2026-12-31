@@ -1,3 +1,4 @@
+import { foldAreas, regionLabel } from "./rateAreas";
 import {
   lastCalculation,
   rememberCalculation,
@@ -6,9 +7,9 @@ import {
 } from "./MatrixCosts";
 import { GroupPicker, useGroup, groupLink } from "./ComparisonGroups";
 import { Alerts, MonthlyCosts, usePortraits } from "./Insights";
-import { Gap, Monitor } from "./Monitoring";
+import { Gap, gapPrices, Monitor, SweepProgress } from "./Monitoring";
 import { Scenario } from "./Scenario";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import { ArrowRight, Plus } from "lucide-react";
 import {
   api,
@@ -25,6 +26,8 @@ import {
 } from "./ui";
 import { RunSchedule } from "./RunSchedule";
 import { News } from "./Overview";
+import SiteChanges from "./SiteChanges";
+import { bandSummary } from "./FeeBands";
 import { DailyFindings, focusRows } from "./ChangeNotes";
 import { Sources, openSource } from "./Documents";
 import { ComparisonCoverage } from "./ComparisonCoverage";
@@ -64,19 +67,9 @@ export function Dashboard() {
       : db.rows[0]?.service || "monthly",
   );
   const list = db.rows.filter((r) => r.service === chosen);
-  const grouped = new Map();
-  for (const zone of db.tariffZones || [])
-    if (zone.service === chosen && zone.sources.length > 1) {
-      for (const source of zone.sources) grouped.set(source.id, zone.sources);
-    }
-  const head = list
-    .flatMap((row) => {
-      const areas = grouped.get(row.id);
-      if (!areas) return [row];
-      if (areas[0].id !== row.id) return [];
-      return [{ ...row, areas }];
-    })
-    .sort((a, b) => a.amount - b.amount);
+  const head = foldAreas(list, db.tariffZones).sort(
+    (a, b) => a.amount - b.amount,
+  );
   const current = d.created;
   const basePending = db.docs
     .filter((x) => x.bank === "alfa" && x.active)
@@ -130,12 +123,18 @@ export function Dashboard() {
                       {bankName(r.bank)} · {r.plan} ·{" "}
                       {db.services[r.service]?.[0] || r.service}
                       <small>
-                        {money(r.before, r.service, r.unit)} → {amount(r)} ·{" "}
+                        {bandSummary(r) ||
+                          (r.tiers?.length
+                            ? amount(r)
+                            : money(r.before, r.service, r.unit) +
+                              " → " +
+                              amount(r))}{" "}
+                        ·{" "}
                         {r.start
                           ? "с " + dayLabel(r.start)
                           : "дата действия уточняется"}
                         {r.areas?.length > 1
-                          ? " · " + r.areas.map((x) => x.region).join(", ")
+                          ? " · " + regionLabel(r)
                           : r.region
                             ? " · " + r.region
                             : ""}
@@ -300,12 +299,7 @@ export function Dashboard() {
                 <span>
                   {r.plan}
                   <small>
-                    {[
-                      r.segment,
-                      r.areas?.map((a) => a.region).join(", ") || r.region,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {[r.segment, regionLabel(r)].filter(Boolean).join(" · ")}
                   </small>
                 </span>
                 <b>{amount(r)}</b>
@@ -316,6 +310,7 @@ export function Dashboard() {
         </div>
         <aside className="rail">
           <ComparisonCoverage portraits={portraits} />
+          <SiteChanges compact />
           <News compact />
         </aside>
       </div>
@@ -341,7 +336,10 @@ function RatesMatrix() {
 
   const [missing, setMissing] = useState({});
   const [references, setReferences] = useState({});
+  const [referenceGaps, setReferenceGaps] = useState({});
+  const [showPrices, setShowPrices] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [attempt, retry] = useState(0);
   const [filters, set] = useState({
     segment: previous ? (previous.profile.startsWith("org") ? "ЮЛ" : "ИП") : "",
     region: previous?.terms.region || "Москва",
@@ -358,35 +356,41 @@ function RatesMatrix() {
     plan = prefs[key] || "";
   const [plans, choose] = useState({});
   const selection = { ...plans, alfa: plan };
-  useEffect(() => {
-    let stale = false;
+  // Clear the previous quotes before the browser can paint a new date or scope.
+  useLayoutEffect(() => {
+    const request = new AbortController();
     setLoading(true);
     update([]);
     setIssues([]);
     setMissing({});
     setReferences({});
+    setReferenceGaps({});
     setZones([]);
     fail("");
-    api("compare", { ...filters, plan, detail: true })
+    api("compare", { ...filters, plan, detail: true }, request.signal)
       .then((r) => {
-        if (!stale) {
+        if (!request.signal.aborted) {
+          if (r.asOf !== filters.as_of) {
+            throw Error(
+              "Сервис вернул ставки на другую дату. Запросите данные ещё раз.",
+            );
+          }
           update(r.rows);
           setMissing(r.missing);
           setReferences(r.references || {});
+          setReferenceGaps(r.referenceGaps || {});
           setIssues(r.issues);
           setZones(r.zones.filter((z) => z.regions.length > 1));
         }
       })
       .catch((e) => {
-        if (!stale) fail(e.message);
+        if (!request.signal.aborted) fail(e.message);
       })
       .finally(() => {
-        if (!stale) setLoading(false);
+        if (!request.signal.aborted) setLoading(false);
       });
-    return () => {
-      stale = true;
-    };
-  }, [key, filters.as_of, plan, db.desk.asOf]);
+    return () => request.abort();
+  }, [key, filters.as_of, plan, db.desk.asOf, attempt]);
   const filter = (id, label, opts) => (
     <Select
       label={label}
@@ -418,7 +422,8 @@ function RatesMatrix() {
         )
         .map((r) => ({ ...r, bank: d.bank, doc: d.id, candidate: true })),
     );
-  const rows = preview ? [...confirmed, ...proposed] : confirmed;
+  const visible = foldAreas(confirmed, zones);
+  const rows = preview ? [...visible, ...proposed] : visible;
   const peers = Object.keys(db.banks).filter((b) => b !== "alfa");
   const covered = new Set(confirmed.map((r) => r.bank));
   const ids = [
@@ -441,6 +446,7 @@ function RatesMatrix() {
     (k) =>
       rows.some((r) => r.service === k) ||
       issues.some((i) => i.service === k) ||
+      ids.some((bank) => references[bank]?.[k]?.length) ||
       (filters.category
         ? Object.values(missing).some((v) => v[k])
         : [
@@ -452,6 +458,39 @@ function RatesMatrix() {
             "cash",
             "subscription",
           ].includes(k)),
+  );
+  function matrixCell(bank, service) {
+    const plan = selection[bank];
+    const matches = (row) =>
+      row.bank === bank &&
+      row.service === service &&
+      (!plan || row.plan === plan);
+    const values = rows.filter(matches);
+    if (values.length) return { values };
+    const gap = {
+      bank,
+      service,
+      filters,
+      plan,
+      references: (references[bank]?.[service] || []).filter(
+        (item) => !plan || item.plan === plan,
+      ),
+      referenceGap: referenceGaps[bank],
+      counts: missing[bank]?.[service],
+      issue: issues.find(matches),
+      other:
+        !!plan &&
+        confirmed.some((r) => r.bank === bank && r.service === service),
+    };
+    const info = gapPrices(gap);
+    return { values, gap, info };
+  }
+  const table = services.map((service) => ({
+    service,
+    cells: ids.map((bank) => ({ bank, ...matrixCell(bank, service) })),
+  }));
+  const withPrices = table.some((row) =>
+    row.cells.some((cell) => cell.info?.length),
   );
   async function pick(bank, v) {
     if (bank === "alfa") {
@@ -532,6 +571,15 @@ function RatesMatrix() {
         )}
       </p>
       <div className="flex matrixChoices">
+        <label className="pendingChoice">
+          <input
+            type="checkbox"
+            checked={showPrices}
+            disabled={!showPrices && !withPrices}
+            onChange={(e) => setShowPrices(e.target.checked)}
+          />
+          Показать справочные цены
+        </label>
         {proposed.length > 0 && (
           <label className="pendingChoice">
             <input
@@ -546,12 +594,30 @@ function RatesMatrix() {
           Разбор условий · вопросов {db.review.total} <ArrowRight size={14} />
         </button>
       </div>
+      {showPrices && !loading && !error && (
+        <p role="status" className="hint">
+          {withPrices
+            ? "Нужно уточнить, применимы ли справочные цены к выбранным условиям. Они не влияют на разницу и рейтинг."
+            : "Для выбранных условий нет справочных цен."}
+        </p>
+      )}
       {preview && (
         <p className="hint">
           Спорные условия выделены цветом и не участвуют в расчёте разницы.
         </p>
       )}
-      {error && <p>{error}</p>}
+      {error && (
+        <p role="alert">
+          {error}{" "}
+          <button
+            className="link"
+            type="button"
+            onClick={() => retry((n) => n + 1)}
+          >
+            Загрузить ставки ещё раз
+          </button>
+        </p>
+      )}
       {issues.length > 0 && (
         <details className="sourceContext">
           <summary>Вне сравнения · {issues.length}</summary>
@@ -609,7 +675,11 @@ function RatesMatrix() {
         </details>
       )}
       <div className="scroll ratesGrid">
-        <table className="matrix" aria-busy={loading}>
+        <table
+          className="matrix"
+          aria-busy={loading}
+          data-as-of={loading || error ? undefined : filters.as_of}
+        >
           <thead>
             <tr>
               <th>Услуга</th>
@@ -637,41 +707,14 @@ function RatesMatrix() {
           <tbody>
             {!loading &&
               !error &&
-              services.map((k) => (
+              table.map(({ service: k, cells }) => (
                 <tr key={k}>
                   <th>{db.services[k][0]}</th>
-                  {ids.map((b) => {
-                    const values = rows.filter(
-                      (r) =>
-                        r.service === k &&
-                        r.bank === b &&
-                        (!selection[b] || selection[b] === r.plan),
-                    );
+                  {cells.map(({ bank: b, values, gap, info }) => {
                     return (
                       <td key={b}>
                         {!values.length ? (
-                          <Gap
-                            references={(references[b]?.[k] || []).filter(
-                              (x) => !selection[b] || x.plan === selection[b],
-                            )}
-                            bank={b}
-                            service={k}
-                            filters={filters}
-                            plan={selection[b]}
-                            counts={missing[b]?.[k]}
-                            issue={issues.find(
-                              (i) =>
-                                i.bank === b &&
-                                i.service === k &&
-                                (!selection[b] || selection[b] === i.plan),
-                            )}
-                            other={
-                              !!selection[b] &&
-                              confirmed.some(
-                                (r) => r.bank === b && r.service === k,
-                              )
-                            }
-                          />
+                          <Gap {...gap} prices={showPrices ? info : []} />
                         ) : (
                           values.map((r) => (
                             <button
@@ -698,9 +741,21 @@ function RatesMatrix() {
                                 </span>
                               )}
                               <b>{amount(r)}</b>
+                              {r.packagePrice?.caption && (
+                                <small>
+                                  {r.packagePrice.preferential ? (
+                                    <>
+                                      Базовая плата · с льготой{" "}
+                                      {money(r.packagePrice.preferential)}
+                                    </>
+                                  ) : (
+                                    r.packagePrice.caption
+                                  )}
+                                </small>
+                              )}
                               <small>
                                 {r.plan} · {r.segment || "Сегмент не указан"} ·{" "}
-                                {r.region || "Регион не указан"}
+                                {regionLabel(r) || "Регион не указан"}
                               </small>
                               {b !== "alfa" && r.delta != null && (
                                 <span
@@ -722,7 +777,7 @@ function RatesMatrix() {
           </tbody>
         </table>
       </div>
-      {!loading && !services.length && (
+      {!loading && !error && !services.length && (
         <Empty>Для этого профиля нет сверенных ставок.</Empty>
       )}
     </section>
@@ -781,7 +836,7 @@ function BankBooks() {
 }
 
 export function Manage() {
-  const { db, show } = useApp(),
+  const { db, show, activity } = useApp(),
     b = db.budget,
     j = db.job;
   return (
@@ -797,6 +852,7 @@ export function Manage() {
             ) : null}
           </div>
           <RunSchedule />
+          <SweepProgress activity={activity} details />
           <p>
             {j?.target === "drain"
               ? j.stage +
@@ -804,26 +860,28 @@ export function Manage() {
                 fmt(j.processed || 0) +
                 ", осталось " +
                 fmt(db.pending)
-              : j
-                ? j.stage +
-                  " · " +
-                  j.done.length +
-                  " из " +
-                  j.keys.length +
-                  " · " +
-                  date(j.created, true)
-                : db.coverage.some((x) => x.date)
-                  ? "Последняя попытка · " +
-                    date(
-                      db.coverage
-                        .filter((x) => x.date)
-                        .map((x) => x.date)
-                        .sort()
-                        .at(-1),
-                      true,
-                    ) +
-                    " МСК"
-                  : "Банки ещё не проверяли"}
+              : activity?.running && activity?.sweep
+                ? activity.stage
+                : j
+                  ? j.stage +
+                    " · " +
+                    j.done.length +
+                    " из " +
+                    j.keys.length +
+                    " · " +
+                    date(j.created, true)
+                  : db.coverage.some((x) => x.date)
+                    ? "Последняя попытка · " +
+                      date(
+                        db.coverage
+                          .filter((x) => x.date)
+                          .map((x) => x.date)
+                          .sort()
+                          .at(-1),
+                        true,
+                      ) +
+                      " МСК"
+                    : "Банки ещё не проверяли"}
           </p>
           {j &&
             Object.entries(j.errors).map(([k, v]) => (
@@ -984,7 +1042,7 @@ export function SourceForm() {
 export function Archive() {
   const [items, set] = useState([]);
   useEffect(() => {
-    api("digests").then(set);
+    api("digests?summary=true").then(set);
   }, []);
   return (
     <Panel title="Архив обзоров">
@@ -999,7 +1057,7 @@ export function Archive() {
           {d.history.map((r) => (
             <p key={r.id}>
               <External href={"/api/file/" + r.doc}>
-                {r.plan} · {amount(r)}
+                {r.plan} · {bandSummary(r) || amount(r)}
               </External>
             </p>
           ))}

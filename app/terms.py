@@ -1,6 +1,7 @@
 """Profile compatibility, tariff versioning and evidence checks."""
 
 import re
+from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -135,9 +136,11 @@ def projection(state, day):
 
 
 def matches(row, segment="", region="", category="", service="", **kw):
+    from .regions import matches_region
+
     return (
         (not segment or row.get("segment") in (segment, "Все"))
-        and (not region or row.get("region") in (region, "Россия"))
+        and matches_region(row, region)
         and (not category or row.get("category") == category)
         and (not service or row["service"] == service)
     )
@@ -159,7 +162,11 @@ def comparable(a, b):
     if not a.get("start") or not b.get("start"):
         return False
     if any(
-        x.get("individual") or x.get("tiers") or x.get("amount") is None for x in (a, b)
+        x.get("individual")
+        or x.get("tiers")
+        or x.get("packagePrice")
+        or x.get("amount") is None
+        for x in (a, b)
     ):
         return False
     return all(
@@ -206,15 +213,18 @@ def charge_for(row, volume):
 
 
 def compare(rows, plan="", volume=None):
+    # Keep duplicate bases. Two matching prices must still yield no delta.
+    bases = defaultdict(list)
+    for row in rows:
+        if (
+            row["bank"] == "alfa"
+            and (not plan or row["plan"] == plan)
+            and comparable(row, row)
+        ):
+            bases[row["service"]].append(row)
     result = []
     for r in rows:
-        possible = [
-            a
-            for a in rows
-            if a["bank"] == "alfa"
-            and (not plan or a["plan"] == plan)
-            and comparable(a, r)
-        ]
+        possible = [a for a in bases.get(r["service"], ()) if comparable(a, r)]
         delta = None
         if len(possible) == 1:
             delta = float(
@@ -233,6 +243,14 @@ def number_in(text, value):
         return False
     if value == 0 and re.search(r"бесплатно|не взимается", text, re.I):
         return True
+    # In a complete interval the currency and inclusive endpoint belong to
+    # the upper bound, even if its final group looks like a separate fee.
+    text = re.sub(
+        r"\b(от \d{1,3}(?: \d{3})* до )(\d{1,3}(?: \d{3})+)(?= рублей\s+включительно\b)",
+        lambda m: m[1] + m[2].replace(" ", ""),
+        text,
+        flags=re.I,
+    )
     # PDF tables can put a boundary and a three-digit fee into adjacent columns.
     text = re.sub(
         r"(свыше|более|до) (\d{1,3}(?: \d{3})+) (\d{3})(?= руб| ₽)",
@@ -274,6 +292,21 @@ def automatic(old, row):
 def event(old, row):
     from .fingerprints import rule
 
+    # A catalogued successor can close the index interval of an old book.
+    # This alone says nothing about the economic terms of the service.
+    if (
+        old
+        and old.get("endSource") == "replacement"
+        and not row.get("end")
+        and old.get("end")
+        and row.get("start")
+    ):
+        from datetime import timedelta
+
+        if date.fromisoformat(row["start"]) - date.fromisoformat(
+            old["end"]
+        ) == timedelta(days=1):
+            old = dict(old, end="")
     if old is None or (rule(old) == rule(row) and old.get("end") == row.get("end")):
         return None
     if row["amount"] != old["amount"]:

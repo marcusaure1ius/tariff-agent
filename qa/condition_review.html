@@ -1,0 +1,1550 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';base-uri 'none';form-action 'none';connect-src 'none';img-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Сверка условий · Тарифный радар</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light;
+        --paper: #fff;
+        --ink: #192f36;
+        --soft: #506571;
+        --border: #d4dfe1;
+        --line: #b3c3c7;
+        --accent: #006651;
+        --mint: #e2f4ed;
+        --rust: #963f1a;
+        --sand: #fbefe2;
+        font:
+          15px/1.45 system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+        background: #edf2f3;
+        color: var(--ink);
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p,
+      blockquote {
+        margin: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        max-width: 2200px;
+        margin: auto;
+        padding: 15px 22px;
+      }
+      main,
+      article,
+      section,
+      div,
+      label,
+      nav,
+      aside,
+      button,
+      input,
+      select,
+      textarea {
+        min-width: 0;
+      }
+      h1,
+      h2,
+      h3 {
+        font-size: 19px;
+        font-weight: 680;
+        line-height: 1.23;
+        letter-spacing: -0.02em;
+      }
+      h2 {
+        font-size: 17px;
+      }
+      h3 {
+        font-size: 15px;
+      }
+      p,
+      .quiet,
+      summary {
+        font-size: 13px;
+        color: var(--soft);
+        overflow-wrap: anywhere;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        font-size: 14px;
+        line-height: 1.25;
+        min-height: 38px;
+        max-width: 100%;
+        background: var(--paper);
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 8px 10px;
+      }
+      button,
+      summary {
+        cursor: pointer;
+        font-weight: 590;
+      }
+      button:hover:not(:disabled) {
+        background: #f2fcf8;
+        border-color: var(--accent);
+      }
+      button:disabled {
+        opacity: 0.49;
+        cursor: default;
+      }
+      button.primary,
+      button.primary:hover:not(:disabled) {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: white;
+      }
+      button:focus-visible,
+      input:focus,
+      select:focus,
+      textarea:focus,
+      summary:focus-visible {
+        outline: 3px solid #049a7e50;
+        outline-offset: 2px;
+        border-color: var(--accent);
+      }
+      label {
+        display: grid;
+        font-size: 13px;
+        font-weight: 550;
+        color: #415d68;
+        gap: 5px;
+      }
+      label input,
+      label select,
+      label textarea {
+        width: 100%;
+        font-weight: 420;
+      }
+      textarea {
+        resize: vertical;
+        line-height: 1.4;
+      }
+      input[type="date"] {
+        appearance: none;
+      }
+      header,
+      .flex,
+      .actions,
+      .docnav,
+      .line,
+      .dochead,
+      .viewerbar,
+      .toolnav,
+      footer,
+      .rowtop {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      header,
+      .docnav,
+      .line,
+      footer,
+      .rowtop,
+      .viewerbar,
+      .toolnav,
+      .dochead {
+        justify-content: space-between;
+      }
+      header {
+        margin-bottom: 15px;
+        gap: 14px;
+      }
+      .emblem {
+        height: 38px;
+        width: 38px;
+        background: var(--accent);
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      .identity {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .identity p {
+        margin-top: 3px;
+      }
+      .actions label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      #reviewer {
+        max-width: 124px;
+      }
+      #totals {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-variant-numeric: tabular-nums;
+        flex-wrap: wrap;
+      }
+      progress {
+        width: 122px;
+        height: 8px;
+        accent-color: var(--accent);
+      }
+      .toolnav {
+        border-top: 1px solid var(--border);
+        margin-top: 10px;
+        padding-top: 12px;
+      }
+      #tabs {
+        display: flex;
+        align-items: stretch;
+        flex-wrap: wrap;
+        gap: 3px;
+        border-radius: 8px;
+        background: #dde7e9;
+        padding: 3px;
+      }
+      #tabs button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        padding: 7px 15px;
+        min-height: 36px;
+        border: 0;
+        background: transparent;
+        color: #3e5963;
+      }
+      #tabs button[aria-pressed="true"] {
+        background: var(--paper);
+        color: var(--ink);
+        box-shadow: 0 1px 4px #1939411a;
+      }
+      #tabs span {
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      #tabs button[aria-pressed="true"] span {
+        color: var(--accent);
+      }
+      #cards {
+        width: 230px;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(380px, 36%);
+        gap: 14px;
+        margin-top: 14px;
+        align-items: start;
+      }
+      main.pair {
+        grid-template-columns: minmax(0, 1fr) minmax(340px, 29%);
+      }
+      #view {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 9px;
+      }
+      .pair #view {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .viewer,
+      aside {
+        background: white;
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        overflow: hidden;
+      }
+      .viewerbar {
+        padding: 10px;
+        gap: 6px;
+      }
+      .viewerbar h3 {
+        font-size: 14px;
+      }
+      .viewerbar .flex {
+        gap: 5px;
+      }
+      .viewerbar button,
+      .viewerbar select,
+      .rowtop button {
+        padding: 6px 9px;
+        min-height: 33px;
+        font-size: 13px;
+      }
+      .soft {
+        color: var(--soft);
+      }
+      .viewport {
+        height: calc(100dvh - 246px);
+        min-height: 365px;
+        overflow: auto;
+        overscroll-behavior: contain;
+        border-block: 1px solid var(--border);
+        background: #dfe6e8;
+        padding: 14px;
+      }
+      .viewport img {
+        display: block;
+        width: 100%;
+        box-shadow: 0 1px 6px #142f3b26;
+        background: white;
+      }
+      .source {
+        font-size: 12px;
+        color: var(--soft);
+        padding: 8px 12px;
+        overflow-wrap: anywhere;
+      }
+      .dochead,
+      footer {
+        padding: 14px 16px;
+      }
+      .dochead {
+        border-bottom: 1px solid var(--border);
+      }
+      footer {
+        border-top: 1px solid var(--border);
+      }
+      footer p {
+        width: 100%;
+      }
+      #fields {
+        padding: 16px;
+        display: grid;
+        gap: 13px;
+        max-height: calc(100dvh - 347px);
+        min-height: 275px;
+        overflow: auto;
+      }
+      .block {
+        display: grid;
+        gap: 11px;
+        background: #f6f8f9;
+        border: 1px solid #dce5e7;
+        border-radius: 9px;
+        padding: 12px;
+      }
+      .block label {
+        font-size: 12px;
+      }
+      .two,
+      .topics {
+        display: grid;
+        gap: 10px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .topics {
+        grid-template-columns: 1fr minmax(65px, 24%);
+      }
+      #flag {
+        font-size: 12px;
+        border-radius: 5px;
+        padding: 4px 9px;
+        background: #edf1f3;
+        color: #49616b;
+      }
+      #flag.good {
+        background: var(--mint);
+        color: #035845;
+      }
+      #flag.warn {
+        background: var(--sand);
+        color: var(--rust);
+      }
+      blockquote {
+        padding: 11px 13px;
+        font-size: 15px;
+        background: #f4f9f8;
+        border-left: 3px solid var(--accent);
+        overflow-wrap: anywhere;
+        line-height: 1.55;
+      }
+      #storage {
+        margin: 10px 0;
+        font-size: 13px;
+        min-height: 19px;
+        color: var(--soft);
+      }
+      #storage.bad {
+        color: var(--rust);
+        font-weight: 600;
+      }
+      #storage.saved {
+        color: var(--accent);
+      }
+      details {
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #f5f8f9;
+      }
+      summary {
+        color: var(--ink);
+      }
+      details p {
+        margin-top: 6px;
+      }
+      @media (min-width: 1800px) {
+        body {
+          padding-inline: 30px;
+        }
+        .viewport {
+          padding: 20px;
+        }
+      }
+      @media (max-width: 1240px) {
+        .pair #view {
+          gap: 6px;
+        }
+        .viewport {
+          padding: 8px;
+        }
+        main,
+        main.pair {
+          gap: 10px;
+          grid-template-columns: minmax(0, 1fr) minmax(334px, 36%);
+        }
+        .viewerbar {
+          padding: 9px;
+        }
+        .pair .viewerbar h3 {
+          width: 100%;
+        }
+      }
+      @media (max-width: 1010px) {
+        body {
+          padding: 12px;
+        }
+        main,
+        main.pair {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #fields {
+          min-height: 0;
+          max-height: none;
+        }
+        .viewport {
+          height: 46dvh;
+          min-height: 265px;
+        }
+        .actions {
+          width: 100%;
+        }
+        #tabs {
+          width: 100%;
+        }
+        #tabs button {
+          flex: 1;
+        }
+        .toolnav {
+          gap: 10px;
+        }
+        .docnav {
+          width: 100%;
+        }
+        #cards {
+          flex: 1;
+          min-width: 100px;
+        }
+      }
+      @media (max-width: 595px) {
+        body {
+          padding: 9px;
+        }
+        h1 {
+          font-size: 18px;
+        }
+        header {
+          gap: 11px;
+          margin-bottom: 9px;
+        }
+        .actions {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+        }
+        .actions label {
+          grid-column: 1/-1;
+        }
+        .actions button.primary {
+          grid-column: 1/-1;
+        }
+        .actions label input {
+          flex: 1;
+        }
+        #reviewer {
+          max-width: 100%;
+        }
+        #tabs button {
+          padding: 6px 2px;
+          gap: 2px;
+          font-size: 13px;
+          display: grid;
+        }
+        .viewerbar {
+          flex-wrap: wrap;
+        }
+        .pair #view {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .pair .viewport {
+          min-height: 200px;
+          height: 38dvh;
+        }
+        .pair .viewerbar h3 {
+          width: auto;
+        }
+        .dochead,
+        #fields,
+        footer {
+          padding: 12px;
+        }
+        .docnav {
+          gap: 5px;
+        }
+        .docnav button {
+          padding-inline: 10px;
+        }
+        input,
+        textarea,
+        select {
+          font-size: 16px;
+        }
+      }
+      @media (max-width: 370px) {
+        .two,
+        .topics {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .term {
+          width: 100%;
+        }
+        .flex {
+          gap: 4px;
+        }
+        #totals progress {
+          width: 91px;
+        }
+      }
+      textarea,
+      input,
+      select {
+        scroll-margin-block: 15px;
+      }
+      @media (min-width: 1011px) {
+        .viewer,
+        aside {
+          height: var(--work, calc(100dvh - 238px));
+          display: grid;
+          grid-template-rows: auto minmax(0, 1fr) auto;
+        }
+        .viewport,
+        #fields {
+          height: auto;
+          max-height: none;
+          min-height: 0;
+        }
+        #fields {
+          align-content: start;
+          scrollbar-gutter: stable;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="identity">
+        <div class="emblem" aria-hidden="true">
+          <svg
+            width="27"
+            height="27"
+            viewBox="0 0 32 32"
+            fill="none"
+            stroke="white"
+            stroke-width="1.6"
+          >
+            <circle cx="16" cy="16" r="12" />
+            <circle cx="16" cy="16" r="7" opacity=".65" />
+            <path d="M16 16 26 6" />
+            <circle cx="16" cy="16" r="1.8" fill="white" />
+            <circle cx="23" cy="21" r="1.5" fill="white" stroke="none" />
+          </svg>
+        </div>
+        <div>
+          <h1>Сверка условий</h1>
+          <p>Тарифный радар · Депозиты для бизнеса</p>
+        </div>
+      </div>
+      <div class="actions">
+        <label
+          >Код эксперта<input
+            id="reviewer"
+            maxlength="32"
+            placeholder="Например, R12"
+            autocomplete="off"
+            spellcheck="false"
+        /></label>
+        <button id="open">Открыть черновик</button
+        ><input hidden type="file" id="file" accept=".json" />
+        <button id="save">Скачать черновик</button
+        ><button class="primary" id="export">Выгрузить ответы</button>
+      </div>
+    </header>
+    <div id="totals">
+      <progress id="bar" aria-label="Заполнено"></progress
+      ><strong id="progress"></strong>
+      <p id="rest"></p>
+    </div>
+    <nav class="toolnav" aria-label="Карточки сверки">
+      <div id="tabs"></div>
+      <div class="docnav">
+        <button id="prev" aria-label="Предыдущая карточка">←</button>
+        <select id="cards" aria-label="Выбрать карточку"></select>
+        <button id="next" aria-label="Следующая карточка">→</button>
+      </div>
+    </nav>
+    <main id="main">
+      <div id="view"></div>
+      <aside>
+        <div class="dochead">
+          <h2 id="name"></h2>
+          <span role="status" id="flag"></span>
+        </div>
+        <div id="fields"></div>
+        <footer>
+          <p id="hint"></p>
+          <button id="blank">К незаполненной</button
+          ><button class="primary" id="forward">Дальше →</button>
+        </footer>
+      </aside>
+    </main>
+    <div id="storage" role="status"></div>
+    <script id="batch" type="application/json">
+      /*BATCH*/
+    </script>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const batch = JSON.parse($("batch").textContent);
+      $("batch").remove();
+      const groups = [
+        ["documents", "Документы", "Документ"],
+        ["clauses", "Фразы", "Фраза"],
+        ["pairs", "Сравнение", "Пара"],
+      ];
+      const flat = groups.flatMap(([key, label, title]) =>
+        batch[key].map((item, n) => ({
+          ...item,
+          key,
+          idx: n,
+          title: title + " " + (n + 1),
+        })),
+      );
+      const docs = new Map(
+        flat.filter((c) => c.key === "documents").map((d) => [d.id, d]),
+      );
+      const all = new Map(flat.map((c) => [c.id, c]));
+      const modes = {
+        classic: "Классический депозит",
+        overnight: "Овернайт",
+        general: "Общие правила",
+        other: "Другой документ",
+        unclear: "Не удалось установить",
+      };
+      const pairModes = {
+        changed: "Условия изменились",
+        same: "Условия остались прежними",
+        unclear: "Сравнить нельзя",
+      };
+      const bounds = {
+        inclusive: "Включительно",
+        exclusive: "Не включительно",
+        unspecified: "Не уточнено",
+      };
+      const norm = (x) =>
+        x.toLocaleLowerCase("ru-RU").trim().replace(/\s+/g, " ");
+      const clean = (x) => x.trim();
+      const nums = (n) => Array.from({ length: n }, (_, i) => i + 1);
+      const options = (list) =>
+        Object.fromEntries(list.map((name, i) => [String(i), name]));
+      const defaultRow = () => ({
+        topic: "",
+        page: "",
+        leftPage: "",
+        rightPage: "",
+        value: "",
+        before: "",
+        after: "",
+        effective: "",
+      });
+      const defaultItem = () => ({
+        mode: "",
+        stale: "",
+        period: "",
+        start: "",
+        end: "",
+        boundary: "",
+        choice: "",
+        note: "",
+        leftPage: "",
+        rightPage: "",
+        rows: [defaultRow()],
+      });
+      const storageKey = "tariff:conditions:" + batch.key;
+      let current = flat[0],
+        responses = {},
+        progress = {},
+        dirty = false,
+        storageBlocked = false;
+      const answer = (c) => (responses[c.id] ||= defaultItem());
+      const defined = (obj, key) => Object.hasOwn(obj, key);
+      const member = (obj, k) => defined(obj, k);
+      const isText = (s, n = 500) =>
+        typeof s === "string" &&
+        s.length <= n &&
+        !/[\0-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(s);
+      const goodDate = (s) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+        !s.startsWith("0000") &&
+        Number.isFinite(Date.parse(s)) &&
+        new Date(s).toISOString().slice(0, 10) === s;
+      const pageOK = (s, card) =>
+        /^[1-9]\d*$/.test(s) && +s <= card.pages.length;
+      const needsStart = (a) => ["1", "3"].includes(a.period);
+      const needsEnd = (a) => ["2", "3"].includes(a.period);
+      const enough = (x, n) => isText(x) && Array.from(x.trim()).length >= n;
+      function notice(s, cls = "") {
+        $("storage").className = cls;
+        $("storage").textContent = s;
+      }
+      function invalid(message) {
+        return { error: message };
+      }
+      function inspect(c) {
+        const a = answer(c),
+          note = clean(a.note);
+        if (!isText(a.note))
+          return invalid("Уберите служебные символы и переносы строк.");
+        if (c.key === "clauses") {
+          if (
+            !member(batch.choices[c.kind], a.choice) ||
+            !/^\d$/.test(a.choice)
+          )
+            return invalid("Выберите значение фразы по оригиналу.");
+          if (a.choice === "0" && !enough(note, 8))
+            return invalid("Расскажите, чего не хватает для ответа.");
+          return {
+            out: { choice: +a.choice, note },
+            unclear: a.choice === "0",
+          };
+        }
+        const mode = a.mode,
+          paired = c.key === "pairs";
+        if (!member(paired ? pairModes : modes, mode))
+          return invalid(
+            paired && a.stale
+              ? "Карточку документа исправили. Сверьте редакции ещё раз и выберите результат."
+              : "Выберите результат проверки.",
+          );
+        if (mode === "unclear") {
+          if (!enough(note, 8))
+            return invalid("Укажите причину, хотя бы 8 символов.");
+          return { out: { mode, note }, unclear: true };
+        }
+        const out = { mode, note };
+        if (paired) {
+          const l = docs.get(c.left),
+            r = docs.get(c.right);
+          const prior = [l, r].map((card) => inspect(card));
+          if (prior.some((x) => x.error))
+            return invalid("Сначала заполните карточки обоих документов.");
+          if (prior.some((x) => x.unclear))
+            return invalid(
+              "Одна из редакций не разобрана. Выберите «Сравнить нельзя» и укажите причину.",
+            );
+          if (mode === "same") {
+            if (!pageOK(a.leftPage, l) || !pageOK(a.rightPage, r))
+              return invalid("Укажите страницу для каждой редакции.");
+            if (!enough(note, 8))
+              return invalid("Укажите, что именно сверили в двух документах.");
+            return {
+              out: { ...out, leftPage: +a.leftPage, rightPage: +a.rightPage },
+            };
+          }
+        } else {
+          if (!/^[0-4]$/.test(a.period))
+            return invalid("Укажите, какие даты действия есть в документе.");
+          const start = needsStart(a) ? a.start : "",
+            end = needsEnd(a) ? a.end : "",
+            boundary = needsEnd(a) ? a.boundary : "";
+          if (
+            (needsStart(a) && !goodDate(start)) ||
+            (needsEnd(a) && !goodDate(end))
+          )
+            return invalid("Проверьте дату действия документа.");
+          if (needsEnd(a) && !member(bounds, boundary))
+            return invalid("Уточните, включён ли последний день.");
+          if (
+            start &&
+            end &&
+            (start > end || (start === end && boundary === "exclusive"))
+          )
+            return invalid("Проверьте границы срока действия.");
+          if (mode === "other" && !enough(note, 8))
+            return invalid("Поясните, что это за документ.");
+          Object.assign(out, { period: a.period, start, end, boundary });
+        }
+        if (!a.rows.length || a.rows.length > batch.maxRows)
+          return invalid("Добавьте хотя бы одно условие.");
+        const seen = new Set();
+        out.rows = [];
+        for (const [n, row] of a.rows.entries()) {
+          const help = "Строка " + (n + 1) + ". ";
+          if (!member(batch.topics, row.topic))
+            return invalid(help + "Выберите условие.");
+          const value = { topic: row.topic };
+          if (paired) {
+            if (
+              !pageOK(row.leftPage, docs.get(c.left)) ||
+              !pageOK(row.rightPage, docs.get(c.right))
+            )
+              return invalid(help + "Укажите страницы обеих редакций.");
+            if (
+              !enough(row.before, 1) ||
+              !enough(row.after, 1) ||
+              norm(row.before) === norm(row.after)
+            )
+              return invalid(
+                help + "Запишите разные значения в обеих редакциях.",
+              );
+            if (row.effective && !goodDate(row.effective))
+              return invalid(help + "Уточните дату изменения.");
+            Object.assign(value, {
+              leftPage: +row.leftPage,
+              rightPage: +row.rightPage,
+              before: clean(row.before),
+              after: clean(row.after),
+              effective: row.effective,
+            });
+          } else {
+            if (!pageOK(row.page, c))
+              return invalid(help + "Укажите страницу.");
+            if (!enough(row.value, 2))
+              return invalid(
+                help + "Перепишите условие с единицами измерения.",
+              );
+            Object.assign(value, { page: +row.page, value: clean(row.value) });
+          }
+          const key = JSON.stringify(value);
+          if (seen.has(key)) return invalid(help + "Это условие уже записано.");
+          seen.add(key);
+          out.rows.push(value);
+        }
+        return { out };
+      }
+      const draft = () => ({
+        draft: 1,
+        key: batch.key,
+        reviewer: $("reviewer").value,
+        position: current.id,
+        responses,
+      });
+      function persist() {
+        if (storageBlocked) {
+          notice(
+            "Старый черновик нельзя прочесть. Скачайте новый в файл.",
+            "bad",
+          );
+          return;
+        }
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(draft()));
+          notice(
+            "Черновик хранится в этом браузере. Для переноса скачайте его в файл.",
+            "saved",
+          );
+        } catch {
+          notice("Автосохранение недоступно. Скачайте черновик в файл.", "bad");
+        }
+      }
+      const sameKeys = (v, sample) =>
+        v &&
+        typeof v === "object" &&
+        !Array.isArray(v) &&
+        Object.keys(v).sort().join("|") ===
+          Object.keys(sample).sort().join("|") &&
+        Object.keys(sample).every((k) => defined(v, k));
+      function restore(v) {
+        if (
+          !sameKeys(v, draft()) ||
+          v.draft !== 1 ||
+          v.key !== batch.key ||
+          !all.has(v.position) ||
+          !isText(v.reviewer, 32) ||
+          !v.responses ||
+          typeof v.responses !== "object" ||
+          Array.isArray(v.responses)
+        )
+          throw Error();
+        function validFields(source, template) {
+          return (
+            sameKeys(source, template) &&
+            Object.keys(template).every(
+              (k) => k === "rows" || isText(source[k], 500),
+            )
+          );
+        }
+        for (const [id, a] of Object.entries(v.responses)) {
+          if (
+            !all.has(id) ||
+            !validFields(a, defaultItem()) ||
+            !Array.isArray(a.rows) ||
+            a.rows.length < 1 ||
+            a.rows.length > batch.maxRows ||
+            !a.rows.every((r) => validFields(r, defaultRow()))
+          )
+            throw Error();
+        }
+        responses = v.responses;
+        current = all.get(v.position);
+        $("reviewer").value = v.reviewer;
+      }
+      function download(data, prefix) {
+        const url = URL.createObjectURL(
+          new Blob([JSON.stringify(data)], { type: "application/json" }),
+        );
+        const a = document.createElement("a");
+        a.download = prefix + "-" + batch.key.slice(0, 8) + ".json";
+        a.href = url;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }
+      function el(tag, cls = "", text = "") {
+        const x = document.createElement(tag);
+        if (cls) x.className = cls;
+        if (text) x.textContent = text;
+        return x;
+      }
+      function button(title, callback, label = title) {
+        const b = el("button", "", title);
+        b.type = "button";
+        b.onclick = callback;
+        b.setAttribute("aria-label", label);
+        return b;
+      }
+      function putOptions(s, list, first = "Выберите") {
+        if (first) s.add(new Option(first, ""));
+        for (const [v, t] of Object.entries(list)) s.add(new Option(t, v));
+      }
+      function viewer(card, parent, caption, page = 1) {
+        const panel = el("section", "viewer");
+        panel.setAttribute("aria-label", caption);
+        const header = el("div", "viewerbar"),
+          nav = el("div", "flex");
+        const region = el("div", "viewport"),
+          img = el("img"),
+          captionLine = el("div", "source");
+        region.tabIndex = 0;
+        region.setAttribute("aria-label", "Оригинал · " + caption);
+        const selector = el("select");
+        selector.setAttribute("aria-label", "Страница · " + caption);
+        for (const n of nums(card.pages.length))
+          selector.add(new Option(n + " / " + card.pages.length, n));
+        let zoom = 100;
+        function setZoom(n) {
+          zoom = n;
+          img.style.width = n + "%";
+          minus.disabled = zoom <= 75;
+          plus.disabled = zoom >= 300;
+          fit.textContent = n === 100 ? "По ширине" : n + "%";
+        }
+        const minus = button(
+          "−",
+          () => setZoom(zoom - 25),
+          "Уменьшить · " + caption,
+        );
+        const plus = button(
+          "+",
+          () => setZoom(zoom + 25),
+          "Увеличить · " + caption,
+        );
+        const fit = button(
+          "По ширине",
+          () => setZoom(100),
+          "По ширине · " + caption,
+        );
+        function show(n) {
+          selector.value = String(n);
+          img.alt = card.title + ", страница " + n;
+          img.src = "data:image/png;base64," + card.pages[n - 1];
+          region.scrollTop = region.scrollLeft = 0;
+          captionLine.textContent =
+            card.title + " · Страница " + n + " из " + card.pages.length;
+        }
+        img.onerror = () =>
+          notice(
+            "Не удаётся показать страницу. Проверьте исходный комплект.",
+            "bad",
+          );
+        selector.onchange = () => show(+selector.value);
+        header.append(el("h3", "", caption), nav);
+        nav.append(selector, minus, fit, plus);
+        region.append(img);
+        panel.append(header, region, captionLine);
+        parent.append(panel);
+        show(page);
+        setZoom(100);
+        return { show };
+      }
+      let views = [];
+      function showDocs(link = 0) {
+        const c = current,
+          view = $("view");
+        view.replaceChildren();
+        if (c.key === "documents") views = [viewer(c, view, "Оригинал")];
+        if (c.key === "clauses") {
+          const loc = c.links[link];
+          views = [viewer(docs.get(loc.doc), view, "Контекст фразы", loc.page)];
+        }
+        if (c.key === "pairs")
+          views = [
+            viewer(docs.get(c.left), view, "Ранняя редакция"),
+            viewer(docs.get(c.right), view, "Поздняя редакция"),
+          ];
+      }
+
+      function edit() {
+        dirty = true;
+        if (current.key === "documents" && progress[current.id]?.out) {
+          const previous = progress[current.id].out,
+            next = inspect(current).out;
+          if (JSON.stringify(previous) !== JSON.stringify(next))
+            for (const pair of batch.pairs)
+              if (
+                (pair.left === current.id || pair.right === current.id) &&
+                progress[pair.id]?.out
+              ) {
+                const linked = answer(pair);
+                linked.mode = "";
+                linked.stale = "yes";
+              }
+        }
+        update();
+        persist();
+      }
+      function field(
+        parent,
+        id,
+        title,
+        target,
+        key,
+        { list, type = "text", placeholder = "", onchange, limit = 500 } = {},
+      ) {
+        const label = el("label", "", title);
+        const x = el(list ? "select" : type === "box" ? "textarea" : "input");
+        x.id = id;
+        if (list) putOptions(x, list);
+        else {
+          if (type === "box") x.rows = 3;
+          else x.type = type;
+          if (type === "date") {
+            x.min = "0001-01-01";
+            x.max = "9999-12-31";
+          }
+          x.maxLength = limit;
+          x.placeholder = placeholder;
+        }
+        function reveal() {
+          const box = $("fields"),
+            rect = box.getBoundingClientRect(),
+            area = label.getBoundingClientRect();
+          if (box.scrollHeight <= box.clientHeight) return;
+          if (area.bottom > rect.bottom - 12)
+            box.scrollTop += area.bottom - rect.bottom + 12;
+          else if (area.top < rect.top + 6)
+            box.scrollTop += area.top - rect.top - 6;
+        }
+        x.onfocus = reveal;
+        x.value = target[key];
+        x[list ? "onchange" : "oninput"] = () => {
+          target[key] = x.value.replace(/[\t\r\n]+/g, " ");
+          if (onchange) onchange(x.value);
+          edit();
+          if (x.isConnected && x === document.activeElement) reveal();
+        };
+        label.append(x);
+        parent.append(label);
+        return x;
+      }
+      function pageSelect(parent, id, title, obj, key, card, side) {
+        return field(parent, id, title, obj, key, {
+          list: Object.fromEntries(nums(card.pages.length).map((n) => [n, n])),
+          onchange: (v) => {
+            if (v) views[side].show(+v);
+          },
+        });
+      }
+      function info(parent, text) {
+        parent.append(el("p", "", text));
+      }
+      function renderForm(refocus = "") {
+        const c = current,
+          a = answer(c),
+          f = $("fields"),
+          pair = c.key === "pairs";
+        const top = refocus ? f.scrollTop : 0;
+        f.replaceChildren();
+        const redraw = (id) => () => renderForm(id);
+        if (c.key === "clauses") {
+          f.append(
+            el("h3", "", batch.headings[c.kind]),
+            el("blockquote", "", c.text),
+          );
+          const loc = el("label", "", "Место в оригинале"),
+            sel = el("select");
+          sel.id = "location";
+          c.links.forEach((r, n) =>
+            sel.add(
+              new Option(
+                n + 1 + ". " + docs.get(r.doc).title + " · стр. " + r.page,
+                n,
+              ),
+            ),
+          );
+          sel.onchange = () => showDocs(+sel.value);
+          loc.append(sel);
+          f.append(loc);
+          info(
+            f,
+            "Проверьте смысл во всех указанных местах. Если он различается или фраза обрывается, выберите «Неясно» и поясните причину.",
+          );
+          field(f, "choice", "Значение фразы", a, "choice", {
+            list: options(batch.choices[c.kind]),
+          });
+        } else {
+          if (pair) {
+            const line = el("div", "flex");
+            for (const id of [c.left, c.right]) {
+              const card = docs.get(id);
+              line.append(
+                button(
+                  card.title + " ↗",
+                  () => go(card),
+                  "Открыть " + card.title.toLowerCase(),
+                ),
+              );
+            }
+            f.append(line);
+            info(
+              f,
+              "Сверьте обе редакции. Новая дата в перечне сама по себе не означает, что изменились условия.",
+            );
+            field(f, "mode", "Результат сравнения", a, "mode", {
+              list: pairModes,
+              onchange: redraw("mode"),
+            });
+          } else {
+            info(
+              f,
+              "Сверьте все страницы. Внесите только указанные в документе условия, включая исключения, суммы, единицы и время.",
+            );
+            field(f, "mode", "Вид документа", a, "mode", {
+              list: modes,
+              onchange: redraw("mode"),
+            });
+          }
+          if (a.mode && a.mode !== "unclear") {
+            if (pair && a.mode === "same") {
+              const refs = el("div", "two");
+              f.append(refs);
+              pageSelect(
+                refs,
+                "leftPage",
+                "Ранняя, стр.",
+                a,
+                "leftPage",
+                docs.get(c.left),
+                0,
+              );
+              pageSelect(
+                refs,
+                "rightPage",
+                "Поздняя, стр.",
+                a,
+                "rightPage",
+                docs.get(c.right),
+                1,
+              );
+              info(
+                f,
+                "Отметьте страницы, на которых видно основное проверенное условие. В комментарии перечислите, что сверили.",
+              );
+            } else {
+              if (!pair) {
+                field(f, "period", "Даты действия", a, "period", {
+                  list: options([
+                    "Не указаны или неясны",
+                    "Есть начало",
+                    "Есть окончание",
+                    "Указаны обе даты",
+                    "Только дата другого события",
+                  ]),
+                  onchange: redraw("period"),
+                });
+                if (needsStart(a) || needsEnd(a)) {
+                  const calendar = el(
+                    "div",
+                    needsStart(a) && needsEnd(a) ? "two" : "",
+                  );
+                  f.append(calendar);
+                  if (needsStart(a))
+                    field(calendar, "start", "Начало", a, "start", {
+                      type: "date",
+                    });
+                  if (needsEnd(a)) {
+                    field(calendar, "end", "Окончание", a, "end", {
+                      type: "date",
+                    });
+                    field(f, "boundary", "Последний день", a, "boundary", {
+                      list: bounds,
+                    });
+                  }
+                }
+              }
+              f.append(
+                el("h3", "", pair ? "Что изменилось" : "Условия документа"),
+              );
+              a.rows.forEach((r, n) => {
+                const block = el("section", "block"),
+                  bar = el("div", "rowtop"),
+                  prefix = "r" + n + "-";
+                bar.append(
+                  el(
+                    "h3",
+                    "",
+                    pair ? "Изменение " + (n + 1) : "Условие " + (n + 1),
+                  ),
+                );
+                if (a.rows.length > 1)
+                  bar.append(
+                    button(
+                      "Удалить",
+                      () => {
+                        if (
+                          Object.values(r).some(Boolean) &&
+                          !confirm("Удалить заполненную строку?")
+                        )
+                          return;
+                        a.rows.splice(n, 1);
+                        renderForm("add");
+                        edit();
+                      },
+                      "Удалить строку " + (n + 1),
+                    ),
+                  );
+                block.append(bar);
+                f.append(block);
+                const grid = el("div", pair ? "" : "topics");
+                block.append(grid);
+                field(grid, prefix + "topic", "Тема", r, "topic", {
+                  list: batch.topics,
+                });
+                if (pair) {
+                  const refs = el("div", "two");
+                  block.append(refs);
+                  pageSelect(
+                    refs,
+                    prefix + "left",
+                    "Ранняя, стр.",
+                    r,
+                    "leftPage",
+                    docs.get(c.left),
+                    0,
+                  );
+                  pageSelect(
+                    refs,
+                    prefix + "right",
+                    "Поздняя, стр.",
+                    r,
+                    "rightPage",
+                    docs.get(c.right),
+                    1,
+                  );
+                  field(block, prefix + "before", "Было", r, "before", {
+                    type: "box",
+                    placeholder: "Условие в ранней редакции",
+                  });
+                  field(block, prefix + "after", "Стало", r, "after", {
+                    type: "box",
+                    placeholder: "Условие в поздней редакции",
+                  });
+                  field(
+                    block,
+                    prefix + "effective",
+                    "Дата изменения, если указана",
+                    r,
+                    "effective",
+                    { type: "date" },
+                  );
+                } else {
+                  pageSelect(
+                    grid,
+                    prefix + "page",
+                    "Страница",
+                    r,
+                    "page",
+                    c,
+                    0,
+                  );
+                  field(
+                    block,
+                    prefix + "value",
+                    "Формулировка с единицами и оговорками",
+                    r,
+                    "value",
+                    {
+                      type: "box",
+                      placeholder: "Например, минимальная сумма в рублях",
+                    },
+                  );
+                }
+              });
+              const add = button(
+                pair ? "+ Добавить изменение" : "+ Добавить условие",
+                () => {
+                  a.rows.push(defaultRow());
+                  renderForm("r" + (a.rows.length - 1) + "-topic");
+                  edit();
+                },
+              );
+              add.id = "add";
+              add.disabled = a.rows.length >= batch.maxRows;
+              f.append(add);
+            }
+          }
+        }
+        field(
+          f,
+          "note",
+          a.mode === "unclear" ? "Почему нельзя ответить" : "Комментарий",
+          a,
+          "note",
+          {
+            type: "box",
+            placeholder: "Без имени, контактов и внутренних данных",
+          },
+        );
+        f.scrollTop = top;
+        if (refocus && $(refocus)) {
+          $(refocus).focus({ preventScroll: true });
+          $(refocus).scrollIntoView({ block: "nearest" });
+        }
+      }
+
+      function update() {
+        let finished = 0,
+          unclear = 0;
+        progress = {};
+        for (const c of flat) {
+          const item = inspect(c);
+          progress[c.id] = item;
+          if (!item.error) finished++;
+          if (item.unclear) unclear++;
+        }
+        $("progress").textContent = finished + " из " + flat.length;
+        $("bar").max = flat.length;
+        $("bar").value = finished;
+        $("rest").textContent = unclear ? "Нужны уточнения · " + unclear : "";
+        for (const [key] of groups) {
+          const subset = flat.filter((c) => c.key === key);
+          $("count-" + key).textContent =
+            subset.filter((c) => !progress[c.id].error).length +
+            " / " +
+            subset.length;
+        }
+        for (const opt of $("cards").options) {
+          const c = all.get(opt.value),
+            item = progress[c.id];
+          opt.textContent =
+            c.title +
+            (item.error ? "" : item.unclear ? " · Уточнить" : " · Готово");
+        }
+        const item = progress[current.id];
+        $("flag").textContent = item.error
+          ? "Заполняется"
+          : item.unclear
+            ? "Нужна проверка"
+            : "Заполнено";
+        $("flag").className = item.error ? "" : item.unclear ? "warn" : "good";
+        $("hint").textContent =
+          item.error ||
+          (item.unclear
+            ? "Причина записана. Карточка останется открытой для уточнения."
+            : "Все поля этой карточки заполнены.");
+        $("blank").disabled = finished === flat.length;
+      }
+      const inside = (n) => flat[flat.indexOf(current) + n];
+      function adjustHeight() {
+        const h = Math.max(480, window.innerHeight - $("main").offsetTop - 48);
+        $("main").style.setProperty("--work", h + "px");
+      }
+      window.addEventListener("resize", adjustHeight);
+      function go(c) {
+        if (!c) return;
+        current = c;
+        $("main").classList.toggle("pair", c.key === "pairs");
+        for (const [key] of groups)
+          $("tab-" + key).setAttribute("aria-pressed", String(key === c.key));
+        const list = $("cards");
+        list.replaceChildren();
+        for (const card of flat.filter((x) => x.key === c.key))
+          list.add(new Option(card.title, card.id));
+        list.value = c.id;
+        $("prev").disabled = !inside(-1);
+        $("next").disabled = $("forward").disabled = !inside(1);
+        $("name").textContent = c.title;
+        showDocs();
+        renderForm();
+        update();
+        persist();
+        adjustHeight();
+        if ($("main").getBoundingClientRect().top < 0)
+          $("main").scrollIntoView({ block: "start" });
+      }
+      for (const [key, title] of groups) {
+        const tab = button(title, () => {
+          const group = flat.filter((c) => c.key === key);
+          go(group.find((c) => progress[c.id].error) || group[0]);
+        });
+        tab.id = "tab-" + key;
+        tab.disabled = !batch[key].length;
+        const total = el("span");
+        total.id = "count-" + key;
+        tab.append(total);
+        $("tabs").append(tab);
+      }
+      $("cards").onchange = (e) => go(all.get(e.target.value));
+      $("reviewer").oninput = edit;
+      $("prev").onclick = () => go(inside(-1));
+      $("next").onclick = $("forward").onclick = () => go(inside(1));
+      $("blank").onclick = () => {
+        const n = flat.indexOf(current);
+        go(
+          [...flat.slice(n + 1), ...flat.slice(0, n + 1)].find(
+            (c) => progress[c.id].error,
+          ),
+        );
+      };
+      $("save").onclick = () => {
+        download(draft(), "conditions-draft");
+        dirty = false;
+      };
+      $("open").onclick = () => $("file").click();
+      $("file").onchange = async () => {
+        const file = $("file").files[0];
+        $("file").value = "";
+        if (!file) return;
+        try {
+          if (file.size > 8000000) throw Error();
+          const obj = JSON.parse(await file.text());
+          if (
+            dirty &&
+            !confirm("Заменить текущий черновик загруженным файлом?")
+          )
+            return;
+          restore(obj);
+          storageBlocked = false;
+          go(current);
+          dirty = true;
+          notice("Черновик открыт. Проверьте код эксперта и ответы.", "saved");
+        } catch {
+          notice(
+            "Файл не подошёл. Используйте черновик от этой формы и этого комплекта.",
+            "bad",
+          );
+        }
+      };
+      $("export").onclick = () => {
+        const reviewer = clean($("reviewer").value);
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]{1,31}$/.test(reviewer)) {
+          notice(
+            "Укажите код эксперта из 2–32 латинских букв или цифр. Допустимы дефис и подчёркивание внутри кода.",
+            "bad",
+          );
+          $("reviewer").focus();
+          return;
+        }
+        const pending = flat.find((c) => progress[c.id].error);
+        if (pending) {
+          go(pending);
+          notice(
+            "Остались незаполненные карточки. Можно скачать черновик.",
+            "bad",
+          );
+          return;
+        }
+        const answers = Object.fromEntries(
+          flat.map((c) => [c.id, progress[c.id].out]),
+        );
+        const data = {
+          version: batch.version,
+          key: batch.key,
+          reviewer,
+          answers,
+        };
+        if (new Blob([JSON.stringify(data)]).size > 4000000) {
+          notice(
+            "Файл больше 4 МБ. Сохраните черновик и проверьте длину ответов.",
+            "bad",
+          );
+          return;
+        }
+        download(data, "conditions-review");
+        notice(
+          "Файл подготовлен для локальной сверки. Результаты не опубликованы.",
+          "saved",
+        );
+      };
+      let failedRestore = false;
+      try {
+        const saved = localStorage.getItem(storageKey);
+        if (saved) {
+          restore(JSON.parse(saved));
+          dirty = true;
+        }
+      } catch {
+        failedRestore = true;
+        storageBlocked = true;
+      }
+      go(current);
+      if (failedRestore)
+        notice(
+          "Проверьте доступ к хранилищу браузера. Можно открыть черновик из файла.",
+          "bad",
+        );
+    </script>
+  </body>
+</html>

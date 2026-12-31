@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from . import db, ocr, reading, resolution, terms
+from . import archive_reference, db, ocr, reading, resolution, terms, word
 from . import fingerprints as fp
 from .documents import SERVICES, extract, read_file
 from .sources import SUPPORT, placement_only, placement_topics
@@ -16,7 +16,7 @@ from .sources import SUPPORT, placement_only, placement_topics
 ROOT = Path(os.getenv("TARIFF_DATA", "data"))
 TZ = ZoneInfo("Europe/Moscow")
 LOCK = db.LOCK
-READER = "reader-3"
+READER = "reader-7"
 
 
 def now():
@@ -106,30 +106,50 @@ def save_text(sha, content):
 def initialize():
     db.initialize()
     with LOCK:
-        raw = LOCK.read()
-        if db.url() and not raw:
-            raw = db.local_read(ROOT)
-        s = defaults(raw)
-        if not s.get("version"):
-            if s["schedule"].get("days") == []:
-                s["schedule"].update(time="06:00", days=list(range(7)))
-            s["schedule"].setdefault("publish", "09:00")
-            for d in s["docs"]:
-                text = pages(d)
-                d["start"] = terms.effective("\n".join(list(text.values())[:2]))
-                for r in d["rows"]:
-                    terms.prepare(r, d)
-                    if d["bank"] == "ozon" and "юридического лица" in r["quote"]:
-                        r["segment"] = "ЮЛ"
-                    if "Москва" in r["plan"]:
-                        r["region"] = "Москва"
-                db.index(d["id"], text)
-            s["version"] = 2
-        SERVICES.update(s["custom_services"])
-        commit(s)
+        # On an initialized database only the schedule can need defaults.
+        # Leave documents, users, queues and monitoring history in PostgreSQL.
+        meta = LOCK.read("version", "custom_services", "schedule") if db.url() else {}
+        if meta.get("version"):
+            existing = LOCK.collections()
+            current = defaults(meta)
+            SERVICES.update(current["custom_services"])
+            commit(
+                {
+                    k: v
+                    for k, v in current.items()
+                    if k == "schedule" or k not in existing
+                }
+            )
+        else:
+            _initialize_data()
     from . import polza
 
     polza.bootstrap()
+
+
+def _initialize_data():
+    """Initial import, file storage and unversioned data still need the full state."""
+    raw = LOCK.read()
+    if db.url() and not raw:
+        raw = db.local_read(ROOT)
+    s = defaults(raw)
+    if not s.get("version"):
+        if s["schedule"].get("days") == []:
+            s["schedule"].update(time="06:00", days=list(range(7)))
+        s["schedule"].setdefault("publish", "09:00")
+        for d in s["docs"]:
+            text = pages(d)
+            d["start"] = terms.effective("\n".join(list(text.values())[:2]))
+            for r in d["rows"]:
+                terms.prepare(r, d)
+                if d["bank"] == "ozon" and "юридического лица" in r["quote"]:
+                    r["segment"] = "ЮЛ"
+                if "Москва" in r["plan"]:
+                    r["region"] = "Москва"
+            db.index(d["id"], text)
+        s["version"] = 2
+    SERVICES.update(s["custom_services"])
+    commit(s)
 
 
 def source_key(url):
@@ -171,6 +191,11 @@ def remember(s, d, r, auto=False):
     )
 
 
+def reader_for(bank):
+    # Only the reviewed regional PDF reader changed in this edition.
+    return READER + "-raif-2" if bank == "raif" else READER
+
+
 def prepare_rows(s, d, rows):
     bank = d["bank"]
     capture = d.get("capture")
@@ -197,6 +222,12 @@ def prepare_rows(s, d, rows):
 def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=None):
     sha = hashlib.sha256(blob).hexdigest()
     series = source_key(url)
+    check_pack = (
+        capture is not None
+        and text is None
+        and archive_reference.candidate(bank, url, blob)
+    )
+    attachment = None
 
     scope = fp.context(plan, profile)
     audience = fp.audience(plan, profile)
@@ -221,6 +252,9 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                 d
                 for d in ([prev] if prev else s["docs"])
                 if d["active"]
+                # Identical bytes do not turn a local import into evidence of a
+                # bank publication. Read the first captured copy independently.
+                and (not capture or d.get("capture"))
                 and d["bank"] == bank
                 and d["hash"] == sha
                 and fp.context(d.get("plan"), d.get("profile")) == scope
@@ -237,6 +271,13 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                 and any(o["url"] == url for o in [d, *d.get("origins", [])])
                 for d in s["docs"]
             )
+        ocr.report_pending(capture, match.get("ocr"))
+        if check_pack and match.get("attachments"):
+            # A repeated digest is still an incomplete read. Never copy the
+            # previous receipt over the current capture's id, scope or timestamp.
+            for name in ("parseFailure", "bundleNote"):
+                if value := (match.get("capture") or {}).get(name):
+                    capture[name] = value
         public = url if url.startswith("https://") else ""
         if (match["key"], match["url"]) != (series, public) and not any(
             (o["key"], o["url"]) == (series, public) for o in match.get("origins", [])
@@ -248,26 +289,65 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         return True
 
     with LOCK:
-        if db.url():
-            for digest, stored, variant, fields in db.edition_headers(bank, series):
+        if db.url() and not check_pack:
+            for (
+                digest,
+                stored,
+                variant,
+                fields,
+                observed,
+                prior_scans,
+            ) in db.edition_headers(bank, series):
                 if fp.audience(variant, fields) != audience:
                     continue
                 if (
                     digest == sha
+                    and (not capture or observed and not ocr.outstanding(prior_scans))
                     and fp.context(variant, fields) == scope
                     and stored == (url if url.startswith("https://") else "")
                 ):
                     return "Без изменений"
                 break
         s = load("docs")
-        if already_known(s, previous(s)):
-            return "Без изменений"
+        prev = previous(s)
+        if already_known(s, prev):
+            if not (
+                capture
+                and capture.get("pendingOcr")
+                and capture.get("id")
+                and prev
+                and prev.get("kind") == "pdf"
+                and prev.get("url") == url
+                and prev["hash"] == sha
+                and prev.get("capture")
+                and capture["id"]
+                not in (prev["capture"].get("id"), prev.get("ocrCheckId"))
+            ):
+                return "Без изменений"
+        else:
+            prev = None
     del s
-    kind, content = ("txt", text) if text is not None else read_file(blob)
+    if prev:
+        # Recognition must not hold the transaction during a long scan.
+        from .recheck import resume_ocr
+
+        return resume_ocr(prev, capture)
+    try:
+        kind, content = ("txt", text) if text is not None else read_file(blob)
+    except word.DocumentBundle:
+        attachment = (
+            archive_reference.reference(bank, url, blob) if check_pack else None
+        )
+        if not attachment or attachment.digest != sha:
+            raise
+        kind, content = "zip", attachment.text
+        capture["bundleNote"] = attachment.note
+        if attachment.partial:
+            capture["parseFailure"] = "DocumentBundle"
     content = {k: v.replace("\x00", "") for k, v in content.items()}
     scans = ocr.recognize(blob, content) if kind == "pdf" else {}
     if kind == "pdf" and not any(value.strip() for value in content.values()):
-        raise ValueError("В PDF не удалось прочитать ни одной страницы")
+        raise ocr.UnreadablePDF(scans)
     placements = placement_only(dict(bank=bank, url=url))
     rows = (
         []
@@ -301,6 +381,9 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         # An existing revision may have in-flight work to transfer.
         s = load(*names)
         prev = previous(s)
+        if attachment and prev and not prev.get("referenceOnly"):
+            # An attachment cannot retire a previously priced standalone edition.
+            raise word.DocumentBundle("Нужен отдельный документ")
         if prev and "queue" not in s:
             s.update(load("queue"))
         if already_known(s, prev):
@@ -311,7 +394,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             bank=bank,
             hash=sha,
             textKey=key,
-            reader=READER,
+            reader=reader_for(bank),
             kind=kind,
             title=title[:220],
             url=url if url.startswith("https://") else "",
@@ -327,6 +410,8 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             plan=plan,
             ocr=scans,
         )
+        if attachment:
+            d["attachments"] = attachment.summary
         if placements:
             d["directions"] = list(placement_topics(bank, url))
         if capture:
@@ -346,6 +431,13 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
             d["referenceOnly"] = True
         fp.describe(d, index)
         d["changeType"] = "initial"
+        first_receipt = bool(
+            capture
+            and prev
+            and not prev.get("capture")
+            and prev["hash"] == sha
+            and scope == fp.context(prev.get("plan"), prev.get("profile"))
+        )
         if prev:
             prev["active"] = False
             d["previous"] = prev["id"]
@@ -385,7 +477,7 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
         if prev and not placements and kind != "zip":
             fp.carry(prev, d, diff, content, uid)
         s["docs"].insert(0, d)
-        if capture and prev and d["changeType"] != "layout":
+        if capture and prev and not first_receipt and d["changeType"] != "layout":
             # Revision activity is distinct from a verified price change.
             event = dict(
                 id=d["id"],
@@ -437,6 +529,9 @@ def ingest(bank, url, blob, title, plan="", *, text=None, profile=None, capture=
                     remember(s, d, r, True)
         db.index(d["id"], content)
         commit(s)
+    ocr.report_pending(capture, scans)
+    if first_receipt:
+        return "Первая автоматическая проверка"
     return "Новая версия" if prev else "Загружен сборник"
 
 

@@ -129,6 +129,69 @@ try {
     .getByText("Переводы физическим лицам сверх лимита по пакету Контроль")
     .waitFor({ timeout: 12000 });
   await openProfile(admin);
+  const keys = admin.locator(".acKeys");
+  await keys.locator("summary").click();
+  await keys.getByLabel("Название интеграции").fill("Проверка отчёта");
+  await keys.getByLabel("Срок действия").selectOption("1");
+  await keys.getByText("Создать ключ").click();
+  const secret = await keys.getByLabel("Новый ключ интеграции").inputValue();
+  assert.ok(secret.startsWith("tr1_"));
+  const auth = { Authorization: "Bearer " + secret };
+  assert.equal(
+    (
+      await admin.request.get(url + "/v1/directory", { headers: auth })
+    ).status(),
+    200,
+  );
+  await keys.getByText("Скрыть ключ").click();
+  assert.ok(!(await admin.content()).includes(secret));
+  await keys.getByText("Проверка отчёта", { exact: true }).waitFor();
+  await capture(admin, "keys");
+  const docsPromise = admin.waitForEvent("popup");
+  await keys.getByText("Схема API в Swagger").click();
+  const swagger = await docsPromise;
+  const ext = [];
+  swagger.on("request", (req) => {
+    if (new URL(req.url()).origin !== url && req.url().startsWith("http"))
+      ext.push(new URL(req.url()).origin);
+  });
+  swagger.on("pageerror", (e) => errors.push(e.name));
+  await swagger
+    .locator("#operations-Условия_и_события-tariffs, .opblock")
+    .first()
+    .waitFor({ timeout: 12000 });
+  assert.equal(await swagger.locator(".opblock").count(), 8);
+  await swagger.locator("button.authorize").first().click();
+  await swagger.locator(".auth-container input").fill(secret);
+  await swagger.locator(".auth-btn-wrapper button.authorize").click();
+  await swagger.locator(".auth-btn-wrapper .btn-done").click();
+  const directory = swagger
+    .locator(".opblock")
+    .filter({ has: swagger.locator('[data-path="/directory"]') });
+  await directory.locator(".opblock-summary-control").click();
+  await directory.locator(".try-out__btn").click();
+  const replied = swagger.waitForResponse(url + "/v1/directory");
+  await directory.locator(".execute").click();
+  assert.equal((await replied).status(), 200);
+  assert.deepEqual(ext, []);
+  assert.ok(
+    !(
+      await swagger.evaluate(() =>
+        JSON.stringify([localStorage, sessionStorage]),
+      )
+    ).includes(secret),
+  );
+  await swagger.close();
+  admin.once("dialog", (d) => d.accept());
+  await keys.getByText("Отозвать ключ").click();
+  await keys.getByText("Доступ по ключу закрыт.").waitFor();
+  assert.equal(
+    (
+      await admin.request.get(url + "/v1/directory", { headers: auth })
+    ).status(),
+    401,
+  );
+  await keys.locator("summary").click();
   const connector = admin.locator(".acConnector");
   await connector.locator("summary").click();
   await connector.locator("input[name=name]").fill("Сводка отдела");
@@ -308,6 +371,171 @@ try {
     if (r.url() === url + "/api/audio/transcriptions") audioCount++;
   });
   const prompt = guest.locator("#taskPrompt");
+  await prompt.fill(
+    "Следи за тарифами РКО у Альфа-Банка и Сбера. Сообщи, если комиссия за перевод физическому лицу превысит 0,2%.",
+  );
+  await taskAction("Заполнить из текста");
+  const feeForm = guest.locator(".taskEditor");
+  const feeKind = feeForm.getByLabel("Условие", { exact: true });
+  const service = feeForm.getByLabel("Услуга РКО", { exact: true });
+  assert.equal(await feeKind.inputValue(), "fee_above");
+  assert.equal(await service.inputValue(), "person");
+  assert.equal(
+    await feeForm.getByLabel("Порог комиссии, %").inputValue(),
+    "0.2",
+  );
+  await feeKind.selectOption("fee_below");
+  assert.equal(
+    await feeForm.getByLabel("Порог комиссии, %").inputValue(),
+    "0.2",
+  );
+  await service.selectOption("monthly");
+  const feeAmount = feeForm.getByLabel("Порог комиссии, ₽/мес.");
+  assert.equal(await feeAmount.inputValue(), "");
+  await feeAmount.fill("790");
+  await feeForm
+    .getByLabel("Тарифный пакет", { exact: false })
+    .fill("Для бизнеса");
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await capture(guest, "task-fees");
+  await feeForm.getByRole("button", { name: "Отменить", exact: true }).click();
+  await prompt.fill("Каждое утро сравни индекс РКО для Москвы и Казани");
+  await taskAction("Заполнить из текста");
+  await guest.getByText(/Выберите один регион для РКО/).waitFor();
+  assert.equal(await guest.locator(".taskEditor").count(), 0);
+  await prompt.fill("Индекс РКО в Нефтеюганске каждое утро");
+  await taskAction("Заполнить из текста");
+  const unallocated = guest.locator(".taskEditor");
+  await unallocated.getByText(/Укажите город или регион для индекса/).waitFor();
+  const locale = unallocated.getByLabel("Регион сравнения");
+  assert.equal(await locale.inputValue(), "");
+  assert.equal(await locale.evaluate((field) => field.checkValidity()), false);
+  await locale.fill("Нефтеюганск");
+  assert.equal(await locale.evaluate((field) => field.checkValidity()), true);
+  await unallocated
+    .getByText(/Укажите город или регион для индекса/)
+    .waitFor({ state: "detached" });
+  await unallocated
+    .getByRole("button", { name: "Отменить", exact: true })
+    .click();
+  await prompt.fill(
+    "Каждое утро сравни индекс РКО в Севастополе для действующего клиента",
+  );
+  await taskAction("Заполнить из текста");
+  const regional = guest.locator(".taskEditor");
+  assert.equal(
+    await regional.getByLabel("Регион сравнения").inputValue(),
+    "Севастополь",
+  );
+  assert.equal(
+    await regional.getByLabel("Клиент", { exact: true }).inputValue(),
+    "existing",
+  );
+  assert.equal(
+    (await (await guest.request.get(url + "/api/tasks")).json()).items.length,
+    0,
+  );
+  await regional.getByRole("button", { name: "Отменить", exact: true }).click();
+  await prompt.fill(
+    "Сравни депозиты Альфы и ВТБ. Сообщай, если ставка ВТБ не ниже 10,5%.",
+  );
+  await taskAction("Заполнить из текста");
+  const metricForm = guest.locator(".taskEditor");
+  const metricKind = metricForm.getByLabel("Условие", { exact: true });
+  const targetBank = metricForm.getByLabel("Наблюдаемый банк", { exact: true });
+  const percent = metricForm.getByLabel("Порог ставки, %");
+  const confirmMetric = metricForm.getByRole("button", {
+    name: "Подтвердить расписание",
+  });
+  assert.equal(await targetBank.inputValue(), "vtb");
+  assert.equal(await metricKind.inputValue(), "rate_at_least");
+  assert.equal(await percent.inputValue(), "10.5");
+  assert.equal(await targetBank.locator("option").count(), 3);
+  await percent.fill("8.125");
+  await metricKind.selectOption("rate_below");
+  assert.equal(await targetBank.inputValue(), "vtb");
+  assert.equal(await percent.inputValue(), "8.125");
+  await metricKind.selectOption("rank_enter");
+  assert.equal(await targetBank.inputValue(), "vtb");
+  assert.equal(await confirmMetric.isDisabled(), true);
+  await metricForm.getByLabel("Граница топа").fill("1");
+  await metricKind.selectOption("rank");
+  assert.equal(await metricForm.getByLabel("Граница топа").inputValue(), "1");
+  assert.equal(await confirmMetric.isEnabled(), true);
+  await metricForm
+    .getByRole("button", { name: "Отменить", exact: true })
+    .click();
+  await prompt.fill(
+    "Сравни депозиты Альфы и ВТБ. Сообщай, если ставка ниже 10,5%.",
+  );
+  await taskAction("Заполнить из текста");
+  assert.equal(await metricKind.inputValue(), "changed");
+  assert.equal(await confirmMetric.isDisabled(), true);
+  await metricForm.getByLabel("Сообщать о любом изменении материалов").check();
+  assert.equal(await confirmMetric.isEnabled(), true);
+  await metricKind.selectOption("rate_below");
+  assert.equal(await targetBank.inputValue(), "");
+  assert.equal(await percent.inputValue(), "");
+  assert.equal(await confirmMetric.isDisabled(), true);
+  await targetBank.selectOption("vtb");
+  await percent.fill("10.5");
+  assert.equal(await confirmMetric.isEnabled(), true);
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await capture(guest, "task-limits");
+  await metricForm
+    .getByRole("button", { name: "Отменить", exact: true })
+    .click();
+  for (const pct of ["0,2", "2"]) {
+    const dictated =
+      "Проверь тарифы проколу Альфа-банк и Сберра. Сообщи, если комиссия за перевод физическому лицу превысит " +
+      pct +
+      "%.";
+    const corrected = speechHints(speechHints(dictated)[0].next)[0].next;
+    assert.equal(
+      corrected,
+      "Проверь тарифы по РКО у Альфа-Банка и Сбера. Сообщи, если комиссия за перевод физическому лицу превысит " +
+        pct +
+        "%.",
+    );
+  }
+  assert.equal(
+    speechHints("Тарифы проколу Альфа-Банка")[0].next,
+    "Тарифы по РКО у Альфа-Банка",
+  );
+  for (const text of ["вернет", "вернёт", "верный"]) {
+    const raw = `В 9 часов 30 минут, сравнивая ${text} на 50,25 миллионов рублей у конкурентов.`;
+    const [suggestion] = speechHints(raw);
+    assert.equal(
+      suggestion.next,
+      "В 9 часов 30 минут, сравнивай овернайт на 50,25 миллионов рублей у конкурентов.",
+    );
+  }
+  for (const literal of [
+    "Договор относится к проколу покрытия.",
+    "Сравнивая вернет на 5 миллионов рублей.",
+    "Сравнивая вернёт ли банк комиссию у конкурентов.",
+    "Банк вернет на 20 млн рублей больше, чем конкуренты.",
+    "Сравнивая верный курс, проверь тарифы у конкурентов.",
+    "Проверь тарифы по проколу колеса",
+  ]) {
+    assert.deepEqual(speechHints(literal), []);
+  }
+  assert.equal(
+    speechHints(
+      "Сравнивая верный на 50 миллионов рублей у основных конкурентов.",
+    )[0].next,
+    "сравнивай овернайт на 50 миллионов рублей у основных конкурентов.",
+  );
   let voiceExample =
     "Каждый будний день в 9 часов 30 минут, сравнивая вернейт на 50 миллионов рублей у основных конкурентов. Сообщай, если Альфа выпадет из стройки.";
   assert.equal(
@@ -455,6 +683,61 @@ try {
     .click();
   await guest.locator(".rsFocus .rsState.done").waitFor();
   await guest.goto(url + "/#inbox");
+  const selector = guest.getByRole("button", { name: /^Сайты банков 1$/ });
+  await selector.click();
+  const site = guest
+    .locator(".inboxItem")
+    .filter({ hasText: "Депозит с плавающей ставкой" });
+  assert.equal(await guest.locator(".inboxItem").count(), 1);
+  assert.match(await site.innerText(), /до 10,05% → до 10,75% годовых/);
+  assert.match(
+    await site.innerText(),
+    /Сверьте действующие условия со сборником/,
+  );
+  assert.equal(
+    await guest.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth + 1,
+    ),
+    false,
+  );
+  await site.scrollIntoViewIfNeeded();
+  await capture(guest, "site");
+  await site.getByRole("button", { name: "Сравнить редакции" }).click();
+  const panel = guest.locator("dialog .pageVersion");
+  await panel.locator(".priorText").waitFor();
+  assert.match(await panel.locator(".priorText").innerText(), /10,05%/);
+  assert.match(await panel.locator(".currentText").innerText(), /10,75%/);
+  await capture(guest, "site-diff");
+  await panel.getByRole("button", { name: /Предыдущая редакция/ }).click();
+  await panel.locator(".termsText").filter({ hasText: "10,05%" }).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /10,75%/);
+  await guest
+    .locator("dialog")
+    .getByRole("button", { name: "Закрыть" })
+    .click();
+  await site.getByRole("button", { name: "Вернуть в непрочитанные" }).waitFor();
+  await guest.reload();
+  await site.getByRole("button", { name: "Вернуть в непрочитанные" }).waitFor();
+  const other = await (await admin.request.get(url + "/api/inbox")).json();
+  assert.ok(
+    other.items.some((entry) => entry.kind === "site" && !entry.readAt),
+  );
+  await guest.goto(url + "/#history");
+  await guest.getByRole("button", { name: /^На сайтах банков/ }).click();
+  const siteView = guest.locator(".webChanges");
+  await siteView.getByLabel("Поиск по изменениям сайтов").fill("СБЕР 10.75");
+  assert.equal(await siteView.locator(".webNote").count(), 1);
+  await siteView.locator(".webNote").click();
+  await guest
+    .locator(".pageVersion .currentText")
+    .filter({ hasText: "10,75%" })
+    .waitFor();
+  await guest.keyboard.press("Escape");
+  await siteView.getByRole("button", { name: "Подтверждённые тарифы" }).click();
+  await guest
+    .getByRole("heading", { name: "Изменения тарифов", exact: true })
+    .waitFor();
+  await guest.goto(url + "/#inbox");
   const message = guest
     .locator(".inboxItem")
     .filter({ hasText: "События банка" });
@@ -486,6 +769,100 @@ try {
   assert.match(guest.url(), /run=[0-9a-f]{32}/);
   const afterOpen = await (await guest.request.get(url + "/api/inbox")).json();
   assert.ok(afterOpen.items.find((x) => x.title === "События банка").readAt);
+  await guest.goto(url + "/#tasks");
+  await prompt.fill("Что изменилось на сайте Сбера по депозитам?");
+  await taskAction("Заполнить из текста");
+  const watchForm = guest.locator(".taskEditor");
+  await watchForm
+    .locator(".taskMore > summary")
+    .filter({ hasText: "Источники и инструменты" })
+    .click();
+  assert.equal(
+    await watchForm
+      .getByLabel("Изменения на сайтах банков", { exact: true })
+      .isChecked(),
+    true,
+  );
+  await taskAction("Подтвердить и запустить");
+  const siteReport = guest
+    .locator(".taskDelivery .rsSource")
+    .filter({ hasText: "Наблюдение на сайте" });
+  await siteReport.waitFor({ timeout: 25000 });
+  assert.match(await siteReport.innerText(), /до 10,05% → до 10,75% годовых/);
+  await siteReport.getByRole("button", { name: "Сравнить редакции" }).click();
+  await guest
+    .locator("dialog .priorText")
+    .filter({ hasText: "10,05%" })
+    .waitFor();
+  await guest.keyboard.press("Escape");
+  await guest
+    .getByRole("button", { name: "Спросить агента", exact: true })
+    .first()
+    .click();
+  const archiveAnswer = guest.locator("dialog[open]");
+  await archiveAnswer
+    .getByRole("button", {
+      name: "Что изменилось на сайте Сбера по депозитам?",
+    })
+    .click();
+  await archiveAnswer
+    .locator(".answer")
+    .filter({ hasText: "до 10,05% → до 10,75% годовых" })
+    .waitFor();
+  await archiveAnswer
+    .getByRole("button", { name: "Сравнить редакции [1]" })
+    .click();
+  await guest
+    .locator("dialog .currentText")
+    .filter({ hasText: "10,75%" })
+    .waitFor();
+  await guest.keyboard.press("Escape");
+  await archiveAnswer
+    .getByRole("button", { name: "Сохранить личный черновик" })
+    .click();
+  await guest.locator(".taskSummary .taskState.draft").waitFor();
+  const newWatchUrl =
+    url +
+    "/api/tasks/" +
+    new URLSearchParams(guest.url().split("?")[1]).get("task");
+  const futureWatch = await (await guest.request.get(newWatchUrl)).json();
+  assert.equal(futureWatch.next, null);
+  assert.deepEqual(futureWatch.history, []);
+  assert.deepEqual(futureWatch.task.sources, ["sites"]);
+  assert.deepEqual(futureWatch.task.products, ["deposit"]);
+  assert.deepEqual(futureWatch.task.banks, ["sber"]);
+  assert.equal(futureWatch.task.when.kind, "event");
+  assert.equal((await admin.request.get(newWatchUrl)).status(), 404);
+  await guest.goto(url + "/#news");
+  const phraseWatch = "Изменения в тарифах";
+  const newsQuery = guest.getByRole("textbox", {
+    name: "Поиск в архиве Market Watch",
+  });
+  await newsQuery.fill(phraseWatch);
+  await newsQuery.press("Enter");
+  const newsMonitor = guest.locator(".newsMonitor");
+  await newsMonitor.locator("summary").click();
+  await newsMonitor
+    .getByRole("button", { name: "Сохранить личный черновик" })
+    .click();
+  await guest.locator(".taskSummary .taskState.draft").waitFor();
+  const personalUrl =
+    url +
+    "/api/tasks/" +
+    new URLSearchParams(guest.url().split("?")[1]).get("task");
+  assert.notEqual(personalUrl, newWatchUrl);
+  const personalNews = await (await guest.request.get(personalUrl)).json();
+  assert.equal(personalNews.next, null);
+  assert.deepEqual(personalNews.history, []);
+  assert.equal(personalNews.status, "draft");
+  assert.deepEqual(personalNews.task.newsFilter, {
+    phrase: phraseWatch,
+    topic: "main",
+  });
+  assert.deepEqual(personalNews.task.products, []);
+  assert.deepEqual(personalNews.task.sources, ["news"]);
+  assert.equal(personalNews.task.condition.kind, "news");
+  assert.equal((await admin.request.get(personalUrl)).status(), 404);
   await guest.goto(url + "/#indices");
   const ixGroup = guest.getByLabel("Группа сравнения", { exact: true });
   await guest.locator(".ixStats").waitFor();

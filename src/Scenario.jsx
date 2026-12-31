@@ -1,4 +1,7 @@
 import { settingsStore } from "./ui";
+import { pricingVersion } from "./portraitModel";
+import { PaymentOption } from "./PaymentOption";
+import { PriceSources } from "./PriceSources";
 import React, { useEffect, useState } from "react";
 import { ChevronDown, ArrowDown } from "lucide-react";
 import { useApp, api, Select, Logo, money, External } from "./ui";
@@ -24,8 +27,7 @@ function initial() {
   }
 }
 
-function Offer({ row: r, base = false, payments }) {
-  const [open, toggle] = useState(false);
+function Offer({ row: r, base = false, payments, open, toggle }) {
   const { bankName } = useApp();
   const delta = Number(r.delta);
   const free =
@@ -40,11 +42,7 @@ function Offer({ row: r, base = false, payments }) {
       data-bank={r.bank}
       data-plan={r.plan}
     >
-      <button
-        className="offerGrid"
-        aria-expanded={open}
-        onClick={() => toggle(!open)}
-      >
+      <button className="offerGrid" aria-expanded={open} onClick={toggle}>
         <span className="flex">
           <Logo bank={r.bank} />
           <span>
@@ -60,7 +58,9 @@ function Offer({ row: r, base = false, payments }) {
         </span>
         <b>{money(r.total)}</b>
         {base ? (
-          <b>База</b>
+          <b>{r.missingFee ? "Частично" : "База"}</b>
+        ) : r.delta == null ? (
+          <b aria-label="Разница не рассчитана">—</b>
         ) : (
           <b className={delta < 0 ? "cheaper" : delta > 0 ? "costlier" : ""}>
             {delta > 0 ? "+" : ""}
@@ -85,14 +85,19 @@ function Offer({ row: r, base = false, payments }) {
             )}{" "}
             {r.note}
           </div>
+          <PaymentOption option={r.paymentOption} />
           <div className="flex">
             {r.evidence.map((e) => (
               <External key={e.url} href={e.url}>
-                {r.bank === "tochka"
+                {r.bank === "sber" && r.paymentOption
                   ? e.doc === r.evidence[0].doc
-                    ? "Лицензия · "
-                    : "Банк · "
-                  : ""}
+                    ? "Подписка · "
+                    : "Лимиты · "
+                  : r.bank === "tochka"
+                    ? e.doc === r.evidence[0].doc
+                      ? "Лицензия · "
+                      : "Банк · "
+                    : ""}
                 {e.loc}
               </External>
             ))}
@@ -114,15 +119,27 @@ function Offer({ row: r, base = false, payments }) {
 export function Scenario() {
   const { db, bankName, go, initialBank } = useApp();
   const [q, set] = useState(initial),
-    [data, update] = useState(null),
+    [response, update] = useState(null),
     [bank, pick] = useState(initialBank),
     [error, fail] = useState("");
-  const version = db.docs
-    .filter((d) => d.active)
-    .map(
-      (d) => d.id + ":" + d.rows.filter((r) => r.status === "rejected").length,
-    )
-    .join(",");
+  // A fresh request unmounts the offers to keep old amounts off screen.
+  // Remember which explanations the analyst is comparing, never their prices.
+  const [expanded, setExpanded] = useState({});
+  function disclosure(row) {
+    const key = JSON.stringify([row.bank, row.plan]);
+    return {
+      open: !!expanded[key],
+      toggle: () => setExpanded((old) => ({ ...old, [key]: !old[key] })),
+    };
+  }
+  function reset() {
+    set(defaults());
+    update(null);
+    setExpanded({});
+    pick("");
+  }
+  const version = pricingVersion(db);
+  const data = response?.revision === version ? response : null;
   useEffect(() => {
     let stale = false;
     fail("");
@@ -139,7 +156,7 @@ export function Scenario() {
       })
         .then((value) => {
           if (stale) return;
-          update(value);
+          update({ ...value, revision: version });
           try {
             settingsStore.setItem(storageKey, JSON.stringify(q));
           } catch {
@@ -157,7 +174,16 @@ export function Scenario() {
   }, [q, version]);
   const change = (key) => (value) => {
     set({ ...q, [key]: value });
-    update((old) => old && { ...old, base: null, offers: [], error: "" });
+    update(
+      (old) =>
+        old && {
+          ...old,
+          base: null,
+          offers: [],
+          error: "",
+          excludedSources: [],
+        },
+    );
   };
   const base = data?.base,
     offers = data?.offers || [],
@@ -258,16 +284,20 @@ export function Scenario() {
           </p>
         </details>
       )}
+      <PriceSources rows={data?.excludedSources} bank={bank} />
       {error || data?.error ? (
         <p role="alert">
           {error || data.error}{" "}
-          <button
-            className="link"
-            onClick={() => {
-              set(defaults());
-              pick("");
-            }}
-          >
+          {error && (
+            <button
+              className="link"
+              type="button"
+              onClick={() => set({ ...q })}
+            >
+              Повторить расчёт
+            </button>
+          )}{" "}
+          <button className="link" onClick={reset}>
             Сбросить
           </button>
         </p>
@@ -275,6 +305,11 @@ export function Scenario() {
         <p>Считаем стоимость…</p>
       ) : (
         <>
+          {base.missingFee && (
+            <p className="productHint">
+              {base.missingFee} Сравнение с другими банками приостановлено.
+            </p>
+          )}
           <div className="offerGrid headings">
             <span>Банк и пакет</span>
             <span>Пакет</span>
@@ -287,6 +322,7 @@ export function Scenario() {
           <Offer
             key={base.plan}
             row={base}
+            {...disclosure(base)}
             payments={data.profile.payments}
             base
           />
@@ -295,6 +331,7 @@ export function Scenario() {
               <Offer
                 key={o.bank + o.plan}
                 row={o}
+                {...disclosure(o)}
                 payments={data.profile.payments}
               />
             ))}
@@ -309,16 +346,10 @@ export function Scenario() {
           )}
           <div className="spread footnote">
             <small>
-              Пакетов конкурентов · {shown.length}. Минус означает, что у
-              конкурента дешевле.
+              Пакетов конкурентов · {shown.length}.{" "}
+              {!base.missingFee && "Минус означает, что у конкурента дешевле."}
             </small>
-            <button
-              className="link"
-              onClick={() => {
-                set(defaults());
-                pick("");
-              }}
-            >
+            <button className="link" onClick={reset}>
               Сбросить
             </button>
           </div>

@@ -1,17 +1,11 @@
-import Dictation from "./Dictation";
+import Ask from "./Ask";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import Research from "./Research";
-import Indices from "./Indices";
-import Tasks from "./Tasks";
 import Inbox, { useInbox } from "./Inbox";
-import { AccountPanel } from "./AccountPanel";
-import { Savings, CoveragePanel } from "./Savings";
 import TestBuild from "./TestBuild";
 import { PagePanel } from "./OfficialPages";
 import { SectionData } from "./SectionData";
 import { GapPanel, ChannelPanel, RuntimePanel } from "./Monitoring";
-import { Input } from "@alfalab/core-components-input";
 import {
   ChartNoAxesCombined,
   RefreshCw,
@@ -19,7 +13,6 @@ import {
   ListChecks,
   Bell,
   MessageSquare,
-  ArrowUp,
   Menu,
   X,
   LogOut,
@@ -32,27 +25,13 @@ import "@alfalab/core-components-vars/border-radius.css";
 import "@alfalab/core-components-vars/gaps.css";
 import "@alfalab/core-components-vars/common.css";
 import "@alfalab/core-components-vars/typography-vars.css";
-import {
-  api,
-  bindAccount,
-  Context,
-  useApp,
-  Btn,
-  Logo,
-  Alfa,
-  Panel,
-  External,
-  money,
-} from "./ui";
+import { api, bindAccount, Context, useApp, Btn, Alfa } from "./ui";
 import { Changes, News, Rate } from "./Overview";
 import { Documents, UploadPanel, DocumentPanel, Mapping } from "./Documents";
 import { Dashboard, Matrix, Manage, Archive, SourceForm } from "./Workspace";
-import { Review, ExtractionPanel } from "./Review";
 import "./styles.css";
 import "./workspace.css";
 import { Knowledge } from "./Insights";
-import { Profiles } from "./Portraits";
-import { Products, ProductPanel } from "./Products";
 import "./radar.css";
 import "./products.css";
 import "./portraits.css";
@@ -60,201 +39,32 @@ import "./indices.css";
 
 import { Schedule } from "./RunSchedule";
 
-function Ask({ question = "" }) {
-  const { db, bankName, go, close, show, submit, busy } = useApp();
-  const [voice, talk] = useState(false);
-  const [q, set] = useState(question),
-    [result, answer] = useState(),
-    [loading, wait] = useState(false);
-  async function background() {
-    if (loading || voice || q.trim().length < 2) return;
-    wait(true);
-    try {
-      const row = await api("research", {
-        question: q.trim(),
-        requestId: crypto.randomUUID(),
-      });
-      close();
-      go("research?study=" + row.id);
-    } catch (e) {
-      answer({ text: e.message });
-    } finally {
-      wait(false);
-    }
-  }
-  async function send(text) {
-    if (!text.trim() || loading || voice) return;
-    set(text);
-    wait(true);
-    try {
-      answer({ ...(await api("ask", { text })), request: text.trim() });
-    } catch (e) {
-      answer({ text: e.message });
-    } finally {
-      wait(false);
-    }
-  }
-  return (
-    <Panel title="Спросить агента">
-      <small>
-        {db.model
-          ? "Вопрос обрабатывается во внешней модели. Используйте только открытые данные."
-          : "Поиск по документам и новостям на этом устройстве"}
-      </small>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(q);
-        }}
-      >
-        <Input
-          block
-          value={q}
-          maxLength={800}
-          onChange={(e) => set(e.target.value)}
-          placeholder="Спросите о тарифах или новостях"
-          rightAddons={
-            <button
-              className="send"
-              disabled={voice || loading || busy}
-              type="submit"
-              aria-label="Спросить"
-            >
-              <ArrowUp size={19} />
-            </button>
-          }
-        />
-      </form>
-      {db.account && (
-        <Dictation
-          max={800}
-          value={q}
-          change={set}
-          disabled={busy || loading}
-          onBusy={talk}
-        />
-      )}
-      {db.account && (
-        <Btn
-          icon={FileSearch}
-          view="outlined"
-          disabled={voice || loading || busy || q.trim().length < 2}
-          onClick={background}
-        >
-          Исследовать в фоне локально
-        </Btn>
-      )}
-      {!loading &&
-        !result &&
-        [
-          "Сравни «Ноль за обслуживание» Альфы и «Простой» Т-Банка для ЮЛ в Москве за месяц с 500 000 ₽ поступлений и 10 внешними платежами.",
-          "Сколько стоит платёж в Т-Банке?",
-          "Какие тарифы изменились?",
-          "Какие продукты запустили?",
-          "Добавь банк Хлынов https://www.bank-hlynov.ru/business/rko-dlya-biznesa/",
-        ].map((t) => (
-          <button key={t} className="prompt" onClick={() => send(t)}>
-            {t}
-          </button>
-        ))}
-      {loading ? (
-        <small>Ищу данные…</small>
-      ) : (
-        result && (
-          <div>
-            <div className="answer">
-              {result.text
-                .split(/(\*\*[^*]+\*\*)/g)
-                .map((v, i) =>
-                  v.startsWith("**") ? (
-                    <strong key={i}>{v.slice(2, -2)}</strong>
-                  ) : (
-                    v
-                  ),
-                )}
-            </div>
-            {result.proposal && (
-              <div className="sourceProposal">
-                <small>
-                  {
-                    {
-                      page: "Страница тарифов",
-                      press: "Пресс-центр",
-                      catalog: "Каталог",
-                      file: "Сборник",
-                    }[result.proposal.kind]
-                  }
-                </small>
-                <External href={result.proposal.url}>
-                  {result.proposal.url}
-                </External>
-                <div className="flex">
-                  {!db.account || db.account.admin ? (
-                    <Btn
-                      view="primary"
-                      disabled={busy || q.trim() !== result.request}
-                      onClick={async () => {
-                        if (await submit("sources", result.proposal))
-                          answer({
-                            text: "Источник есть в реестре. При следующем обходе агент его проверит.",
-                          });
-                      }}
-                    >
-                      Подтвердить источник
-                    </Btn>
-                  ) : (
-                    <p>Добавить источник может администратор.</p>
-                  )}
-                  <Btn disabled={busy} onClick={() => answer(null)}>
-                    Отменить
-                  </Btn>
-                </div>
-              </div>
-            )}
-            {result.warning && <small>{result.warning}</small>}
-            {result.model && (
-              <small>
-                {result.model}
-                {result.tokens ? " · учтено токенов " + result.tokens : ""}
-              </small>
-            )}
-            {result.refs?.map((r) => (
-              <p className="citation" key={r.n}>
-                <External href={r.url}>
-                  [{r.n}] {r.bank && db.banks[r.bank] ? bankName(r.bank) : ""}{" "}
-                  {r.title}
-                  {r.loc && " · " + r.loc} {r.date}
-                </External>
-              </p>
-            ))}
-            {result.rows?.map((r, i) => (
-              <button
-                className="line flex"
-                key={i}
-                onClick={() => show({ type: "rate", row: r })}
-              >
-                <Logo bank={r.bank} />
-                <span className="grow">
-                  {bankName(r.bank)} · {r.plan}
-                  <small>{db.services[r.service][0]}</small>
-                </span>
-                <b>
-                  {r.before !== undefined && money(r.before, r.service) + " → "}
-                  {money(r.amount, r.service)}
-                </b>
-              </button>
-            ))}
-            {result.news?.map((n, i) => (
-              <p key={i}>
-                {n.url ? <External href={n.url}>{n.title}</External> : n.title}
-              </p>
-            ))}
-          </div>
-        )
-      )}
-    </Panel>
-  );
-}
+import { deferred } from "./deferred";
+
+const sections = {
+  research: () => import("./Research"),
+  indices: () => import("./Indices"),
+  tasks: () => import("./Tasks"),
+  savings: () => import("./Savings"),
+  profiles: () => import("./Portraits"),
+  products: () => import("./Products"),
+  review: () => import("./Review"),
+};
+const Research = deferred(sections.research);
+const Indices = deferred(sections.indices);
+const Tasks = deferred(sections.tasks);
+const Savings = deferred(sections.savings, "Savings");
+const Profiles = deferred(sections.profiles, "Profiles");
+const Review = deferred(sections.review, "Review");
+const Products = deferred(sections.products, "Products");
+const CoveragePanel = deferred(sections.savings, "CoveragePanel", true);
+const ProductPanel = deferred(sections.products, "ProductPanel", true);
+const ExtractionPanel = deferred(sections.review, "ExtractionPanel", true);
+const AccountPanel = deferred(
+  () => import("./AccountPanel"),
+  "AccountPanel",
+  true,
+);
 
 const pages = {
   overview: ["Обзор", Dashboard],
@@ -642,10 +452,30 @@ function App() {
             ]
           }
         >
-          <Page key={route} />
+          <React.Suspense
+            key={route}
+            fallback={
+              <div className="empty" role="status">
+                Загружаю раздел…
+              </div>
+            }
+          >
+            <Page />
+          </React.Suspense>
         </SectionData>
       </main>
-      {Dialog && <Dialog {...panel} key={panel.type + panel.id} />}
+      {Dialog && (
+        <React.Suspense
+          key={panel.type + panel.id}
+          fallback={
+            <div className="notice" role="status">
+              Открываю…
+            </div>
+          }
+        >
+          <Dialog {...panel} />
+        </React.Suspense>
+      )}
       {notice && !panel && (
         <div className="notice" role="status">
           {notice}

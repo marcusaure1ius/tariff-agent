@@ -3,12 +3,13 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
+from heapq import nsmallest
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, Comment
 
-from . import store
+from . import db, store
 from .collect import SIGNAL_TOPICS, fetch, trusted
 from .documents import clean
 from .sources import EXTRA, PRESS, feeds, registry
@@ -150,34 +151,90 @@ def article(html, title):
     return result
 
 
-def sort_news(items):
-    def order(n):
-        dt = datetime.fromisoformat(n["date"])
-        return not n.get("undated", False), (
-            dt if dt.tzinfo else dt.replace(tzinfo=store.TZ)
-        ).timestamp()
+def release_time(item):
+    """Time for the daily brief, without changing the displayed publication date.
 
-    items.sort(key=order, reverse=True)
+    A source often gives just a day. A story labelled midnight might first
+    appear in the noon crawl, after the morning brief. Accept the original
+    observation for the same or next Moscow day. A fresh import of an older
+    archive cannot turn old headlines into today's news.
+    """
+    if item.get("undated") or not item.get("date"):
+        return None
+    published = wall_time(item["date"])
+    if not published:
+        return None
+    first = wall_time(item.get("observed"))
+    if item.get("rss") and (edited := wall_time((item.get("rssEdit") or {}).get("at"))):
+        # A correction is a new signal. The publication date remains the original.
+        if not first or edited >= first:
+            return max(edited, published)
+    if not first:
+        return published
+    if first.date() - published.date() > timedelta(days=1):
+        return None
+    return max(published, first)
+
+
+def wall_time(raw):
+    try:
+        dt = datetime.fromisoformat(raw)
+        return dt.astimezone(store.TZ) if dt.tzinfo else dt.replace(tzinfo=store.TZ)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def archive_entry(item):
+    """A retrospective import remains searchable without creating an inbox alert."""
+    if not item.get("pressCard") or item.get("undated"):
+        return False
+    first = wall_time(item.get("observed"))
+    published = wall_time(item.get("date"))
+    return bool(first and published and (first.date() - published.date()).days >= 30)
+
+
+def order(date, undated):
+    published = wall_time(date)
+    if not published:
+        return False, float("-inf")
+    return not undated, published.timestamp()
+
+
+def sort_news(items):
+    items.sort(key=lambda n: order(n.get("date"), n.get("undated")), reverse=True)
 
 
 def apply_updates(updates):
-    with store.LOCK:
-        state = store.load()
-        for item in state["news"]:
+    def apply(rows):
+        for item in rows:
             if item["url"] in updates and item.get("undated"):
-                item.update(updates[item["url"]])
-        sort_news(state["news"])
+                patch = updates[item["url"]]
+                if item.get("rss"):
+                    # Do not alternate between a web headline and an RSS headline
+                    # on every sweep. Only this feed can revise the stored text.
+                    patch = {
+                        k: v for k, v in patch.items() if k not in ("title", "summary")
+                    }
+                item.update(patch)
+        sort_news(rows)
+
+    with store.LOCK:
+        if db.url():
+            return store.LOCK.edit_articles(apply, urls=list(updates), reorder=True)
+        state = store.load("news")
+        apply(state["news"])
         store.commit(state)
 
 
 def fill_missing(limit=36, bank=None):
-    state = store.load()
+    state = store.load("sources")
     banks = registry(state)
     rss = feeds(state)
-    candidates = sorted(
+    candidates = nsmallest(
+        limit,
         (
             n
-            for n in state["news"]
+            for n in store.LOCK.articles(undated=True)
             if n.get("undated")
             and not n.get("duplicate")
             and (not bank or n.get("bank") == bank)
@@ -187,7 +244,7 @@ def fill_missing(limit=36, bank=None):
             n["topic"] not in SIGNAL_TOPICS,
             n["topic"] == "ignore",
         ),
-    )[:limit]
+    )
     if not candidates:
         return 0
 

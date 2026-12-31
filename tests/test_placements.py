@@ -123,7 +123,7 @@ def test_proof_and_inputs_survive_comparison_without_writing_user_changes(monkey
         offer("vtb", 90, example=True),
         offer("ubrr", 18, since=None),
     ]
-    monkeypatch.setattr(service, "identify", lambda st: (offers, []))
+    monkeypatch.setattr(service, "identify", lambda st, now=None: (offers, []))
     initial = service.overview(s, NOW)
     assert initial["totals"]["comparable"] == 2
     assert len(initial["profiles"]) == 12
@@ -153,19 +153,23 @@ def test_stale_unavailable_individual_and_conflict_cannot_win(monkeypatch):
     old = offer("sber", 21)
     old.sources[0].attempt["at"] = (NOW - timedelta(hours=25)).isoformat()
     for o in [old, offer("sber", 9, fresh=False), offer("sber", 22, since=None)]:
-        monkeypatch.setattr(service, "identify", lambda st: ([o], []))
+        monkeypatch.setattr(service, "identify", lambda st, now=None: ([o], []))
         r = service.comparison(s, request(), NOW)
         assert len(r["rows"]) == 1 and r["compared"] == 0
         assert r["rows"][0]["rank"] is None
     monkeypatch.setattr(
-        service, "identify", lambda st: ([offer("sber", 7), offer("sber", 8)], [])
+        service,
+        "identify",
+        lambda st, now=None: ([offer("sber", 7), offer("sber", 8)], []),
     )
     r = service.comparison(s, request(), NOW)
     assert not r["rows"][0]["result"]["availableForPlacement"]
     assert r["rows"][0]["result"]["income"] is None
     assert r["rows"][0]["offer"]["status"] == "conflict"
     assert len(r["rows"][0]["offer"]["proof"]) == 2
-    monkeypatch.setattr(service, "identify", lambda st: ([offer("sber", 8)], []))
+    monkeypatch.setattr(
+        service, "identify", lambda st, now=None: ([offer("sber", 8)], [])
+    )
     r = service.comparison(s, request(currency="EUR"), NOW)
     assert not r["rows"][0]["result"]["availableForPlacement"] and r["compared"] == 0
     assert service.comparison(s, request(), NOW)["rows"][0]["rank"] is None
@@ -212,7 +216,7 @@ def test_tax_report_prioritizes_receipts_and_exclusions_over_yield(monkeypatch):
         proof=(m.evidence("Стр. 1", "Долю резервируют"),),
         sources=(m,),
     )
-    monkeypatch.setattr(service, "identify", lambda st: ([o], []))
+    monkeypatch.setattr(service, "identify", lambda st, now=None: ([o], []))
     answer = service.comparison(
         s,
         request(
@@ -309,7 +313,7 @@ def test_modul_select_currency_without_premium_terms_or_unverified_rank(monkeypa
     offers, issues = reader.extract([m])
     assert len(offers) == 2 and not issues
     assert [k.days for k in offers[0].rules.terms] == [7, 14, 30, 90]
-    monkeypatch.setattr(service, "identify", lambda s: (offers, issues))
+    monkeypatch.setattr(service, "identify", lambda s, now=None: (offers, issues))
 
     def row(currency, **args):
         query = request(product="deposit", days=14, currency=currency, **args)
@@ -374,3 +378,34 @@ def test_deposit_paid_at_closing_never_rounds_intermediate_months(
     )
     (product,) = [o for o in reader.modul(m) if o.rules.currency == currency]
     assert calculate(scenario, product.rules) == close
+
+
+@pytest.mark.parametrize(
+    "product,other",
+    [
+        (a, b)
+        for a in ("tax", "savings", "deposit", "overnight")
+        for b in ("tax", "savings", "deposit", "overnight")
+        if a != b
+    ],
+)
+def test_reject_cross_product_calculations(product, other):
+    from app.savings import calculate
+
+    templates = {
+        "savings": Rules(product="savings", base=flat(7)),
+        "tax": Rules(product="tax", transfer="each", base=flat(7)),
+        "deposit": Rules(product="deposit", terms=[dict(days=1, rate=7)]),
+        "overnight": Rules(
+            product="overnight", windows=[dict(start="00:00", end="23:59", rate=7)]
+        ),
+    }
+    query = request(product=product, days=1, share=6 if product == "tax" else None)
+    with pytest.raises(ValueError, match="Направления"):
+        calculate(query.scenario, templates[other])
+    with pytest.raises(ValueError, match="категорию"):
+        service.comparison(
+            dataset("sber"),
+            service.Comparison(scenario=query.scenario, hypothesis=templates[other]),
+            NOW,
+        )

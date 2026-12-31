@@ -8,15 +8,30 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
 
-from . import comparison_groups, indices, regions, research_tools, sources
+from . import (
+    account_change,
+    comparison_groups,
+    fee_watch,
+    indices,
+    news_watch,
+    regions,
+    research_tools,
+    sber_overnight,
+    site_query,
+    sources,
+    task_alerts,
+    tax_draft,
+)
 from .model_gateway import Strict
 from .research_plan import Request
-from .savings import Amount, Clock, Currency, DayCount, Rate, Scenario
+from .savings import Amount, Clock, Currency, DayCount, Flow, Rate, Reason, Scenario
 from .source_map import TOPIC
 from .task_page import Page
 
 Product = Literal["rko", "deposit", "savings", "tax", "overnight"]
-Source = Literal["changes", "news", "coverage", "rates", "documents", "placement"]
+Source = Literal[
+    "changes", "sites", "news", "coverage", "rates", "documents", "placement"
+]
 Key = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
 Bank = Annotated[str, Field(pattern=r"^[\w-]{1,60}$")]
 Week = Annotated[int, Field(strict=True, ge=0, le=6)]
@@ -86,16 +101,22 @@ class Condition(Strict):
         "changed",
         "news",
         "rank",
+        "rank_enter",
         "rate_above",
         "rate_below",
+        "rate_at_least",
+        "rate_at_most",
+        "fee_above",
+        "fee_below",
         "page_minimum",
         "page_rate",
     ] = "changed"
     bank: Bank | None = None
+    fee: fee_watch.Selection | None = None
     threshold: Decimal = Field(
         default=Decimal(3),
         ge=0,
-        le=10000,
+        lt=1000000,
         max_digits=10,
         decimal_places=4,
         allow_inf_nan=False,
@@ -103,22 +124,55 @@ class Condition(Strict):
 
     @model_validator(mode="after")
     def coherent(self):
-        if self.kind in {"rank", "rate_below", "rate_above"} and not self.bank:
+        if self.kind in fee_watch.KINDS:
+            if not self.fee or self.bank or not self.fee.valid(self.threshold):
+                raise ValueError(
+                    "Укажите услугу РКО и порог в её единицах. Банки выбираются в составе сравнения."
+                )
+        elif self.fee or self.threshold > 10000:
+            raise ValueError("Проверьте вид и порог наблюдения")
+        if self.kind in task_alerts.METRICS and not self.bank:
             raise ValueError("Укажите банк для наблюдения")
-        if self.kind == "rank" and not (
+        if self.kind in task_alerts.RANK_KINDS and not (
             1 <= self.threshold <= 19 and self.threshold == int(self.threshold)
         ):
             raise ValueError("Место в рейтинге должно быть от 1 до 19")
         return self
 
 
+class TaxMovement(Strict):
+    """Each run uses its own scenario dates, including recurring tasks."""
+
+    offset: int = Field(default=0, ge=0, le=730, strict=True)
+    kind: Reason
+    amount: Amount = Field(gt=0)
+
+    def on(self, start):
+        return Flow(
+            day=start + timedelta(days=self.offset), kind=self.kind, amount=self.amount
+        )
+
+
 class Terms(Strict):
-    amount: Amount = Field(default=Decimal(1000000), gt=0)
+    amount: Amount = Decimal(1000000)
+    tax_flows: tuple[TaxMovement, ...] = Field(default=(), max_length=366)
     days: DayCount = 30
     currency: Currency = "RUB"
     share: Rate = Field(default=Decimal(6), gt=0)
     eligible: Literal["ip", "company"] = "ip"
     start: date | None = None
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if any(f.offset > self.days for f in self.tax_flows):
+            raise ValueError(
+                "Проверьте дни операций по копилке. Последняя операция возможна в дату окончания расчёта."
+            )
+        if not self.amount and not self.tax_flows:
+            raise ValueError(
+                "Укажите сумму или добавьте поступления в сценарий копилки."
+            )
+        return self
 
 
 class Task(Strict):
@@ -128,10 +182,14 @@ class Task(Strict):
     banks: list[Bank] = Field(default_factory=list, max_length=20)
     group: str = Field(default="", max_length=90)
     sources: list[Source] = Field(default_factory=list, max_length=6)
+    newsFilter: news_watch.Selection | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     query: str = Field(default="", max_length=150)
     area: str = Field(default="", max_length=90)
     segment: Literal["", "ИП", "ЮЛ"] = ""
     terms: Terms = Field(default_factory=Terms)
+    edition: account_change.Selection | None = None
     portfolio: indices.Window | None = None
     format: Literal["brief", "report", "table"] = "report"
     when: Timing = Field(default_factory=Timing)
@@ -156,6 +214,39 @@ class Task(Strict):
 
     @model_validator(mode="after")
     def coherent(self):
+        if (
+            self.newsFilter
+            and "news" not in self.sources
+            and not (self.condition and self.condition.kind == "news")
+        ):
+            raise ValueError(
+                "Для фильтров ленты добавьте публикации в источники задания"
+            )
+        if self.edition and (
+            self.banks != [self.edition.bank]
+            or self.sources != ["placement"]
+            or self.products != ["savings"]
+            or self.terms != Terms()
+            or any(
+                (
+                    self.group,
+                    self.query,
+                    self.area,
+                    self.segment,
+                    self.page,
+                    self.portfolio,
+                    self.skill,
+                    self.connector,
+                    self.browser,
+                    self.model,
+                )
+            )
+            or self.condition
+            and (self.condition.kind != "changed" or self.condition.bank)
+        ):
+            raise ValueError(
+                "Для наблюдения за редакцией выберите только один накопительный счёт, без параметров сценария."
+            )
         for items in (self.products, self.banks, self.sources):
             if len(items) != len(set(items)):
                 raise ValueError("Выберите каждый вариант только один раз")
@@ -166,6 +257,11 @@ class Task(Strict):
         if self.portfolio:
             if self.products != ["rko"] or self.portfolio.through:
                 raise ValueError("В заданиях выберите РКО и окно на дату запуска")
+            if (
+                self.area
+                and regions.canonical(self.area) != self.portfolio.terms.region
+            ):
+                raise ValueError("Регион задания расходится с регионом расчёта")
             self.portfolio.query(self.banks, self.group, date.today())
         if self.browser and len(self.banks) != 1:
             raise ValueError("Для поиска в браузере выберите один банк")
@@ -186,17 +282,23 @@ class Task(Strict):
                 raise ValueError("Для наблюдения нужны повторные проверки")
             if c.kind in {"page_minimum", "page_rate"} and not self.page:
                 raise ValueError("Укажите страницу для наблюдения за условием")
+            if c.fee and (self.products != ["rko"] or self.portfolio):
+                raise ValueError("Для порога комиссии выберите только РКО без индекса")
             if c.bank and self.banks and c.bank not in self.banks:
                 raise ValueError("Добавьте отслеживаемый банк в выборку")
-            if c.kind in {"rank", "rate_above", "rate_below"}:
-                if not (c.kind == "rank" and self.portfolio) and (
+            if c.kind in task_alerts.METRICS:
+                if not (c.kind in task_alerts.RANK_KINDS and self.portfolio) and (
                     len(self.products) != 1
                     or self.products[0] not in sources.DIRECTIONS
                 ):
                     raise ValueError(
                         "Для этого условия выберите один продукт накоплений"
                     )
-                if c.kind == "rank" and self.banks and len(self.banks) <= c.threshold:
+                if (
+                    c.kind in task_alerts.RANK_KINDS
+                    and self.banks
+                    and len(self.banks) <= c.threshold
+                ):
                     raise ValueError(
                         "В сравнении должно быть больше банков, чем мест в группе"
                     )
@@ -204,16 +306,26 @@ class Task(Strict):
             raise ValueError("Уменьшите общий бюджет до 200 000 токенов на запуск")
         for product in self.products or [""]:
             self.required(product)
+        if self.terms.tax_flows:
+            if "tax" not in self.products:
+                raise ValueError("Операции относятся только к налоговой копилке.")
+            if not self.terms.amount and self.products != ["tax"]:
+                raise ValueError(
+                    "Для сравнения других продуктов нужна положительная сумма."
+                )
+            sources_for_tax = self.required("tax")
+            if sources_for_tax and "placement" not in sources_for_tax:
+                raise ValueError("Для операций по копилке выберите расчёт накоплений.")
         return self
 
     def required(self, product):
         chosen = list(self.sources)
+        if product == "tax" and self.terms.tax_flows and not chosen:
+            chosen.append("placement")
         if self.condition:
-            if not self.portfolio and self.condition.kind in (
-                "rank",
-                "rate_above",
-                "rate_below",
-            ):
+            if self.condition.fee:
+                chosen.insert(0, "rates")
+            if not self.portfolio and self.condition.kind in task_alerts.METRICS:
                 chosen.insert(0, "placement")
             if self.condition.kind == "news":
                 chosen.insert(0, "news")
@@ -244,7 +356,15 @@ class Task(Strict):
         )
         for product in self.products or [""]:
             scenario = None
-            if product in sources.DIRECTIONS:
+            readers = self.required(product)
+            sources_only = readers in (["sites"], ["news"]) and not (
+                self.skill
+                or self.browser
+                or self.connector
+                or self.page
+                or self.portfolio
+            )
+            if product in sources.DIRECTIONS and not self.edition and not sources_only:
                 scenario = Scenario(
                     product=product,
                     amount=self.terms.amount,
@@ -253,16 +373,27 @@ class Task(Strict):
                     currency=self.terms.currency,
                     eligible=self.terms.eligible,
                     share=self.terms.share if product == "tax" else None,
+                    flows=tuple(flow.on(start) for flow in self.terms.tax_flows)
+                    if product == "tax"
+                    else (),
                 )
             yield Request(
                 question=self.goal,
-                banks=self.banks,
+                banks=self.banks
+                or (
+                    [self.condition.bank]
+                    if self.condition and self.condition.kind in task_alerts.RATE_KINDS
+                    else []
+                ),
                 product=product,
                 query=self.query,
                 area=self.area,
                 segment=self.segment,
-                readers=self.required(product),
+                readers=readers,
+                newsFilter=self.newsFilter,
+                fee=self.condition.fee if self.condition else None,
                 scenario=scenario,
+                edition=self.edition,
                 group=self.group,
                 portfolio=self.portfolio.model_copy(
                     update={
@@ -283,9 +414,18 @@ class Task(Strict):
                 skill=self.skill or "",
                 independent=True,
                 market=bool(
-                    self.condition and self.condition.kind == "rank" and not self.banks
+                    self.condition
+                    and (
+                        self.condition.kind in task_alerts.RANK_KINDS
+                        or self.condition.fee
+                    )
+                    and not self.banks
                 ),
             )
+
+
+class AreaError(ValueError):
+    """Safe regional guidance, without the original user text."""
 
 
 class Prompt(Strict):
@@ -297,10 +437,23 @@ def interpret(text, now):
     text = " ".join(text.split())
     q = text.casefold().replace("ё", "е").replace("‑", "-").replace("–", "-")
     products = [k for k, v in TOPIC.items() if re.search(v, q)]
+    tax_inputs = tax_draft.parse(q) if "tax" in products else None
+    if "deposit" not in products and re.search(r"\bай[ -]?депозит", q):
+        products.append("deposit")
     if re.search(
-        r"\bрко\b|тариф\w* (?:по |на )?(?:сняти|перевод|платеж)|расчетн\w+ счет", q
+        r"\bрко\b|тариф\w* (?:по |на )?(?:сняти|перевод|платеж)|расчетн\w+ счет",
+        q if not tax_inputs else q.replace("на расчетном счете", ""),
     ):
         products.insert(0, "rko")
+    if tax_inputs and (
+        products != ["tax"] or re.search(r"\b(?:доллар|евро|юан)|[$€¥]", q)
+    ):
+        raise tax_draft.Clarify(
+            "Сначала задайте операции налоговой копилки в рублях. Другие продукты можно добавить в редакторе."
+        )
+    bound = fee_watch.parse(q, text)
+    if bound and not products:
+        products = ["rko"]
     banks = research_tools.banks_for(q, sources.BANKS)
     group, cohort = comparison_groups.match(q)
     terms = {}
@@ -338,6 +491,8 @@ def interpret(text, now):
         m := re.search(r"(?:отчисл\w*|резерв\w*)\s*(\d+(?:[.,]\d+)?)\s*%", q)
     ):
         terms["share"] = m[1].replace(",", ".")
+    if tax_inputs:
+        terms.update(tax_inputs)
     weekdays = []
     for i, day in enumerate(
         ["понедельник", "вторник", "сред", "четверг", "пятниц", "суббот", "воскресень"]
@@ -360,7 +515,8 @@ def interpret(text, now):
     elif m := re.search(r"\bв ([01]?\d|2[0-3])\s*час\w*\s+([0-5]?\d)\s*мин\w*\b", q):
         when["clock"] = f"{int(m[1]):02d}:{int(m[2]):02d}"
     elif m := re.search(
-        r"\bв ([01]?\d|2[0-3])(?:\s*час\w*|\s+утра|\s+вечера|\s+мск)(?!\w)", q
+        r"\bв ([01]?\d|2[0-3])(?:\s*час\w*|\s+утра|\s+вечера|\s+мск|\s+по москве)(?!\w)",
+        q,
     ):
         hour = int(m[1])
         when["clock"] = (
@@ -374,49 +530,53 @@ def interpret(text, now):
             when["day"] = date(int(m[3]), int(m[2]), int(m[1]))
         elif "завтра" in q or "сегодня" in q or "clock" in when:
             when["day"] = today + timedelta(days=int("завтра" in q))
+    areas = regions.question_areas(text, {"docs": []})
+    area = next(iter(areas)) if len(areas) == 1 else ""
+    if "rko" in products and len(areas) > 1:
+        raise AreaError(
+            "Выберите один регион для РКО или создайте отдельное задание для каждого региона"
+        )
     portfolio = None
     if products == ["rko"] and re.search(
         r"индекс|стоимость (?:обслуживания|месяца)|место в рейтинг", q
     ):
+        if not area and re.search(
+            r"\b(?:регион|город|области|крае|округе|республике|регионам|россии)\b", q
+        ):
+            raise AreaError("Уточните регион индекса в редакторе задания")
         portfolio = indices.Window(
             profile="org0" if terms.get("eligible") == "company" else "ip0",
-            terms={"region": regions.question_area(text, {"docs": []}) or "Москва"},
+            terms={
+                "region": area or "Москва",
+                "customer": "new"
+                if re.search(r"\bнов\w+ клиент|при открытии", q)
+                else "existing",
+            },
             mode="fixed" if "фиксирован" in q else "best",
             days=30,
         )
     condition = None
     if re.search(
-        r"сообщ\w*(?: мне)?,? (?:если|когда|как только|об измен)|уведом\w*|следи\b|отслеживай|при изменени|выйдет из|выпадет из|перестанет входить",
+        r"(?:сообщ\w*|скажи|предупред\w*|оповест\w*)(?: мне)?,? (?:если|когда|как только|об измен)|уведом\w*|следи\b|отслеживай|при изменени|выйдет из|выпадет из|перестанет входить|(?:войдет|попадет|вернется) в (?:топ|тройк|пятерк|десятк)",
         q,
     ):
         if not when.get("kind"):
             when = {"kind": "event"}
         condition = {"kind": "news" if "новост" in q else "changed"}
-        if portfolio or (len(products) == 1 and products[0] in sources.DIRECTIONS):
-            if m := re.search(r"(?:топ[ -]?(\d+)|тройк|пятерк|десятк)", q):
-                condition = dict(
-                    kind="rank",
-                    threshold=int(
-                        m[1] or (5 if "пятерк" in q else 10 if "десятк" in q else 3)
-                    ),
-                    bank=banks[0] if banks else "alfa",
-                )
-                if len(banks) <= condition["threshold"]:
+        if bound and products == ["rko"] and not portfolio and not page:
+            condition = bound
+            terms = {}
+        elif portfolio or (len(products) == 1 and products[0] in sources.DIRECTIONS):
+            metric = task_alerts.parse(
+                q,
+                banks,
+                lambda clause: research_tools.banks_for(clause, sources.BANKS),
+                portfolio=bool(portfolio),
+            )
+            if metric:
+                condition = metric
+                if metric["kind"] in task_alerts.RANK_KINDS and len(banks) == 1:
                     banks = []
-            elif (
-                not portfolio
-                and banks
-                and (
-                    m := re.search(
-                        r"(выше|ниже|превысит|меньше|больше)\s*(\d+(?:[.,]\d+)?)\s*%", q
-                    )
-                )
-            ):
-                condition = dict(
-                    kind="rate_below" if m[1] in ("ниже", "меньше") else "rate_above",
-                    threshold=m[2].replace(",", "."),
-                    bank=banks[0],
-                )
         if page and re.search(
             r"минимальн\w+ (?:сумм|размер|взнос)|сумм\w* размещени", q
         ):
@@ -427,30 +587,97 @@ def interpret(text, now):
         if condition and (
             condition.get("bank")
             and condition["bank"] not in cohort
-            or condition["kind"] == "rank"
+            or condition["kind"] in task_alerts.RANK_KINDS
             and len(cohort) <= condition["threshold"]
         ):
             raise ValueError("Условие не подходит для выбранной группы")
         banks = cohort
+    if (
+        (bank := research_tools.edition_bank(text))
+        and (not products or products == ["savings"])
+        and not group
+        and not area
+        and not page
+        and not portfolio
+        and not bound
+        and not (condition and condition["kind"] != "changed")
+    ):
+        # A handbook date and the execution clock describe different events.
+        # Remove only time expressions already recognized by this draft.
+        clean = q
+        if when.get("clock"):
+            clean = re.sub(
+                r"(?<![\d.])(?:[01]?\d|2[0-3]):[0-5]\d\b|\bв (?:[01]?\d|2[0-3])\s*(?:час\w*(?:\s+[0-5]?\d\s*мин\w*)?|утра|вечера|мск|по москве)\b",
+                " ",
+                clean,
+            )
+        choice = account_change.select(bank, clean, today)
+        draft = choice.draft()
+        if when.get("kind") != "event":
+            # A date in an edition is never an implicit launch date.
+            when.pop("day", None)
+            if not when.get("kind") and when.get("clock"):
+                raise account_change.Clarify(
+                    "Уточните дни проверки или выберите время запуска в редакторе."
+                )
+            draft.update(when=when, condition=condition)
+        return Task(**{**draft, "goal": text})
     quote = re.search(r'[«"]([^»"]{2,150})[»"]', text)
+    minimum = (
+        banks == ["sber"] and products == ["overnight"] and not area and not cohort
+    )
+    website = (
+        (
+            research_tools.wants_sites(q)
+            or (
+                minimum
+                and condition
+                and condition["kind"] == "changed"
+                and sber_overnight.monitoring(q)
+            )
+        )
+        and not page
+        and not portfolio
+        and not bound
+        and (not condition or condition["kind"] == "changed")
+    )
+    phrase = quote[1] if quote else ""
+    if tax_inputs and (website or page or condition and condition["kind"] != "changed"):
+        raise tax_draft.Clarify(
+            "Создайте расчёт резерва отдельно от проверки сайта, новостей или порога ставки."
+        )
+    if website and minimum:
+        phrase = sber_overnight.audience(text, phrase)
+    if website and banks == ["tochka"] and products == ["deposit"]:
+        phrase = site_query.term_filter(text, phrase)
+    if website and banks == ["ubrr"] and products == ["deposit"]:
+        filter_text = text
+        if when.get("clock"):
+            filter_text = re.sub(
+                r"(?<![\d.])(?:[01]?\d|2[0-3]):[0-5]\d\b|\bв (?:[01]?\d|2[0-3])\s*(?:час\w*(?:\s+[0-5]?\d\s*мин\w*)?|утра|вечера|мск|по москве)\b",
+                " ",
+                q,
+            )
+        phrase = site_query.amount_filter(filter_text, phrase)
     return Task(
         title=text[:110],
         goal=text,
         products=products,
         banks=banks,
         group=group,
+        sources=["sites"] if website else [],
         portfolio=portfolio,
         terms=terms,
         when=when,
         condition=condition,
         page=page,
-        area=regions.question_area(text, {"docs": []}),
+        area=area,
         segment="ИП"
         if re.search(r"\bип\b", q)
         else "ЮЛ"
         if terms.get("eligible") == "company"
         else "",
-        query=quote[1] if quote else "",
+        query=phrase,
         format="table"
         if "таблиц" in q
         else "brief"

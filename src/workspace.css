@@ -475,3 +475,115 @@ form textarea {
   line-height: 1.4;
   margin: 0;
 }
+
+.addressSummary {
+  display: block;
+  line-height: 1.45;
+  margin-top: 3px;
+}
+.addressProgress,
+.attemptLog,
+.addressGroup {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.addressProgress > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 14px;
+}
+.addressGroup {
+  border-left: 2px solid #a4acba;
+  padding-left: 12px;
+  align-content: start;
+  gap: 4px;
+}
+.addressGroup strong {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.addressGroup b,
+.attemptLog > b {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.addressProgress p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.attemptLog {
+  scroll-margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+.attemptLog .sourceFilters {
+  margin-block: 2px;
+}
+.attemptLog > small,
+.addressProgress small {
+  line-height: 1.4;
+  margin: 0;
+}
+@media (max-width: 540px) {
+  details[id^="source-"] > summary.line {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
+  details[id^="source-"] > summary.line > .tag {
+    grid-column: 2;
+    justify-self: start;
+    white-space: normal;
+  }
+  details[id^="source-"] > summary.line > .lucide-chevron-right {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  details[id^="source-"] > .source {
+    padding: 14px 10px;
+  }
+}
+
+.citation .siteCitation {
+  display: block;
+  margin-top: 6px;
+}
+.answerProof {
+  margin: 6px 0 12px;
+  overflow-wrap: anywhere;
+}
+.answerProof summary {
+  color: #315aca;
+  cursor: pointer;
+}
+.answerProof blockquote {
+  border-left: 2px solid #d7deed;
+  margin: 10px 0;
+  padding: 0 0 0 12px;
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.48;
+}
+.answerProof blockquote small {
+  display: block;
+  margin-bottom: 4px;
+}
+.siteDraft {
+  display: grid;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #dadee8;
+  overflow-wrap: anywhere;
+}
+.siteDraft small {
+  line-height: 1.45;
+}
+.siteDraft > button {
+  max-width: 100%;
+  white-space: normal;
+}

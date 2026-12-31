@@ -1,21 +1,27 @@
 import hashlib
 import json
 import re
+from collections import Counter
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from . import (
+    account_editions,
+    db,
     extraction,
     feed,
     knowledge,
     observations,
     official_pages,
+    page_alerts,
+    publications,
     roster,
     store,
     supplement,
     terms,
+    verification,
 )
-from .catalog import CATEGORIES, listing
+from .catalog import CATEGORIES, listing, listings
 from .collect import SIGNAL_TOPICS
 from .sources import BANKS, CATALOGS, PRESS, feeds, registry
 
@@ -76,20 +82,34 @@ def save_check(key, result):
             if result.get("captureId")
             else None,
         )
+    verify_index = (
+        key in verification.WORKBOOKS
+        and result.get("captureId")
+        and any(
+            verification.WORKBOOKS[key].BOOK.fullmatch(f["url"])
+            for f in result.get("files", [])
+            if isinstance(f, dict) and f.get("url")
+        )
+    )
     with store.LOCK:
         s = store.load(
+            *(
+                ("docs", "aliases", "audit", "notifications", "history", "rulings")
+                if verify_index
+                else ()
+            ),
             "sources",
             "products",
             "events",
-            "news",
-            "check_history",
             "checks",
             "references",
             "official_pages",
         )
         capture = result.get("captureId")
-        if capture and any(
-            row.get("captureId") == capture for row in s["check_history"]
+        if capture and (
+            store.LOCK.captured(capture)
+            if db.url()
+            else any(row.get("captureId") == capture for row in s["check_history"])
         ):
             return
         supplement.merge(s, result.pop("references", []), stamp)
@@ -102,10 +122,30 @@ def save_check(key, result):
         observations.update(
             result, previous, is_feed=key in feeds(s), tables=len(unique_tables)
         )
-        result["roster"] = roster.coverage(s, key, result)
+        account_editions.collect(s, key, result)
+        alerts = list(page_alerts.revisions(s, result))
+        if alerts:
+            if db.url() and "notifications" not in s:
+                s.update(store.load("notifications"))
+            s.setdefault("notifications", [])[:0] = alerts
+        result.update(roster.breakdown(s, key, result))
         s["checks"][key] = result
-        s["check_history"].append(dict(result, key=key))
-        feed.merge(s, press)
+        if verify_index:
+            verification.reconcile(s, key)
+        entry = dict(result, key=key)
+        if db.url():
+            store.LOCK.append_check(entry)
+        else:
+            s["check_history"].append(entry)
+        if press:
+            if db.url():
+                store.LOCK.edit_articles(
+                    lambda batch: feed.merge(dict(s, news=batch), press, at=stamp),
+                    urls=[n["url"] for n in press],
+                    merge=True,
+                )
+            else:
+                feed.merge(s, press, at=stamp)
         merge_products(s, key, result, items, announce=bool(previous.get("discovered")))
         store.commit(s)
 
@@ -204,21 +244,15 @@ def import_spool():
         store.commit(s)
 
 
-def coverage(s):
+def coverage(s, *, listed=None):
     out = []
+    sizes = Counter(
+        (p["bank"], p["category"]) for p in listings(s, listed) if not p.get("archived")
+    )
     for bank, (name, urls) in registry(s).items():
         c = s["checks"].get(bank, {})
         docs = [d for d in s["docs"] if d["bank"] == bank and d["active"]]
-        categories = {
-            k: sum(
-                p["category"] == k
-                and p["bank"] == bank
-                and not p["archived"]
-                and listing(p)
-                for p in s["products"]
-            )
-            for k in CATEGORIES
-        }
+        categories = {k: sizes[bank, k] for k in CATEGORIES}
         failed = c.get("failed", [])
         status = (
             "unavailable"
@@ -243,6 +277,7 @@ def coverage(s):
                 ),
                 freshness=c.get("freshness", {}),
                 reasons=observations.explain(c),
+                **roster.summary(c),
                 tableCount=c.get("tableCount", 0),
                 parseErrors=len(c.get("processingErrors", [])),
                 lastVerified=observations.latest(
@@ -268,9 +303,9 @@ def coverage(s):
     return out
 
 
-def live_coverage(s):
-    rows = coverage(s)
-    stats = knowledge.comparison_coverage(s, [r["bank"] for r in rows])
+def live_coverage(s, *, rates=None, listed=None):
+    rows = coverage(s, listed=listed)
+    stats = knowledge.comparison_coverage(s, [r["bank"] for r in rows], rates=rates)
     now = observations.instant(store.now())
     pending = {
         key: job["status"]
@@ -311,13 +346,19 @@ def digest(s, at=None, partial=False):
     cov = coverage(s)
     events = [e for e in s["history"] if recent(e["date"]) or e.get("start") == day]
     future = [e for e in s["history"] if e.get("start", "") > day]
+    # Most of the archive is outside today's window. Resolve the release
+    # time before applying any new editorial rules to a stale label.
+    latest = (
+        n
+        for n in s["news"]
+        if not n.get("duplicate")
+        and (appeared := publications.release_time(n))
+        and at - timedelta(days=1) < appeared <= at
+    )
     news = [
         n
-        for n in feed.current_context(s["news"], registry(s))
-        if not n.get("undated")
-        and recent(n["date"])
-        and n["topic"] in SIGNAL_TOPICS
-        and not n.get("duplicate")
+        for n in feed.current_context(latest, registry(s))
+        if n["topic"] in SIGNAL_TOPICS
     ]
     missing = [
         c["name"]
@@ -385,8 +426,36 @@ def digest(s, at=None, partial=False):
 
 def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
     with store.LOCK:
-        s = store.load()
+        # Never retain the entire archive while calculating today's digest.
+        # The two index collections and prior checks are required to append
+        # observations and preserve warnings on editions seen in earlier runs.
+        from . import rko_history
+
+        s = store.load(
+            "sources",
+            "checks",
+            "docs",
+            "products",
+            "events",
+            "history",
+            "rulings",
+            "watch",
+            "queue",
+            "custom_profiles",
+            "profile_prices",
+            "profile_history",
+            "profile_days",
+            "profile_insights",
+            "official_pages",
+            rko_history.CALENDAR,
+            rko_history.OFFERS,
+        )
+        if db.url():
+            s["check_history"] = store.LOCK.history_for_publish()
+            s["news"] = store.LOCK.articles()
         data = digest(s, at, partial)
+        if db.url():
+            del s["news"]
         if cutoff:
             data.update(cutoff=cutoff, outstanding=outstanding)
             if outstanding:
@@ -408,10 +477,21 @@ def publish(at=None, partial=False, *, cutoff=None, outstanding=()):
                 )
         knowledge.checkpoint(s, data["created"])
         data["alerts"] = knowledge.alerts(s)
-        old = next((d for d in s["digests"] if d["day"] == data["day"]), None)
+        if db.url():
+            # This is a projection, never a replacement for the full checks.
+            del s["check_history"]
+        old = (
+            store.LOCK.latest_digest(data["day"])
+            if db.url()
+            else next((d for d in s["digests"] if d["day"] == data["day"]), None)
+        )
         if old and all(old.get(k) == v for k, v in data.items() if k != "created"):
             store.commit(s)
             return old
-        s["digests"].insert(0, dict(data, revision=(old or {}).get("revision", 0) + 1))
+        entry = dict(data, revision=(old or {}).get("revision", 0) + 1)
+        if db.url():
+            store.LOCK.append_digest(entry)
+        else:
+            s["digests"].insert(0, entry)
         store.commit(s)
-        return s["digests"][0]
+        return entry

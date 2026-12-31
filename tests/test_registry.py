@@ -313,3 +313,98 @@ def test_deposit_books_keep_provenance_without_inventing_rko_charges(monkeypatch
     extraction.enqueue(state)
     assert old["legacyRkoTasks"] == [job] and state["queue"] == []
     assert not store.active_rows(state)
+
+
+def test_current_branch_books_and_nearest_previous_leave_room_for_other_material():
+    files = {f"stale{i}": f"Тарифы РКО до 02.11.202{i}" for i in range(5)}
+    files["misc"] = "Прайс"
+    pending = [["file", url, title] for url, title in files.items()]
+    for suffix in ("north", "south"):
+        for kind, when in (("old", "до"), ("new", "с")):
+            files[kind + suffix] = f"Тарифы РКО ЮЛ/ИП {when} 30.11.2026 г."
+    files["official"] = "Сборник"
+    files["unclear"] = "Тарифы РКО с 30.12.2026"
+    origins = {k: "https://example.org/rko" for k in files if k != "unclear"}
+    order = crawl.file_queue(files, set(), {"official"}, pending, {}, origins, 10)
+    assert order[:5] == ["official", "newnorth", "newsouth", "oldnorth", "oldsouth"]
+    assert order[5:10] == [p[1] for p in pending[:5]]
+    assert (
+        crawl.file_queue(files, {"official"}, {"official"}, pending, {}, origins, 1)[0]
+        == "stale0"
+    )
+    assert "official" not in crawl.file_queue(
+        files, {"official"}, {"official"}, pending, {}, origins, 2
+    )
+    for caption in (
+        "Архив тарифов РКО с 30.11.2026",
+        "Тарифы РКО до 32.02.2026",
+        "Тарифы РКО с 31.10.2026 до 01.12.2026",
+        "Тарифы РКО 12.01.2027",
+    ):
+        assert crawl.rko_edition(caption) is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/ufs/mobile/store/SberBusiness.apk",
+        "/store/client%2EApK?from=tariff.pdf",
+        "/mobile/tariffs.ipa#rates",
+        "/downloads/agent.msi;version=1",
+        "/docs/helper.DMG",
+        "/business/installer.exe/",
+    ],
+)
+def test_skip_bank_software_before_dns(path):
+    with pytest.raises(ValueError, match="Установочные"):
+        browser.public("https://example.org" + path)
+
+
+def test_bank_application_is_not_a_tariff_appendix(monkeypatch):
+    base = "https://example.org"
+    html = """<a href="/app.apk">Приложение для бизнеса</a>
+    <a download href="/tariff.exe">Приложение к тарифам</a>
+    <a href="/doc.pdf?from=app.apk">Приложение к тарифам РКО</a>
+    <a href="/press/new_app">Как установить приложение для бизнеса</a>"""
+    targets = {
+        (typ, url) for typ, url, _ in crawl.banking_links(html, base, ["example.org"])
+    }
+    assert targets == {
+        ("file", base + "/doc.pdf?from=app.apk"),
+        ("news", base + "/press/new_app"),
+    }
+    assert [(t, u) for t, u, _ in collect.discover(html, base, ["example.org"])] == [
+        ("file", base + "/doc.pdf?from=app.apk")
+    ]
+    monkeypatch.setattr(crawl, "Browser", Sample)
+    monkeypatch.setattr(Sample, "html", html)
+
+    def get(url, domains):
+        assert not browser.installer(url)
+        return (
+            b"%PDF-doc" if urlsplit(url).path.endswith(".pdf") else html.encode(),
+            url,
+        )
+
+    monkeypatch.setattr(crawl, "fetch", get)
+    state = dict(
+        sources=[dict(kind="page", bank="demo", name="Demo", url=base + "/home")],
+        checks={
+            "demo": {
+                "pending": [
+                    ["terms", base + "/app.apk", "Приложение"],
+                    ["file", base + "/older.apk", "Тарифы"],
+                ]
+            }
+        },
+    )
+    result = crawl.collect("demo", state, lambda *a: "ok")
+    assert (
+        result["filteredNavigation"] == 3
+        and not result["pending"]
+        and not result["failed"]
+    )
+    assert {x["url"] for x in result["attempts"]} == {
+        base + "/home",
+        base + "/doc.pdf?from=app.apk",
+    }

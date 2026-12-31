@@ -5,8 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import observations, sber_limits, scenarios, store, vtb_portfolio
 from . import portrait_tariffs as ext
-from . import scenarios, store
 
 DECK = "https://docs.google.com/presentation/d/1TF1A1eKdsnAmqQCNMk-Z259ZG1x-QPhhvDqYTrKjj5A/edit#slide=id."
 SLIDES = {"ИП": "h6d0524afbaae79d8_50_548", "ЮЛ": "h6d0524afbaae79d8_50_694"}
@@ -130,7 +130,7 @@ ALFA = {
         159,
         True,
     ),
-    "SP385": ((30, 33, 43), scale(300000, 1.8), scale(0, 1.8), scale(0, 3), 229, False),
+    "SP385": ((30, 33, 43), scale(300000, 1.8), scale(0, 1.8), scale(0, 3), 229, True),
     "SP308": (
         (30, 33, 43),
         scale(200000, 1.8),
@@ -179,7 +179,13 @@ def rub(n):
     return f"{n:,}".replace(",", " ") + " ₽"
 
 
-def describe(tiers, fixed=0, minimum=0):
+def minimum_limit(code):
+    # In these tables the minimum is printed only in the first band.
+    _, _, _, cash, minimum, _ = ALFA[code]
+    return cash[0][0] if minimum else None
+
+
+def describe(tiers, fixed=0, minimum=0, *, minimum_through=None):
     parts = []
     for upper, rate in tiers:
         pos = "до " + rub(upper) if upper is not None else "далее" if parts else ""
@@ -189,25 +195,34 @@ def describe(tiers, fixed=0, minimum=0):
         ", ".join(parts)
         + (f" + {rub(fixed)} за платный перевод" if fixed else "")
         + (f", мин. {rub(minimum)}" if minimum else "")
+        + (
+            f" только при использовании диапазона до {rub(minimum_through)} включительно"
+            if minimum and minimum_through is not None
+            else ""
+        )
     )
 
 
-def marginal(tiers, start, value, fixed=0, minimum=0):
+def marginal(tiers, start, value, fixed=0, minimum=0, *, minimum_through=None):
     if not value:
         return Decimal(0)
     end = start + value
     fee = Decimal(0)
     chargeable = False
+    floor = 0
     for upper, rate in tiers:
         bound = min(end, upper) if upper is not None else end
         if bound > start:
             chargeable |= bool(rate)
+            if rate and (minimum_through is None or start < minimum_through):
+                # If a withdrawal crosses bands, apply the floor once to their sum.
+                floor = minimum
             fee += scenarios.charge(bound - start, str(rate))
             start = bound
         if start >= end:
             break
     return (
-        max(Decimal(minimum), fee + fixed if fee else fee) if chargeable else Decimal(0)
+        max(Decimal(floor), fee + fixed if fee else fee) if chargeable else Decimal(0)
     )
 
 
@@ -265,7 +280,8 @@ def rules(row, segment=None):
         yield "person", describe(person, fixed) + shared_text, [pages[1] - 1, pages[1]]
         yield (
             "cash",
-            describe(cash, minimum=minimum) + shared_text,
+            describe(cash, minimum=minimum, minimum_through=minimum_limit(key))
+            + shared_text,
             [pages[2] - 1, pages[2]],
         )
         if compatible(key, segment) or (segment is None and key in ADDONS):
@@ -403,7 +419,7 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
             "existing"
             if key in {"SP385", "SP308", "SP188"}
             else "new"
-            if key == "SP384"
+            if key in {"SP384", "SP313"}
             else "all"
         )
         h = hypothesis if hypothesis and hypothesis.plan == plan else None
@@ -448,6 +464,7 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
             p.person - covered_other if shared and not p.cash_first else 0,
             p.cash,
             minimum=minimum,
+            minimum_through=minimum_limit(key),
         )
         limits.update(
             own=covered_self + allowance(own),
@@ -509,8 +526,11 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
         [page for k, _, pages in terms for page in pages],
     )
     refs.extend(row.get("support", []))
-    estimate = bank == "sber" and bool(p.cash)
-    if estimate:
+    crossing = sber_limits.crossing(p) if bank == "sber" else None
+    if crossing:
+        note += " Одна операция пересекает лимит. Предварительная сумма рассчитана с превышения. Базу комиссии нужно подтвердить."
+    cash_notice = bank == "sber" and bool(p.cash)
+    if cash_notice:
         terms.append(
             (
                 "cash",
@@ -538,7 +558,10 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
     paid = [k for k, v in active.items() if v and costs[k] > 0]
     return dict(
         limits=dict(limits, transfers=free),
-        estimate=estimate,
+        estimate=bool(cash_notice or crossing or row.get("missingFee")),
+        **({"transferBoundary": crossing} if crossing else {}),
+        **({"cashNotice": True} if cash_notice else {}),
+        **({"missingFee": row["missingFee"]} if row.get("missingFee") else {}),
         access=access,
         paid=paid,
         active=sum(bool(v) for v in active.values()),
@@ -553,13 +576,45 @@ def price(row, p, addon=False, *, rejected=(), hypothesis=None):
     )
 
 
-def compare(s, p, *, hypothesis=None, as_of=None):
+def confirmed_prime(profile):
+    """Historical cost summaries cannot reveal which transfer crossed a limit."""
+    if not isinstance(profile, dict) or profile.get("cash") != 0:
+        return False
+    try:
+        p = Profile.model_validate(profile)
+    except ValueError:
+        return False
+    return sber_limits.crossing(p) is None
+
+
+def compare(
+    s, p, *, hypothesis=None, as_of=None, schedule=None, sources=None, details=True
+):
+    """Only quotes whose supporting documents passed the latest relevant check."""
+    sources = sources or observations.PriceSources(s)
+    day = as_of or store.now()[:10]
+    rows = observed(s, p, hypothesis=hypothesis, as_of=day, schedule=schedule)
+    current = [row for row in rows if sources.current(row)]
+    if details:
+        sber_limits.annotate(s, current, p.payments, day)
+    return current
+
+
+def observed(s, p, *, hypothesis=None, as_of=None, schedule=None):
+    """Archive candidate costs, including stale observations for the historical index."""
     q = scenarios.Scenario(segment=p.segment, income=p.income, payments=p.payments)
-    bases, offers = scenarios.calculate(s, q, all_bases=True, as_of=as_of)
+    today = as_of or store.now()[:10]
+    schedule = schedule or vtb_portfolio.Schedule(s, today)
+    bases, offers = scenarios.calculate(
+        s, q, all_bases=True, as_of=today, schedule=schedule
+    )
     rejected = rejected_terms(s)
     results = []
-    today = as_of or store.now()[:10]
     for row in bases + offers:
+        if row.get("registration") and row["bank"] == "vtb":
+            if item := schedule.portrait(row["plan"], p.model_dump()):
+                results.append(item)
+            continue
         ext.attach_support(s, row, today)
         variants = (
             [False, True]

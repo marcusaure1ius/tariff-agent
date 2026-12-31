@@ -92,7 +92,9 @@ def test_offline_retry_no_duplicates_and_no_double_write():
     assert cache["releases"] == [{"tag": "v0.5.0"}]
     assert cache["tags"] == [dict(tag="v0.6.0", rev="a" * 40)]
     gh.sent = []
-    sync.synchronize(gh, p, cache, "branch", True)
+    cache["deployment"] = dict(commit="a" * 12, version="1.0.0-dev")
+    synced = sync.synchronize(gh, p, cache, "branch", True)
+    assert synced["deployment"] == cache["deployment"]
     assert not gh.sent
     gh.issues.append(dict(gh.issues[0], number=2))
     both = sync.synchronize(gh, p, cache, "branch", True)
@@ -174,3 +176,28 @@ def test_public_mirror_only_accepts_the_original_owner_and_repository(monkeypatc
         raw[""] = dict(repo, **change)
         with pytest.raises(sync.SyncError):
             client.fetch("main")
+
+
+def test_sync_keeps_local_receipts_out_of_github():
+    gh = Fake()
+    snapshot = {"revision": "2" * 40, "statuses": {"unit": "pass"}}
+    trial = {"build": "abcdef123456"}
+    space = {"availableMiB": 8521489}
+    reviews = {"forms": 4, "cards": 3973, "byType": {"first": 3973}}
+    cache = sync.synchronize(
+        gh,
+        setup_plan(),
+        {
+            "technical": snapshot,
+            "monitoring": trial,
+            "reviews": reviews,
+            "stageSpace": space,
+        },
+        "branch",
+        True,
+    )
+    assert cache["stageSpace"] == space and "8521489" not in str(gh.issues)
+    assert cache["reviews"] == reviews and "3973" not in str(gh.issues)
+    assert cache["monitoring"] == trial and trial["build"] not in str(gh.issues)
+    assert cache["technical"] == snapshot
+    assert snapshot["revision"] not in str(gh.issues)

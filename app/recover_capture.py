@@ -128,7 +128,7 @@ if __name__ == "__main__":
     parser.add_argument("banks", nargs="+")
     parser.add_argument("--apply", action="store_true")
     options = parser.parse_args()
-    with db.connect() as conn:
+    with db.dedicated() as conn:
         conn.autocommit = True
         for bank in options.banks:
             print(json.dumps(replay(conn, options.job, bank, options.apply)))

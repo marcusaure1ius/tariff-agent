@@ -239,10 +239,14 @@ export function CostHistory({ data, bank, pickBank, benchmark, pick }) {
     },
   ];
   if (metric !== "rank") {
+    const members = new Set(rows.flatMap((r) => r.market.components));
     lines.push(
       metric === "index"
         ? {
-            label: "Рынок",
+            label:
+              members.size === 1
+                ? "Один конкурент · " + bankName([...members][0])
+                : "Рынок",
             read: (r) => r.market.index,
             color: "#28639c",
             print: number,

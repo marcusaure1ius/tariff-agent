@@ -288,7 +288,9 @@ def carry(prev, d, diff, content, new_id):
                     status="rejected", reason=row.get("reason", ""), reusedFrom=r["id"]
                 )
             continue
-        if r["approved"]:
+        # A stored suggestion from an unobserved import cannot become a new
+        # candidate under the bank's receipt. Exact rejections above still hold.
+        if r["approved"] or (d.get("capture") and not prev.get("capture")):
             continue
         row.update(id=new_id(), reusedFrom=r["id"])
         d["rows"].append(row)

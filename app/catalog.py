@@ -121,17 +121,23 @@ def daily_events(events, highlights):
         yield dict(p, kind=label)
 
 
-def products(state, rows=None):
+def listings(state, prepared=None):
+    """Filter once per snapshot. Never retain links or titles across requests."""
+    if prepared is not None:
+        return prepared
+    return tuple(p for p in state["products"] if listing(p))
+
+
+def products(state, rows=None, *, listed=None):
     """Expose the matrix's evidence without writing curated links to crawl history."""
     from . import store
     from .product_catalog import family, matrix, msk, segments
 
+    listed = listings(state, listed)
     if rows is None:
-        rows = matrix(state, msk(store.now()))
+        rows = matrix(state, msk(store.now()), listed=listed)
     raw = {}
-    for item in state["products"]:
-        if not listing(item):
-            continue
+    for item in listed:
         raw_key = item["bank"], item["url"].rstrip("/")
         raw[raw_key] = dict(
             item, segments=segments(item["title"]), analog=None, gap=False, families=[]

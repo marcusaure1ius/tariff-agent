@@ -32,6 +32,7 @@ INSTITUTIONS = frozenset(
         "sovcombank.ru",
         "gazprombank.ru",
         "delo.ru",
+        "cdn.sinara.ru",
         "mkb.ru",
         "uralsib.ru",
         "rshb.ru",

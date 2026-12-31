@@ -1,8 +1,9 @@
+import { emptyRange, adjacentEvents, newsProducts } from "./useNewsFilters";
 import React, { useMemo, useState } from "react";
 import { Calendar } from "@alfalab/core-components-calendar";
 import { useIsDesktop } from "@alfalab/core-components-mq";
 import { UniversalDateInput } from "@alfalab/core-components-universal-date-input";
-import { RotateCcw } from "lucide-react";
+import { RotateCcw, Search, X } from "lucide-react";
 import { Logo, Select, useApp } from "./ui";
 
 const periods = [
@@ -11,66 +12,6 @@ const periods = [
   [30, "30 дней"],
   [90, "90 дней"],
 ];
-const emptyRange = { dateFrom: null, dateTo: null };
-export const adjacentEvents = {
-  innovation: "Технологии и сервисы",
-  partnership: "Партнёрства",
-  promo: "Акции",
-};
-const defaults = {
-  topic: "main",
-  product: "any",
-  banks: [],
-  days: 0,
-  range: emptyRange,
-};
-const moscowDay = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Europe/Moscow",
-});
-// Calendar fields represent wall dates in the browser, regardless of its timezone.
-const localDay = new Intl.DateTimeFormat("sv-SE");
-
-function lastDays(today, days) {
-  const dateTo = new Date(today + "T00:00:00");
-  const dateFrom = new Date(dateTo);
-  dateFrom.setDate(dateFrom.getDate() - days + 1);
-  return { dateFrom, dateTo };
-}
-
-export function useNewsFilters(news, today) {
-  const [filters, set] = useState(defaults);
-  const { topic, product, banks, days, range } = filters;
-  const dates = useMemo(
-    () => (days ? lastDays(today, days) : range),
-    [days, today, range],
-  );
-  const items = useMemo(() => {
-    const start = dates.dateFrom && localDay.format(dates.dateFrom);
-    const end = dates.dateTo && localDay.format(dates.dateTo);
-    return news.filter((n) => {
-      if (Object.hasOwn(adjacentEvents, topic)) {
-        if (n.event !== topic) return false;
-      } else if (
-        topic === "main"
-          ? !["tariff", "product", "market"].includes(n.topic)
-          : topic !== "all" && topic !== n.topic
-      )
-        return false;
-      if (product !== "any" && !n.directions?.includes(product)) return false;
-      if (banks.length && !banks.includes(n.bank)) return false;
-      if (!start) return true;
-      if (n.undated || !n.date) return false;
-      const stamp = Date.parse(n.date);
-      if (!Number.isFinite(stamp)) return false;
-      const day = moscowDay.format(stamp);
-      return day >= start && day <= end;
-    });
-  }, [news, topic, product, banks, dates]);
-  const update = (patch) => set((old) => ({ ...old, ...patch }));
-  const reset = () => set(defaults);
-  const showAll = () => set({ ...defaults, topic: "all" });
-  return { items, showAll, controls: { ...filters, dates, update, reset } };
-}
 
 function bankSelection({ selectedMultiple }) {
   const count = selectedMultiple.length;
@@ -87,7 +28,82 @@ function bankSelection({ selectedMultiple }) {
   );
 }
 
+function SearchArchive({ q, update, reset, active }) {
+  const [text, setText] = useState(q);
+  const field = React.useRef(null);
+  function clear() {
+    setText("");
+    update({ q: "" });
+    field.current?.focus();
+  }
+  return (
+    <>
+      <button
+        className="newsReset"
+        onClick={() => {
+          setText("");
+          reset();
+        }}
+        disabled={!active && !q && !text}
+      >
+        <RotateCcw size={15} aria-hidden /> Сбросить
+      </button>
+      <form
+        className="newsSearch"
+        role="search"
+        aria-label="Архив Market Watch"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const phrase = text.trim();
+          setText(phrase);
+          update({ q: phrase });
+        }}
+      >
+        <div>
+          <Search size={18} aria-hidden />
+          <input
+            ref={field}
+            aria-label="Поиск в архиве Market Watch"
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            maxLength={160}
+            spellCheck={false}
+            placeholder="Заголовок, описание или источник"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && (q || text)) {
+                e.preventDefault();
+                clear();
+              }
+            }}
+          />
+          {!!(text || q) && (
+            <button
+              type="button"
+              aria-label="Очистить поиск по архиву"
+              onClick={clear}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          )}
+        </div>
+        <button
+          className="searchNewsSubmit"
+          type="submit"
+          disabled={!text.trim() && !q}
+        >
+          Найти
+        </button>
+      </form>
+    </>
+  );
+}
+
 export function NewsFilters({
+  q = "",
   topic,
   product,
   banks,
@@ -203,14 +219,7 @@ export function NewsFilters({
           label="Направление новости"
           value={product}
           onChange={(product) => update({ product })}
-          options={{
-            any: "Все направления",
-            rko: "РКО",
-            savings: "Накопительные счета",
-            deposit: "Срочные депозиты",
-            overnight: "Овернайт",
-            tax: "Налоговая копилка",
-          }}
+          options={newsProducts}
         />
       </div>
       <div className="newsQuick">
@@ -226,9 +235,7 @@ export function NewsFilters({
           </button>
         ))}
       </div>
-      <button className="newsReset" onClick={reset} disabled={!active}>
-        <RotateCcw size={15} aria-hidden /> Сбросить
-      </button>
+      <SearchArchive q={q} update={update} reset={reset} active={active} />
     </div>
   );
 }

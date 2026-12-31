@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -234,6 +235,7 @@ def report(s, day, manifests=None):
             created=digest.get("created"),
             partial=digest.get("partial"),
             outstanding=len(digest.get("outstanding", [])),
+            needsCheck=len(digest["missing"]) if "missing" in digest else None,
         ),
         seconds=sum(r["seconds"] for r in targets),
         modelCost=str(sum(Decimal(str(r["cost"])) for r in targets))
@@ -245,11 +247,61 @@ def report(s, day, manifests=None):
     )
 
 
+def verify_reader():
+    """Require the agent's actual read-only data mount and database connection."""
+    from app import db
+
+    if store.ROOT != Path("/data") or not os.statvfs("/data").f_flag & os.ST_RDONLY:
+        raise ValueError("Том данных должен быть подключён только для чтения")
+    with db.connect() as connection:
+        identity = connection.execute(
+            "SELECT current_database(),current_user,current_setting('transaction_read_only')"
+        ).fetchone()
+    if identity != ("radar_test", "radar_reader", "on"):
+        raise ValueError("Для отчёта подключите роль чтения тестовой базы")
+
+
+def runtime_snapshot(build, job_id):
+    """Read one completed test sweep in an isolated agent container."""
+    import re
+
+    from psycopg.conninfo import conninfo_to_dict
+
+    from app import db
+    from app.sources import inventory
+
+    if (
+        not re.fullmatch("[0-9a-f]{12}", build)
+        or not re.fullmatch("[0-9a-f]{32}", job_id)
+        or os.getenv("RADAR_ENV") != "test"
+        or os.getenv("RADAR_BUILD") != build
+        or os.getenv("RADAR_SCHEDULER") != "off"
+        or os.getenv("PGOPTIONS") != "-c default_transaction_read_only=on"
+        or not db.url()
+        or conninfo_to_dict(db.url()).get("dbname") != "radar_test"
+    ):
+        raise ValueError("Нужен агент указанной тестовой сборки только для чтения")
+    verify_reader()
+    state = store.load("jobs", "check_history", "sources")
+    (job,) = [j for j in state["jobs"] if j["id"] == job_id and j["target"] == "all"]
+    banks, wires = registry(state), feeds(state)
+    profiles = {key: inventory(state, key) for key in banks}
+    profiles.update({key: [dict(url=url, kind="rss")] for key, url in wires.items()})
+    result = summarize_run(job, state["check_history"], banks, wires, profiles)
+    return dict(result, build=build, job=job_id, banks=len(banks), feeds=len(wires))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--day", default=store.now()[:10])
     parser.add_argument("--rosters", type=Path, nargs="+")
+    parser.add_argument("--runtime", nargs=2, metavar=("BUILD", "JOB"))
     args = parser.parse_args()
+    if args.runtime:
+        if args.rosters:
+            parser.error("Для одного обхода используется реестр тестовой сборки")
+        print(json.dumps(runtime_snapshot(*args.runtime), ensure_ascii=False))
+        raise SystemExit()
     manifests = (
         [json.loads(x.read_text()) for x in args.rosters] if args.rosters else None
     )

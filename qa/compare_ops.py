@@ -171,6 +171,81 @@ def coverage(runs, manifests):
     return report
 
 
+def same_registry(runs, manifests):
+    """Same registered profiles across real runs. Keep failures in the denominator.
+
+    Each full manifest is checked against the contemporaneous receipt *before*
+    intersection. A new or replaced link cannot silently repair an earlier gap.
+    """
+    if len(runs) < 2 or len(manifests) != len(runs) or not all(manifests):
+        raise ValueError("Для каждого из двух или более запусков нужен реестр")
+    coverage(runs, manifests)
+
+    def profiles(m):
+        saved = {}
+        for bank, rows in m["profiles"].items():
+            for item in rows:
+                key = (
+                    bank,
+                    item["kind"],
+                    item["url"],
+                    item.get("region", ""),
+                    item.get("segment", ""),
+                )
+                if key in saved:
+                    raise ValueError("Одна запись реестра указана дважды")
+                saved[key] = item
+        return saved
+
+    indexes = list(map(profiles, manifests))
+    common = set(indexes[0]).intersection(*(x.keys() for x in indexes[1:]))
+    if not common:
+        raise ValueError("Нет источников, общих для всех запусков")
+    states = []
+    stats = []
+    for manifest, rows, index in zip(manifests, runs, indexes, strict=True):
+        got = grouped(rows)
+        if any(not row.get("measured") for row in rows):
+            raise ValueError("Для сравнения нужен сохранённый результат сверки реестра")
+        attempts = {}
+        for key, item in index.items():
+            measure = roster.measure([item], got[key[0]])
+            attempts[key] = next(
+                k for k in ("errors", "read", "deferred", "missing") if measure[k]
+            )
+        state = {k: attempts[k] for k in common}
+
+        def summarize(keys):
+            counts = Counter(attempts[k] for k in keys)
+            return dict(
+                total=len(keys),
+                attempted=counts["read"] + counts["errors"],
+                **{k: counts[k] for k in ("read", "errors", "deferred", "missing")},
+            )
+
+        stats.append(
+            dict(
+                build=manifest["build"],
+                common=summarize(common),
+                other=summarize(index.keys() - common),
+            )
+        )
+        states.append(state)
+    return dict(
+        total=len(common),
+        runs=stats,
+        alwaysRead=sum(all(row[k] == "read" for row in states) for k in common),
+        alwaysFailed=sum(all(row[k] == "errors" for row in states) for k in common),
+        neverRead=sum(all(row[k] != "read" for row in states) for k in common),
+        improved=sum(
+            states[0][k] != "read" and states[-1][k] == "read" for k in common
+        ),
+        regressed=sum(
+            states[0][k] == "read" and states[-1][k] != "read" for k in common
+        ),
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
@@ -180,7 +255,12 @@ if __name__ == "__main__":
     current = json.loads(p.current.read_text())
     report = compare(json.loads(p.baseline.read_text()), current)
     if p.rosters:
-        report["registry"] = coverage(
-            current, [json.loads(path.read_text()) for path in p.rosters]
-        )
+        manifests = [json.loads(path.read_text()) for path in p.rosters]
+        report["registry"] = coverage(current, manifests)
+        if (
+            len(current) > 1
+            and len(manifests) == len(current)
+            and all(x.get("measured") for r in current for x in r)
+        ):
+            report["matchingProfiles"] = same_registry(current, manifests)
     print(json.dumps(report, ensure_ascii=False, indent=2))

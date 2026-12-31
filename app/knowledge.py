@@ -6,7 +6,16 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from . import fingerprints as fp
-from . import portrait_advice, profiles, rko_history, scenarios, store, terms
+from . import (
+    observations,
+    portrait_advice,
+    profiles,
+    rko_history,
+    scenarios,
+    store,
+    terms,
+    vtb_portfolio,
+)
 from . import portrait_tariffs as ext
 
 SERVICE_CODES = {"cash": "withdraw", "transfers": "payment"}
@@ -54,13 +63,21 @@ def group(code):
 
 def rulebook(s):
     # Read the same edition-gated rules used by the calculator, including IP-only plans.
+    today = store.now()[:10]
+    schedule = vtb_portfolio.Schedule(s, today)
     bases, offers = scenarios.calculate(
-        s, scenarios.Scenario(segment="ИП", young_ip=True), all_bases=True
+        s,
+        scenarios.Scenario(segment="ИП", young_ip=True),
+        all_bases=True,
+        as_of=today,
+        schedule=schedule,
     )
     rejected = profiles.rejected_terms(s)
-    today = store.now()[:10]
+    sources = observations.PriceSources(s)
     for row in bases + offers:
         ext.attach_support(s, row, today)
+        if not sources.current(row):
+            continue
         bank, plan = row["bank"], row["plan"]
 
         def record(service, rule, refs, segment="ИП и ЮЛ"):
@@ -101,6 +118,10 @@ def rulebook(s):
             )
             if not profiles.blocked(rejected, row, "credit", refs):
                 yield record("credit", row["note"], refs)
+        if row.get("registration") and bank == "vtb":
+            for service, rule, refs in schedule.rules(plan):
+                yield record(service, rule, refs, "ИП" if service == "own" else segment)
+            continue
         if bank in ext.SUPPORT and not row.get("support"):
             continue
         for service, rule, pages in profiles.rules(row):
@@ -114,7 +135,7 @@ def rulebook(s):
             )
 
 
-def comparison_coverage(s, banks):
+def comparison_coverage(s, banks, *, rates=None):
     """Keep package calculations separate from dated, like-for-like rates."""
     rules = {bank: {} for bank in banks}
     for r in rulebook(s):
@@ -122,10 +143,11 @@ def comparison_coverage(s, banks):
             segments = rules[r["bank"]].setdefault(r["service"], set())
             segments.update(r["segment"].split(" и "))
     base = rules.get("alfa", {})
-    rates = store.active_rows(s)
+    if rates is None:
+        rates = store.active_rows(s)
     paired = {bank: set() for bank in rules}
     paired.setdefault("alfa", set())
-    reviewed = set(scenarios.EDITIONS.values()) | {x[2] for x in ext.SUPPORT.values()}
+    reviewed = set(scenarios.reviewed_editions()) | {x[2] for x in ext.SUPPORT.values()}
     archived = {
         (d["bank"], d["key"])
         for d in s["docs"]
@@ -296,17 +318,25 @@ def catalogue(s):
     )
 
 
-def costs(s, *, hypothesis=None, capture=None):
+def costs(s, *, hypothesis=None, capture=None, schedule=None, sources=None):
+    sources = sources or observations.PriceSources(s)
+    if capture:
+        schedule = capture.schedule
+    schedule = schedule or vtb_portfolio.Schedule(s, store.now()[:10])
     for preset in profiles.presets(s):
-        rows = profiles.compare(
+        rows = profiles.observed(
             s,
             profiles.Profile(**preset["profile"]),
             hypothesis=hypothesis,
-            as_of=capture.day if capture else None,
+            as_of=schedule.day,
+            schedule=schedule,
         )
         for row in rows:
-            if capture:
+            # Regional quotes are already recorded for both zones in Capture.finish().
+            if capture and not row.get("registration"):
                 capture.collect(preset, row)
+            if not sources.current(row):
+                continue
             yield dict(
                 profile=preset["id"],
                 access=row["access"],
@@ -318,10 +348,75 @@ def costs(s, *, hypothesis=None, capture=None):
                 total=str(row["total"]),
                 costs={k: str(v) for k, v in row["costs"].items()},
                 estimate=row.get("estimate", False),
+                **({"cashNotice": True} if row.get("cashNotice") else {}),
+                **(
+                    {"transferReview": row["transferBoundary"]["service"]}
+                    if row.get("transferBoundary")
+                    else {}
+                ),
+                **({"missingFee": row["missingFee"]} if row.get("missingFee") else {}),
+                **(
+                    {"pricingRevision": "atm-first-band"}
+                    if row["bank"] == "alfa"
+                    and profiles.book_id(row) in ("SP308", "SP313")
+                    else {}
+                ),
+                **(
+                    {"pricingRevision": vtb_portfolio.MARK}
+                    if row.get("registration")
+                    else {}
+                ),
                 docs=list(
                     dict.fromkeys(x["doc"] for x in row["evidence"] if "doc" in x)
                 ),
             )
+
+
+def prime_eligible(s):
+    return {
+        row["id"]
+        for row in profiles.presets(s)
+        if profiles.confirmed_prime(row["profile"])
+    }
+
+
+def confirmed_event(r, eligible):
+    return not r.get("estimate") and (
+        (r.get("bank"), r.get("plan")) != ("sber", "Бизнес Прайм")
+        or r.get("profile") in eligible
+    )
+
+
+def comparable_history(s):
+    eligible = prime_eligible(s)
+    return [r for r in s.get("profile_history", []) if confirmed_event(r, eligible)]
+
+
+def comparable_days(s):
+    # Older triples only store total, number of paid services and access.
+    partial = ("alfa", scenarios.ALFA["SP313"][0])
+    confirmed = prime_eligible(s)
+
+    def eligible(key, value, day):
+        fields = key.split("|")
+        bank_plan = tuple(fields[1:3])
+        if bank_plan == partial:
+            return False
+        if bank_plan == ("sber", "Бизнес Прайм"):
+            # An archived triple has no fee basis or ATM source.
+            return fields[0] in confirmed
+        return (
+            day <= vtb_portfolio.LEGACY_END
+            or fields[1:2] != ["vtb"]
+            or value[3:] == [vtb_portfolio.MARK]
+        )
+
+    return {
+        day: {
+            key: value[:3] for key, value in daily.items() if eligible(key, value, day)
+        }
+        for day, daily in s.get("profile_days", {}).items()
+    }
 
 
 def identity(r):
@@ -329,7 +424,8 @@ def identity(r):
 
 
 def insights(s, prices):
-    signature = fp.digest([1, list(profiles.presets(s)), prices])
+    # v3 also excludes transfers straddling a shared allowance.
+    signature = fp.digest([3, list(profiles.presets(s)), prices])
     cached = s.get("profile_insights", {})
     if cached.get("signature") == signature:
         return cached
@@ -338,30 +434,42 @@ def insights(s, prices):
     )
 
 
-def checkpoint(s, stamp):
+def checkpoint(s, stamp, *, update_index=True):
     """Persist daily observations and log transitions. An unavailable edition must never cause a zero quote."""
     last = s.setdefault("profile_prices", {})
     events = s.setdefault("profile_history", [])
     seen = set()
     snapshot = {}
-    capture = rko_history.Capture(s, stamp)
+    # Saving a custom portrait loads only the profile projection. Rebuilding
+    # the market index from it would replace the PG archive with a single day.
+    capture = rko_history.Capture(s, stamp) if update_index else None
     prices = list(costs(s, capture=capture))
-    capture.finish()
+    if capture is not None:
+        capture.finish()
     s["profile_insights"] = dict(insights(s, prices), date=stamp)
     for r in prices:
         key = identity(r)
-        snapshot[key] = [r["total"], len(r["paid"]), r["access"]]
+        if not r.get("missingFee") and not r.get("estimate"):
+            snapshot[key] = [r["total"], len(r["paid"]), r["access"]]
+            if r.get("pricingRevision") == vtb_portfolio.MARK:
+                snapshot[key].append(vtb_portfolio.MARK)
         seen.add(key)
         prev = last.get(key)
+        # A calculation fix with unchanged evidence is not a bank price change.
+        repriced = prev and prev.get("pricingRevision") != r.get("pricingRevision")
         if (
             prev
             and all(r[k] == prev[k] for k in ("costs", "docs"))
+            and not repriced
+            and prev.get("access") == r["access"]
+            and prev.get("missingFee") == r.get("missingFee")
             and prev.get("estimate", False) == r["estimate"]
             and not prev.get("missing")
         ):
             continue
         if (
             prev
+            and not (repriced and (prev["docs"] == r["docs"] or r["bank"] == "vtb"))
             and not prev.get("estimate")
             and not r["estimate"]
             and Decimal(prev["total"]) != Decimal(r["total"])
@@ -420,9 +528,11 @@ def alerts(s):
             result.append(dict(r, type="rate", group=group(r["service"])))
     if watch.get("profiles", True):
         presets = {item["id"]: item for item in profiles.presets(s)}
+        eligible = prime_eligible(s)
         for r in s.get("profile_history", []):
             if (
                 recent(r["date"])
+                and confirmed_event(r, eligible)
                 and include(r["bank"], [group(k) for k in r["fields"]])
                 and abs(Decimal(r["total"]) - Decimal(r["before"]))
                 >= watch.get("threshold", 0)
@@ -443,21 +553,37 @@ def alerts(s):
                         groups=sorted({group(k) for k in r["fields"]}),
                     )
                 )
-        missing = set()
+        # The archive retains every quote, even if a portrait was deleted
+        # or a package spelling changed. Compare coverage before alerting.
+        available = defaultdict(set)
+        gaps = defaultdict(list)
         for row in s.get("profile_prices", {}).values():
-            if (
-                row.get("missing")
-                and include(row["bank"], [group(k) for k in row["costs"]])
-                and (row["bank"], row["plan"]) not in missing
-            ):
-                missing.add((row["bank"], row["plan"]))
-                result.append(
-                    dict(
-                        type="missing",
-                        bank=row["bank"],
-                        plan=row["plan"],
-                        date=row["missing"],
-                        docs=row["docs"],
-                    )
+            if row["profile"] not in presets or not confirmed_event(row, eligible):
+                continue
+            plan = row["plan"]
+            if row["bank"] == "vtb" and plan == "Все включено":
+                plan = "Всё включено"
+            key = row["bank"], plan
+            if not row.get("missing"):
+                available[key].add((row["profile"], row["addon"]))
+            elif include(row["bank"], [group(k) for k in row["costs"]]):
+                gaps[key].append(row)
+        for key, rows in gaps.items():
+            absent = [
+                r for r in rows if (r["profile"], r["addon"]) not in available[key]
+            ]
+            if not absent:
+                continue
+            bank, plan = key
+            newest = max(absent, key=lambda r: r["missing"])
+            result.append(
+                dict(
+                    type="missing",
+                    bank=bank,
+                    plan=plan,
+                    date=newest["missing"],
+                    docs=newest["docs"],
+                    **({"partial": True} if available[key] else {}),
                 )
+            )
     return sorted(result, key=lambda r: r["date"], reverse=True)

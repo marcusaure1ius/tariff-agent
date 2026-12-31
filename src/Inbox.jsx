@@ -6,6 +6,7 @@ import {
   Check,
   ArrowRight,
   Files,
+  Globe,
   History,
   ListChecks,
   Newspaper,
@@ -14,8 +15,11 @@ import {
 } from "lucide-react";
 import { api, useApp, Btn, External, dayLabel, date, Logo } from "./ui";
 import { fileTarget } from "./Evidence";
+import { bandSummary } from "./FeeBands";
 import { ChangeEvidence } from "./ChangeNotes";
 import "./inbox.css";
+import { normalizeSearch } from "./noticeSearch";
+import { AccountEdition, matchNotice } from "./AccountEdition";
 
 export function useInbox(db, route) {
   const [view, set] = useState(null),
@@ -78,6 +82,7 @@ const types = {
   task: "Задания",
   rate: "Тарифы",
   document: "Документы",
+  site: "Сайты банков",
   market: "Market Watch",
   daily: "Сводки",
 };
@@ -85,6 +90,7 @@ const icons = {
   task: ListChecks,
   rate: History,
   document: Files,
+  site: Globe,
   market: Newspaper,
   daily: CalendarDays,
 };
@@ -114,19 +120,26 @@ function Notice({ entry: r }) {
   const daily = r.kind === "daily",
     market = r.kind === "market",
     task = r.kind === "task";
-  const action = task
-    ? "Открыть результат"
-    : row
-      ? "Сравнить условия"
-      : market
-        ? "В Market Watch"
-        : daily
-          ? "Весь обзор"
-          : "";
+  const document = r.kind === "document" && docId(r.doc) && !r.edition;
+  const action = document
+    ? "Что изменилось"
+    : r.kind === "site" && docId(r.page)
+      ? "Сравнить редакции"
+      : task
+        ? "Открыть результат"
+        : row
+          ? "Сравнить условия"
+          : market
+            ? "В Market Watch"
+            : daily
+              ? "Весь обзор"
+              : "";
   const bankName = db.banks[r.bank]?.[0];
   async function open() {
     if (!r.readAt && !(await inbox.mark([r]))) return;
-    if (task) go(taskLink(r));
+    if (document) show({ type: "doc", id: r.doc });
+    else if (r.kind === "site") show({ type: "official", id: r.page });
+    else if (task) go(taskLink(r));
     else if (row) show({ type: "rate", row });
     else if (market)
       go("news" + (r.article ? "?story=" + encodeURIComponent(r.article) : ""));
@@ -170,7 +183,14 @@ function Notice({ entry: r }) {
           {r.start && " · с " + dayLabel(r.start)}
           {r.scope && " · " + r.scope}
         </p>
-        {r.kind === "document" && (
+        {r.kind === "site" && (
+          <small>
+            Радар заметил изменение на сайте. Сверьте действующие условия со
+            сборником.
+          </small>
+        )}
+        {r.edition && <AccountEdition edition={r.edition} />}
+        {r.kind === "document" && !r.edition && (
           <small>О новой цене сообщим после проверки условий.</small>
         )}
         {r.examples?.map((x) => (
@@ -195,8 +215,11 @@ function Notice({ entry: r }) {
                     className="link"
                     onClick={() => show({ type: "rate", row: x })}
                   >
-                    {db.banks[x.bank]?.[0]} · {x.plan} · {x.before} → {x.amount}{" "}
-                    {x.unit}
+                    {db.banks[x.bank]?.[0]} · {x.plan} ·{" "}
+                    {bandSummary(x) ||
+                      (x.before != null && x.amount != null
+                        ? x.before + " → " + x.amount + " " + x.unit
+                        : x.kind)}
                   </button>
                 ))}
               {r.news.map((x, i) => (
@@ -244,22 +267,11 @@ export default function Inbox() {
     [newOnly, filter] = useState(false),
     [search, ask] = useState("");
   const [count, limit] = useState(25);
-  const words = search.toLocaleLowerCase().trim().split(/\s+/);
-  const rows = (view?.items || []).filter((r) => {
-    if (newOnly && r.readAt) return false;
-    const hay = [
-      r.title,
-      r.body,
-      r.owner,
-      db.banks[r.bank]?.[0],
-      r.scope,
-      r.source,
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLocaleLowerCase();
-    return words.every((x) => hay.includes(x));
-  });
+  const words = normalizeSearch(search).split(/\s+/);
+  const rows = (view?.items || [])
+    .filter((r) => !newOnly || !r.readAt)
+    .map((r) => matchNotice(r, db.banks[r.bank]?.[0], words))
+    .filter(Boolean);
   const selected = rows.filter((r) => type === "all" || type === r.kind);
   const visible = selected.slice(0, count);
   const fresh = visible.filter((x) => !x.readAt);

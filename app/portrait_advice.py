@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import profiles, scenarios
+from . import observations, profiles, scenarios, store, vtb_portfolio
 from .sources import registry
 
 
@@ -24,11 +24,13 @@ def label(r):
 
 
 def select(rows, choice):
+    rows = [r for r in rows if not r.get("missingFee")]
     if choice not in ("fit", "price"):
         return next((r for r in rows if label(r) == choice), None)
     return min(
         rows,
         key=lambda r: (
+            bool(r.get("estimate")),
             len(r["paid"]) if choice == "fit" else 0,
             r["total"],
             label(r).casefold(),
@@ -76,7 +78,7 @@ def propose(s, p, a, benchmark):
     from the size of one fee: reprice shared tiers, minimums and subscriptions.
     """
     query = scenarios.Scenario(segment=p.segment, income=p.income, payments=p.payments)
-    bases, _ = scenarios.calculate(s, query, all_bases=True)
+    bases, _ = scenarios.calculate(s, query, bases_only=True)
     raw = next(r for r in bases if r["plan"] == a["plan"])
 
     def reaches(value):
@@ -149,12 +151,27 @@ def summary(row):
 
 
 def explain(s, p, a, rivals, alternatives):
-    if not a or not rivals:
-        return dict(status="missing", missing="alfa" if not a else "rival")
+    if not a or a.get("missingFee") or a.get("estimate"):
+        return dict(status="missing", missing="alfa")
+    # Keep a requested estimate visible, but never optimise a price around it.
+    estimates = [
+        summary(r) for r in rivals if r.get("estimate") and not r.get("missingFee")
+    ]
+    rivals = [r for r in rivals if not r.get("missingFee") and not r.get("estimate")]
+    if not rivals:
+        if estimates:
+            return dict(
+                status="preliminary",
+                alfa=summary(a),
+                estimates=estimates,
+                rivals=[],
+                reason="Предварительные оценки исключены из рейтинга. Для расчёта разницы требуется подтверждённая комиссия.",
+            )
+        return dict(status="missing", missing="rival")
     rivals = sorted(rivals, key=lambda r: r["total"])
     best = rivals[0]
     gap = a["total"] - best["total"]
-    alt = select(alternatives, "price")
+    alt = select([r for r in alternatives if not r.get("estimate")], "price")
 
     def breakdown(r):
         diff = {
@@ -174,6 +191,7 @@ def explain(s, p, a, rivals, alternatives):
         status="loss" if gap > 0 else "tie" if gap == 0 else "lead",
         alfa=summary(a),
         rivals=[breakdown(r) for r in rivals],
+        **({"estimates": estimates} if estimates else {}),
         rank=1 + sum(r["total"] < a["total"] for r in rivals),
         alternative=dict(
             **summary(alt),
@@ -194,9 +212,14 @@ def analyze(s, q):
         else profiles.presets(s)
     )
     result = {}
+    day = store.now()[:10]
+    schedule = vtb_portfolio.Schedule(s, day)
+    sources = observations.PriceSources(s)
     for item in items:
         p = profiles.Profile(**item["profile"])
-        prices = profiles.compare(s, p)
+        prices = profiles.compare(
+            s, p, as_of=day, schedule=schedule, sources=sources, details=False
+        )
         offers = {}
         for k in order:
             if q.bank and k not in ("alfa", q.bank):

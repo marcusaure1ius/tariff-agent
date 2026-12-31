@@ -18,6 +18,12 @@ from app import (
 from app.sources import SUPPORT
 
 
+@pytest.fixture
+def historical_books(monkeypatch):
+    """All four VTB plans below use the auxiliary December 14–20 workbook."""
+    monkeypatch.setattr(store, "now", lambda: "2026-12-18T12:00:00+03:00")
+
+
 def state():
     return dict(
         docs=[
@@ -61,6 +67,7 @@ def find(result, bank, plan):
     return next(x for x in result["offers"] if x["bank"] == bank and x["plan"] == plan)
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_profile():
     result = scenario()
     assert len(result["plans"]) == 8
@@ -270,6 +277,103 @@ def portraits(index=0, s=None, **changes):
     }
 
 
+@pytest.mark.parametrize(
+    "code,pivot,minimum,upper,access",
+    [("SP313", 200000, 159, 150, "new"), ("SP308", 1000000, 199, 50, "existing")],
+)
+def test_atm_floor_is_only_in_first_shared_band(code, pivot, minimum, upper, access):
+    plan = scenarios.ALFA[code][0]
+
+    def withdrawal(prior, first=False, cash=1000):
+        row = portraits(person=prior, person_count=1, cash=cash, cash_first=first)[
+            "alfa", plan, ""
+        ]
+        assert row["access"] == access
+        assert "только при использовании диапазона" in row["terms"]["cash"]
+        return row["costs"]["cash"]
+
+    assert withdrawal(pivot - 100) == minimum
+    assert withdrawal(pivot) == withdrawal(pivot + 1) == upper
+    assert withdrawal(pivot, first=True) == minimum
+    assert withdrawal(pivot, cash=0) == 0
+    assert withdrawal(pivot - 100, cash=10100) == (
+        Decimal("1504") if code == "SP313" else Decimal("502.2")
+    )
+
+
+def test_flat_atm_with_shared_turnover_still_keeps_its_floor():
+    assert profiles.parameters("SP385")["shared"]
+    assert not profiles.parameters("SP188")["shared"]
+    assert profiles.minimum_limit("SP385") is None
+    assert (
+        portraits(person=1000000, cash=1000)["alfa", scenarios.ALFA["SP385"][0], ""][
+            "costs"
+        ]["cash"]
+        == 229
+    )
+
+
+def test_mandatory_fee_retains_evidence_but_cannot_win_or_set_a_price_difference():
+    from datetime import date
+
+    from app import tariff_bundles
+
+    plan = scenarios.ALFA["SP313"][0]
+    month = scenario(plan=plan)
+    assert month["base"]["missingFee"] == scenarios.RISK_NOTE
+    assert month["offers"] and all(x["delta"] is None for x in month["offers"])
+    assert {"Стр. 4", "Стр. 15"}.issubset({x["loc"] for x in month["base"]["evidence"]})
+    row = portraits()["alfa", plan, ""]
+    assert row["estimate"] and row["missingFee"] == scenarios.RISK_NOTE
+    for mode in ("price", "fit", plan):
+        assert portrait_advice.select([row], mode) is None
+    assert portrait_advice.explain({}, None, row, [{}], [])["missing"] == "alfa"
+    # Legacy data contain no missingFee or estimate field.
+    legacy = dict(bank="alfa", plan=plan)
+    for candidate in (row, legacy):
+        assert tariff_bundles.composition(candidate, None, date(2026, 12, 30)) == (
+            None,
+            scenarios.RISK_NOTE,
+        )
+    k = f"ip0|alfa|{plan}|"
+    s = {
+        "profile_days": {
+            "2026-12-30": {k: ["2990", 0, "all"], "other": ["10", 1, "new"]}
+        }
+    }
+    assert list(knowledge.comparable_days(s)["2026-12-30"]) == ["other"]
+    assert k in s["profile_days"]["2026-12-30"]
+
+
+@pytest.mark.parametrize("different_source", [False, True])
+def test_repricing_previous_atm_floor_does_not_announce_a_bank_change(different_source):
+    preset = next(profiles.presets())["profile"] | dict(
+        person=1000000, person_count=1, cash=1000
+    )
+    s = dict(state(), custom_profiles=[dict(id="custom", name="Тест", profile=preset)])
+    current = next(
+        r
+        for r in knowledge.costs(s)
+        if r["profile"] == "custom" and r["plan"] == scenarios.ALFA["SP308"][0]
+    )
+    assert Decimal(current["costs"]["cash"]) == 50
+    prior = dict(
+        current,
+        costs=dict(current["costs"], cash="199"),
+        total=str(Decimal(current["total"]) + 149),
+    )
+    del prior["pricingRevision"]
+    if different_source:
+        prior["docs"] = ["previous-edition"]
+    key = knowledge.identity(prior)
+    s["profile_prices"] = {key: prior}
+    knowledge.checkpoint(s, store.now(), update_index=False)
+    knowledge.checkpoint(s, store.now(), update_index=False)
+    assert s["profile_prices"][key]["costs"] == current["costs"]
+    assert len(s["profile_history"]) == int(different_source)
+
+
+@pytest.mark.usefixtures("historical_books")
 def test_deck_profiles_and_evidence():
     presets = list(profiles.presets())
     assert len(set(r["id"] for r in presets)) == 12
@@ -323,6 +427,7 @@ def test_tiers_fixed_components_and_order():
     )
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_knowledge_refs_and_rejected_edition():
     s = state()
     rows = knowledge.catalogue(s)["rules"]
@@ -347,6 +452,7 @@ def test_knowledge_refs_and_rejected_edition():
     )
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_history_and_missing_checkpoint(monkeypatch):
     s = dict(state(), history=[])
     stamp = store.now()
@@ -387,6 +493,7 @@ def test_overnight_alerts(monkeypatch):
     assert len(knowledge.alerts(s)) == 3
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_profile_api_and_notification_preferences():
     from fastapi.testclient import TestClient
 
@@ -553,6 +660,7 @@ def test_portfolio_simulation_is_local_and_reprices_addons_and_shared_tiers():
         profiles.Hypothesis(plan="Простой", payments=5)
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_portfolio_day_and_saved_profile_api():
     from fastapi.testclient import TestClient
 
@@ -562,8 +670,8 @@ def test_portfolio_day_and_saved_profile_api():
         with store.LOCK:
             s = store.load()
             s.update(state())
-            knowledge.checkpoint(s, "2026-10-10T09:00:00+03:00")
-            knowledge.checkpoint(s, "2026-10-10T12:00:00+03:00")
+            knowledge.checkpoint(s, "2026-12-18T09:00:00+03:00")
+            knowledge.checkpoint(s, "2026-12-18T12:00:00+03:00")
             store.commit(s)
         a = c.get("/api/profiles").json()
         assert len(a["insights"]) == 12
@@ -572,9 +680,23 @@ def test_portfolio_day_and_saved_profile_api():
             "/api/profiles/insights",
             json={"profile": a["presets"][0]["profile"], "bank": "sber"},
         ).json()["custom"]
-        assert custom["rivals"][0]["estimate"] and len(custom["rivals"]) == 1
+        assert custom["estimates"][0]["estimate"] and not custom["rivals"]
+        assert custom["status"] == "preliminary"
+        assert "rank" not in custom and "proposal" not in custom
         assert len(a["days"]) == 1
-        assert len(a["days"]["2026-10-10"]) == 390
+        # 12 missing mandatory fees and 12 ATM estimates have no ranked price.
+        assert len(a["days"]["2026-12-18"]) == 366
+        assert (
+            len(a["prices"]) == 390
+            and sum(bool(r.get("missingFee")) for r in a["prices"]) == 12
+        )
+        assert (
+            c.post(
+                "/api/profiles/simulate",
+                json={"plan": scenarios.ALFA["SP313"][0], "monthly": 0},
+            ).status_code
+            == 422
+        )
         payload = {
             "name": "Мой клиент",
             "profile": a["presets"][0]["profile"],
@@ -588,7 +710,10 @@ def test_portfolio_day_and_saved_profile_api():
             == 200
         )
         assert c.get("/api/profiles").json() == a
+        archive = {k: s[k] for k in ("rko_days", "rko_offers")}
         new = c.post("/api/profiles/save", json=payload).json()
+        current = store.load()
+        assert all(current[k] == v for k, v in archive.items())
         assert new["id"].startswith("user-")
         assert c.post("/api/profiles/save", json=payload).status_code == 422
         b = c.get("/api/profiles").json()
@@ -627,7 +752,13 @@ def test_agent_portrait_uses_full_pricing_and_exact_documents():
     result = json.loads(tool(**p, bank="tbank", by_limits=False))
     assert Decimal(result["delta"]) == -21
     assert result["rows"][0]["limits"]["own"] == 100000
-    assert json.loads(tool(**p, bank="sber"))["rows"][1]["estimate"]
+    preliminary = json.loads(tool(**p, bank="sber"))
+    assert preliminary["rows"][1]["estimate"]
+    assert preliminary["delta"] is None
+    assert preliminary["advice"]["status"] == "preliminary"
+    assert "proposal" not in preliminary["advice"]
+    cashless = json.loads(tool(**dict(p, cash=0), bank="sber"))
+    assert cashless["delta"] is not None and "rank" in cashless["advice"]
     assert "error" in json.loads(tool(**p, bank="psb"))
 
 
@@ -643,6 +774,7 @@ def test_increment_for_one_day_only(monkeypatch):
     assert polza.limit() == 500
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_all_presets_and_optional_supplements():
     for i in range(12):
         rows = portraits(i)
@@ -656,7 +788,13 @@ def test_all_presets_and_optional_supplements():
             "ozon",
             "vtb",
         }
-        assert [x["bank"] for x in rows.values() if x["estimate"]] == ["sber"]
+        assert sorted(x["bank"] for x in rows.values() if x["estimate"]) == [
+            "alfa",
+            "sber",
+        ]
+        assert [x["plan"] for x in rows.values() if x.get("missingFee")] == [
+            scenarios.ALFA["SP313"][0]
+        ]
         assert all(r["terms"]["cash"] and r["terms"]["person"] for r in rows.values())
     s = state()
     for doc in s["docs"]:
@@ -688,6 +826,7 @@ def test_wb_limits_are_independent():
     )
 
 
+@pytest.mark.usefixtures("historical_books")
 def test_vtb_entire_order_and_external_payment():
     r = portraits(own=1000000, person=160000, cash=13000, payments=8)[
         "vtb", "Всё по делу", ""
@@ -842,3 +981,204 @@ def test_minimum_excludes_free_cash_and_no_false_lead():
 
     assert fee(5000) == 0
     assert fee(5001) == 129
+
+
+def test_profile_projection_does_not_replace_postgres_index_collections():
+    from app import snapshots
+
+    s = state()
+    partial = {k: s[k] for k in snapshots.PROFILES if k in s}
+    knowledge.checkpoint(partial, "2026-12-30T10:40:00+03:00", update_index=False)
+    assert not {"rko_days", "rko_offers"} & partial.keys()
+    assert len(partial["profile_days"]["2026-12-30"]) > 0
+
+
+def interrupted():
+    s = dict(state(), history=[], checks={}, check_history=[])
+    for doc in s["docs"]:
+        if doc["id"] in ("tbank", "sber-support", "SP377"):
+            bank = doc["bank"]
+            url = "https://example.org/" + doc["id"] + ".pdf"
+            doc.update(
+                url=url + "#page=4", profile={"region": "Москва", "segment": "ИП"}
+            )
+            attempt = dict(
+                url=url,
+                region="Москва",
+                segment="ИП",
+                channel="tariffs",
+                state="error",
+                reason="internal message",
+            )
+            s["check_history"].append(
+                dict(key=bank, date="2026-12-16", attempts=[attempt])
+            )
+            s["checks"][bank] = dict(
+                key=bank,
+                date="2026-12-17",
+                attempts=[
+                    dict(attempt, channel="news", state="ok"),
+                    dict(attempt, url=url + "-other", state="ok"),
+                    dict(attempt, state="ok", region="Казань"),
+                    dict(attempt, state="ok", segment="ЮЛ"),
+                    dict(attempt, state="deferred"),
+                ],
+            )
+    return s
+
+
+@pytest.mark.usefixtures("historical_books")
+def test_fresh_prices_require_each_file_and_keep_the_index_auditable():
+    from app import rko_history as hist
+
+    s = interrupted()
+    sample = scenarios.Scenario()
+    short = scenarios.calculate(s, sample)
+    assert {r["doc"] for r in short["excludedSources"]} == {"SP377", "tbank"}
+    assert any(x["bank"] == "sber" for x in short["offers"])
+    assert not any(x["bank"] == "tbank" for x in short["offers"])
+    assert scenarios.ALFA["SP377"][0] not in short["plans"]
+    assert not scenarios.calculate(
+        s, sample.model_copy(update={"plan": scenarios.ALFA["SP377"][0]})
+    )["base"]
+    assert not any(row["bank"] == "tbank" for row in knowledge.rulebook(s))
+    missing = {"sber-support", "SP377", "tbank"}
+    assert not any(missing.intersection(r["docs"]) for r in knowledge.costs(s))
+    knowledge.checkpoint(s, store.now())
+    day = store.now()[:10]
+    assert len(s["profile_days"][day]) == len(knowledge.comparable_days(s)[day])
+    assert len(s["profile_prices"]) == 390 - 72
+    assert set(s[hist.CALENDAR][day]["warnings"]) == missing
+    assert any(r["bank"] == "tbank" for r in s[hist.OFFERS].values())
+    assert not s["profile_history"]
+    for check in s["checks"].values():
+        check["attempts"].append(dict(check["attempts"][-1], state="ok"))
+    knowledge.checkpoint(s, store.now())
+    assert not s[hist.CALENDAR][day]["warnings"]
+    assert not scenarios.calculate(s, sample)["excludedSources"]
+    assert len(s["profile_prices"]) == 390
+    assert not s["profile_history"]
+
+
+@pytest.mark.usefixtures("historical_books")
+def test_no_stale_price_leaks_to_advice_simulation_or_agent_tools():
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app import assistant, main
+
+    s = interrupted()
+    p = next(profiles.presets())["profile"]
+    tools = {tool.tool_name: tool for tool in assistant.tools_for(s, [])}
+    response = json.loads(tools["compare_portrait"](**p, bank="tbank"))
+    assert "error" in response and "rows" not in response
+    assert {r["bank"] for r in response["excludedSources"]} == {"alfa", "tbank"}
+    short = json.loads(tools["compare_month"](income=500000, payments=9, bank="tbank"))
+    assert not any(row["bank"] == "tbank" for row in short["rows"])
+    assert {r["bank"] for r in short["excludedSources"]} == {"alfa", "tbank"}
+    assert "internal message" not in str([response, short])
+    with TestClient(main.app, headers={"X-Tariff": "local"}) as client:
+        with store.LOCK:
+            db = store.load()
+            db.update(s)
+            store.commit(db)
+        panel = client.get("/api/profiles").json()
+        assert len(panel["prices"]) == 390 - 72
+        gaps = panel["excludedSources"]
+        assert len(gaps) == 3
+        assert all(r["attemptedAt"] == "2026-12-16" for r in gaps)
+        assert "internal message" not in str(gaps) and "https://" not in str(gaps)
+        assert {p for r in gaps if r["bank"] == "tbank" for p in r["plans"]} == {
+            "Простой",
+            "Продвинутый",
+            "Профессиональный",
+        }
+        result = client.post("/api/profiles/calculate", json=p).json()
+        assert all(r["bank"] not in {"sber", "tbank"} for r in result)
+        advice = client.post(
+            "/api/profiles/insights", json={"bank": "tbank", "profile": p}
+        ).json()
+        assert advice["custom"] == {"status": "missing", "missing": "rival"}
+        request = {"plan": scenarios.ALFA["SP377"][0], "monthly": 800}
+        assert client.post("/api/profiles/simulate", json=request).status_code == 422
+        request["plan"] = scenarios.ALFA["SP397"][0]
+        simulation = client.post("/api/profiles/simulate", json=request).json()
+        for direction in ("before", "after"):
+            assert simulation[direction] and all(
+                r["bank"] not in {"tbank", "sber"}
+                and r["plan"] != scenarios.ALFA["SP377"][0]
+                for r in simulation[direction]
+            )
+
+
+def test_sber_estimate_needs_local_books_even_with_a_notice():
+    from app import observations, portrait_tariffs
+
+    sources = observations.PriceSources(state())
+    row = dict(
+        bank="sber",
+        plan="Бизнес Прайм",
+        estimate=True,
+        evidence=[dict(url=portrait_tariffs.SBER_NOTICE)],
+    )
+    assert not sources.current(row)
+    row["evidence"].append(dict(doc="sber-support"))
+    row["evidence"].append(dict(doc="sber"))
+    assert sources.current(row)
+    row["evidence"][0]["url"] = "https://example.org/news"
+    assert not sources.current(row)
+
+
+def test_preliminary_offer_remains_visible_outside_the_rank_and_optimizer():
+    s = state()
+    profile = profiles.Profile(**next(profiles.presets())["profile"])
+    rows = profiles.compare(s, profile)
+    alfa = next(
+        x for x in rows if x["bank"] == "alfa" and x["plan"] == "Быстрое развитие"
+    )
+    preliminary = next(x for x in rows if x["bank"] == "sber")
+    verified = next(x for x in rows if x["bank"] == "tbank")
+    assert preliminary["total"] < verified["total"] < alfa["total"]
+    for mode in ("fit", "price"):
+        assert portrait_advice.select([preliminary, verified], mode) is verified
+    baseline = portrait_advice.explain(s, profile, alfa, [verified], [alfa])
+    mixed = portrait_advice.explain(s, profile, alfa, [preliminary, verified], [alfa])
+    assert mixed.pop("estimates") == [portrait_advice.summary(preliminary)]
+    assert mixed == baseline and mixed["rank"] == 2
+    partial = portrait_advice.explain(s, profile, alfa, [preliminary], [alfa])
+    assert partial["status"] == "preliminary" and not partial["rivals"]
+    assert {"rank", "proposal", "alternative"}.isdisjoint(partial)
+
+
+def test_projection_filters_legacy_notice_prices_and_leaves_originals_intact():
+    from copy import deepcopy
+
+    from app import fingerprints
+
+    s = state()
+    p = next(profiles.presets())["profile"]
+    items = [
+        dict(id="cashless", profile=dict(p, cash=0)),
+        dict(id="some-cash", profile=p),
+    ]
+    s["custom_profiles"] = items
+    historical = {
+        f"{key}|sber|Бизнес Прайм|": ["400", 1, "all"]
+        for key in ("ip0", "org2", "some-cash", "cashless", "unknown")
+    }
+    stored = deepcopy(historical)
+    s["profile_days"] = {"2026-12-15": historical}
+    assert set(knowledge.comparable_days(s)["2026-12-15"]) == {
+        "cashless|sber|Бизнес Прайм|"
+    }
+    assert historical == stored
+    prices = list(knowledge.costs(s))
+    old = fingerprints.digest([1, list(profiles.presets(s)), prices])
+    s["profile_insights"] = dict(signature=old, rows={"stale": True})
+    assert "stale" not in knowledge.insights(s, prices)["rows"]
+    knowledge.checkpoint(s, store.now())
+    latest = s["profile_days"][store.now()[:10]]
+    assert [key for key in latest if "|sber|" in key] == ["cashless|sber|Бизнес Прайм|"]
+    assert any(r["estimate"] for r in s["profile_prices"].values())
+    assert historical == stored

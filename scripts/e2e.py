@@ -4,15 +4,86 @@ import os
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import bcrypt
 import uvicorn
 
-from app import config, market, official_pages, scenarios, store
+from app import (
+    collect,
+    config,
+    market,
+    official_pages,
+    roster,
+    rss_updates,
+    scenarios,
+    store,
+    supplement,
+)
+
+
+def seed_site_edit():
+    """A public page is a prompt to compare editions, not a verified rate."""
+    from app.source_map import PLACEMENTS
+
+    url = PLACEMENTS["sber"]["deposit"]
+    for day, number in [(3, "10,05"), (4, "10,75"), (5, "10,75")]:
+        sample = official_pages.sample(
+            f"<h1>Депозиты для бизнеса</h1><p>До {number}% годовых Для новых клиентов по депозиту с плавающей ставкой</p>",
+            {"kind": "page", "url": url},
+            url,
+        )
+        market.save_check(
+            "sber",
+            dict(
+                date=f"2026-12-0{day}T12:30:00+03:00",
+                captureId=store.uid(),
+                logs=[],
+                count=0,
+                attempts=[dict(kind="page", url=url, state="ok")],
+                officialPages=[sample],
+            ),
+        )
+
+
+def seed_product_gap():
+    from app.source_map import PLACEMENTS
+
+    url = PLACEMENTS["fora"]["deposit"]
+    first = "2026-12-14T18:06:37+03:00"
+    later = "2026-12-18T06:04:00+03:00"
+    example = official_pages.sample(
+        "<main><h1>Контрольная страница</h1><p>Ставка по депозиту определяется индивидуально.</p></main>",
+        {"url": url, "kind": "page"},
+        url,
+    )
+    for at, failed in [(first, False), (later, True)]:
+        market.save_check(
+            "fora",
+            dict(
+                count=0,
+                logs=[],
+                files=[],
+                failed=[url] if failed else [],
+                date=at,
+                captureId=store.uid(),
+                officialPages=[] if failed else [example],
+                attempts=[
+                    dict(
+                        url=url,
+                        kind="page",
+                        state="error" if failed else "ok",
+                        at=at,
+                        reason="На странице нет доступного текста" if failed else "",
+                    )
+                ],
+            ),
+        )
 
 
 def seed():
@@ -95,12 +166,60 @@ def seed():
         capture=dict(observed=store.now(), id="qa-rates", revision="qa"),
     )
     scenarios.EDITIONS["tbank"] = store.load()["docs"][0]["hash"]
+    # A stale calculation must be traceable to the last failed file even
+    # after a later check skips the document. No real bank data is required.
+    paused = "https://example.org/qa/paused.pdf"
+    store.ingest("wb", paused, b"paused fixture", "Пакеты ВБ", text={"Стр. 1": "Копия"})
+    with store.LOCK:
+        state = store.load()
+        old = state["docs"][0]
+        scenarios.EDITIONS["wb"] = old["hash"]
+        old["date"] = "2026-12-14T09:00:00+03:00"
+        store.commit(state)
+    market.save_check(
+        "wb",
+        dict(
+            date="2026-12-15T09:00:00+03:00",
+            count=0,
+            logs=[[paused, "HTTP 404"]],
+            failed=[paused],
+        ),
+    )
+    market.save_check(
+        "wb",
+        dict(
+            date="2026-12-16T09:00:00+03:00",
+            count=0,
+            logs=[],
+            pending=[("file", paused, "Пакеты")],
+        ),
+    )
+    # The registry is fully readable, but a link on a page has expired.
+    extra = "https://example.org/qa/expired.pdf"
+    reason = collect.download_report("HTTP 404", "Нет документа")
+    planned = roster.inventory({}, "sber")
+    papers = [dict(url=item["url"]) for item in planned if item["kind"] == "file"]
     market.save_check(
         "sber",
         dict(
             date="2026-12-18T06:04:00+03:00",
-            count=0,
-            logs=[],
+            count=len(papers),
+            files=papers,
+            logs=[[extra, reason]],
+            failed=[extra],
+            attempts=[
+                *[
+                    dict(url=item["url"], kind=item["kind"], state="ok")
+                    for item in planned
+                ],
+                dict(
+                    url=extra,
+                    kind="file",
+                    state="error",
+                    method="HTTP + Chromium",
+                    reason=reason,
+                ),
+            ],
             press=[
                 dict(
                     bank="sber",
@@ -117,7 +236,8 @@ def seed():
                     date="2026-12-16T13:20:00+03:00",
                 ),
                 dict(
-                    title="ЦБ изменил комиссии за переводы бизнеса в цифровых рублях",
+                    title="ЦБ уточнит комиссии за переводы бизнеса в цифровых рублях",
+                    summary="Сроки пока не объявлены",
                     url="https://example.org/news/rules",
                     source="Тестовое СМИ",
                     rss=True,
@@ -130,6 +250,173 @@ def seed():
                     rss=True,
                     date="2026-12-17T17:20:00+03:00",
                 ),
+            ],
+        ),
+    )
+    with store.LOCK:
+        s = store.load("news", "sources")
+        s["sources"].append(
+            dict(
+                kind="rss",
+                bank="rss",
+                name="Тестовое СМИ",
+                url="https://example.org/feed",
+            )
+        )
+        original = next(n for n in s["news"] if n["url"].endswith("/news/rules"))
+        # In the full feed a tariff announcement behind several dozen
+        # recent reviews must still lead the filtered 30-day brief.
+        now = datetime.fromisoformat(store.now())
+        s["news"].extend(
+            dict(
+                id=f"QA-review-{i:03}",
+                source="Тестовый архив",
+                title=f"Уточняется тема № {i:03}",
+                date=now.isoformat(),
+                observed=now.isoformat(),
+                url=f"https://example.org/qa/review/{i}",
+                topic="review",
+                directions=[],
+            )
+            for i in range(45)
+        )
+        s["news"].append(
+            dict(
+                id="QA-next",
+                bank="tbank",
+                source="Т-Банк",
+                title=f"С {now + timedelta(days=2):%d.%m.%Y} меняются комиссии по учебному пакету",
+                date=(now - timedelta(days=1)).isoformat(),
+                observed=(now - timedelta(days=1)).isoformat(),
+                url="https://www.tbank.ru/business/news/qa-example/",
+                topic="tariff",
+                directions=["rko"],
+            )
+        )
+        s["news"].extend(
+            dict(
+                id=f"QA-archive-{i:03}",
+                source="Тестовый архив",
+                title=f"Архивное сообщение № {i:03}",
+                date="2026-01-02T09:00:00+03:00",
+                observed="2026-01-02T11:00:00+03:00",
+                url=f"https://example.org/qa/news/{i}",
+                topic="ignore",
+                directions=["deposit"] if i == 134 else [],
+            )
+            for i in range(135)
+        )
+        store.commit(s)
+    market.save_check(
+        "Тестовое СМИ",
+        dict(
+            date="2026-12-18T18:15:00+03:00",
+            count=3,
+            failed=[],
+            logs=[["https://example.org/feed", "Выдача сменилась."]],
+            rssWindow=dict(
+                examined=3,
+                new=3,
+                changed=0,
+                dated=0,
+                unchanged=0,
+                skipped=0,
+                noOverlap=True,
+            ),
+        ),
+    )
+    market.save_check(
+        "Тестовое СМИ",
+        dict(
+            date="2026-12-19T09:15:00+03:00",
+            count=0,
+            failed=[],
+            logs=[["https://example.org/feed", "Прочитаны 3 записи."]],
+            press=[
+                dict(
+                    title="ЦБ изменил комиссии за переводы бизнеса в цифровых рублях",
+                    summary="Сроки опубликованы в сообщении регулятора",
+                    url=original["url"],
+                    source=original["source"],
+                    date=original["date"],
+                    rss=True,
+                    rssPrior=rss_updates.version(original),
+                )
+            ],
+            rssWindow=dict(
+                examined=3, new=0, changed=1, dated=0, unchanged=2, skipped=0
+            ),
+        ),
+    )
+    # An optional tariff page started at the tail of the queue. It was
+    # requested ahead of a generic product, but returned no readable text.
+    first = "https://example.org/qa/help"
+    other = "https://example.org/qa/product"
+    terms = "https://example.org/qa/tariffs"
+    remaining = ("product", other, "Сервисы")
+    market.save_check(
+        "mkb",
+        dict(
+            date="2026-12-17T06:04:00+03:00",
+            logs=[],
+            count=0,
+            skipped=3,
+            pending=[
+                ("product", first, "Бизнес"),
+                remaining,
+                ("terms", terms, "Тарифы"),
+            ],
+        ),
+    )
+    blank = (
+        "На странице нет доступного текста · Истекло время ожидания страницы в браузере"
+    )
+    market.save_check(
+        "mkb",
+        dict(
+            date="2026-12-18T06:04:00+03:00",
+            logs=[[terms, blank]],
+            failed=[terms],
+            count=0,
+            skipped=1,
+            pending=[remaining],
+            pagePriority=dict(candidates=1, requested=1, promoted=1),
+            attempts=[
+                dict(url=first, kind="product", state="ok", method="HTTP"),
+                dict(
+                    url=terms,
+                    kind="terms",
+                    state="error",
+                    reason=blank,
+                    method="HTTP + Chromium",
+                ),
+            ],
+        ),
+    )
+    timed_out = [f"https://example.org/qa/file-{n}.pdf" for n in range(3)]
+    later = "https://example.org/qa/delayed.pdf"
+    blank_pdf = "https://example.org/qa/empty.pdf"
+    market.save_check(
+        "hlynov",
+        dict(
+            date="2026-12-18T06:04:00+03:00",
+            logs=[[u, "Тайм-аут"] for u in timed_out],
+            failed=timed_out,
+            count=1,
+            files=[dict(url=blank_pdf, parseFailure="PdfTextMissing")],
+            processingErrors=[[blank_pdf, "PdfTextMissing"]],
+            skipped=1,
+            pending=[("file", later, "Следующий сборник")],
+            timeoutDeferred=[later],
+            attempts=[
+                dict(
+                    url=u,
+                    kind="file",
+                    state="error",
+                    reason="Тайм-аут",
+                    method="HTTP + Chromium",
+                )
+                for u in timed_out
             ],
         ),
     )
@@ -156,6 +443,7 @@ def seed():
                 dict(
                     url="https://example.org/qa/news",
                     kind="press",
+                    storyLinks=0,
                     state="ok",
                     method="HTTP",
                 )
@@ -180,7 +468,65 @@ def seed():
             )
         ]
         store.commit(s)
+    ref_url = next(iter(supplement.HELP))
+    ref = supplement.extract(
+        "modul",
+        ref_url,
+        "<h1>Комиссия за обслуживание</h1><p>Дата обновления публикации: 16 января 2024. Пример справки об оплате.</p>",
+    )
+    now = datetime.fromisoformat(store.now())
+    for elapsed, result in [(2, "ok"), (1, "error")]:
+        stamp = (now - timedelta(hours=elapsed)).isoformat()
+        market.save_check(
+            "modul",
+            dict(
+                date=stamp,
+                count=0,
+                logs=[],
+                references=[ref] if result == "ok" else [],
+                attempts=[
+                    dict(
+                        url=ref_url,
+                        kind="page",
+                        state=result,
+                        at=stamp,
+                        reason="HTTP 403" if result == "error" else "",
+                    )
+                ],
+            ),
+        )
+    seed_product_gap()
     market.publish()
+    seed_bundle()
+
+
+def seed_bundle():
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    def pack(content):
+        buf = BytesIO()
+        with ZipFile(buf, "w") as out:
+            for name, body in content.items():
+                out.writestr(name, body)
+        return buf.getvalue()
+
+    text = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        + "".join(
+            f"<w:p><w:r><w:t>Расчётный период номер {i}. Проверка вложения.</w:t></w:r></w:p>"
+            for i in range(1, 16)
+        )
+        + "</w:body></w:document>"
+    )
+    docx = pack({"word/document.xml": text})
+    store.ingest(
+        "rshb",
+        "https://www.rshb.ru/api/v1/storage/12121212-1212-1212-1212-121212121212/attachment",
+        pack({"docs/contact.docx": docx, "skip.doc": b"unused"}),
+        "Учебные приложения к договору",
+        capture={"observed": store.now()},
+    )
 
 
 def seed_portfolios():
@@ -270,7 +616,7 @@ def run(personal=False):
     os.environ.update(
         RADAR_ENV="test",
         RADAR_BUILD="browser-ci",
-        RADAR_VERSION="0.10.0-dev",
+        RADAR_VERSION="1.0.0-dev",
         RADAR_WORKER="external",
         RADAR_HASH=bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode(),
         POLZA_DAILY_LIMIT="0",
@@ -345,6 +691,7 @@ def run(personal=False):
 
             os.environ.update(RADAR_ACCESS="personal", RADAR_BUILD="personal-ci")
             access_transition.migrate("owner", "Администратор", password)
+            seed_site_edit()
             content = "Переводы физическим лицам сверх лимита по пакету Контроль"
             store.ingest(
                 "alfa",
@@ -387,6 +734,7 @@ def run(personal=False):
                 [["node", "tests/access.mjs"]]
                 if personal
                 else [
+                    [sys.executable, "-m", "qa.collector_smoke"],
                     ["node", "tests/application.mjs"],
                     ["qa/browser/.venv/bin/python", "qa/browser/scenario.py"],
                     ["qa/browser/.venv/bin/python", "qa/browser/restore.py"],

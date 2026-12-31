@@ -97,3 +97,63 @@ def test_versioned_registry_manifest_includes_own_rss_and_territories():
     assert profiles["Новости примера"] == [dict(url=rss["url"], kind="rss")]
     with pytest.raises(ValueError):
         manifest({}, "release-unsafe")
+
+
+def sample_run(version, values):
+    rows = []
+    attempts = []
+    for area, kind, status in values:
+        item = dict(url="https://bank.example.org/fees", kind=kind, region=area)
+        rows.append(item)
+        attempts.append({**item, "state": status})
+    check = dict(key="a", attempts=attempts)
+    check["measured"] = ops.roster.measure(rows, check)
+    return [check], dict(build=version, profiles={"a": rows})
+
+
+def test_compare_registered_sources_preserves_failures_and_separates_new_coverage():
+    runs, manifests = zip(
+        sample_run(
+            "one",
+            [
+                ("Москва", "file", "error"),
+                ("Казань", "page", "ok"),
+                ("Псков", "page", "deferred"),
+                ("Пермь", "page", "ok"),
+            ],
+        ),
+        sample_run(
+            "two",
+            [
+                ("Москва", "file", "error"),
+                ("Казань", "page", "error"),
+                ("Псков", "page", "ok"),
+                ("Пермь", "terms", "ok"),
+                ("Самара", "terms", "ok"),
+            ],
+        ),
+        sample_run(
+            "three",
+            [
+                ("Москва", "file", "parse_error"),
+                ("Казань", "page", "error"),
+                ("Псков", "page", "ok"),
+                ("Самара", "terms", "ok"),
+            ],
+        ),
+    )
+    r = ops.same_registry(runs, manifests)
+    assert r["total"] == 3 and r["alwaysRead"] == 0
+    assert r["alwaysFailed"] == r["neverRead"] == 1
+    assert r["improved"] == r["regressed"] == 1
+    assert [x["common"]["read"] for x in r["runs"]] == [1, 1, 1]
+    assert [x["other"]["read"] for x in r["runs"]] == [1, 2, 1]
+    assert r["runs"][0]["common"]["attempted"] == 2
+    assert "https://" not in str(r) and "Москва" not in str(r)
+    with pytest.raises(ValueError):
+        ops.same_registry(runs, manifests[:-1])
+    with pytest.raises(ValueError):
+        ops.same_registry(runs, manifests[::-1])
+    runs[1][0]["measured"] = None
+    with pytest.raises(ValueError):
+        ops.same_registry(runs, manifests)

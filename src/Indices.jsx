@@ -50,7 +50,13 @@ function Explain({ data: d, pick }) {
       ))}
       {joins.length > 0 && <p>Появилась цена · {joins.join(", ")}</p>}
       {losses.length > 0 && <p>Пропала цена · {losses.join(", ")}</p>}
-      {!!p.market.components.length && (
+      {p.day !== d.query.start && p.market.components.length === 1 && (
+        <p>
+          Стоимость в начале периода · {rub(p.market.start)}. На выбранную дату
+          · {rub(p.market.end)}.
+        </p>
+      )}
+      {p.day !== d.query.start && p.market.components.length > 1 && (
         <p>
           Общие конкуренты на обе даты ·{" "}
           {p.market.components.map(bankName).join(", ")}.{" "}
@@ -63,7 +69,7 @@ function Explain({ data: d, pick }) {
               "."}
         </p>
       )}
-      {!!p.leaders.length && (
+      {p.count > 1 && !!p.leaders.length && (
         <p>
           Минимальная стоимость у конкурентов ·{" "}
           {p.leaders.map(bankName).join(", ")} · {rub(p.benchmarks.best.value)}
@@ -311,6 +317,7 @@ function Analysis({ catalogue: c, reload }) {
             )}
             <Benchmarks
               point={d.selected}
+              initial={d.selected.day === d.query.start}
               benchmark={benchmark}
               setBenchmark={compare}
               group={d.members}
@@ -345,7 +352,9 @@ function Analysis({ catalogue: c, reload }) {
               снятие, платежи и выбранные опции. К выбору допускаются только
               проверенные сочетания с источником, регионом и подтверждённым
               сроком действия. Устаревшие значения и неполные суммы исключены из
-              рейтинга.
+              рейтинга. Для ВТБ регион сравнения совпадает с адресом
+              регистрации. Сравниваем полный месяц с одной физической
+              универсальной картой без льготы при действующем договоре.
             </p>
             <p>
               Индекс равен 100 на начало периода с ненулевой ценой. Цена

@@ -8,7 +8,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import catalog_scan, collect, crawl, db
+from . import catalog_scan, collect, crawl, db, rss_updates
 from .capture_contract import Check, Material, Request
 from .sources import feeds, registry
 
@@ -19,12 +19,20 @@ def now():
     return datetime.now(UTC)
 
 
-def acquire(req: Request, persist) -> Check:
+def acquire(req: Request, persist, *, on_step=lambda *a: None) -> Check:
     started = now()
     source = req.source
     context = req.context()
     materials = []
     storage_errors = []
+
+    def report_step(kind, transport):
+        try:
+            on_step(kind, transport)
+        except Exception as exc:
+            # A database failure is retriable and is not a bank failure.
+            storage_errors.append(exc)
+            raise
 
     def save(bank, url, blob, title, *, region="", segment=""):
         if bank != source:
@@ -50,15 +58,10 @@ def acquire(req: Request, persist) -> Check:
     url = channels.get(source) or registry(context).get(source, ["", [""]])[1][0]
     try:
         if source in channels:
-            entries = collect.read_news(source, url, set(req.known_urls))
-            report = dict(
-                count=len(entries),
-                logs=[[url, "Новых записей · " + str(len(entries))]],
-                press=entries,
-                failed=[],
-            )
+            report_step("rss", "HTTP")
+            report = rss_updates.report(source, url, set(req.known_urls), req.known_rss)
         else:
-            report = crawl.collect(source, context, save)
+            report = crawl.collect(source, context, save, on_step=report_step)
     except Exception as exc:
         report = dict(
             count=len(materials),
@@ -70,7 +73,7 @@ def acquire(req: Request, persist) -> Check:
     catalog = None
     if source in catalog_scan.MAPS:
         try:
-            catalog = catalog_scan.fetch_catalog(source)
+            catalog = catalog_scan.fetch_catalog(source, on_step=report_step)
         except Exception as exc:
             catalog = dict(
                 collector="catalog",
@@ -79,6 +82,8 @@ def acquire(req: Request, persist) -> Check:
                 failed=[url],
                 date=now().isoformat(),
             )
+    if storage_errors:
+        raise storage_errors[0]
     return Check(
         schema_version=1,
         request_id=req.id,
@@ -112,7 +117,24 @@ def publish(conn, req, check):
     )
 
 
-def serve_one(conn, fetch=acquire):
+def update_step(conn, attempt):
+    """Expose only the current operation of this attempt, never a URL or headers."""
+    ordinal = 0
+
+    def start(kind, transport):
+        nonlocal ordinal
+        ordinal += 1
+        conn.execute(
+            """UPDATE capture_attempts SET progress=jsonb_build_object(
+                 'step',%s::integer, 'kind',%s::text, 'transport',%s::text, 'at',clock_timestamp()
+               ) WHERE id=%s AND finished_at IS NULL""",
+            (ordinal, kind, transport, attempt),
+        )
+
+    return start
+
+
+def serve_one(conn, fetch=None):
     """Use a session lock so a killed container relinquishes its claim immediately."""
     if not conn.autocommit:
         raise RuntimeError("Ожидается сеанс без длительной транзакции")
@@ -144,7 +166,15 @@ def serve_one(conn, fetch=acquire):
                 req = Request.model_validate(raw)
                 if req.id != key:
                     raise ValueError("Запрос повреждён")
-                check = fetch(req, lambda item, blob: put_blob(conn, item, blob))
+
+                def persist(item, blob):
+                    put_blob(conn, item, blob)
+
+                check = (
+                    fetch(req, persist)
+                    if fetch is not None
+                    else acquire(req, persist, on_step=update_step(conn, attempt))
+                )
                 with conn.transaction():
                     publish(conn, req, check)
                     conn.execute(
@@ -165,7 +195,7 @@ def serve_one(conn, fetch=acquire):
 
 def loop(stop):
     heartbeat = Path(os.getenv("COLLECTOR_HEARTBEAT", "/tmp/collector-ready"))
-    with db.connect() as conn:
+    with db.dedicated() as conn:
         conn.autocommit = True
         while not stop.is_set():
             heartbeat.touch()

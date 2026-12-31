@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Evidence, fileTarget } from "./Evidence";
+import { BookChanges } from "./BookChanges";
 import { PageVersions } from "./OfficialPages";
 import { SourceStatus, CheckResult } from "./SourceStatus";
+import { AddressSummary } from "./SourceJournal";
 import { Input } from "@alfalab/core-components-input";
 import { ChevronRight, RefreshCw, Plus, Check, Upload } from "lucide-react";
 import {
@@ -34,6 +36,46 @@ function BankSelect({ value, onChange, all }) {
     />
   );
 }
+function Reference({ item, name }) {
+  const r = item.reading || {};
+  const stamp = (value) => date(value, true) + "\u00a0МСК";
+  const written = r.updatedOn || r.publishedOn;
+  const noteDate = written
+    ? new Date(written + "T00:00:00+03:00")
+        .toLocaleDateString("ru-RU", {
+          timeZone: "Europe/Moscow",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })
+        .replace(" г.", "")
+    : null;
+  const origin = noteDate
+    ? (r.updatedOn ? "Обновлено банком " : "Опубликовано ") + noteDate
+    : "Дата статьи не указана";
+  return (
+    <details className="bankReference">
+      <summary>
+        <span>
+          {name} · {item.title}
+        </span>
+        <span className="referenceDate">{origin}</span>
+      </summary>
+      <div className="referenceLog">
+        {item.observed && r.status !== "unknown" && (
+          <span>Текст получен {stamp(item.observed)}</span>
+        )}
+        {r.attemptedAt && <span>Последняя попытка {stamp(r.attemptedAt)}</span>}
+        {r.note && <strong>{r.note}</strong>}
+        {r.attemptedAt && <span>Показан сохранённый текст.</span>}
+        {r.deferredAt && <span>Запрос отложен {stamp(r.deferredAt)}</span>}
+      </div>
+      <p>{item.content}</p>
+      <External href={item.url}>Открыть источник</External>
+    </details>
+  );
+}
+
 export function Documents() {
   const { db, show, bankName, initialBank } = useApp();
   const [bank, set] = useState(initialBank || "all");
@@ -70,14 +112,7 @@ export function Documents() {
             Краткие условия с сайтов банков. Эти данные в расчёт не входят.
           </small>
           {refs.map((r) => (
-            <details key={r.url}>
-              <summary>
-                {bankName(r.bank)} · {r.title}
-              </summary>
-              <small>Получено {date(r.observed, true)}</small>
-              <p>{r.content}</p>
-              <External href={r.url}>Открыть источник</External>
-            </details>
+            <Reference key={r.url} item={r} name={bankName(r.bank)} />
           ))}
         </details>
       )}
@@ -99,18 +134,27 @@ export function Documents() {
             </b>
             <small>
               {date(d.date, true)} · {d.kind.toUpperCase()} ·{" "}
-              {d.active
-                ? "Подтверждено " +
-                  d.rows.filter((r) => r.approved).length +
-                  " из " +
-                  (d.rowCount ?? d.rows.length)
-                : "Архив"}
-              {d.changeType === "layout"
-                ? " · Содержание совпадает"
-                : d.previous
-                  ? " · На перепроверке страниц или строк " +
-                    (d.changeCount ?? d.changed?.length ?? 0)
-                  : ""}
+              {d.active && d.kind === "zip"
+                ? d.attachments
+                  ? "Для справки · прочитано " +
+                    d.attachments.read +
+                    " из " +
+                    d.attachments.total
+                  : "Справочные материалы"
+                : d.active
+                  ? "Подтверждено " +
+                    d.rows.filter((r) => r.approved).length +
+                    " из " +
+                    (d.rowCount ?? d.rows.length)
+                  : "Архив"}
+              {d.kind === "zip"
+                ? ""
+                : d.changeType === "layout"
+                  ? " · Содержание совпадает"
+                  : d.previous
+                    ? " · На перепроверке страниц или строк " +
+                      (d.changeCount ?? d.changed?.length ?? 0)
+                    : ""}
             </small>
           </span>
           <ChevronRight size={18} />
@@ -166,14 +210,111 @@ export function UploadPanel({ bank: initial }) {
     </Panel>
   );
 }
+function ArchiveText({ doc }) {
+  const [status, setStatus] = useState("");
+  const [parts, setParts] = useState(null);
+  const [query, search] = useState("");
+  const [limit, more] = useState(12);
+  const norm = (s) =>
+    s.toLowerCase().replaceAll("ё", "е").replace(/\s+/g, " ").trim();
+  const needle = norm(query);
+  const visible = parts?.filter(
+    ([loc, text]) => !needle || norm(loc + " " + text).includes(needle),
+  );
+  const summary = doc.attachments;
+  async function open() {
+    setStatus("Загружаю текст…");
+    try {
+      const pages = await api("text/" + encodeURIComponent(doc.id));
+      setParts(Object.entries(pages));
+      setStatus("");
+    } catch {
+      setStatus("Текст пока недоступен. Повторите попытку.");
+    }
+  }
+  return (
+    <section className="archiveText" aria-label="Содержимое архива">
+      <h3>Справочные материалы</h3>
+      {summary && (
+        <p>
+          Прочитано {summary.read} из {summary.total} ·{" "}
+          {Object.entries(summary.formats)
+            .map(([fmt, n]) => fmt + " × " + n)
+            .join(", ")}
+        </p>
+      )}
+      {summary?.total > summary?.read && (
+        <p className="hint">
+          Пропущено ·{" "}
+          {Object.entries(summary.skipped)
+            .map(([kind, n]) => kind + " × " + n)
+            .join(", ")}
+        </p>
+      )}
+      <p className="hint">
+        У вложений могут отличаться сроки и условия. Для расчётов нужен
+        отдельный подтверждённый сборник.
+      </p>
+      {!parts && (
+        <button
+          type="button"
+          className="link"
+          onClick={open}
+          disabled={status === "Загружаю текст…"}
+        >
+          Читать текст вложений
+        </button>
+      )}
+      <span role="status">{status}</span>
+      {parts && (
+        <>
+          <label>
+            Поиск по вложениям
+            <input
+              type="search"
+              value={query}
+              placeholder="Слово или фраза"
+              onChange={(e) => {
+                search(e.target.value);
+                more(12);
+              }}
+            />
+          </label>
+          <small aria-live="polite">
+            Найдено фрагментов · {visible.length}
+          </small>
+          {visible.slice(0, limit).map(([loc, text]) => (
+            <details key={loc}>
+              <summary>{loc}</summary>
+              <pre>{text}</pre>
+            </details>
+          ))}
+          {visible.length > limit && (
+            <button
+              className="link"
+              type="button"
+              onClick={() => more(limit + 12)}
+            >
+              Ещё фрагменты · {Math.min(12, visible.length - limit)}
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function DocumentPanel({ id }) {
   const { db, bankName, show } = useApp();
   const [detail, setDetail] = useState(null);
   const [error, fail] = useState("");
+  const cached = db.docs.find((d) => d.id === id);
+  const fetchDetail =
+    db.compact || Boolean(cached?.previous && cached.kind === "pdf");
   useEffect(() => {
-    if (!db.compact) return;
+    if (!fetchDetail) return;
     let pending = true;
-    api("state?view=document&doc=" + encodeURIComponent(id))
+    api("state?view=document&doc=" + encodeURIComponent(id) + "&compare=true")
       .then((r) => {
         if (pending) {
           setDetail(r);
@@ -186,8 +327,8 @@ export function DocumentPanel({ id }) {
     return () => {
       pending = false;
     };
-  }, [id, db.compact, db.desk?.asOf]);
-  const d = db.compact ? detail : db.docs.find((d) => d.id === id);
+  }, [id, fetchDetail, db.desk?.asOf]);
+  const d = fetchDetail ? (detail?.id === id ? detail : null) : cached;
   if (error || !d)
     return (
       <Panel title="Сборник тарифов">
@@ -204,7 +345,9 @@ export function DocumentPanel({ id }) {
       </div>
       <div className="flex">
         <External href={"/api/file/" + id}>
-          Открыть {d.kind.toUpperCase()}
+          {d.kind === "zip"
+            ? "Скачать исходный ZIP"
+            : "Открыть " + d.kind.toUpperCase()}
         </External>
         {d.url && <External href={d.url}>Сайт банка</External>}
         {d.origins
@@ -215,12 +358,7 @@ export function DocumentPanel({ id }) {
             </External>
           ))}
       </div>
-      {d.kind === "zip" && (
-        <p className="hint">
-          PDF из архива сохранены по отдельности в тексте. У каждого документа
-          свои сроки и условия. Для проверки ставки нужен отдельный сборник.
-        </p>
-      )}
+      {d.kind === "zip" && <ArchiveText doc={d} key={d.id} />}
       {d.directions && (
         <p className="hint">
           Материал по накоплениям. Комиссии РКО по этому документу не
@@ -241,13 +379,16 @@ export function DocumentPanel({ id }) {
       )}
       {d.previous && (
         <div>
+          <BookChanges doc={d} />
           <External href={"/api/file/" + d.previous}>
             Предыдущая версия
           </External>
-          {d.changeType === "layout" ? (
+          {d.kind === "zip" ? null : d.changeType === "layout" ? (
             <p>Файл обновился. Содержание совпадает с предыдущей версией.</p>
           ) : (
-            <p>Требуют сверки · {d.changed.join(", ") || "нет"}</p>
+            !d.textChanges && (
+              <p>Требуют сверки · {d.changed?.join(", ") || "нет"}</p>
+            )
           )}
           {d.removed?.length > 0 && <p>Удалены · {d.removed.join(", ")}</p>}
           {d.reusedPages > 0 && (
@@ -263,43 +404,45 @@ export function DocumentPanel({ id }) {
             Добавить условие из текста
           </Btn>
         )}
-      <div>
-        <h3>{d.active ? "Сопоставление услуг" : "Архивная версия"}</h3>
-        {d.rows
-          .filter((r) => r.status !== "rejected")
-          .map((r) => (
-            <button
-              className="line flex"
-              key={r.id}
-              onClick={() =>
-                show(
-                  r.approved || !d.active
-                    ? { type: "rate", row: { ...r, bank: d.bank, doc: id } }
-                    : { type: "map", id, row: r },
-                )
-              }
-            >
-              <span className="grow">
-                <b>
-                  {db.services[r.service][0]} ·{" "}
-                  {r.amount === null
-                    ? "Уточнить"
-                    : money(r.amount, r.service, r.unit)}
-                </b>
-                <small>
-                  {r.plan || "Пакет не определён"} · {r.loc}
-                </small>
-                <span className="excerpt">{r.quote}</span>
-              </span>
-              {r.approved ? (
-                <Check size={18} color="green" />
-              ) : (
-                <ChevronRight size={18} />
-              )}
-            </button>
-          ))}
-        {!d.rows.length && <Empty>Условия не распознаны автоматически</Empty>}
-      </div>
+      {d.kind !== "zip" && (
+        <div>
+          <h3>{d.active ? "Сопоставление услуг" : "Архивная версия"}</h3>
+          {d.rows
+            .filter((r) => r.status !== "rejected")
+            .map((r) => (
+              <button
+                className="line flex"
+                key={r.id}
+                onClick={() =>
+                  show(
+                    r.approved || !d.active
+                      ? { type: "rate", row: { ...r, bank: d.bank, doc: id } }
+                      : { type: "map", id, row: r },
+                  )
+                }
+              >
+                <span className="grow">
+                  <b>
+                    {db.services[r.service][0]} ·{" "}
+                    {r.amount === null
+                      ? "Уточнить"
+                      : money(r.amount, r.service, r.unit)}
+                  </b>
+                  <small>
+                    {r.plan || "Пакет не определён"} · {r.loc}
+                  </small>
+                  <span className="excerpt">{r.quote}</span>
+                </span>
+                {r.approved ? (
+                  <Check size={18} color="green" />
+                ) : (
+                  <ChevronRight size={18} />
+                )}
+              </button>
+            ))}
+          {!d.rows.length && <Empty>Условия не распознаны автоматически</Empty>}
+        </div>
+      )}
     </Panel>
   );
 }
@@ -762,6 +905,12 @@ export function Sources() {
                 <small>
                   {check ? date(check.date, true) : "Ещё не проверяли"}
                 </small>
+                {!feed && (
+                  <AddressSummary
+                    roster={check?.roster}
+                    additional={check?.linkScope?.additional}
+                  />
+                )}
               </span>
               <CheckResult check={check} feed={feed} />
               <ChevronRight size={16} />

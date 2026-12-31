@@ -5,12 +5,13 @@ import json
 import re
 from collections import defaultdict
 from datetime import date, timedelta
+from heapq import nlargest
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from . import config, polza, publications, store
-from .catalog import listing
+from .catalog import listings
 from .collect import SIGNAL_TOPICS
 from .market_watch import editorial
 from .product_catalog import (
@@ -29,10 +30,23 @@ from .sources import registry
 
 
 def effective(title):
-    if re.search(r"\b(не|перенос\w*|отмен\w*)\b", title, re.I):
+    if re.search(
+        r"\b(не|перенос\w*|отмен\w*|возможно|может|могут|планиру\w*)\b", title, re.I
+    ):
         return None
-    match = re.search(
-        r"(?:вступ\w* в (?:силу|действие)|(?:измен\w*|действу\w*|условия|тарифы) с)\s+("
+    # Only an explicit effective date can raise the priority of a report.
+    # Multiple dates, proposals and a simple publication stamp are insufficient.
+    if len(list(publications.DATE.finditer(title))) != 1:
+        return None
+    match = re.match(
+        r"^\s*с\s+("
+        + publications.DATE.pattern
+        + r")\s+(?:(?:меня(?:ют|ет)ся|измен(?:ят|ит|яю?т|яет)ся)|вступа\w+\s+в\s+силу|действуют|вводятся)\s+"
+        r"(?:нов\w+\s+)?(?:комисси\w*|тариф\w*|плат\w*|лимит\w*|услови\w*|ставк\w*)\b",
+        title,
+        re.I,
+    ) or re.search(
+        r"(?:вступ\w* в (?:силу|действие)(?: с)?|(?:измен\w*|действу\w*|условия|тарифы) с)\s+("
         + publications.DATE.pattern
         + r")",
         title,
@@ -102,16 +116,14 @@ def stories(s, today):
         )
 
 
-def discoveries(s, rows, today):
+def discoveries(s, rows, today, *, listed=None):
     # A regional URL or a second link to an existing product is not a launch.
     indexed = {
         (bank, family(title)) for bank in INDEX for _, title in indexed_pages(bank)
     }
     baseline = {}
     previous = {}
-    for p in s["products"]:
-        if not listing(p):
-            continue
+    for p in listings(s, listed):
         first = msk(p.get("first"))
         if first:
             bank = p["bank"]
@@ -158,12 +170,12 @@ def discoveries(s, rows, today):
                 )
 
 
-def candidates(s, rows, today):
+def candidates(s, rows, today, *, listed=None):
     items = list(stories(s, today))
     mentioned = {(n["bank"], n["family"]) for n in items if n["kind"] == "launch"}
     items.extend(
         x
-        for x in discoveries(s, rows, today)
+        for x in discoveries(s, rows, today, listed=listed)
         if (x["bank"], x["family"]) not in mentioned
     )
     return sorted(items, key=lambda n: (n["score"], n["date"]), reverse=True)
@@ -179,12 +191,40 @@ ACTIONS = {
 }
 
 
-def build(s, today=None):
+def advise(item, notes, action):
+    item["advice"] = action
+    if notes and (note := notes.get(fingerprint(item))):
+        item["score"] += note["boost"]
+        item["question"] = note["question"]
+    return item
+
+
+def top_stories(context, filtered, today=None):
+    """Rank the whole filtered month, independently of the first page size."""
     today = today or date.fromisoformat(store.now()[:10])
-    rows = matrix(s, today)
+    soon = (today + timedelta(days=7)).isoformat()
+    current = today.isoformat()
+    notes = context.get("briefing", {}).get("notes", {})
+
+    def key(item):
+        urgent = (
+            item["kind"] == "terms" and current <= (item.get("effective") or "") <= soon
+        )
+        return urgent, item["score"], item["date"]
+
+    rows = stories(dict(context, news=filtered), today)
+    return nlargest(
+        5, (advise(row, notes, ACTIONS[row["kind"]]) for row in rows), key=key
+    )
+
+
+def build(s, today=None, *, listed=None):
+    today = today or date.fromisoformat(store.now()[:10])
+    listed = listings(s, listed)
+    rows = matrix(s, today, listed=listed)
     lookup = {r["key"]: r for r in rows}
     notes = s.get("briefing", {}).get("notes", {})
-    items = candidates(s, rows, today)
+    items = candidates(s, rows, today, listed=listed)
     launches = defaultdict(set)
     for item in items:
         key = item["family"]
@@ -198,10 +238,7 @@ def build(s, today=None):
             and "alfa" not in lookup.get(key, {}).get("cells", {})
         ):
             action = "Проверить, есть ли аналог у Альфы. В собранных источниках он пока не найден."
-        item["advice"] = action
-        if note := notes.get(fingerprint(item)):
-            item["score"] += note["boost"]
-            item["question"] = note["question"]
+        advise(item, notes, action)
     items.sort(key=lambda i: (i["score"], i["date"]), reverse=True)
     for row in rows:
         row["launches"] = sorted(launches[row["key"]])
@@ -230,7 +267,9 @@ def fingerprint(item):
 def prioritize():
     if not config.key():
         return
-    s = store.load()
+    s = store.load(
+        "sources", "news", "products", "checks", "events", "briefing", "catalog_scans"
+    )
     today = date.fromisoformat(store.now()[:10])
     shortlist = candidates(s, matrix(s, today), today)[:18]
     signature = hashlib.sha256(
@@ -279,6 +318,6 @@ found означает только обнаружение ссылки. Воп�
             boost=15 if choice.priority == "high" else 4, question=q
         )
     with store.LOCK:
-        state = store.load()
+        state = store.load("briefing")
         state["briefing"] = dict(signature=signature, notes=notes, created=store.now())
         store.commit(state)

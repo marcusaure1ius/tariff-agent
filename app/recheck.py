@@ -8,7 +8,17 @@ from collections import Counter, defaultdict
 
 from psycopg.conninfo import conninfo_to_dict
 
-from . import batches, db, documents, ocr, reading, store, verification
+from . import (
+    batches,
+    city_packages,
+    db,
+    documents,
+    ocr,
+    reading,
+    store,
+    terms,
+    verification,
+)
 from . import fingerprints as fp
 
 READ = (
@@ -20,6 +30,8 @@ READ = (
     "audit",
     "aliases",
     "queue",
+    "checks",
+    "official_pages",
 )
 WRITE = ("docs", "history", "notifications", "audit", "aliases", "queue")
 
@@ -45,7 +57,18 @@ def save_previous(doc):
     return digest
 
 
-def reread(doc):
+def protected_pages(doc):
+    locked = set()
+    for row in doc["rows"]:
+        if not protected(row):
+            continue
+        locked.add(row["loc"])
+        for key in ("context", "footnotes", "supplements"):
+            locked.update(v["loc"] for v in row.get(key, []) if v.get("loc"))
+    return locked
+
+
+def reread(doc, *, pending_only=False):
     sha = doc["hash"]
     if doc["kind"] not in ("pdf", "xlsx", "xls", "txt", "docx"):
         raise ValueError("Неизвестный формат файла")
@@ -74,26 +97,98 @@ def reread(doc):
             raise ValueError("Текст отличается от оригинала")
     changed = {}
     if doc["kind"] == "pdf":
-        locked = {r["loc"] for r in doc["rows"] if protected(r)}
-        locked.update(
-            v["loc"]
-            for r in doc["rows"]
-            if protected(r)
-            for k in ("context", "footnotes", "supplements")
-            for v in r.get(k, [])
-            if v.get("loc")
-        )
-        locked.update(k for k, v in scans.items() if v["status"] == "read")
-        locked.update(
-            k for k, v in pages.items() if v.strip() and not ocr.broken_layer(v)
-        )
+        locked = protected_pages(doc)
+        if pending_only:
+            pending = ocr.outstanding(scans)
+            # Attempt never-processed pages first. A failing cover must not
+            # consume the per-pass budget ahead of the rest of the book.
+            deferred = {k for k, v in pending.items() if v == "deferred"} - locked
+            locked.update(set(pages) - (deferred or set(pending)))
+        else:
+            locked.update(k for k, v in scans.items() if v["status"] == "read")
+            locked.update(
+                k for k, v in pages.items() if v.strip() and not ocr.broken_layer(v)
+            )
         draft = dict(pages)
-        for loc, info in ocr.recognize(raw, draft, skip=locked).items():
+        attempted = ocr.recognize(raw, draft, skip=locked)
+        for loc, info in attempted.items():
+            if loc in locked:
+                raise ValueError(
+                    "Закреплённая страница не подлежит повторному распознаванию"
+                )
             scans[loc] = info
             if info["status"] == "read":
                 changed[loc] = draft[loc]
+        if pending_only:
+            for loc in set(pending) - locked - set(attempted):
+                scans.pop(loc)
         pages.update(changed)
     return pages, scans, changed
+
+
+def resume_ocr(doc, capture):
+    """Finish a previously captured PDF without inventing a bank revision or price."""
+    from .sources import placement_only
+
+    prior = fp.digest(doc)
+    pages, scans, changed = reread(doc, pending_only=True)
+    fresh = []
+    if changed and not placement_only(doc) and not doc.get("referenceOnly"):
+        bank, plan = doc["bank"], doc.get("plan", "")
+        fresh = [
+            row
+            for row in reading.enrich(
+                bank,
+                pages,
+                documents.extract(bank, pages, plan),
+                plan,
+                scans,
+                doc.get("profile"),
+            )
+            if row["loc"] in changed
+        ]
+        # Specialized table readers can add their rows after normal OCR tagging.
+        for row in fresh:
+            row.update(
+                method="ocr",
+                ocr=scans[row["loc"]],
+                approved=False,
+                needsContext="Проверьте число по изображению скана",
+            )
+    with store.LOCK:
+        live = store.load("docs", "queue", "audit", "aliases")
+        current = next((d for d in live["docs"] if d["id"] == doc["id"]), None)
+        if current is None or fp.digest(current) != prior:
+            raise ValueError("Карточка документа изменилась во время распознавания")
+        if scans != current.get("ocr"):
+            archive = save_previous(current)
+            current["ocr"] = scans
+            if changed:
+                batches.remap_ocr(live, current, store.pages(current), pages, changed)
+                current["textKey"] = store.save_text(current["hash"], pages)
+                fp.describe(current, fp.manifest(store.ROOT, current, pages))
+                db.replace_fragments(current["id"], changed)
+                # reread() locks all pages cited by previous decisions. Keep
+                # unrelated rows, references and task histories intact.
+                store.prepare_rows(live, current, fresh)
+                current["rows"] = [
+                    r for r in current["rows"] if r["loc"] not in changed
+                ] + fresh
+            live["audit"].append(
+                dict(
+                    action="ocr_resume",
+                    doc=doc["id"],
+                    date=store.now(),
+                    capture=capture["id"],
+                    pages=list(changed),
+                    archive=archive,
+                    pending=len(ocr.outstanding(scans)),
+                )
+            )
+        current["ocrCheckId"] = capture["id"]
+        store.commit(live)
+    ocr.report_pending(capture, scans, protected_pages(doc))
+    return "Распознавание продолжено" if changed else "Без изменений"
 
 
 def protected(r):
@@ -113,6 +208,16 @@ def merge(s, d, fresh):
     # Treat an analyst's rejection as binding even if this reader chose another label.
     retained = [r for r in d["rows"] if protected(r)]
     fixed = {fp.row_key(r) for r in retained}
+    prior_cells = {
+        (
+            r["loc"],
+            r.get("service"),
+            r.get("plan", "").split(" · ")[0],
+            r.get("region") or "",
+        )
+        for r in retained
+        if r.get("plan")
+    }
     rejected = {evidence(r) for r in retained if r.get("status") == "rejected"}
     old = defaultdict(list)
     for row in d["rows"]:
@@ -122,6 +227,15 @@ def merge(s, d, fresh):
     selected = []
     for row in fresh:
         key = fp.row_key(row)
+        if row.get("readerRule") in (
+            city_packages.METHOD,
+            *(m.METHOD for m in verification.WORKBOOKS.values()),
+        ):
+            cell = (row["loc"], row["service"], row["plan"])
+            if any(
+                (*cell, area) in prior_cells for area in ("", "Россия", row["region"])
+            ):
+                continue
         if key in fixed or evidence(row) in rejected:
             continue
         if old[key]:
@@ -158,7 +272,7 @@ def run(apply=False, *, bank=None, limit=None):
             or d.get("kind") == "zip"
             or placement_only(d)
             or not d.get("capture")
-            or d.get("reader") == store.READER
+            or d.get("reader") == store.reader_for(d["bank"])
         ):
             continue
         if limit is not None and summary["checked"] >= limit:
@@ -182,8 +296,24 @@ def run(apply=False, *, bank=None, limit=None):
         previous = d.get("reader", "legacy")
         original = len(d["rows"])
         known = {r["id"] for r in d["rows"]}
+        # An older reader may have missed a native date on the cover. Never
+        # change existing decisions, OCR text or an explicit date on replay.
+        if not d.get("start") and not any(protected(r) for r in d["rows"]):
+            header = list(pages)[:2]
+            day = terms.effective("\n".join(pages[k] for k in header))
+            if (
+                day
+                and not any(scans.get(k, {}).get("status") == "read" for k in header)
+                and any(
+                    terms.effective(line) == day
+                    for k in header
+                    for line in pages[k].splitlines()
+                )
+            ):
+                d["start"] = day
+                summary["dates"] += 1
         selected = merge(state, d, fresh)
-        d.update(reader=store.READER, ocr=scans)
+        d.update(reader=store.reader_for(d["bank"]), ocr=scans)
         if d["kind"] in ("xlsx", "xls"):
             tables.add(d["id"])
         if changed:
@@ -209,7 +339,7 @@ def run(apply=False, *, bank=None, limit=None):
                 action="reread",
                 doc=d["id"],
                 date=store.now(),
-                reader=store.READER,
+                reader=d["reader"],
                 previous=previous,
                 archive=prior,
                 **delta,
@@ -235,7 +365,7 @@ def run(apply=False, *, bank=None, limit=None):
             store.commit(live)
     return dict(
         mode="apply" if apply else "preview",
-        reader=store.READER,
+        reader=store.reader_for(bank),
         **summary,
         errors=errors,
     )

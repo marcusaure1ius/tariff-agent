@@ -3,7 +3,17 @@
 import re
 from collections import defaultdict
 
-from . import observations, scenarios, store
+from . import (
+    alfa_packages,
+    observations,
+    published_packages,
+    reference_fees,
+    scenarios,
+    store,
+    terms,
+    tochka_fees,
+)
+from .catalog import category
 
 
 def quote(bank, plan, service, row, pages, segment):
@@ -13,11 +23,7 @@ def quote(bank, plan, service, row, pages, segment):
     if not value or value != int(value):
         return None
     money = f"{int(value):,}".replace(",", r"\s*")
-    if bank == "alfa" and service == "payment" and free:
-        pattern = rf"с\s+1\s+по\s+{free}\s+перевод\s+\(включительно\)\s+0\s+руб\.\s+-\s+с\s+{free + 1}\s+перевода\s+{money}\s+руб\.\s+За\s+каждый\s+перевод"
-    elif bank == "alfa" and service == "monthly":
-        pattern = rf"Ежемесячное обслуживание \(при неавансовой форме\s+оплаты\)\s+{money}\s+руб\."
-    elif bank == "vtb" and service == "payment" and free:
+    if bank == "vtb" and service == "payment" and free:
         pattern = rf"{free} платежей;\s+с {free + 1}-го платежа –\s+{money} ₽"
     elif bank == "vtb" and service == "monthly":
         pattern = r"Стоимость пакета:[^\n]{1,180}"
@@ -27,9 +33,6 @@ def quote(bank, plan, service, row, pages, segment):
             if service == "payment"
             else r"Обслуживание Месяц [\s\S]{1,560}?(?=\nГод )"
         )
-    elif bank == "tochka" and service == "payment" and free:
-        part = r"(?:шт\. бесплатно,\s+свыше -|штук – входит в Тарифный пакет, свыше -)"
-        pattern = rf"(?<!\d){free}\s+{part}\s+{money}\s+рублей\s+за\s+каждый\s+платеж"
     elif bank == "wb" and service == "payment" and free:
         pattern = rf"Свыше\s+{free}\s+переводов\s+-\s+{money}\s+руб.\s+за\s+каждый"
     elif bank == "wb" and service == "monthly":
@@ -50,7 +53,73 @@ def quote(bank, plan, service, row, pages, segment):
             return loc, match[0]
 
 
+def checked_day(value):
+    """Only a well-formed day matching the bank's Moscow visit can be used."""
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+        r"(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.][0-9]{1,6})?)?"
+        r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?",
+        value,
+    ):
+        return None
+    try:
+        parsed = observations.instant(value)
+        day = parsed.astimezone(store.TZ).date().isoformat()
+    except (ValueError, OverflowError):
+        return None
+    # The underlying snapshots use Moscow-local dates. Never promote a
+    # timestamp whose stated date crosses midnight after conversion.
+    return day if day == value[:10] else None
+
+
+def matrix(state, day, q):
+    """Explain the actual daily check used by each reference reader.
+
+    Never attach prices or document identifiers to an unavailable reference.
+    Earlier confirmed comparisons and the calculator have their own date rules.
+    """
+    result = calculator(state, day, q)
+    gaps = {}
+    today = store.now()[:10]
+
+    def eligible(bank, *services):
+        if q.segment not in ("", "ИП", "ЮЛ"):
+            return ()
+        allowed = [
+            key
+            for key in services
+            if (not q.service or q.service == key)
+            and (not q.category or category(terms.SERVICES[key][0]) == q.category)
+        ]
+        if not allowed:
+            return ()
+        check = state.get("checks", {}).get(bank, {})
+        stamp = checked_day(check.get("date"))
+        if day != today:
+            reason = "otherDay"
+        elif not stamp or not check.get("captureId") or stamp > today:
+            reason = "unconfirmed"
+        elif stamp < today:
+            reason = "earlier"
+        else:
+            return allowed
+        gaps[bank] = dict(reason=reason, services=allowed)
+        if reason == "earlier":
+            gaps[bank]["lastCheckedDay"] = stamp
+        return ()
+
+    alfa_packages.add_offers(result, state, day, q, eligible)
+    published_packages.add_offers(result, state, day, eligible)
+    reference_fees.add_offers(result, state, day, q, eligible)
+    tochka_fees.add_offers(result, state, day, eligible)
+    return dict(references=result, referenceGaps=gaps)
+
+
 def offers(state, day, q):
+    return matrix(state, day, q)["references"]
+
+
+def calculator(state, day, q):
     """Moscow case study only. No fallback to an unverified source, other geography or date."""
     if (
         q.region != "Москва"
@@ -59,18 +128,22 @@ def offers(state, day, q):
         or day > store.now()[:10]
     ):
         return {}
-    if not any(d.get("hash") in scenarios.EDITIONS.values() for d in state["docs"]):
+    editions = scenarios.reviewed_editions()
+    if not any(d.get("hash") in editions for d in state["docs"]):
         return {}
     segment = q.segment or "ЮЛ"
     if segment not in ("ИП", "ЮЛ"):
         return {}
     sample = scenarios.Scenario(region="Москва", segment=segment)
-    bases, others = scenarios.calculate(state, sample, all_bases=True)
+    _, others = scenarios.calculate(state, sample, all_bases=True)
     docs = {d["id"]: d for d in state["docs"]}
     sources = defaultdict(dict)
     originals = {}
-    for row in bases + others:
-        if not row["evidence"]:
+    for row in others:
+        # A reference from a current collection must pass the same checks
+        # in Moscow as everywhere else. Never leak a weak calculator fallback
+        # when the book is missing, stale, rejected or has a damaged text layer.
+        if row["bank"] == "tochka" or row.get("registration") or not row["evidence"]:
             continue
         doc = docs[row["evidence"][0]["doc"]]
         if not doc.get("url", "").startswith("https://") or not doc.get("capture"):

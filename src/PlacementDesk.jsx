@@ -25,6 +25,8 @@ import {
   shiftDay,
   effectiveRate,
 } from "./placementModel";
+import { TermOptions } from "./TermOptions";
+import { fileTarget } from "./Evidence";
 import "./placementDesk.css";
 
 function Field({ label, unit, children }) {
@@ -460,7 +462,7 @@ function ScenarioForm({ form, change, submit, data, reset, loading }) {
   );
 }
 
-function Table({ headers, rows }) {
+function Table({ headers, rows, stacked = false }) {
   if (!rows.length) return null;
   return (
     <div className="plScroll" tabIndex={0}>
@@ -478,7 +480,9 @@ function Table({ headers, rows }) {
           {rows.map((r, i) => (
             <tr key={i}>
               {r.map((x, j) => (
-                <td key={j}>{x}</td>
+                <td key={j} data-heading={stacked ? headers[j] : undefined}>
+                  {x}
+                </td>
               ))}
             </tr>
           ))}
@@ -507,9 +511,14 @@ function Statement({ r, unit }) {
           ["Доход", r.income == null ? "Нет ставки" : amount(r.income)],
         ]
       : [
-          ["Доход", amount(r.income)],
+          ["Доход", r.income == null ? "Нет ставки" : amount(r.income)],
           ["Ставка годовых", effectiveRate(r)],
-          ["Дни начисления", r.days],
+          [
+            r.forfeited?.length || r.incomeIssue
+              ? "Срок, дней"
+              : "Дни начисления",
+            r.days,
+          ],
           [
             r.proceeds != null ? "Сумма с доходом" : "Остаток",
             amount(r.proceeds ?? r.closing),
@@ -525,6 +534,18 @@ function Statement({ r, unit }) {
           </div>
         ))}
       </div>
+      {r.incomeIssue && <p className="plWarn">{r.incomeIssue}</p>}
+      {r.forfeited?.map((x) => (
+        <p key={x.start} className="plWarn">
+          {x.closingMonth
+            ? "За весь месяц закрытия счёта проценты не начисляются. Из расчёта исключён период " +
+              range(x.start, x.end) +
+              "."
+            : "За неполный период " +
+              range(x.start, x.end) +
+              " при закрытии проценты не выплачиваются."}
+        </p>
+      ))}
       {r.taxShare != null && (
         <>
           <p>
@@ -536,7 +557,6 @@ function Statement({ r, unit }) {
               ? "Для расчёта дохода нет ставки."
               : ""}
           </p>
-          {r.incomeIssue && <p className="plWarn">{r.incomeIssue}</p>}
           {+r.unfunded > 0 && (
             <p className="plWarn">
               Пропущено отчислений из-за нехватки средств · {amount(r.unfunded)}
@@ -550,12 +570,6 @@ function Statement({ r, unit }) {
           {r.credits.map((x) => (
             <p key={x.day}>
               Ожидаются проценты до {day(x.day)} · {amount(x.amount)}
-            </p>
-          ))}
-          {r.forfeited.map((x) => (
-            <p key={x.start}>
-              За неполный период {range(x.start, x.end)} при закрытии проценты
-              не выплачиваются.
             </p>
           ))}
         </>
@@ -650,6 +664,553 @@ function Statement({ r, unit }) {
   );
 }
 
+function DepositGrid({ grid, selection }) {
+  const { headers, rows } = grid;
+  const n = selection?.row;
+  const selected = rows[n];
+  return (
+    <div className="plGrid">
+      {selection?.note && <p>{selection.note}</p>}
+      {selected && selection.adjacent && (
+        <ul>
+          {selection.adjacent.map((j) => (
+            <li key={j}>
+              {headers[j]} ₽ · {rate(selected.values[j])}
+            </li>
+          ))}
+        </ul>
+      )}
+      {selected && selection.annual != null && (
+        <p>
+          Для выбранной суммы и срока банк указывает{" "}
+          <b>{rate(selection.annual)} годовых</b>. Диапазон ·{" "}
+          {headers[selection.column]} ₽, срок · {selected.start}–{selected.end}{" "}
+          дн.
+        </p>
+      )}
+      <details>
+        <summary>
+          Ставки по суммам и срокам · {headers.length * rows.length}
+        </summary>
+        <Table
+          headers={["Срок в днях", ...headers.map((x) => x + " ₽")]}
+          rows={rows.map((r, i) => [
+            i === n ? (
+              <b>
+                {r.start}–{r.end}
+              </b>
+            ) : (
+              r.start + "–" + r.end
+            ),
+            ...r.values.map((v, j) =>
+              i === n &&
+              (j === selection.column || selection.adjacent?.includes(j)) ? (
+                <mark>{rate(v)}</mark>
+              ) : (
+                rate(v)
+              ),
+            ),
+          ])}
+        />
+      </details>
+    </div>
+  );
+}
+
+function SubmissionTimes({ groups }) {
+  const [search, setSearch] = useState("");
+  const simplify = (s) =>
+    s
+      .toLocaleLowerCase("ru-RU")
+      .replaceAll("ё", "е")
+      .replace(/[-–—‑\s]+/g, " ")
+      .trim();
+  const query = simplify(search);
+  const all = groups
+    .flatMap((g) =>
+      g.cities.map((city) => ({ city, paper: g.paper, digital: g.digital })),
+    )
+    .sort((a, b) => a.city.localeCompare(b.city, "ru"));
+  const hits = all.filter((x) => simplify(x.city).includes(query));
+  return (
+    <details className="plGrid plSubmission">
+      <summary>Сроки подачи заявки по городам · {all.length}</summary>
+      <p>
+        Время местное. Банк указывает его для исполнения заявки текущим
+        банковским днём. Уточните в банке график праздничных дней и доступность
+        услуги.
+      </p>
+      <label>
+        Город
+        <input
+          type="search"
+          aria-label="Город подачи заявки"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Например, Омск"
+        />
+      </label>
+      <div role="status" className="savMeta">
+        {hits.length
+          ? "Найдено городов · " + hits.length
+          : "В таблице банка такого города нет. Срок уточните у банка."}
+      </div>
+      {hits.length > 0 && (
+        <div key={query} className="plScroll" tabIndex={0}>
+          <table className="plTable" aria-label="Время подачи заявки в городе">
+            <thead>
+              <tr>
+                <th scope="col">Город</th>
+                <th scope="col">На бумаге</th>
+                <th scope="col">Банк-Клиент</th>
+              </tr>
+            </thead>
+            <tbody>
+              {hits.map((row) => (
+                <tr key={row.city}>
+                  <th scope="row">{row.city}</th>
+                  <td>{row.paper}</td>
+                  <td>{row.digital}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </details>
+  );
+}
+
+function TermSchedule({ rows, selection }) {
+  const index = selection?.row;
+  const selected = rows[index];
+  const days = (r) =>
+    r.start === r.end ? "1 день" : r.start + "–" + r.end + " дн.";
+  return (
+    <section className="plGrid plBalanceSheets plTermSchedule">
+      {selected && (
+        <>
+          <p>Ставки на сайте, % годовых · {days(selected)}</p>
+          <div className="plBaseRates">
+            <span>
+              Универсальный <b>{selected.standard}</b>
+            </span>
+            {selected.flexible && (
+              <span>
+                Универсальный+ <b>{selected.flexible}</b>
+              </span>
+            )}
+          </div>
+        </>
+      )}
+      {selection?.note && <p>{selection.note}</p>}
+      <details>
+        <summary>Все сроки и годовые ставки</summary>
+        <Table
+          stacked
+          headers={["Срок", "Универсальный", "Универсальный+"]}
+          rows={rows.map((r, i) => [
+            i === index ? <b>{days(r)}</b> : days(r),
+            ...[r.standard, r.flexible].map((v) =>
+              v == null ? "Нет ставки" : i === index ? <mark>{v}</mark> : v,
+            ),
+          ])}
+        />
+      </details>
+    </section>
+  );
+}
+
+function publishedRate(v) {
+  return v == null ? "Без процентов" : rate(v);
+}
+
+function BalanceSheets({ sheets, selection, archived = false }) {
+  const active = sheets[0];
+  const chosen = active.rows[selection?.row];
+  const announced = sheets[1]?.rows[selection?.row];
+  return (
+    <div className="plGrid plBalanceSheets">
+      {selection?.note && <p>{selection.note}</p>}
+      {chosen && (
+        <p>
+          Остаток {chosen.band}. По действующей шкале при открытии сегодня
+          <span className="plBaseRates">
+            <span>
+              Первые 60 дней <b>{publishedRate(selection.opening)}</b>
+            </span>
+            <span>
+              С 61-го дня <b>{publishedRate(selection.later)}</b>
+            </span>
+          </span>
+        </p>
+      )}
+      {!archived && sheets.length > 1 && (
+        <p>
+          С {day(sheets[1].effective)} банк меняет шкалу.
+          {announced && (
+            <>
+              {" "}
+              Ставки в первые 60 дней по новой редакции
+              <span className="plBaseRates">
+                <span>
+                  Открытие сегодня{" "}
+                  <b>{publishedRate(announced.first.at(-2))}</b>
+                </span>
+                <span>
+                  Открытие {day(sheets[1].effective)}{" "}
+                  <b>{publishedRate(announced.first.at(-1))}</b>
+                </span>
+              </span>
+            </>
+          )}
+        </p>
+      )}
+      {sheets.map(({ effective, cohorts, rows }, i) => (
+        <details key={effective}>
+          <summary>
+            {archived ? "Редакция" : i === 0 ? "Действует" : "Вступит в силу"} с{" "}
+            {day(effective)} · ставки по датам открытия
+          </summary>
+          <p className="savMeta">
+            Годовые ставки по дате открытия. С 61-го дня действует единая шкала
+            для всех дат.
+          </p>
+          <Table
+            stacked
+            headers={[
+              "Остаток",
+              ...cohorts.map(
+                (c) => "Дни 1–60 · " + c.replace(/^открытого /, ""),
+              ),
+              "С 61-го дня",
+            ]}
+            rows={rows.map((row, j) => [
+              j === selection?.row ? <b>{row.band}</b> : row.band,
+              ...row.first.map((v, k) =>
+                i === 0 && j === selection?.row && k === cohorts.length - 1 ? (
+                  <mark>{publishedRate(v)}</mark>
+                ) : (
+                  publishedRate(v)
+                ),
+              ),
+              i === 0 && j === selection?.row ? (
+                <mark>{publishedRate(row.later)}</mark>
+              ) : (
+                publishedRate(row.later)
+              ),
+            ])}
+          />
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function PackageFees({ packages, total }) {
+  return (
+    <div className="plGrid plBalanceSheets plPackageFees">
+      <details>
+        <summary>
+          Комиссии и редакции · сверено {packages.length} из {total} пакетов
+        </summary>
+        <Table
+          stacked
+          headers={[
+            "Пакет РКО",
+            "Открытие",
+            "В месяц онлайн",
+            "Закрытие",
+            "Сборник от",
+          ]}
+          rows={packages.map((p) => [
+            p.name,
+            p.closedSince ? (
+              <b>Закрыто с {day(p.closedSince)}</b>
+            ) : (
+              p.opening + " ₽"
+            ),
+            p.monthlyOnline + " ₽",
+            p.closing + " ₽",
+            <a
+              className="link"
+              href={
+                "/api/file/" + encodeURIComponent(p.doc) + "#page=" + p.page
+              }
+              target="_blank"
+              rel="noreferrer"
+              aria-label={
+                p.name + " · " + day(p.revision) + " · страница " + p.page
+              }
+            >
+              {day(p.revision)} · с. {p.page}
+            </a>,
+          ])}
+        />
+      </details>
+    </div>
+  );
+}
+
+function SupplementRules({ sheets }) {
+  const reviewed = sheets.filter((sheet) => sheet.supplements);
+  if (!reviewed.length) return null;
+  const active = reviewed.at(-1).supplements;
+  return (
+    <section className="plSupplement">
+      <p>
+        <strong>Ограничение по ВЭД.</strong> По сноске 3 надбавка не действует в
+        первые 60 дней при остатке от 10 000 ₽ и меньше 1 500 000 ₽. В пункте
+        2.2.2 для этого диапазона приведена ставка с надбавкой. В расчёт она не
+        входит.
+      </p>
+      <details>
+        <summary>Надбавки, исключения и сноски</summary>
+        <p>
+          Тариф для малого бизнеса распространяется на юридических лиц, ИП и лиц
+          с частной практикой. Годовая выручка клиента или группы за прошлый
+          календарный год должна быть не выше 2 млрд ₽ или эквивалента в другой
+          валюте.
+        </p>
+        <h4>Новые клиенты</h4>
+        <p>
+          Размер зависит от даты открытия. Надбавка действует только в первые 60
+          календарных дней при фактическом остатке от 10 000 ₽ включительно до 1
+          500 000 ₽, не включая верхнюю границу.
+        </p>
+        <dl className="plBonusRates" aria-label="Надбавка по дате открытия">
+          {active.newClient.map((row) => (
+            <React.Fragment key={row.opening}>
+              <dt>{row.opening}</dt>
+              <dd>+{rate(row.points)}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+        <p className="savMeta">
+          По редакции с {day(reviewed.at(-1).effective)}. В пункте 2.3.1 банк
+          указывает надбавки в процентах годовых.
+        </p>
+        <p>Нужно выполнить одно из условий.</p>
+        <ul>
+          <li>
+            До 21.09.2026 у клиента не было расчётных счетов в банке. Он открыл
+            первый накопительный счёт в течение 30 календарных дней с даты
+            открытия первого расчётного счёта.
+          </li>
+          <li>
+            В третьем квартале 2026 года по рублёвым расчётным счетам в банке не
+            было поступлений. Надбавка относится к первому накопительному счёту,
+            открытому с 30.10.2026 по 31.12.2026 включительно.
+          </li>
+        </ul>
+        <h4>Внешнеэкономическая деятельность · +{rate(active.trade)}</h4>
+        <p>
+          Банк учитывает постановку на учёт или перевод в ПСБ внешнеторгового
+          контракта или кредитного договора с 01.07.2026. Уполномоченное лицо
+          должно отправить запрос через PSB On-Line так, чтобы банк получил его
+          до конца последнего рабочего дня этого месяца. Одновременно нужны
+          права первой подписи, второй подписи и исполнителя.
+        </p>
+        <p>
+          Надбавка применяется к самому раннему накопительному счёту с первого
+          дня следующего месяца до конца месяца снятия контракта с учёта или
+          перевода в другой банк. Действует ограничение из сноски 3.
+        </p>
+        <p>
+          Обе надбавки могут действовать на одном счёте. На время начисления
+          процентов по отдельному соглашению ни одна из них не действует. Радар
+          не суммирует их с базовой ставкой.
+        </p>
+        <details>
+          <summary>Проверить условия в документах · {reviewed.length}</summary>
+          <BalanceSources
+            proof={reviewed.flatMap((sheet) => sheet.supplements.proof)}
+          />
+        </details>
+      </details>
+    </section>
+  );
+}
+
+// In some bank PDFs the Symbol font encodes a list dash as U+F02D.
+function readableQuote(text) {
+  return text?.replaceAll("\uf02d", "–");
+}
+
+function BalanceSources({ proof }) {
+  const documents = new Map();
+  for (const item of proof) {
+    if (!documents.has(item.id)) documents.set(item.id, []);
+    documents.get(item.id).push(item);
+  }
+  return Array.from(documents.values()).map((items) => (
+    <section key={items[0].id} className="plBalanceSource">
+      <Proof p={items[0]} excerpt={false} />
+      <dl>
+        {items.map((p, i) => (
+          <React.Fragment key={p.loc + "-" + i}>
+            <dt>
+              {p.kind === "book" &&
+              /^[a-f0-9]{32}$/u.test(p.id) &&
+              /^Стр\. \d+$/u.test(p.loc) ? (
+                <External href={fileTarget(p.id, p.loc)}>
+                  {p.heading || p.loc}
+                </External>
+              ) : (
+                p.heading || p.loc
+              )}
+            </dt>
+            <dd className={p.kind === "page" ? "plWebQuote" : undefined}>
+              {readableQuote(p.quote)}
+            </dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </section>
+  ));
+}
+
+export function PublicTerms({ notice, compact = false }) {
+  return (
+    <article className="plNotice">
+      <div className="plNoticeHead">
+        {!compact && (
+          <span className="savBank">
+            <Logo bank={notice.bank} />
+            {notice.bankName}
+          </span>
+        )}
+        <strong>{notice.title}</strong>
+      </div>
+      <p>{notice.summary}</p>
+      {notice.editionNote && <p className="plCampaign">{notice.editionNote}</p>}
+      {!!notice.bankPlans?.length && (
+        <p className="savMeta">Пакеты · {notice.bankPlans.join(", ")}</p>
+      )}
+      {!!notice.termBands?.length && <TermOptions notice={notice} />}
+      {notice.conditions?.length > 0 && (
+        <details className="plConditions">
+          <summary>Как работает размещение</summary>
+          <dl>
+            {notice.conditions.map(({ heading, text }) => (
+              <div key={heading}>
+                <dt>{heading}</dt>
+                <dd>{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
+      {notice.eligibility && <p className="plCampaign">{notice.eligibility}</p>}
+      {notice.submissionNote && (
+        <p className="plCampaign">{notice.submissionNote}</p>
+      )}
+      {notice.submissionTimes && (
+        <SubmissionTimes groups={notice.submissionTimes} />
+      )}
+      {notice.termTable && (
+        <TermSchedule
+          rows={notice.termTable}
+          selection={notice.termSelection}
+        />
+      )}
+      {notice.grid && (
+        <DepositGrid grid={notice.grid} selection={notice.selection} />
+      )}
+      {notice.packages && (
+        <PackageFees packages={notice.packages} total={notice.packageCount} />
+      )}
+      {notice.balanceSheets && (
+        <BalanceSheets
+          sheets={notice.balanceSheets}
+          selection={notice.balanceSelection}
+        />
+      )}
+      {notice.balanceSheets && (
+        <SupplementRules sheets={notice.balanceSheets} />
+      )}
+      <p className="savMeta">{notice.action}</p>
+      {notice.campaign && <p className="plCampaign">{notice.campaign}</p>}
+      <details>
+        <summary>
+          Что написано у банка · {date(notice.observed, true)} МСК
+        </summary>
+        {notice.balanceSheets || notice.packages || notice.proof.length > 3 ? (
+          <BalanceSources proof={notice.proof} />
+        ) : (
+          notice.proof.map((e, i) => <Proof key={e.id + i} p={e} />)
+        )}
+      </details>
+    </article>
+  );
+}
+
+export function ArchivedTerms({ archive }) {
+  return (
+    <details className="plArchive">
+      <summary>
+        <span>
+          {archive.bankName && <Logo bank={archive.bank} />}
+          {archive.bankName} · {archive.title}
+        </span>
+        <span>Архив · проверка {date(archive.checkedAt, true)} МСК</span>
+      </summary>
+      <div className="plNotice">
+        <p>
+          <strong>Актуальность не подтверждена.</strong> {archive.reason}{" "}
+          Последняя попытка {date(archive.failedAt, true)} МСК.
+        </p>
+        <p>
+          Здесь сохранены базовые ставки из предыдущей проверки. Они не
+          участвуют в расчёте дохода, рейтинге и уведомлениях о ставках.
+        </p>
+        <BalanceSheets archived sheets={archive.balanceSheets} />
+        <SupplementRules sheets={archive.balanceSheets} />
+        <details>
+          <summary>Сохранённые документы и фрагменты</summary>
+          <BalanceSources proof={archive.proof} />
+        </details>
+      </div>
+    </details>
+  );
+}
+
+function BalanceDifference({ row, unit }) {
+  const sources = row.offer.balanceDifference;
+  if (!sources?.length) return null;
+  const effect = row.balanceEffect;
+  return (
+    <section className="plBalanceDiff" aria-label="Расхождение в условиях">
+      <strong>Какой остаток берёт банк</strong>
+      <p>
+        Радар использует входящий остаток по условиям вклада. На странице
+        сервиса банк указывает минимальный остаток за день.
+      </p>
+      {effect && (
+        <p>
+          По документу доход составит <b>{value(effect.opening, unit)}</b>.
+          {+effect.difference === 0 ? (
+            " В этом сценарии оба способа дают одинаковый доход."
+          ) : (
+            <>
+              {" "}
+              Если изменить только способ определения остатка, получится{" "}
+              <b>{value(effect.dailyMinimum, unit)}</b>. Разница за период ·{" "}
+              <b>{value(effect.difference, unit)}</b>.
+            </>
+          )}
+        </p>
+      )}
+      <details>
+        <summary>Сопоставить две формулировки</summary>
+        {sources.map((p) => (
+          <Proof key={p.id} p={p} />
+        ))}
+      </details>
+    </section>
+  );
+}
+
 function Proof({ p, excerpt = true }) {
   const { show } = useApp();
   const book = p.kind === "book";
@@ -664,10 +1225,10 @@ function Proof({ p, excerpt = true }) {
           {p.title}
         </button>
         <span className="savMeta">
-          {p.loc} · {date(p.last, true)} МСК · {p.hash.slice(0, 10)}
+          {p.loc} · {date(p.last, true) + "\u00a0МСК"} · {p.hash.slice(0, 10)}
         </span>
       </div>
-      {excerpt && <blockquote>{p.quote}</blockquote>}
+      {excerpt && <blockquote>{readableQuote(p.quote)}</blockquote>}
       <div>
         <External href={p.url}>Сайт банка</External>
         {book && (
@@ -883,11 +1444,26 @@ function Evidence({ row, unit }) {
           {row.bankName} · {o.title}
         </h2>
         <span className="savMeta">
-          {o.validFrom
-            ? "С " +
-              day(o.validFrom) +
-              (o.validTo ? " по " + day(o.validTo) : "")
-            : "Без даты вступления"}
+          {o.transferFrom || o.rateSeen
+            ? [
+                o.transferFrom && "Отчисления с " + day(o.transferFrom),
+                o.rateSeen && "Шкала впервые замечена " + day(o.rateSeen),
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : o.validFrom
+              ? "С " +
+                day(o.validFrom) +
+                (o.validTo ? " по " + day(o.validTo) : "")
+              : o.editionAsOf
+                ? "Редакция на " +
+                  day(o.editionAsOf) +
+                  (o.validTo ? " · по " + day(o.validTo) : "")
+                : o.estimateFrom
+                  ? "Данные для оценки с " +
+                    day(o.estimateFrom) +
+                    " · начало действия не указано"
+                  : "Без даты вступления"}
         </span>
       </div>
       <div className="plLocalTabs">
@@ -900,8 +1476,13 @@ function Evidence({ row, unit }) {
       {tab === "analysis" && (
         <>
           <p className="plThesis">{insight.summary}</p>
-          <p>{o.description}</p>
-          <p className="savMeta">{o.caution}</p>
+          <BalanceDifference row={row} unit={unit} />
+          {!r.sourceIssue && (
+            <>
+              <p>{o.description}</p>
+              <p className="savMeta">{o.caution}</p>
+            </>
+          )}
           {insight.changes?.map((x) => (
             <p key={x.after}>
               С {day(x.after)} разница в доходе по той же операции ·{" "}
@@ -921,9 +1502,12 @@ function Evidence({ row, unit }) {
       )}
       {tab === "calc" && (
         <>
-          {!o.comparable && <p className="plWarn">{o.reason}</p>}
+          {!o.comparable && o.reason !== r.reason && (
+            <p className="plWarn">{o.reason}</p>
+          )}
           <Statement r={r} unit={unit} />
-          {rules.base && (
+          <BalanceDifference row={row} unit={unit} />
+          {!r.sourceIssue && rules.base && (
             <>
               <h3>
                 {methods[rules.method]} ·{" "}
@@ -931,6 +1515,28 @@ function Evidence({ row, unit }) {
                   ? "по частям суммы"
                   : "единая ставка на остаток"}
               </h3>
+              {rules.forfeit_closing_month && (
+                <p className="savMeta">
+                  Последний день сценария считается датой закрытия счёта. Пакет
+                  выбирают по договору на дату открытия.
+                </p>
+              )}
+              {rules.method === "opening" &&
+                rules.uncertain_bounds?.length > 0 && (
+                  <p className="plWarn">
+                    В справочнике нет ставки для точной суммы{" "}
+                    {rules.uncertain_bounds
+                      .map((x) => value(x, unit))
+                      .join(", ")}
+                    . Следующая ставка применяется строго выше этой суммы.
+                  </p>
+                )}
+              {rules.base.above != null && (
+                <p className="savMeta">
+                  Шкала действует для остатков строго больше{" "}
+                  {value(rules.base.above, unit)}. Верхние границы включены.
+                </p>
+              )}
               <Table
                 headers={["Верхняя граница", "Ставка годовых"]}
                 rows={rules.base.tiers.map((x) => [
@@ -940,7 +1546,7 @@ function Evidence({ row, unit }) {
               />
             </>
           )}
-          {rules.windows.length > 0 && (
+          {!r.sourceIssue && rules.windows.length > 0 && (
             <Table
               headers={["Регистрация в ДБО, МСК", "Ставка годовых"]}
               rows={rules.windows.map((w) => [
@@ -949,10 +1555,13 @@ function Evidence({ row, unit }) {
               ])}
             />
           )}
-          {rules.terms.length > 0 && (
+          {!r.sourceIssue && rules.terms.length > 0 && (
             <Table
               headers={["Срок", "Ставка годовых"]}
-              rows={rules.terms.map((t) => [t.days + " дн.", rate(t.rate)])}
+              rows={rules.terms.map((t) => [
+                (t.from_days ? t.from_days + "–" : "") + t.days + " дн.",
+                rate(t.rate),
+              ])}
             />
           )}
         </>
@@ -967,6 +1576,13 @@ function Evidence({ row, unit }) {
       {tab === "proof" && (
         <>
           <p>{o.reason}</p>
+          {r.sourceIssue && o.status !== "conflict" && (
+            <>
+              <h3>Сохранённое описание</h3>
+              <p>{o.description}</p>
+              <p className="savMeta">{o.caution}</p>
+            </>
+          )}
           {o.proof.map((p, i) => (
             <Proof p={p} key={p.id + i} />
           ))}
@@ -991,7 +1607,38 @@ const reasons = {
 function Result({ result, data }) {
   const { show } = useApp();
   const [chosen, choose] = useState("");
-  const row = result.rows.find((x) => x.offer.id === chosen) || result.rows[0];
+  const [preferences, setPreferences] = useState({});
+  // Only group preliminary variants. Never hide an offer included in the ranking.
+  const groups = new Map();
+  for (const { offer } of result.rows) {
+    const v = offer.variant;
+    if (offer.comparable || !v?.group || !v.label) continue;
+    if (!groups.has(v.group)) groups.set(v.group, new Set());
+    groups.get(v.group).add(v.label);
+  }
+  const selectedVariant = (group) =>
+    groups.get(group).has(preferences[group])
+      ? preferences[group]
+      : groups.get(group).values().next().value;
+  const rows = result.rows.filter(
+    ({ offer: o }) =>
+      o.comparable ||
+      !o.variant?.group ||
+      !o.variant.label ||
+      selectedVariant(o.variant.group) === o.variant.label,
+  );
+  const row = rows.find((x) => x.offer.id === chosen) || rows[0];
+  function pickVariant(group, label) {
+    setPreferences((prev) => ({ ...prev, [group]: label }));
+    const current = row?.offer.variant?.packages?.[0];
+    const options = result.rows.filter(
+      ({ offer: o }) => o.variant?.group === group && o.variant.label === label,
+    );
+    const match =
+      options.find(({ offer: o }) => o.variant.packages.includes(current)) ||
+      options[0];
+    if (match) choose(match.offer.id);
+  }
   const { currency, product } = result.scenario;
   const tax = product === "tax",
     unit = units[currency];
@@ -1008,6 +1655,27 @@ function Result({ result, data }) {
             ? "Рейтинг по доходу среди банков с одной датой возврата."
             : "Для рейтинга нужны два банка с одинаковой датой возврата."}
         </p>
+        {Array.from(groups, ([group, labels]) => (
+          <label className="plVariant" key={group}>
+            <span>
+              {group} · {labels.size} вариантов
+            </span>
+            <span className="plVariantChoice">
+              <span aria-hidden="true">{selectedVariant(group)}</span>
+              <select
+                aria-label={"Условия · " + group}
+                value={selectedVariant(group)}
+                onChange={(e) => pickVariant(group, e.target.value)}
+              >
+                {Array.from(labels, (label) => (
+                  <option key={label} value={label}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </span>
+          </label>
+        ))}
         {result.rows.length === 0 ? (
           <p className="plWarn">
             На эту дату нет разобранных предложений. Можно проверить ссылки по
@@ -1028,7 +1696,7 @@ function Result({ result, data }) {
                 <span>Основание</span>
                 <span />
               </div>
-              {result.rows.map((x) => {
+              {rows.map((x) => {
                 const r = x.result,
                   o = x.offer;
                 return (
@@ -1046,9 +1714,27 @@ function Result({ result, data }) {
                           {x.bankName}
                         </b>
                         <small>{o.title}</small>
+                        {!r.sourceIssue && o.variant?.deadline && (
+                          <small>
+                            До {o.variant.deadline} МСК · от{" "}
+                            {value(o.rules.minimum, unit)}
+                          </small>
+                        )}
                       </span>
                     </span>
-                    <span data-caption="Годовых">{effectiveRate(r)}</span>
+                    <span data-caption="Годовых">
+                      {!r.availableForPlacement &&
+                      !r.sourceIssue &&
+                      o.variant?.deadline &&
+                      o.rules.windows.length === 1 ? (
+                        <>
+                          {rate(o.rules.windows[0].rate)}
+                          <small>По документу</small>
+                        </>
+                      ) : (
+                        effectiveRate(r)
+                      )}
+                    </span>
                     <span data-caption={tax ? "В резерв" : "Доход"}>
                       {value(tax ? r.transferred : r.income, unit)}
                     </span>
@@ -1061,6 +1747,8 @@ function Result({ result, data }) {
                           <Check size={14} />
                           Сопоставимо
                         </>
+                      ) : r.sourceIssue ? (
+                        reasons[o.status]
                       ) : !r.availableForPlacement ? (
                         "Недоступно"
                       ) : o.status === "verified" ? (
@@ -1083,6 +1771,30 @@ function Result({ result, data }) {
                 </p>
               ))}
           </>
+        )}
+        {result.notices?.length > 0 && (
+          <section className="plNotices" aria-label="Ориентиры с сайтов банков">
+            <h3>Ориентиры с сайтов банков</h3>
+            <p className="savMeta">
+              Для расчёта дохода данных пока недостаточно. В рейтинг эти условия
+              не входят.
+            </p>
+            {result.notices.map((n) => (
+              <PublicTerms key={n.bank} notice={n} />
+            ))}
+          </section>
+        )}
+        {result.archivedNotices?.length > 0 && (
+          <section className="plNotices" aria-label="Архив условий">
+            <h3>Сохранённые условия</h3>
+            <p className="savMeta">
+              Последняя проверка завершилась ошибкой. Откройте архив, чтобы
+              сверить прежние документы.
+            </p>
+            {result.archivedNotices.map((archive) => (
+              <ArchivedTerms key={archive.bank} archive={archive} />
+            ))}
+          </section>
         )}
         {result.gaps.length > 0 && (
           <details className="plGaps">

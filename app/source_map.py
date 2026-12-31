@@ -2,6 +2,8 @@
 
 from urllib.parse import quote
 
+from . import bspb_rules, raif_register
+
 TOPIC = {
     "savings": r"накопительн\w*\s+сч[её]т\w*|сч[её]т-?копилк\w*",
     "deposit": r"(?<!\w)(?:депозит(?:ы|а|ам|ами|ах|е|ом|у|ов)?|депозитн\w+\s+сч[её]т\w*|срочн\w+\s+вклад\w*)(?!\w)",
@@ -70,7 +72,10 @@ PLACEMENTS = {
         "overnight": "https://wb-bank.ru/documents/business",
     },
     "modul": {"deposit": "https://modulbank.ru/depozity/"},
-    "raif": {"tax": "https://www.raiffeisen.ru/business/dist/piggy-bank/"},
+    "raif": {
+        "tax": "https://www.raiffeisen.ru/business/dist/piggy-bank/",
+        "deposit": raif_register.REGISTER,
+    },
     "sovcom": {
         "overnight": "https://sovcombank.ru/business/depoziti-msb/avtoovernait",
         "deposit": "https://sovcombank.ru/business/depoziti-msb/depoziti-dlya-biznesa",
@@ -96,7 +101,7 @@ PLACEMENTS = {
     },
     "bspb": {
         "deposit": "https://www.bspb.ru/business/deposits",
-        "tax": "https://www.bspb.ru/business/settlement-service/kopilka",
+        "tax": bspb_rules.SERVICE,
     },
     "fora": {"deposit": "https://www.forabank.ru/business/deposits/"},
     "hlynov": {
@@ -105,8 +110,22 @@ PLACEMENTS = {
     },
 }
 
+URAL_CLASSIC = "https://uralsib.ru/business/depozity/klassicheskiy"
+URAL_CONDITIONS = (
+    "https://uralsib.ru/api/directory-engine/files/rates/uslovia-depozity_sayyu8ny.pdf"
+)
+UBRR_DETAIL = "https://www.ubrr.ru/dlya-biznesa/depozity/bez-popolneniya-i-chastichnogo-izyatiya/idepozit"
+UBRR_PROMOTION = (
+    "https://www.ubrr.ru/sites/default/files/ue/akciya-svoi-v-pribyli-po-15.01.2027.pdf"
+)
+TOCHKA_AUTO_RULES = "https://tochka.com/links/autoplacement"
+SOVCOM_SAVINGS_RULES = "https://sovcombank.ru/document/18111"
+
 # Product help and individual product pages complement (never replace) the catalogue.
 PLACEMENT_PAGES = {
+    "tochka": {PLACEMENTS["tochka"]["deposit"]: ["overnight"]},
+    "uralsib": {URAL_CLASSIC: ["deposit"]},
+    "ubrr": {UBRR_DETAIL: ["deposit"]},
     "tbank": {
         "https://www.tbank.ru/business/deposit/rates/": ["deposit"],
         "https://www.tbank.ru/business/deposites/": ["deposit"],
@@ -118,6 +137,7 @@ PLACEMENT_PAGES = {
     },
     "modul": {"https://sup.modulbank.ru/deposit": ["deposit"]},
     "bspb": {
+        bspb_rules.REGISTER: ["tax", "deposit", "overnight"],
         "https://www.bspb.ru/business/deposits/classic": ["deposit"],
         "https://www.bspb.ru/business/deposits/classic-p": ["deposit"],
         "https://www.bspb.ru/business/deposits/universal": ["deposit"],
@@ -126,7 +146,61 @@ PLACEMENT_PAGES = {
 }
 
 # Several products may share an edition. Download it just once per scope.
+DELO_REFERENCE = "https://delo.ru/documents/" + quote(
+    "Тарифный_справочник_ПАО_Банк_Синара.pdf"
+)
+DELO_JANUARY = "https://cdn.sinara.ru/files/tarifnyj_spravochnik_01012027.pdf"
+PSB_FOLDER = (
+    "https://www.psbank.ru/qpstorage/psb/images/business/deposits/dengi_v_dele/"
+)
+PSB_DECEMBER = PSB_FOLDER + "tarify_s_28122026.docx"
+PSB_JANUARY = PSB_FOLDER + "tarify_s_11012027.docx"
+OZON_BOOK = "https://finance.ozon.ru/documents/businesstariffs"
 PLACEMENT_FILES = {
+    "ozon": {
+        OZON_BOOK: [
+            "Сборник РКО · накопительный счёт и срочные депозиты",
+            ["savings", "deposit"],
+        ],
+    },
+    "raif": {
+        raif_register.RULES: [
+            "Срочные депозиты для организаций и ИП · общие условия",
+            ["deposit"],
+        ],
+        raif_register.TIMES: ["Сроки подачи заявок на депозит по городам", ["deposit"]],
+    },
+    "sovcom": {
+        SOVCOM_SAVINGS_RULES: [
+            "Накопительный счёт · порядок начисления и выплаты процентов",
+            ["savings"],
+        ]
+    },
+    "psb": {
+        PSB_DECEMBER: ["«Деньги в деле» с 28 декабря 2026 года", ["savings"]],
+        PSB_JANUARY: ["«Деньги в деле» с 11 января 2027 года", ["savings"]],
+    },
+    "tochka": {
+        TOCHKA_AUTO_RULES: ["Правила автоматического размещения средств", ["overnight"]]
+    },
+    "delo": {
+        DELO_REFERENCE: ["Справочник Банка Синара · Приложение 12", ["savings"]],
+        DELO_JANUARY: [
+            "Справочник Банка Синара с 01.01.2027 · Приложение 12",
+            ["savings"],
+        ],
+    },
+    "ubrr": {
+        UBRR_PROMOTION: ["Условия акции «Свои в прибыли»", ["deposit"]],
+        "https://www.ubrr.ru/sites/default/files/ds_k_dbs_ezhednevn.pdf": [
+            "Проценты на ежедневный остаток · соглашение к договору банковского счёта",
+            ["savings"],
+        ],
+        "https://www.ubrr.ru/sites/default/files/ds_k_dkbo_ezhednevn_.pdf": [
+            "Проценты на ежедневный остаток · соглашение к договору комплексного обслуживания",
+            ["savings"],
+        ],
+    },
     "sber": {
         "https://www.sberbank.ru/common/img/uploaded/legal/docs/assets/usloviya-depozita-do-vostrebovaniya-kopilka.pdf": [
             "Вклад до востребования «Копилка»",
@@ -142,6 +216,14 @@ PLACEMENT_FILES = {
         ],
     },
     "tbank": {
+        "https://cdn.tbank.ru/static/documents/business-tariff-tpd-classic-cny.pdf": [
+            "Депозиты для бизнеса в китайских юанях",
+            ["deposit"],
+        ],
+        "https://cdn.tbank.ru/static/documents/43d45d85-75f9-4b72-9e53-e976b765be7f.pdf": [
+            "Общие условия для бизнеса, раздел о вкладе овернайт",
+            ["overnight"],
+        ],
         "https://cdn.tbank.ru/static/documents/business-tariff-deposit.pdf": [
             "Условия размещения депозитов",
             ["deposit"],
@@ -152,13 +234,21 @@ PLACEMENT_FILES = {
         ],
     },
     "bspb": {
-        "https://s3.ru-msk.k2.cloud/bucket-cms-prod/Usloviya_okazaniya_uslugi_Nalogovaya_kopilka_eb7063e584.pdf": [
+        bspb_rules.DEPOSITS: [
+            "Правила депозитных операций и автоовернайта",
+            ["deposit", "overnight"],
+        ],
+        bspb_rules.RULES: [
+            "Правила РКО · приложение 5 о налоговой копилке",
+            ["tax"],
+        ],
+        bspb_rules.APPENDIX: [
             "Условия услуги «Налоговая копилка»",
             ["tax"],
-        ]
+        ],
     },
     "uralsib": {
-        "https://uralsib.ru/api/directory-engine/files/rates/uslovia-depozity_sayyu8ny.pdf": [
+        URAL_CONDITIONS: [
             "Условия размещения депозитов",
             ["deposit"],
         ]

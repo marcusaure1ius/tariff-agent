@@ -62,3 +62,65 @@
 .changeEditions a:hover {
   text-decoration: underline;
 }
+
+.package-discount {
+  padding: 14px 16px;
+  border-left: 3px solid var(--action);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.package-discount p,
+.package-discount ul {
+  margin: 6px 0 0;
+}
+.package-discount ul {
+  padding-inline-start: 20px;
+}
+.package-discount li + li {
+  margin-top: 4px;
+}
+
+.price-basis {
+  margin: 12px 0 18px;
+}
+.price-basis > small {
+  display: block;
+  margin: 6px 0 14px;
+}
+.price-basis .package-discount {
+  background: #f6f8fc;
+  border-radius: 0 8px 8px 0;
+}
+
+.registration-scope {
+  margin-top: 10px;
+}
+.registration-scope summary {
+  cursor: pointer;
+  color: var(--action);
+  font-size: 14px;
+  font-weight: 500;
+}
+.registration-scope small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.45;
+}
+
+.newRko {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  margin: 6px 0 10px;
+  font-size: 13px;
+  color: #364761;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.newRko .rsDiscovery {
+  width: fit-content;
+  max-width: 100%;
+}
+.taskDelivery .changeEditions {
+  margin: 6px 0;
+}

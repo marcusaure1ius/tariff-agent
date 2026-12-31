@@ -6,7 +6,7 @@ export function fileTarget(id, loc) {
   return "/api/file/" + id + (page ? "#page=" + page[1] : "");
 }
 
-export function Evidence({ row }) {
+export function Evidence({ row, children }) {
   const groups = [
     ["Заголовки и область действия", row.context],
     ["Лимиты и связанные строки", row.supplements],
@@ -26,11 +26,16 @@ export function Evidence({ row }) {
       {row.requestedRegion && (
         <p className="hint">
           {row.requestedRegion} ·{" "}
-          {row.geographicRule === "national"
-            ? "действует общая ставка по России"
-            : "применяются местные условия"}
+          {row.geographicRule === "registration"
+            ? "условия для клиентов с регистрацией в выбранном регионе"
+            : row.geographicRule === "branch"
+              ? "условия подразделения банка в выбранном регионе"
+              : row.geographicRule === "national"
+                ? "действует общая ставка по России"
+                : "применяются местные условия"}
         </p>
       )}
+      {children}
       {row.cell && (
         <p>
           <b>Ячейка {row.cell}</b> · {row.cellText}
@@ -56,20 +61,49 @@ export function Evidence({ row }) {
             Агент сверил источник, пакет, регион, сегмент, сумму и единицу
             измерения с оригиналом.
           </div>
+          {row.proof.checked?.includes("pdf_grid") && (
+            <div>
+              В PDF отдельно сверены названия пакетов, границы объединённых
+              ячеек и ставки каждой ступени.
+            </div>
+          )}
           <div>
             {row.proof.effective.loc} · {row.proof.effective.quote}
           </div>
+          {row.proof.effective.until && (
+            <div>
+              Предыдущая редакция в реестре банка · {row.proof.effective.until}
+            </div>
+          )}
+          {row.proof.effective.source?.startsWith("https://") &&
+            row.proof.effective.pageDigest && (
+              <div>
+                <External href={row.proof.effective.source}>
+                  Дата действия на сайте банка
+                </External>
+                <small>
+                  Страница · {row.proof.effective.pageDigest.slice(0, 12)}
+                </small>
+              </div>
+            )}
           <small>Версия документа · {row.proof.digest.slice(0, 12)}</small>
         </details>
       )}
-      <pre>{row.quote}</pre>
+      {row.packagePrice ? (
+        <details className="sourceContext">
+          <summary>Строка таблицы целиком</summary>
+          <pre>{row.quote}</pre>
+        </details>
+      ) : (
+        <pre>{row.quote}</pre>
+      )}
       {groups.map(
         ([name, items]) =>
           items?.length > 0 && (
             <details
               key={name}
               className="sourceContext"
-              open={name !== groups[0][0]}
+              open={!row.packagePrice && name !== groups[0][0]}
             >
               <summary>
                 {name} · {items.length}
@@ -77,7 +111,13 @@ export function Evidence({ row }) {
               {items.map((item, i) => (
                 <div key={i}>
                   <small>
-                    {item.loc}
+                    {row.doc && /^Стр\. \d+$/.test(item.loc) ? (
+                      <External href={fileTarget(row.doc, item.loc)}>
+                        {item.loc}
+                      </External>
+                    ) : (
+                      item.loc
+                    )}
                     {item.column && " · столбец " + item.column}
                   </small>
                   <div>

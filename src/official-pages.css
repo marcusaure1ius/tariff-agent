@@ -45,3 +45,159 @@
   margin: 10px 0;
   border-radius: 8px;
 }
+
+.pagePrices {
+  container-type: inline-size;
+}
+.pagePrices article {
+  margin: 14px 0;
+}
+.pageSearchHit {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  background: #eaf3ff;
+  color: #18467a;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.pagePair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.pagePair > div {
+  min-width: 0;
+  margin: 6px 0 0;
+}
+.pagePair p {
+  margin: 4px 0 0;
+}
+.pagePair .pageNumber {
+  font-weight: 600;
+}
+@container (max-width:380px) {
+  .pagePair:not(.concise) {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+.overnightMinimum {
+  margin: 14px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #d2d6dc);
+  overflow-wrap: anywhere;
+}
+.overnightMinimum h4,
+.overnightMinimum p.pageNumber {
+  margin: 4px 0;
+}
+.overnightMinimum details {
+  margin-top: 12px;
+}
+.overnightMinimum summary {
+  cursor: pointer;
+  color: var(--action);
+  margin: 0 0 8px;
+}
+.overnightMinimum pre {
+  white-space: pre-wrap;
+  font: inherit;
+  margin: 4px 0 12px;
+}
+.overnightMinimum .pageWarning,
+.versionDiff .pageWarning {
+  padding: 10px 12px;
+  margin: 6px 0;
+  border-left: 3px solid #a4600e;
+  background: #fff7e3;
+  color: #6a4106;
+}
+
+.versionDiff summary {
+  cursor: pointer;
+  color: var(--action);
+}
+.pagePrices article > b {
+  font-weight: 600;
+}
+.pagePackages label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.pagePackages select {
+  padding: 6px 8px;
+  background: #fff;
+  color: inherit;
+  border: 1px solid #aab1bb;
+  border-radius: 7px;
+  font: inherit;
+  min-height: 36px;
+  max-width: 100%;
+}
+.pagePackages table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.pagePackages caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 16px 0 6px;
+}
+.pagePackages thead th {
+  color: #555c66;
+  font-size: 12px;
+  background: #f5f6f7;
+}
+.pagePackages th:first-child {
+  width: 42%;
+}
+.pagePackages th,
+.pagePackages td {
+  text-align: left;
+  white-space: normal;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid #e4e6e9;
+  font-weight: 400;
+  padding: 8px 6px;
+}
+.pageQuotedValue {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+.pagePackages td div + div {
+  margin-top: 4px;
+}
+.pagePackages button.link,
+.pageEvidence button.link {
+  min-height: 30px;
+  margin: 0;
+  font-size: 13px;
+}
+.pageEvidence > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  justify-content: space-between;
+}
+.pageEvidence pre.termsText {
+  max-height: min(51vh, 480px);
+  overflow: auto;
+}
+.pageEvidence mark {
+  color: #372b08;
+  background: #ffe291;
+  outline-offset: 2px;
+}

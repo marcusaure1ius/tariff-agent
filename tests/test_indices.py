@@ -302,3 +302,68 @@ def test_non_regional_catalogue_and_regional_profile_do_not_conflict():
     assert history.reference(doc)["areas"] == ["Москва"]
     assert history.reference(dict(doc, region="Казань"))["areas"] == []
     assert history.reference(dict(doc, region="", profile="company"))["areas"] == []
+
+
+def test_previews_are_reproducible_until_the_daily_observation_is_published(
+    monkeypatch,
+):
+    from copy import deepcopy
+
+    from app import exchange_calculations, indices_api
+
+    s = data()
+    add(s, DAY1, "alfa", 1000)
+
+    def preview(local, stamp):
+        add(local, DAY2, "alfa", 1050)
+        local[history.CALENDAR][DAY2]["observed"] = stamp
+
+    monkeypatch.setattr(indices_api.snapshots, "read", lambda *args: deepcopy(s))
+    monkeypatch.setattr(history, "record", preview)
+    clock = iter(
+        DAY2 + t for t in ("T06:00:00+03:00", "T06:05:00+03:00", "T09:55:00+03:00")
+    )
+    monkeypatch.setattr(indices_api.store, "now", lambda: next(clock))
+    chart = exchange_calculations.chart(query())
+    assert chart.preview == DAY2 and chart.series[-1].observed is None
+    assert chart.series[0].observed == DAY1 + "T09:30:00+03:00"
+    assert chart == exchange_calculations.chart(query())
+    assert DAY2 not in s[history.CALENDAR]
+    add(s, DAY2, "alfa", 1170)
+    published = exchange_calculations.chart(query())
+    assert published.preview is None
+    assert published.series[-1].observed == DAY2 + "T09:30:00+03:00"
+    assert published.series[-1].values["alfa"].total == "1170.00"
+
+
+@pytest.mark.parametrize("mode", ["fixed", "best"])
+def test_single_competitor_is_not_presented_as_market_or_history_on_base_day(mode):
+    s = data()
+    add(s, DAY1, "vtb", 1250)
+    add(s, DAY2, "vtb", 1500)
+    initial = indices.analysis(s, query(on=DAY1, mode=mode))
+    assert initial["selected"]["market"]["index"] == "100.00"
+    note = " ".join(initial["notes"])
+    assert "начало периода" in note and "один конкурент — ВТБ" in note
+    assert "сохранилась" not in note and "обе даты" not in note
+    final = indices.analysis(s, query(mode=mode))
+    assert final["selected"]["market"]["index"] == "120.00"
+    assert final["selected"]["market"]["delta"] == "250.00"
+    assert "один конкурент — ВТБ" in " ".join(final["notes"])
+    assert "Медиана" not in " ".join(final["notes"])
+
+
+def test_unrounded_movement_survives_rounded_index_and_missing_base():
+    s = data()
+    for bank in ("sber", "vtb"):
+        add(s, DAY2, bank, 100001)
+    gaps = indices.analysis(s, query())
+    assert "Нет исходной точки" in " ".join(gaps["notes"])
+    assert "Изменился состав" not in " ".join(gaps["notes"])
+    for bank in ("sber", "vtb"):
+        add(s, DAY1, bank, 100000)
+    report = indices.analysis(s, query())
+    assert report["selected"]["market"]["index"] == "100.00"
+    assert "изменилась на 1,00 ₽" in " ".join(report["notes"])
+    only = indices.analysis(s, query(end=DAY1))
+    assert "сохранилась" not in " ".join(only["notes"])

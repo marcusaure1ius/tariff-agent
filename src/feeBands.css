@@ -1,0 +1,96 @@
+.feeBands {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin: 12px 0;
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.feeBands :is(td, th) {
+  text-align: left;
+  padding: 9px 0;
+  vertical-align: top;
+  border-bottom: 1px solid #e4e7eb;
+}
+
+.feeBands tr > :last-child {
+  width: 34%;
+  text-align: right;
+  padding-left: 8px;
+  font-weight: 600;
+}
+
+.feeBands thead th {
+  font-size: 13px;
+  color: #5b6472;
+}
+
+.feeBands tbody th {
+  font-weight: 400;
+}
+
+.feeBands small {
+  display: block;
+  margin-top: 4px;
+}
+
+.bandEdits {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  line-height: 1.45;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+.bandEdit {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  align-items: baseline;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.bandEdit + .bandEdit {
+  border-top: 1px solid var(--rule);
+}
+.bandEdit b,
+.bandDelta {
+  white-space: nowrap;
+}
+.bandDelta {
+  margin-left: 5px;
+}
+.bandEdits > small,
+.bandDelta {
+  color: var(--muted);
+}
+.feeBands .changedFee {
+  overflow-wrap: anywhere;
+}
+.feeBands.isComparison tr > :last-child {
+  width: 44%;
+}
+.feeBands .changedFee + small {
+  font-weight: 500;
+}
+
+.feeBands caption {
+  text-align: left;
+  font-weight: 650;
+  padding: 8px 0 4px;
+}
+
+.feeBands .selectedBand > :is(td, th) {
+  background: #e9f4ff;
+  color: #14385c;
+  padding-inline: 6px;
+}
+.feeBands .selectedBand small {
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}

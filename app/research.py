@@ -10,10 +10,14 @@ import httpx
 from . import (
     agent_service,
     book_skills,
+    change_watch,
     connectors,
     identity,
     model_gateway,
     model_settings,
+    news_watch,
+    placement_watch,
+    rate_watch,
     snapshots,
     sources,
     workspaces,
@@ -35,7 +39,7 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
-def outputs(c, key):
+def outputs(c, key, *, monitor=False):
     rows = [
         dict(json.loads(r["evidence"]), tool=r["tool"], at=r["collected"])
         for r in c.all(
@@ -46,6 +50,13 @@ def outputs(c, key):
     # Earlier PostgreSQL headline options could leave markers in saved excerpts.
     # Correct only the presentation. The collected document remains immutable.
     for row in rows:
+        if not monitor:
+            row.pop("newsDelta", None)
+            row.pop("placementBook", None)
+            row.pop("changeDelta", None)
+            row.pop("rateDelta", None)
+            for item in row.get("items", []) + row.get("rateMore", []):
+                item.pop("rateKey", None)
         if row["tool"] == "documents":
             for item in row["items"]:
                 if item.get("kind") == "fragment" and ",StopSel=" in item["text"]:
@@ -55,7 +66,7 @@ def outputs(c, key):
     return rows
 
 
-def present(row, c=None):
+def present(row, c=None, *, monitor=False):
     args = json.loads(row["args"])
     state = json.loads(row["progress"])
     active = state["active"] or {}
@@ -83,7 +94,7 @@ def present(row, c=None):
         info.update(
             parameters={k: v for k, v in args.items() if k != "requestId"},
             steps=[{k: v for k, v in s.items() if k != "call"} for s in state["steps"]],
-            outputs=outputs(c, row["id"]),
+            outputs=outputs(c, row["id"], monitor=monitor),
             report=state.get("report"),
         )
         if state.get("skillBank") and not args.get("banks"):
@@ -359,6 +370,16 @@ def change(key, *, resume):
 
 def allowed(c, row, state):
     try:
+        if (row["origin"] or "").startswith("response:"):
+            allowed_key = c.one(
+                """SELECT a.id FROM api_responses r JOIN api_clients a ON a.id=r.client
+                WHERE r.run=? AND r.owner=? AND a.owner=r.owner AND a.audience='agent'
+                AND a.revoked IS NULL AND a.expires>? AND r.expires>?""",
+                (row["id"], row["owner"], identity.now(), identity.now()),
+            )
+            if not allowed_key:
+                raise identity.AccessError()
+
         actor = workspaces.principal(c, row["owner"], row["team"])
         workspaces.ensure_tools(
             c,
@@ -426,7 +447,7 @@ def claim():
             else:
                 active["modelRequest"] = identity.uid()
         if "tool" in active:
-            state["operation"] = tools.TOOLS[active["tool"]]
+            state["operation"] = plan.title(active["tool"], state)
             active["attempts"] += 1
         else:
             state["operation"] = "Модель выбирает следующий источник"
@@ -471,7 +492,7 @@ def route(key, lease, req, prior):
         if problem:
             state.update(local=True, note=problem + " Продолжили локально.")
         state["active"].update(tool=choice, call=call, attempts=1)
-        state["operation"] = tools.TOOLS[choice]
+        state["operation"] = plan.title(choice, state)
         save(c, key, state, "running", lease)
         return state
 
@@ -594,7 +615,28 @@ def once():
         elif state["active"]["tool"] == "skill":
             result = apply_skill(key, lease, req, state)
         else:
-            result = read(plan.read_request(req, state, state["active"]["tool"]))
+            request = plan.read_request(req, state, state["active"]["tool"])
+            if request.tool == "news":
+                with repo.connect() as c:
+                    request.newsWatch = news_watch.context(c, key, lease)
+            elif (
+                request.tool == "rates"
+                and not request.fee
+                and not tools.transfer_request(request, request.product)
+            ):
+                with repo.connect() as c:
+                    request.rateWatch = rate_watch.context(c, key, lease)
+            elif request.tool == "changes":
+                with repo.connect() as c:
+                    request.changeWatch = change_watch.context(c, key, lease)
+            elif (
+                request.tool == "placement" and request.scenario and not request.edition
+            ):
+                with repo.connect() as c:
+                    request.placementWatch = placement_watch.context(
+                        c, key, lease, request.scenario.product
+                    )
+            result = read(request)
         complete(key, lease, req, result)
     except Exception as exc:
         # Neither question text nor external payloads belong in a shared log.

@@ -523,6 +523,33 @@ def test_public_read_limited_to_granted_users_and_approved_url(users, monkeypatc
     assert task_page.read(good.page, "")["unavailable"]
 
 
+def test_inbox_can_mark_every_visible_notification_after_adding_site_changes(
+    users, monkeypatch
+):
+    from app import inbox
+
+    entries = [
+        inbox.item(k, number, number, "Сообщение", "Текст")
+        for k in ("site", "document", "rate", "daily", "market", "task")
+        for number in range(101)
+    ]
+    monkeypatch.setattr(inbox, "common", lambda: entries)
+    current = inbox.view()
+    assert current["unread"] == 600
+    ids = [r["id"] for r in current["items"]]
+    with pytest.raises(ValidationError):
+        inbox.Mark(events=ids + [ids[0]], read=True)
+    assert inbox.mark(inbox.Mark(events=ids, read=True))["marked"] == 600
+    assert not inbox.view()["unread"]
+    token = identity.current.set(users["observer"])
+    try:
+        assert inbox.view()["unread"] == 600
+    finally:
+        identity.current.reset(token)
+    assert inbox.mark(inbox.Mark(events=ids, read=False))["marked"] == 600
+    assert inbox.view()["unread"] == 600
+
+
 def test_inbox_private_team_and_receipt_scope(users, monkeypatch):
     from app import inbox, task_runner
 
@@ -701,3 +728,181 @@ def test_cohorts_dont_substitute_a_different_bank_for_the_target():
             "Отслеживай ставки ВТБ по депозиту выше 10% у банков маркетплейсов",
             at("2027-01-05 07:15"),
         )
+
+
+def test_personal_index_job_does_not_silently_replace_two_regions_or_the_customer():
+    now = at("2027-01-01 21:15")
+    task = interpret(
+        "Каждое утро покажи индекс стоимости РКО для ИП в Севастополе", now
+    )
+    req = next(task.requests(now))
+    assert req.area == req.portfolio.terms.region == "Севастополь"
+    assert req.portfolio.terms.customer == "existing"
+    explicit = interpret(
+        "Проверь индекс РКО для нового клиента в Московской области", now
+    )
+    assert explicit.area == explicit.portfolio.terms.region == "Московская область"
+    assert explicit.portfolio.terms.customer == "new"
+    national = interpret("Сравни индекс РКО по всей России", now)
+    assert national.area == national.portfolio.terms.region == "Россия"
+    for prompt in (
+        "индекс РКО для Москвы и Казани",
+        "тарифы РКО в Севастополе и в Краснодарском крае",
+    ):
+        with pytest.raises(ValueError, match="один регион"):
+            interpret(prompt, now)
+    with pytest.raises(identity.AccessError, match="один регион") as feedback:
+        tasks.draft(tasks.Prompt(text="Сравни индекс РКО между Москвой и Казанью"))
+    assert feedback.value.status == 422
+    with pytest.raises(ValueError, match="регион индекса"):
+        interpret("Сравни индекс РКО в несуществующей области", now)
+    with pytest.raises(ValueError, match="Регион задания"):
+        Task.model_validate(task.model_dump() | {"area": "Москва"})
+
+
+@pytest.mark.parametrize(
+    ("clock", "expected"),
+    [
+        ("09:30", "09:30"),
+        ("8 часов 10 минут", "08:10"),
+        ("11", "11:00"),
+        ("7 вечера", "19:00"),
+    ],
+)
+def test_moscow_time_does_not_change_a_requested_city(clock, expected):
+    now = at("2027-01-02 21:15")
+    task = interpret(
+        f"Каждый день в {clock} по Москве проверь индекс РКО в Казани", now
+    )
+    assert task.when.clock == expected and task.when.zone == "Europe/Moscow"
+    assert task.area == task.portfolio.terms.region == "Казань"
+    assert interpret("Сравни индекс РКО по Москве в 08:10", now).area == "Москва"
+    assert not interpret(f"Каждый день в {clock} по Москве сравни овернайт", now).area
+
+
+def test_fee_watch_scheduled_delivery_keeps_last_quote_and_requires_explicit_confirmation(
+    users, monkeypatch
+):
+    from app import inbox, research_tools, task_runner
+
+    stamp = at("2027-01-04 09:00")
+    monkeypatch.setattr(identity, "now", lambda: stamp)
+    spec = tasks.draft(
+        tasks.Prompt(
+            text="Сообщи, если комиссия ВТБ за перевод физическому лицу в Москве превысит 0,2%."
+        )
+    )
+    assert spec.banks == ["vtb"] and spec.area == "Москва"
+    key = tasks.update(tasks.Save(action="draft", task=spec))["id"]
+    assert not task_runner.dispatch()
+    tasks.update(tasks.Save(action="confirm", task=spec, id=key, version=1))
+    monkeypatch.setattr(
+        research_tools.store, "now", lambda: "2027-01-04T09:00:00+03:00"
+    )
+    price = None
+
+    def active(s, day, region, segment):
+        assert region == "Москва" and day == "2027-01-04"
+        if price is None:
+            return []
+        return [
+            dict(
+                bank="vtb",
+                sourceType="book",
+                source="https://example.org/terms.pdf",
+                plan="Старт",
+                region=region,
+                variant="Обычный",
+                segment="ИП",
+                period="операция",
+                currency="RUB",
+                service="person",
+                amount=price,
+                approved=True,
+                quote=f"Условия · {price} %",
+                loc="Стр. 1",
+                unit="%",
+                start="2026-12-01",
+            )
+        ]
+
+    monkeypatch.setattr(research_tools.store, "active_rows", active)
+    for i, price in enumerate(["0.1", None, "0.3", "0.3"]):
+        stamp = at("2027-01-04 09:00") + i * 3600
+        assert task_runner.dispatch()
+        drain()
+    runs = list(reversed(tasks.get(key)["history"]))
+    assert [r["alert"] for r in runs] == [False, False, True, False]
+    assert runs[1]["status"] == "partial" and "комиссий" in runs[1]["message"]
+    assert "0,1 → 0,3 %" in runs[2]["message"] and "ВТБ" in runs[2]["message"]
+    notices = [i for i in inbox.view()["items"] if i["kind"] == "task"]
+    assert len(notices) == 1 and notices[0]["run"] == runs[2]["id"]
+
+
+@pytest.mark.parametrize("team", [None, "rko"])
+def test_one_bank_boundary_delivery_and_retargeting(users, monkeypatch, team):
+    from app import inbox, task_runner, task_signals
+
+    stamp = at("2027-01-04 09:00")
+    monkeypatch.setattr(identity, "now", lambda: stamp)
+    goal = "Сравни депозиты Альфы и ВТБ. Уведоми, если ставка ВТБ не ниже 10,5%."
+    task = tasks.draft(tasks.Prompt(text=goal))
+    task.steps = 1
+    assert task.banks == ["alfa", "vtb"]
+    key = tasks.update(tasks.Save(action="confirm", team=team, task=task))["id"]
+
+    def compare(req):
+        assert req.banks == ["alfa", "vtb"] and req.tool == "placement"
+        rows = [
+            dict(
+                kind="quote",
+                bank=b,
+                comparable=True,
+                title="Депозит",
+                text="Расчёт",
+                url="https://example.org/" + b,
+                rate=rate,
+            )
+            for b, rate in rates.items()
+            if rate is not None
+        ]
+        return dict(
+            summary="Расчёт",
+            items=rows,
+            count=len(rows),
+            measurements=task_signals.measurements(rows, req.banks),
+        )
+
+    monkeypatch.setattr(research, "read", compare)
+    for i, (a, v) in enumerate(
+        [("10", "10"), ("11", "10"), ("11", None), ("11", "10.50"), ("11", "11")]
+    ):
+        rates = {"alfa": a, "vtb": v}
+        stamp = at("2027-01-04 09:00") + i * 3600
+        assert task_runner.dispatch()
+        drain()
+    runs = list(reversed(tasks.get(key)["history"]))
+    assert [r["alert"] for r in runs] == [False, False, False, True, False]
+    assert runs[2]["status"] == "partial" and "ВТБ" in runs[3]["message"]
+    assert "не ниже 10,5 %" in runs[3]["message"]
+    assert len([i for i in inbox.view()["items"] if i["kind"] == "task"]) == 1
+    task.condition.bank = "alfa"
+    task.condition.kind = "rate_at_most"
+    tasks.update(tasks.Save(action="confirm", team=team, task=task, id=key, version=1))
+    rates = {"alfa": "8", "vtb": "11"}
+    stamp += 3600
+    assert task_runner.dispatch()
+    drain()
+    last = tasks.get(key)["history"][0]
+    assert not last["alert"] and "Первое наблюдение" in last["message"]
+
+
+def test_market_condition_requires_a_registered_target_even_without_bank_filter(users):
+    task = interpret(
+        "Сообщи, если ВТБ войдёт в тройку по овернайту", at("2027-01-05 09:00")
+    )
+    assert not task.banks
+    task.condition.bank = "unregistered"
+    with pytest.raises(identity.AccessError, match="из реестра"):
+        tasks.update(tasks.Save(action="confirm", task=task))
+    assert tasks.directory(team="")["items"] == []

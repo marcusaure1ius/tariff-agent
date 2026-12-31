@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 
 from qa import quality, release
-from qa.parallel import STAGE
+from qa.parallel import STAGE, logout
 from qa.placement_reference import validate
 
 PRODUCT = {
@@ -168,7 +168,7 @@ def collect(client, revision):
         info = coverage(get("placements"), get("news"), checks)
         exact_build()
     finally:
-        client.post("/api/logout").raise_for_status()
+        logout(client)
     return dict(
         **info,
         build=build["commit"],

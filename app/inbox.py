@@ -1,51 +1,39 @@
 """The inbox is a view over existing facts, with a private read receipt per person."""
 
 import json
-from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter
 from pydantic import Field
 
 from . import (
-    feed,
+    account_editions,
     identity,
     market_watch,
+    news_archive,
+    progressive_changes,
+    publications,
     regions,
+    rss_updates,
     snapshots,
     sources,
-    store,
     workspaces,
 )
 from . import identity_db as repo
 from .collect import SIGNAL_TOPICS
 from .documents import SERVICES
-from .fingerprints import digest
 from .model_gateway import Strict
 from .research_tools import public_url
+from .site_history import LIMIT, item, moment, site_changes
 
 router = APIRouter(prefix="/api/inbox", tags=["Уведомления"])
 Key = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
-LIMIT = 100
+KINDS = ("task", "rate", "document", "site", "market", "daily")
 
 
 class Mark(Strict):
-    events: list[Key] = Field(min_length=1, max_length=500)
+    events: list[Key] = Field(min_length=1, max_length=LIMIT * len(KINDS))
     read: bool = Field(strict=True)
-
-
-def moment(source):
-    try:
-        d = datetime.fromisoformat(str(source))
-        return int((d if d.tzinfo else d.replace(tzinfo=store.TZ)).timestamp())
-    except (ValueError, OverflowError, OSError):
-        return 0
-
-
-def item(kind, ref, at, title, text, **detail):
-    return dict(
-        id=digest([kind, ref]), kind=kind, at=at, title=title, body=text, **detail
-    )
 
 
 def public_changes(s):
@@ -63,13 +51,16 @@ def public_changes(s):
         title = " · ".join(filter(None, [change.get("plan"), service]))
         before = change.get("before")
         after = change.get("amount")
-        if before is None or after is None:
+        if edits := change.get("bandChanges"):
+            text = progressive_changes.describe(edits)
+        elif before is None or after is None:
             continue
+        else:
+            text = f"{before} → {after} {change.get('unit', '')}".strip()
         area = ", ".join(i["region"] for i in change.get("areas", [])) or change.get(
             "region"
         )
         scope = " · ".join(filter(None, [area, change.get("segment")]))
-        text = f"{before} → {after} {change.get('unit', '')}".strip()
         yield item(
             "rate",
             key,
@@ -86,7 +77,21 @@ def public_changes(s):
             impact=change.get("impact", ""),
             examples=change.get("examples", [])[:3],
         )
+    yield from site_changes(s)["siteChanges"]
     for note in s.get("notifications", []):
+        if note.get("kind") == account_editions.KIND and (
+            view := account_editions.project(note)
+        ):
+            yield item(
+                "document",
+                note["id"],
+                moment(note["date"]),
+                view["title"],
+                view["body"],
+                bank=note["bank"],
+                partial=view["partial"],
+                edition=view["edition"],
+            )
         if note.get("kind") == "document.revised" and note.get("id"):
             yield item(
                 "document",
@@ -98,18 +103,23 @@ def public_changes(s):
                 url=public_url(note.get("url")),
                 doc=note.get("event"),
             )
-    for n in feed.current_context(s["news"], sources.registry(s)):
+    for n in news_archive.reviewed(s["news"], sources.registry(s)):
         if (
             n.get("duplicate")
             or n.get("topic") not in SIGNAL_TOPICS
+            or publications.archive_entry(n)
             or not public_url(n.get("url"))
         ):
             continue
+        edit = n.get("rssEdit") if n.get("rss") else None
+        ref = market_watch.identifier(n)
+        if edit:
+            ref = ("rss-edit", ref, edit["number"], rss_updates.version(n, dated=False))
         yield item(
             "market",
-            market_watch.identifier(n),
-            moment(n.get("observed") or n.get("date")),
-            n["title"],
+            ref,
+            moment((edit or {}).get("at") or n.get("observed") or n.get("date")),
+            ("Уточнение · " if edit else "") + n["title"],
             (n.get("meaning") or n.get("reason") or n.get("summary") or "")[:360],
             bank=n.get("bank"),
             url=n["url"],
@@ -144,10 +154,14 @@ def public_changes(s):
 
 
 def common():
-    return list(
-        public_changes(
-            snapshots.read("history", "notifications", "sources", "news", "digests")
-        )
+    return snapshots.news_projection(
+        lambda s: list(public_changes(s)),
+        "history",
+        "notifications",
+        "sources",
+        "news",
+        "digests",
+        digest_view="inbox",
     )
 
 

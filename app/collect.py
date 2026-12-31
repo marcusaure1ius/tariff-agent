@@ -1,5 +1,7 @@
 import os
 import re
+import socket
+import ssl
 import time
 from datetime import datetime, timezone
 from urllib.parse import urldefrag, urljoin, urlsplit
@@ -11,12 +13,16 @@ from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from . import bank_tls
-from .browser import public
+from .browser import installer, public
 from .documents import MAX_BYTES, clean
 
 
 def trusted(url, domains):
     p = urlsplit(url)
+    if p.hostname == "cdn.sinara.ru":
+        from .source_map import DELO_JANUARY
+
+        return "delo.ru" in domains and url == DELO_JANUARY
     # BSPB publishes dated workbooks on a multi-tenant object store.
     # Only the exact public collection path is a tariff source.
     if p.hostname == "s3.ru-msk.k2.cloud":
@@ -75,11 +81,59 @@ def error_text(e):
         return "Браузер не открыл страницу" + (" · " + code[1] if code else "")
     if isinstance(e, (httpx.TimeoutException, TimeoutError)):
         return "Тайм-аут"
+    if isinstance(e, socket.gaierror):
+        return "Не удалось определить сетевой адрес сайта"
+    if isinstance(e, ssl.SSLCertVerificationError):
+        return "Не подтверждён сертификат сайта"
     if isinstance(e, httpx.RequestError):
         if "CERTIFICATE_VERIFY_FAILED" in str(e):
             return "Не подтверждён сертификат сайта"
+        if isinstance(e, httpx.ConnectError):
+            return "Не удалось установить соединение с сайтом"
+        if isinstance(e, httpx.RemoteProtocolError):
+            return "Соединение прервано при ответе сайта"
         return "Ошибка сети или TLS"
     return str(e)[:110] if isinstance(e, ValueError) else "Не удалось прочитать файл"
+
+
+# Only fixed diagnostics can become the text of a multi-transport report.
+# A browser exception can otherwise include a signed URL, cookies or body text.
+_DOCUMENT_MESSAGES = {
+    "Нужен публичный HTTPS-адрес",
+    "Установочные файлы исключены из сбора",
+    "Адрес исключён из сбора",
+    "Неизвестный домен",
+    "Домен вне списка источников",
+    "Переадресация за пределы разрешённых источников",
+    "Слишком много перенаправлений",
+    "Превышен лимит загрузки",
+    "Превышен лимит загрузки страницы",
+    "Превышен лимит вложений страницы",
+    "Превышен лимит памяти браузера при загрузке ресурса",
+    "Превышен лимит памяти браузера при чтении страницы",
+    "При загрузке изменилось содержимое документа",
+    "Вместо документа получен ответ другого формата",
+    "Нет документа",
+    "Проверка браузера на сайте",
+    "Сайт ограничил доступ к странице",
+    "Не удалось определить сетевой адрес сайта",
+    "Не подтверждён сертификат сайта",
+    "Не удалось установить соединение с сайтом",
+    "Соединение прервано при ответе сайта",
+    "Ошибка сети или TLS",
+}
+
+
+def document_error(error):
+    value = error_text(error)
+    if not isinstance(error, ValueError) or value in _DOCUMENT_MESSAGES:
+        return value
+    match = re.fullmatch(r"(?:Chromium )?(HTTP [1-5][0-9]{2})", value)
+    return match[1] if match else "Не удалось прочитать файл"
+
+
+def download_report(first, second):
+    return f"Прямой запрос · {first}. Браузер · {second}"
 
 
 def discover(body, url, domains):
@@ -88,7 +142,11 @@ def discover(body, url, domains):
         href = urldefrag(urljoin(url, a["href"])).url
         label = clean(a.get_text(" ", strip=True)) or urlsplit(href).path.split("/")[-1]
         s = (label + " " + urlsplit(href).path.split("/")[-1]).lower()
-        if "individual-entrepreneurs" in href or "/links/tariffs/ao" in href:
+        if (
+            installer(href)
+            or "individual-entrepreneurs" in href
+            or "/links/tariffs/ao" in href
+        ):
             continue
         if not trusted(href, domains) or re.search(
             r"архив|краткая|кредитных организац|promo|акци|лицензи|short\.pdf", s
@@ -180,38 +238,74 @@ def classify(text):
 
 def read_news(source, url, seen):
     body, _ = fetch(url, [urlsplit(url).hostname])
+    results = listing_entries(source, url, seen, body)
+    for entry in results:
+        entry["topic"], entry["model"] = classify(
+            entry["title"] + " " + entry["summary"]
+        )
+    return results
+
+
+def listing_entries(source, url, seen, body):
+    """Decode a previously fetched RSS listing without contacting any classifier."""
+    return listing_window(source, url, seen, body)[0]
+
+
+RSS_FIRST = 60
+RSS_LIMIT = 240
+
+
+def listing_window(source, url, seen, body, *, familiar=None):
+    """Keep a bounded prefix through the last shared item on repeat reads.
+
+    Feed order may include a pinned story. Stopping at the first shared
+    address would lose items published since the last observation.
+    """
     entries = feedparser.parse(body).entries
     if not entries:
         raise ValueError("Нет записей RSS")
     result = []
-    for e in entries[:60]:
+    domain = urlsplit(url).hostname.removeprefix("www.")
+    limit = RSS_LIMIT if familiar else RSS_FIRST
+    last_shared = shared = 0
+    for index, e in enumerate(entries[:limit], 1):
         link = e.get("link", "")
-        if (
-            not trusted(link, [urlsplit(url).hostname.removeprefix("www.")])
-            or link in seen
-        ):
+        try:
+            if not link or link in seen or not trusted(link, [domain]):
+                continue
+        except ValueError:
+            continue
+        title = clean(e.get("title", ""))[:300]
+        if not title:
             continue
         seen.add(link)
-        title = clean(e.get("title", ""))[:300]
+        if familiar and familiar(link):
+            last_shared = index
+            shared += 1
         snippet = BeautifulSoup(e.get("summary", ""), "html.parser").get_text(
             " ", strip=True
         )[:500]
-        topic, model = classify(title + " " + snippet)
         dated = e.get("published_parsed") or e.get("updated_parsed")
         published = (
             e.get("published_parsed") or e.get("updated_parsed") or time.gmtime()
         )
         result.append(
-            dict(
-                source=source,
-                summary=snippet,
-                rss=True,
-                undated=not dated,
-                url=link,
-                title=title,
-                topic=topic,
-                model=model,
-                date=datetime(*published[:6], tzinfo=timezone.utc).isoformat(),
+            (
+                index,
+                dict(
+                    source=source,
+                    summary=snippet,
+                    rss=True,
+                    undated=not dated,
+                    url=link,
+                    title=title,
+                    date=datetime(*published[:6], tzinfo=timezone.utc).isoformat(),
+                ),
             )
         )
-    return result
+    count = min(len(entries), limit)
+    # A pinned header cannot establish continuity below it. A short block of
+    # familiar stories ONLY at the top does not justify dropping the tail.
+    if last_shared >= RSS_FIRST or last_shared > shared:
+        count = min(count, max(RSS_FIRST, last_shared))
+    return [row for i, row in result if i <= count], count, len(entries) > RSS_LIMIT

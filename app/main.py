@@ -1,4 +1,6 @@
+import logging
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from datetime import date
@@ -6,9 +8,10 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Form, HTTPException, UploadFile
+import psycopg
+from fastapi import FastAPI, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pydantic_core import to_json
@@ -20,18 +23,22 @@ from . import (
     access_transition,
     agent,
     agent_service,
+    api_keys,
     assignments,
     assistant,
     auth,
+    book_changes,
     book_skills,
     briefing,
     browser,
     cadence,
     catalog,
     change_notes,
+    client_api,
     comparison_groups,
     config,
     connectors,
+    db,
     desk,
     dictation,
     extraction,
@@ -46,24 +53,30 @@ from . import (
     model_api,
     model_gateway,
     model_settings,
+    news_archive,
     observations,
     official_pages,
     placements,
     polza,
     portrait_advice,
     profiles,
+    queue_metrics,
     reading,
     regions,
     research,
     research_api,
+    research_tools,
     resolution,
     reviewed,
+    roster,
     scenarios,
     snapshots,
     store,
+    supplement,
     task_runner,
     terms,
     triage,
+    vtb_portfolio,
     workspaces,
 )
 from .collect import TOPICS, error_text, trusted
@@ -76,6 +89,13 @@ from .sources import EXTRA, canonical, feeds, inventory, owner, registry
 async def lifespan(app):
     if not os.getenv("PYTEST_CURRENT_TEST"):
         config.init()
+    with db.web_connections():
+        async with runtime(app):
+            yield
+
+
+@asynccontextmanager
+async def runtime(app):
     store.initialize()
     if identity.enabled():
         access_transition.check()
@@ -95,8 +115,11 @@ async def lifespan(app):
         and os.getenv("RADAR_WORKER", "embedded") == "embedded"
     ):
         threading.Thread(target=jobs.loop, args=(stop,), daemon=True).start()
-    yield
-    stop.set()
+    try:
+        async with client_api.mcp_endpoint.endpoint.running(identity.enabled()):
+            yield
+    finally:
+        stop.set()
 
 
 app = FastAPI(lifespan=lifespan, title="Тарифный радар")
@@ -116,6 +139,8 @@ app.add_middleware(snapshots.Capacity)
 
 app.add_exception_handler(identity.AccessError, access_api.problem)
 app.include_router(access_api.router)
+app.include_router(api_keys.router)
+app.mount("/v1", client_api.app)
 app.include_router(assignments.router)
 app.include_router(comparison_groups.router)
 app.include_router(indices_api.router)
@@ -130,7 +155,53 @@ app.include_router(research_api.router)
 
 @app.middleware("http")
 async def local(request, call_next):
+    try:
+        return await dispatch(request, call_next)
+    except psycopg.OperationalError as exc:
+        logging.getLogger(__name__).warning(
+            "Database unavailable (%s), request rejected", type(exc).__name__
+        )
+        # Database failures can occur before route handling, including while
+        # verifying the session. Fail closed without exposing driver details.
+        return JSONResponse(
+            {
+                "detail": "База временно недоступна. Повторите запрос через несколько секунд."
+            },
+            status_code=503,
+            headers={
+                "Cache-Control": "private, no-store",
+                "Retry-After": "3",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+
+_BUNDLE = re.compile(r"/(?:login/)?assets/[A-Za-z0-9_-]+-[a-zA-Z0-9_-]{8}\.(js|css)")
+
+
+def browser_cache(response, method, path):
+    # Only fingerprinted, static UI code may outlive the request. Account data,
+    # documents, the entry page, auth failures and every API response stay fresh.
+    response.headers["Cache-Control"] = "private, no-store"
+    if method not in {"GET", "HEAD"} or response.status_code != 200:
+        return
+    match = _BUNDLE.fullmatch(path)
+    if not match or "set-cookie" in response.headers:
+        return
+    expected = {
+        "js": {"text/javascript", "application/javascript"},
+        "css": {"text/css"},
+    }
+    mime = response.headers.get("content-type", "").partition(";")[0]
+    if mime in expected[match[1]]:
+        response.headers["Cache-Control"] = "private, max-age=86400, immutable"
+        response.headers.add_vary_header("Cookie")
+
+
+async def dispatch(request, call_next):
     path = request.scope["path"]
+    if path.startswith("/v1/"):
+        return await call_next(request)
     if request.method == "POST" and request.headers.get("x-tariff") != "local":
         return JSONResponse({"detail": "Нужен локальный клиент"}, 403)
     personal = identity.enabled()
@@ -186,7 +257,7 @@ async def local(request, call_next):
         finally:
             identity.current.reset(ctx)
     if auth.required():
-        response.headers["Cache-Control"] = "private, no-store"
+        browser_cache(response, request.method, path)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -214,7 +285,7 @@ def history(s):
     ]
 
 
-def overview(s, intelligence=None):
+def overview(s, intelligence=None, *, rates=None, listed=None):
     digest = s["digests"][0] if s["digests"] else market.digest(s, partial=True)
     current = (intelligence or briefing.build(s)) if digest.get("events") else {}
     daily = list(
@@ -222,26 +293,9 @@ def overview(s, intelligence=None):
     )
     job = cadence.choose(s["jobs"])
     cost = polza.report()
-    cost["remainingPages"] = len(s["queue"])
-    cost["stalled"] = sum(t.get("attempts", 0) >= 3 for t in s["queue"])
-    cost["estimate"] = round(
-        sum(
-            0.45 if t["image"] else (cost["averageTextCost"] or 0.18)
-            for t in s["queue"]
-        ),
-        2,
-    )
-    cost["fragments"] = len(
-        {
-            (t["doc"], i)
-            for t in s["queue"]
-            for i in (
-                [item[0] for item in t["parts"]] if t.get("parts") else [t["index"]]
-            )
-        }
-    )
-    cost["groups"] = sum(bool(t.get("parts")) for t in s["queue"])
-    cost["groupRows"] = sum(len(t.get("parts", ())) for t in s["queue"])
+    worker = desk.heartbeat()
+    metrics = queue_metrics.summarize(s["queue"])
+    cost.update(metrics.budget(cost["averageTextCost"]))
     cost["incomplete"] = sum(
         len(set(d.get("incomplete", []))) for d in s["docs"] if d["active"]
     )
@@ -257,9 +311,16 @@ def overview(s, intelligence=None):
         ),
         job=job or (s["jobs"] or [None])[0],
         running=bool(job),
-        monitoring=cadence.timeline(s),
+        monitoring=cadence.timeline(s, processor=worker),
+        extractionWorker=worker,
+        lastExtraction=max(
+            (j["extractionSummary"] for j in s["jobs"] if j.get("extractionSummary")),
+            key=lambda x: x.get("at", ""),
+            default=None,
+        ),
         budget=cost,
-        coverage=market.live_coverage(s),
+        extractionQueue=metrics.stages(),
+        coverage=market.live_coverage(s, rates=rates, listed=listed),
         calculationServices=knowledge.SCOPE,
         serviceGroups=knowledge.GROUPS,
         pending=len(s["queue"]),
@@ -290,13 +351,17 @@ def build_info():
 
 @app.get("/api/state")
 def read_state(
-    view: Literal["all", "desk", "sources", "products", "records", "document"] = "all",
+    view: Literal[
+        "all", "desk", "sources", "products", "records", "document", "sites"
+    ] = "all",
     doc: str = "",
+    x_radar_layout: str = Header(default=""),
+    compare: bool = False,
 ):
     if view == "sources":
-        s = store.LOCK.read("checks", "catalog_scans", "official_pages")
+        s = store.LOCK.read("checks", "catalog_scans", "official_pages", "sources")
         result = dict(
-            checks=s.get("checks", {}),
+            checks=roster.display_checks(s),
             sourceCauses={
                 k: {
                     name: observations.causes(check, name)
@@ -307,8 +372,12 @@ def read_state(
             catalogScans=s.get("catalog_scans", {}),
             officialPages=[x for x in s.get("official_pages", []) if x["active"]],
         )
+    elif view == "sites":
+        result = inbox.site_changes(store.LOCK.read("notifications"))
     elif view == "products":
-        s = snapshots.read(*snapshots.PRODUCTS)
+        s = snapshots.news_projection(
+            news_archive.preview, *snapshots.PRODUCTS, facts=True
+        )
         result = dict(
             products=list(catalog.products(s)),
             catalogScans=s.get("catalog_scans", {}),
@@ -322,33 +391,60 @@ def read_state(
             ]
         )
     elif view == "document":
-        result = find(doc)
+        result = find(doc, compare=compare)
     else:
         result = state(compact=view == "desk")
-    return Response(to_json(result), media_type="application/json")
+        if view == "all":
+            return StreamingResponse(
+                news_archive.fragments(result.pop("news"), fields=result),
+                media_type="application/json",
+                headers={
+                    "Vary": "X-Radar-Layout",
+                    "Cache-Control": "private, no-store",
+                },
+            )
+        if view == "desk" and x_radar_layout == "clauses-v1":
+            result = desk.pack_evidence(result)
+        elif view == "desk" and x_radar_layout == "desk-v2":
+            result = desk.pack_dashboard(result)
+    return Response(
+        to_json(result),
+        media_type="application/json",
+        headers={"Vary": "X-Radar-Layout", "Cache-Control": "private, no-store"},
+    )
 
 
 def state(*, compact=False):
-    s = snapshots.dashboard()
+    s = snapshots.dashboard(
+        queue_counts=True, news_preview=True, retain_news=not compact
+    )
     s = access_api.private(s)
+    s = dict(s, checks=roster.display_checks(s))
     SERVICES.update(s["custom_services"])
-    s["news"] = list(feed.current_context(s["news"], registry(s)))
-    intelligence = briefing.build(s)
-    rows, conflicts = resolution.view(s, store.now()[:10])
+    today = store.now()[:10]
+    listed = catalog.listings(s)
+    intelligence = briefing.build(s, listed=listed)
+    rows, conflicts = resolution.view(s, today)
     data = dict(
         **{k: s[k] for k in ("schedule", "checks", "preferences", "sources", "events")},
         docs=[d for d in s["docs"] if not d.get("duplicateOf")],
-        **overview(s, intelligence),
-        references=[x for x in s.get("references", []) if x["active"]],
-        news=[x for x in s["news"] if not x.get("duplicate")],
-        products=[] if compact else list(catalog.products(s, intelligence["rows"])),
+        **overview(s, intelligence, rates=rows, listed=listed),
+        **inbox.site_changes(s, preview=compact),
+        references=supplement.active(s),
+        news=s["_newsPreview"]
+        if compact
+        else news_archive.reviewed(s["_archive"], registry(s)),
+        **({"newsCount": s["_newsTotal"]} if compact else {}),
+        products=[]
+        if compact
+        else list(catalog.products(s, intelligence["rows"], listed=listed)),
         catalogScans=s.get("catalog_scans", {}),
         intelligence=intelligence,
         history=change_notes.annotate(s, regions.group_events(history(s))),
         rows=rows,
         conflicts=conflicts,
         desk=desk.summary(s, rows),
-        review=desk.review_snapshot(s, store.now()[:10]),
+        review=desk.review_snapshot(s, today),
         tariffZones=regions.zones(rows),
         services=SERVICES,
         categories={k: v[0] for k, v in catalog.CATEGORIES.items()},
@@ -360,7 +456,7 @@ def state(*, compact=False):
         canLogout=auth.required(),
         personalSettings=s.get("personalSettings", {}),
         account=identity.user().public() if identity.enabled() else None,
-        today=store.now()[:10],
+        today=today,
     )
     return desk.compact(data) if compact else data
 
@@ -389,10 +485,12 @@ def knowledge_base():
                 "recoveries",
                 "watch",
                 "service_review",
+                "official_pages",
                 "aliases",
                 "rulings",
                 "checks",
                 "check_history",
+                facts=True,
             )
         )
     )
@@ -401,13 +499,18 @@ def knowledge_base():
 @app.get("/api/profiles")
 def presets():
     s = access_api.private(snapshots.profiles())
-    prices = list(knowledge.costs(s))
+    schedule = vtb_portfolio.Schedule(s, store.now()[:10])
+    sources = observations.PriceSources(s)
+    prices = list(knowledge.costs(s, schedule=schedule, sources=sources))
+    presets = list(profiles.presets(s))
     return dict(
-        presets=list(profiles.presets(s)),
-        days=s.get("profile_days", {}),
+        presets=presets,
+        vtb=schedule.coverage(s, presets, prices),
+        excludedSources=sources.summary(),
+        days=knowledge.comparable_days(s),
         parameters=[profiles.parameters(k) for k in profiles.ALFA],
         labels=profiles.LABELS,
-        history=s.get("profile_history", []),
+        history=knowledge.comparable_history(s),
         prices=prices,
         insights=knowledge.insights(s, prices)["rows"],
     )
@@ -427,7 +530,10 @@ def calculate_profile(profile: profiles.Profile):
 def simulate(h: profiles.Hypothesis):
     s = access_api.private(snapshots.profiles())
     before = list(knowledge.costs(s))
-    if not any(r["bank"] == "alfa" and r["plan"] == h.plan for r in before):
+    if not any(
+        r["bank"] == "alfa" and r["plan"] == h.plan and not r.get("missingFee")
+        for r in before
+    ):
         raise HTTPException(422, "Нет сверенной редакции пакета")
     return dict(before=before, after=list(knowledge.costs(s, hypothesis=h)))
 
@@ -462,7 +568,11 @@ def save_portrait(q: SavedPortrait):
     with store.LOCK:
         s = store.load(*snapshots.PROFILES)
         item = add(s)
-        knowledge.checkpoint(s, store.now())
+        if db.url():
+            s["check_history"] = store.LOCK.history_for_publish()
+        knowledge.checkpoint(s, store.now(), update_index=False)
+        if db.url():
+            del s["check_history"]
         store.commit(s)
     return item
 
@@ -494,7 +604,9 @@ def save_watch(q: Watch):
 
 @app.get("/api/overview")
 def get_overview():
-    return overview(access_api.private(snapshots.dashboard()))
+    return overview(
+        access_api.private(snapshots.dashboard(queue_counts=True, news_preview=True))
+    )
 
 
 @app.get("/api/placements", tags=["Накопления"])
@@ -505,7 +617,7 @@ def placement_map():
 
 def placement_snapshot():
     return snapshots.read(
-        *snapshots.TARIFFS, "official_pages", "products", "catalog_scans"
+        *snapshots.TARIFFS, "official_pages", "products", "catalog_scans", facts=True
     )
 
 
@@ -525,26 +637,35 @@ def compare_placements(query: placements.Comparison):
 
 @app.get("/api/coverage")
 def coverage():
-    return market.live_coverage(snapshots.read(*snapshots.COVERAGE))
+    return market.live_coverage(snapshots.read(*snapshots.COVERAGE, facts=True))
 
 
 @app.get("/api/products")
 def products():
-    return list(catalog.products(snapshots.read(*snapshots.PRODUCTS)))
+    return list(catalog.products(snapshots.read(*snapshots.PRODUCTS, facts=True)))
 
 
 @app.get("/api/digests")
-def digests():
-    return snapshots.read("digests")["digests"]
+def digests(summary: bool = False):
+    if not summary:
+        return snapshots.read("digests")["digests"]
+    rows = snapshots.read("digests", digest_view="archive")["digests"]
+    return [
+        dict(
+            day=d.get("day"),
+            created=d.get("created"),
+            revision=d.get("revision"),
+            attention=d.get("attention") or [],
+            history=d.get("history") or [],
+            news=d.get("news") or [],
+        )
+        for d in rows
+    ]
 
 
 @app.get("/api/sources/{key}/history")
 def check_history(key: str, summary: bool = False):
-    rows = [
-        r
-        for r in reversed(snapshots.read("check_history")["check_history"])
-        if r["key"] == key
-    ]
+    rows = snapshots.source_history(key)
     if not summary:
         return rows
     return [
@@ -555,6 +676,8 @@ def check_history(key: str, summary: bool = False):
             errors=len(r.get("failed", [])),
             parseErrors=len(r.get("processingErrors", [])),
             deferred=r.get("skipped", 0),
+            **roster.summary(r),
+            **({"rssWindow": r["rssWindow"]} if r.get("rssWindow") else {}),
             reason=(observations.explain(r) or [{}])[0].get("reason"),
         )
         for r in rows
@@ -572,13 +695,52 @@ def changes(start: date | None = None, end: date | None = None, bank: str = ""):
 
 
 @app.get("/api/news")
-def news(topic: str = "", bank: str = ""):
-    s = store.load("news", "sources")
-    return [
+def news(
+    topic: str = "",
+    bank: str = "",
+    size: Annotated[int | None, Query(ge=1, le=100)] = None,
+    after: Annotated[str, Query(pattern="^(?:[a-f0-9]{64})?$")] = "",
+    product: str = "any",
+    start: date | None = None,
+    end: date | None = None,
+    story: Annotated[str, Query(max_length=128)] = "",
+    q: Annotated[
+        str,
+        Query(
+            max_length=160,
+            description="Фраза из заголовка, описания, пояснения или названия источника",
+        ),
+    ] = "",
+):
+    if size is not None:
+        if story and q.strip():
+            raise HTTPException(422, "Откройте публикацию отдельно от поиска")
+        if start and end and end < start:
+            raise HTTPException(422, "Дата окончания раньше даты начала")
+        return news_archive.page(
+            size=size,
+            after=after,
+            topic=topic,
+            bank=bank,
+            product=product,
+            start=start,
+            end=end,
+            story=story,
+            q=q,
+        )
+    if q.strip() or after or story or product != "any" or start or end:
+        raise HTTPException(422, "Укажите размер страницы")
+    s = snapshots.read("news", "sources", news_bytes=True)
+    rows = (
         n
-        for n in feed.current_context(s["news"], registry(s))
+        for n in news_archive.reviewed(s["news"], registry(s), skip_duplicates=False)
         if (not topic or topic == n["topic"]) and (not bank or n.get("bank") == bank)
-    ]
+    )
+    return StreamingResponse(
+        news_archive.fragments(rows),
+        media_type="application/json",
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @app.get("/api/tariffs")
@@ -592,7 +754,7 @@ def tariffs(
     return [
         r
         for r in store.active_rows(
-            snapshots.read(*snapshots.TARIFFS),
+            snapshots.read(*snapshots.TARIFFS, facts=True),
             as_of.isoformat() if as_of else None,
             region=region,
             segment=segment,
@@ -617,11 +779,13 @@ class Compare(BaseModel):
 
 @app.post("/api/scenario")
 def scenario(q: scenarios.Scenario):
-    return scenarios.calculate(snapshots.read("docs", calculator=True), q)
+    return scenarios.calculate(
+        snapshots.read(*snapshots.CALCULATOR, calculator=True), q
+    )
 
 
 @app.post("/api/compare")
-def compare(q: Compare):
+def compare(q: Compare, x_radar_layout: str = Header(default="")):
     if q.remember and identity.enabled():
         key = "|".join([q.segment, q.region, q.category])
 
@@ -643,7 +807,9 @@ def compare(q: Compare):
             s["preferences"]["|".join([q.segment, q.region, q.category])] = q.plan
             store.commit(s)
     day = q.as_of.isoformat() if q.as_of else store.now()[:10]
-    s = snapshots.read(*snapshots.TARIFFS)
+    s = snapshots.read(
+        *snapshots.TARIFFS, *(("official_pages",) if q.detail else ()), facts=True
+    )
     candidates, issues = resolution.view(s, day, q.region, q.segment)
     rates = [
         r
@@ -659,14 +825,15 @@ def compare(q: Compare):
         if (not q.service or g["service"] == q.service)
         and (not q.category or g.get("category") == q.category)
     ]
-    return dict(
+    result = dict(
         asOf=day,
         rows=rows,
         issues=gaps,
         zones=regions.zones(rows),
         missing=desk.missing(s, day, q, gaps),
-        references=reviewed.offers(s, day, q),
+        **reviewed.matrix(s, day, q),
     )
+    return desk.pack_evidence(result) if x_radar_layout == "clauses-v1" else result
 
 
 @app.post("/api/run/{key}")
@@ -699,6 +866,7 @@ ClockTime = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 
 
 class Schedule(BaseModel):
+    rssMinutes: Literal[0, 30, 60, 120] = 0
     time: ClockTime | None = None
     times: list[ClockTime] | None = Field(None, min_length=1, max_length=8)
     publish: ClockTime = "09:00"
@@ -726,6 +894,8 @@ def schedule(config: Schedule):
         raise HTTPException(422, "Публикация должна быть после первого запуска")
     with store.LOCK:
         state = store.load("schedule")
+        if "rssMinutes" not in config.model_fields_set:
+            config.rssMinutes = state["schedule"].get("rssMinutes", 0)
         state["schedule"].update(config.model_dump(), custom=True)
         store.commit(state)
     return config
@@ -875,18 +1045,18 @@ def upload(
         raise HTTPException(422, error_text(e))
 
 
-def find(doc_id):
-    doc = next(
-        (d for d in snapshots.read("docs").get("docs", []) if d["id"] == doc_id), None
-    )
+def find(doc_id, *, compare=False, file_only=False):
+    doc, previous = snapshots.document(doc_id, compare=compare, file_only=file_only)
     if not doc:
         raise HTTPException(404)
+    if compare:
+        return dict(doc, textChanges=book_changes.preview(doc, previous))
     return doc
 
 
 @app.get("/api/file/{doc_id}")
 def download(doc_id: str):
-    d = find(doc_id)
+    d = find(doc_id, file_only=True)
     return FileResponse(store.ROOT / "files" / (d["hash"] + "." + d["kind"]))
 
 
@@ -965,8 +1135,7 @@ def approve(doc_id: str, item: Mapping):
         raise HTTPException(409, "Версия уже изменилась")
     except ValueError as e:
         raise HTTPException(422, str(e))
-    s = store.load("digests")
-    if s["digests"] and s["digests"][0]["day"] == store.now()[:10]:
+    if store.LOCK.published(store.now()[:10]):
         market.publish()
     return dict(ok=True)
 
@@ -1000,8 +1169,7 @@ def resolve(question: str, item: Ruling):
         raise HTTPException(409, str(e))
     except ValueError as e:
         raise HTTPException(422, str(e))
-    s = store.load("digests")
-    if s["digests"] and s["digests"][0]["day"] == store.now()[:10]:
+    if store.LOCK.published(store.now()[:10]):
         market.publish()
     return dict(ok=True, ruling=ruling)
 
@@ -1027,6 +1195,19 @@ class Query(BaseModel):
 @app.post("/api/ask")
 def ask(q: Query):
     # Proposals and source URLs stay on the explicit, local confirmation path.
+    if (
+        research_tools.wants_sites(q.text)
+        or research_tools.wants_transfer(q.text)
+        or research_tools.wants_packages(q.text)
+        or research_tools.deposit_bank(q.text)
+        or research_tools.edition_bank(q.text)
+        or research_tools.balance_target(q.text)
+    ):
+        return (
+            agent_service.call("ask", q)
+            if os.getenv("RADAR_AGENT_URL")
+            else agent_service.ask(q)
+        )
     if "://" not in q.text and (profile := model_settings.active()):
         meta = {}
         try:

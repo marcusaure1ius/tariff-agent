@@ -26,6 +26,7 @@ SUITES = {
     "regression",
     "db_restore",
     "collector_rollback",
+    "runtime_load",
     "github_actions",
     "agent",
 }
@@ -115,14 +116,58 @@ class Result(Strict):
             raise ValueError("Ответ не соответствует типу испытания")
 
 
-class Source(Strict):
-    url: Annotated[str, Field(pattern=r"^https://[^\s]+$")]
+Address = Annotated[str, Field(pattern=r"^https://[^\s]+$", max_length=4096)]
+
+
+class Related(Strict):
+    """A companion document observed by the cutoff, such as a rate appendix."""
+
+    url: Address
     digest: Digest
-    text: Annotated[str, Field(min_length=1)]
+    observed: date
+    format: Literal["document", "html"]
+
+
+class Source(Strict):
+    url: Address
+    digest: Digest
+    text: str = ""
     locator: Key
     observed: date
     region: str
     segment: str
+    format: Literal["excerpt", "document", "html", "publication"] = "excerpt"
+    related: list[Related] = Field(default_factory=list, max_length=12)
+    parent: Related | None = None
+
+    def files(self):
+        yield self
+        if self.parent:
+            yield self.parent
+        yield from self.related
+
+    @model_validator(mode="after")
+    def immutable(self):
+        if self.format == "excerpt":
+            if not self.text or self.related or self.parent:
+                raise ValueError("Фрагменту нужен текст без внешних приложений")
+            return self
+        if self.text or self.locator != "*" or self.region or self.segment:
+            raise ValueError("Для полной редакции используйте оригинал целиком")
+        if self.format == "publication" and (self.related or self.parent):
+            raise ValueError("Новость не может дополнять тарифный сборник")
+        unique = {self.digest}
+        addresses = {self.url}
+        if self.parent and (self.format != "document" or self.parent.format != "html"):
+            raise ValueError("К файлу нужна исходная страница со ссылкой")
+        for r in list(self.files())[1:]:
+            if r.observed > self.observed or r.digest in unique or r.url in addresses:
+                raise ValueError(
+                    "Приложение повторяется или получено после даты проверки"
+                )
+            unique.add(r.digest)
+            addresses.add(r.url)
+        return self
 
 
 class Observation(Strict):
@@ -136,8 +181,19 @@ class Observation(Strict):
     def validate_size(self):
         if (self.kind == "pair") != (len(self.materials) == 2):
             raise ValueError("Неверное число редакций")
+        for material in self.materials:
+            if material.format != "excerpt" and (self.kind == "news") != (
+                material.format == "publication"
+            ):
+                raise ValueError("Неверный тип материала")
+            if self.product != "rko" and material.parent:
+                raise ValueError("Передайте сопутствующие условия в приложениях")
+            if self.product == "rko" and material.related:
+                raise ValueError("Для РКО проверяйте отдельную редакцию")
         if len(self.materials) == 2:
             a, b = self.materials
+            if (a.format == "excerpt") != (b.format == "excerpt"):
+                raise ValueError("Сопоставляйте источники одного уровня")
             if a.digest == b.digest or a.observed > b.observed:
                 raise ValueError("Неверная контрольная пара")
         return self
@@ -181,7 +237,9 @@ class Corpus(Strict):
             if obs.id in taken:
                 raise ValueError("Повтор случая или возврат исключённого")
             taken.add(obs.id)
-            for src in obs.materials:
+            for src in (
+                file for material in obs.materials for file in material.files()
+            ):
                 if src.digest in calibration:
                     raise ValueError("Редакция использована при настройке")
                 if clusters.setdefault(src.digest, case.cluster) != case.cluster:
@@ -189,7 +247,13 @@ class Corpus(Strict):
             identity = (
                 obs.product,
                 obs.kind,
-                tuple((s.digest, s.locator) for s in obs.materials),
+                tuple(
+                    (
+                        tuple(sorted([s.digest, *(r.digest for r in s.related)])),
+                        s.locator,
+                    )
+                    for s in obs.materials
+                ),
             )
             if identity in units:
                 raise ValueError("Повтор наблюдения")
@@ -302,8 +366,8 @@ def evaluate(corpus, predicted, revision, nonce, dataset, evidence):
         dataset,
     ):
         raise ValueError("Подменены сборка, запуск или эталон")
-    if set(predicted.results) != {c.observation.id for c in corpus.cases}:
-        raise ValueError("Ответы пропущены или добавлены посторонние")
+    if list(predicted.results) != [c.observation.id for c in corpus.cases]:
+        raise ValueError("Изменился состав или порядок ответов")
     groups = {p: {k: Bucket() for k in LIMITS} for p in PRODUCTS}
     for case in corpus.cases:
         obs = case.observation
@@ -345,12 +409,19 @@ def unique(pairs):
     return result
 
 
-def run(raw, locked_digest, revision, execute, evidence):
+def run(raw, locked_digest, revision, execute, evidence, *, excluded_editions=()):
     """Only the fresh candidate callback sees inputs. Stored predictions are never read."""
     digest = hashlib.sha256(raw).hexdigest()
     if digest != locked_digest:
         raise ValueError("Нет утверждённого снимка или он изменился")
     corpus = Corpus.model_validate(json.loads(raw, object_pairs_hook=unique))
+    if excluded_editions and any(
+        original.digest in excluded_editions
+        for case in corpus.cases
+        for src in case.observation.materials
+        for original in src.files()
+    ):
+        raise ValueError("В приёмку попала редакция из проверочного набора")
     nonce = secrets.token_hex(32)
     payload = dict(
         nonce=nonce,

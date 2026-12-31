@@ -4,6 +4,7 @@ import calendar
 from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
+from fractions import Fraction
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -32,6 +33,26 @@ Date = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2095, 12, 31))]
 
 def money(x):
     return x.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _decimal(x):
+    return D(x.numerator) / x.denominator if isinstance(x, Fraction) else x
+
+
+def _round_interest(value: Fraction, places=2):
+    """Round non-negative interest half up without approximating the tie."""
+    units, remainder = divmod(value.numerator * 10**places, value.denominator)
+    return D(units + (2 * remainder >= value.denominator)).scaleb(-places)
+
+
+def _accrue(period, annual: D | Fraction, *, samples=1):
+    """Keep the unrounded amount across periods until a payout is due."""
+    numerator, denominator = annual.as_integer_ratio()
+    interest = Fraction(
+        numerator * period["days"], denominator * samples * period["yearDays"]
+    )
+    period["accrued"] = _round_interest(interest, 6)
+    return interest
 
 
 def denominator(d, basis):
@@ -105,10 +126,13 @@ class Tier(Model):
 class Scale(Model):
     tiers: tuple[Tier, ...] = Field(min_length=1, max_length=25)
     progressive: bool = False
+    above: Amount | None = None
 
     @model_validator(mode="after")
     def ordered(self) -> Self:
-        high = ZERO
+        if self.above is not None and self.progressive:
+            raise ValueError("Для начисления по частям нужна полная шкала")
+        high = self.above or ZERO
         for t in self.tiers[:-1]:
             if t.until is None or t.until <= high:
                 raise ValueError("Границы ступеней должны возрастать")
@@ -117,18 +141,25 @@ class Scale(Model):
             raise ValueError("Нужна явная ставка для остатка сверх последней границы")
         return self
 
-    def annual(self, balance):
+    def annual(self, balance, *, samples=1):
+        """Scale tier boundaries by the sample count for an exact monthly mean.
+
+        For an average, use the sum of balances throughout and divide the
+        resulting interest by the sample count only when accruing the period.
+        """
         if balance < 0:
             raise ValueError("Отрицательный остаток")
+        if self.above is not None and balance <= self.above * samples:
+            raise Unavailable(
+                f"В документе указана ставка только для остатка свыше {self.above}"
+            )
         low = total = ZERO
         for t in self.tiers:
-            high = t.until if t.until is not None else balance
+            high = t.until * samples if t.until is not None else balance
             if self.progressive:
                 total += (min(balance, high) - low) * t.rate
             if balance <= high:
-                return (
-                    total / HUNDRED if self.progressive else balance * t.rate / HUNDRED
-                )
+                return (total if self.progressive else balance * t.rate) / HUNDRED
             low = high
         raise ValueError("Не определена ступень")
 
@@ -146,6 +177,8 @@ class Window(Model):
 class FixedRate(Model):
     days: DayCount
     rate: Rate
+    # A published band includes both endpoints. Missing lower bound = one exact term.
+    from_days: DayCount | None = None
 
 
 class Rules(Model):
@@ -161,6 +194,8 @@ class Rules(Model):
     interpolate: bool = False
     windows: tuple[Window, ...] = Field(default=(), max_length=12)
     placement_workday: bool = False
+    require_next_business_day: bool = False
+    payout_anniversary: bool = False
     shift: bool = False
     opening: Clock | None = None
     closing: Clock | None = None
@@ -181,12 +216,14 @@ class Rules(Model):
     # Automated saving. A percentage of receipts is unrelated to yield.
     transfer: Literal["each", "next_workday"] | None = None
     exclude: tuple[Reason, ...] = ()
+    unclear_receipts: tuple[Reason, ...] = ()
     share_min: Rate = ZERO
     share_max: Rate = HUNDRED
     transfer_at: Clock | None = None
     locked: bool = False
     include_opening: bool = False
     forfeit_partial: bool = False
+    forfeit_closing_month: bool = False
     uncertain_bounds: tuple[Amount, ...] = Field(default=(), max_length=25)
     delay_business_days: int = Field(default=0, ge=0, le=10)
 
@@ -214,6 +251,14 @@ class Rules(Model):
             raise ValueError("Для депозита нужна шкала сроков")
         if self.product == "savings" and not self.base:
             raise ValueError("Нужна основная ставка")
+        if self.forfeit_closing_month and (
+            self.product != "savings"
+            or self.forfeit_partial
+            or self.payment != "monthly"
+        ):
+            raise ValueError(
+                "Отмена начисления за месяц закрытия требует ежемесячных выплат по счёту"
+            )
         if self.delay_business_days and (
             not self.compound or self.payment != "monthly" or self.product != "tax"
         ):
@@ -236,6 +281,35 @@ class Rules(Model):
         keys = [t.days for t in self.terms]
         if sorted(set(keys)) != keys:
             raise ValueError("Сроки должны быть уникальны и упорядочены")
+        previous = 0
+        for term in self.terms:
+            if term.from_days is not None:
+                if self.interpolate or not previous < term.from_days <= term.days:
+                    raise ValueError(
+                        "Проверьте границы сроков. Диапазоны и интерполяцию нельзя совмещать"
+                    )
+            previous = term.days
+        if self.payout_anniversary and (
+            self.payment != "monthly" or self.product != "deposit"
+        ):
+            raise ValueError(
+                "Выплата в день месяца открытия доступна у ежемесячных выплат по депозиту"
+            )
+        if self.require_next_business_day and (
+            self.product != "overnight" or self.shift
+        ):
+            raise ValueError(
+                "Неопределённый срок возврата применяется только к овернайту без переноса"
+            )
+        if self.unclear_receipts and (
+            self.product != "tax"
+            or set(self.unclear_receipts).intersection(
+                (*self.exclude, "expense", "release")
+            )
+        ):
+            raise ValueError(
+                "Спорные поступления должны учитываться отдельно от исключений"
+            )
         return self
 
 
@@ -246,15 +320,19 @@ class Unavailable(ValueError):
 
 
 def term_rate(rules, days):
+    rate, interpolated = _exact_term_rate(rules, days)
+    return _decimal(rate), interpolated
+
+
+def _exact_term_rate(rules, days):
     prior = None
     for term in rules.terms:
-        if days == term.days:
+        if (term.from_days or term.days) <= days <= term.days:
             return term.rate, False
         if days < term.days:
             if prior and rules.interpolate:
-                rate = prior.rate + (term.rate - prior.rate) * (days - prior.days) / (
-                    term.days - prior.days
-                )
+                weight = Fraction(days - prior.days, term.days - prior.days)
+                rate = Fraction(prior.rate) + Fraction(term.rate - prior.rate) * weight
                 return rate, True
             break
         prior = term
@@ -272,6 +350,10 @@ def fixed(s, r, cal):
     window = None
     interpolated = False
     if r.product == "overnight":
+        if r.require_next_business_day and not cal.working(s.end):
+            raise Unavailable(
+                "Следующий день нерабочий. Нет подтверждения срока возврата овернайта"
+            )
         window = next((w for w in r.windows if w.start <= s.time <= w.end), None)
         if not window:
             slots = ", ".join(f"{w.start}–{w.end}" for w in r.windows)
@@ -281,7 +363,7 @@ def fixed(s, r, cal):
             )
         rate = window.rate
     else:
-        rate, interpolated = term_rate(r, s.days)
+        rate, interpolated = _exact_term_rate(r, s.days)
     maturity = cal.following(s.end) if r.shift else s.end
     close = maturity
     conditional = False
@@ -298,11 +380,11 @@ def fixed(s, r, cal):
         conditional = r.consent
     capital = s.amount
     current = s.start + DAY
-    accrual = total = ZERO
+    total = ZERO
+    accrual = Fraction()
     periods = []
     while current <= close:
         basis = denominator(current, r.basis)
-        interest = capital * rate / (HUNDRED * basis)
         if (
             not periods
             or periods[-1]["yearDays"] != basis
@@ -312,35 +394,41 @@ def fixed(s, r, cal):
                 dict(
                     start=current,
                     base=capital,
-                    rate=rate,
+                    rate=_decimal(rate),
                     yearDays=basis,
                     days=0,
-                    accrued=ZERO,
                     paid=None,
                 )
             )
         p = periods[-1]
         p["days"] += 1
         p["end"] = current
-        p["accrued"] += interest
-        accrual += interest
-        if (
-            current == close
-            or r.payment == "daily"
-            or r.payment == "monthly"
-            and (current + DAY).month != current.month
-        ):
-            credit = money(accrual)
+        due = (
+            current.day
+            == min(s.start.day, calendar.monthrange(current.year, current.month)[1])
+            if r.payout_anniversary
+            else (current + DAY).month != current.month
+        )
+        payout = (
+            current == close or r.payment == "daily" or r.payment == "monthly" and due
+        )
+        current += DAY
+        if payout or denominator(current, r.basis) != basis:
+            annual = (
+                Fraction(capital) * rate / 100
+                if interpolated
+                else capital * rate / HUNDRED
+            )
+            accrual += _accrue(p, annual)
+        if payout:
+            credit = _round_interest(accrual)
             p["paid"] = credit
             total += credit
             if r.compound:
                 capital += credit
-            accrual = ZERO
-        current += DAY
-    for p in periods:
-        p["accrued"] = p["accrued"].quantize(D(".000001"), rounding=ROUND_HALF_UP)
+            accrual = Fraction()
     return dict(
-        rate=rate,
+        rate=_decimal(rate),
         days=(close - s.start).days,
         placed=s.start,
         nominalEnd=s.end,
@@ -372,20 +460,18 @@ def settle(periods, buffer, r, promo_end):
         return None
     bases = [line["balance"] for line in buffer]
     uniform = None
+    samples = 1
     if r.method == "minimum":
         uniform = min(bases)
     if r.method == "average":
-        uniform = sum(bases) / len(bases)
-    total = ZERO
+        uniform = sum(bases)
+        samples = len(bases)
     offset = len(periods)
     for row in buffer:
         d = row["day"]
         balance = row["balance"] if uniform is None else uniform
         promo = bool(promo_end and d <= promo_end)
-        scale = r.intro if promo else r.base
         year = denominator(d, r.basis)
-        annual = scale.annual(balance)
-        apr = annual * HUNDRED / balance if balance else None
         if len(periods) == offset or any(
             periods[-1][k] != v
             for k, v in (("base", balance), ("promo", promo), ("yearDays", year))
@@ -397,22 +483,29 @@ def settle(periods, buffer, r, promo_end):
                     yearDays=year,
                     base=balance,
                     promo=promo,
-                    rate=apr,
-                    accrued=ZERO,
                     paid=None,
                 )
             )
         p = periods[-1]
         p["days"] += 1
         p["end"] = d
-        daily = annual / year
-        p["accrued"] += daily
-        total += daily
+    total = Fraction()
+    for p in periods[offset:]:
+        balance = p["base"]
+        scale = r.intro if p["promo"] else r.base
+        annual = scale.annual(balance, samples=samples)
+        p["base"] = balance / samples if samples > 1 else balance
+        p["rate"] = annual * HUNDRED / balance if balance else None
+        total += _accrue(p, annual, samples=samples)
     return total
 
 
 def variable(s, r, cal):
     tax = r.product == "tax"
+    if tax and any(f.kind in r.unclear_receipts for f in s.flows):
+        raise Unavailable(
+            "В правилах банка не указано, откладывается ли доля с этого вида поступления"
+        )
     if tax and not r.share_min <= s.share <= r.share_max:
         raise Unavailable(
             f"Доля отчислений должна быть от {r.share_min} до {r.share_max}%"
@@ -432,7 +525,7 @@ def variable(s, r, cal):
     forfeited = []
     income = ZERO if r.base is not None else None
     moves = released = unfunded = ZERO
-    accrual = ZERO
+    accrual = Fraction()
     current = s.start
     while current <= s.end:
         opening = low = balance
@@ -503,14 +596,26 @@ def variable(s, r, cal):
             )
             closing = current == s.end or current.month != (current + DAY).month
             if r.payment == "daily" or closing:
-                if (
+                if r.forfeit_closing_month and current == s.end:
+                    forfeited.append(
+                        dict(start=bucket[0]["day"], end=current, closingMonth=True)
+                    )
+                elif (
                     r.forfeit_partial
                     and current == s.end
                     and current.month == (current + DAY).month
                 ):
                     forfeited.append(dict(start=bucket[0]["day"], end=current))
                 elif (
-                    r.uncertain_bounds
+                    r.method == "opening"
+                    and r.uncertain_bounds
+                    and any(x["balance"] in r.uncertain_bounds for x in bucket)
+                ):
+                    income_issue = "На начало дня остаток попал на границу, для которой в документе нет однозначной ставки. Требуется уточнение."
+                    income = None
+                elif (
+                    r.method != "opening"
+                    and r.uncertain_bounds
                     and min(x["balance"] for x in bucket) in r.uncertain_bounds
                 ):
                     income_issue = "Минимум совпал с границей диапазонов. Уточните у банка, к какой ступени относится эта сумма."
@@ -518,7 +623,7 @@ def variable(s, r, cal):
                 else:
                     accrual += settle(periods, bucket, r, promo_end)
                     if r.payment != "end" or current == s.end:
-                        paid = money(accrual)
+                        paid = _round_interest(accrual)
                         periods[-1]["paid"] = paid
                         income += paid
                         if r.compound and paid:
@@ -530,7 +635,7 @@ def variable(s, r, cal):
                                 periods[-1]["creditBy"] = when
                             else:
                                 balance += paid
-                        accrual = ZERO
+                        accrual = Fraction()
                 bucket = []
         if (
             current in by_day
@@ -556,8 +661,6 @@ def variable(s, r, cal):
                 )
             )
         current += DAY
-    for p in periods:
-        p["accrued"] = p["accrued"].quantize(D(".000001"), rounding=ROUND_HALF_UP)
     pending_moves = [
         dict(day=d, amount=money(v * s.share / HUNDRED)) for d, v in pending.items()
     ]

@@ -1,3 +1,26 @@
+// A failed check can invalidate a dated price without changing the document.
+export function pricingVersion(db) {
+  return JSON.stringify([
+    db.today,
+    ...[...new Set(db.docs.filter((doc) => doc.active).map((doc) => doc.bank))]
+      .sort()
+      .map((bank) => {
+        const check = db.checks?.[bank];
+        return [bank, check?.freshness?.tariffs, check?.captureId, check?.date];
+      }),
+    ...db.docs
+      .filter((doc) => doc.active)
+      .map((d) => [
+        d.id,
+        d.date,
+        d.rows.filter((r) => r.status === "rejected").map((r) => r.id),
+        d.bank === "vtb"
+          ? d.rows.filter((r) => r.approved).map((r) => r.id)
+          : null,
+      ]),
+  ]);
+}
+
 export const minimum = "Минимум для каждой строки";
 export const fit = "По лимитам";
 export const label = (r) => r.plan + (r.addon ? " + " + r.addon : "");
@@ -12,8 +35,9 @@ export const titleFor = (p) =>
     p.profile.payments +
     " плат.";
 export const cent = (x) => Math.round(x * 100) / 100;
+export const comparable = (r) => !!r && !r.estimate && !r.missingFee;
 export const available = (r, access) =>
-  !access || r.access === "all" || r.access === access;
+  !r.missingFee && (!access || r.access === "all" || r.access === access);
 export function pick(rows, bank, mode, access = "") {
   const candidates = rows.filter(
     (r) =>
@@ -23,6 +47,7 @@ export function pick(rows, bank, mode, access = "") {
   );
   return candidates.sort(
     (a, b) =>
+      Number(!!a.estimate) - Number(!!b.estimate) ||
       (mode === fit ? a.paid.length - b.paid.length : 0) ||
       a.total - b.total ||
       label(a).localeCompare(label(b), "ru"),
@@ -35,11 +60,11 @@ export function compare(p, rows, banks, access, mode, fixed = {}) {
   );
   const alfa = offers.alfa;
   const rivals = Object.values(offers)
-    .filter((r) => r && r.bank !== "alfa")
+    .filter((r) => comparable(r) && r.bank !== "alfa")
     .sort((a, b) => a.total - b.total);
   const best = rivals[0];
   const rank =
-    alfa && best
+    comparable(alfa) && best
       ? 1 + rivals.filter((r) => Number(r.total) < Number(alfa.total)).length
       : null;
   return {
@@ -48,7 +73,7 @@ export function compare(p, rows, banks, access, mode, fixed = {}) {
     alfa,
     best,
     rank,
-    count: rivals.length + Number(!!alfa),
+    count: rivals.length + Number(comparable(alfa)),
     gap: rank ? cent(alfa.total - best.total) : null,
   };
 }
