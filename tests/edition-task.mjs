@@ -105,6 +105,39 @@ await offlineFixture(
     assert.equal(response.collected.length, 1);
     assert.equal(response.collected[0].action, "draft");
     assert.equal(response.collected[0].task.edition.effective, "2027-01-11");
+    await page.getByText("Открыть пример чата").click();
+    const website = "Какие платежи на сайте Т-Банка по пакету «Тест»?";
+    await input.fill(website);
+    await page.getByRole("button", { name: "Спросить", exact: true }).click();
+    await page.getByText(/учебная копия пакета/).waitFor();
+    await page.getByText("Открыть копию в Радаре").click();
+    const selector = page.getByRole("dialog").getByLabel("Пакет РКО");
+    await selector.waitFor();
+    assert.equal(await selector.inputValue(), "Тест");
+    assert.equal(await page.locator(".pagePackages tbody").count(), 1);
+    assert.match(await page.locator(".pagePackages").innerText(), /65 ₽/);
+    assert.doesNotMatch(
+      await page.locator(".pagePackages").innerText(),
+      /75 ₽/,
+    );
+    await page.getByRole("button", { name: /Строка 4/ }).click();
+    assert.equal(await page.locator(".termsText mark").textContent(), "65 ₽");
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Закрыть", exact: true })
+      .click();
+    await button.waitFor();
+    assert.equal(await input.inputValue(), website);
+    await input.fill("Новый вопрос");
+    assert.ok(await button.isDisabled());
+    await input.fill(website);
+    await button.click();
+    await input.waitFor({ state: "detached" });
+    const savedWatch = await saved();
+    assert.equal(savedWatch.collected.length, 2);
+    assert.equal(savedWatch.collected[1].action, "draft");
+    assert.equal(savedWatch.collected[1].task.query, "Тест · Платежи");
+    assert.deepEqual(savedWatch.collected[1].task.sources, ["sites"]);
     await noOverflow();
   },
 );

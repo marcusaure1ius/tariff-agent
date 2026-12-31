@@ -100,7 +100,7 @@ function PublishedChanges({ page, selectedTerms = [] }) {
   );
 }
 
-export function PagePanel({ id, onDismiss, selectedTerms }) {
+export function PagePanel({ id, onDismiss, selectedTerms, initialPlan }) {
   const { bankName } = useApp();
   const [history, visit] = useState([id]);
   const current = history[history.length - 1];
@@ -189,7 +189,10 @@ export function PagePanel({ id, onDismiss, selectedTerms }) {
                   ))}
               </div>
             )}
-            <PageContents page={p} />
+            <PageContents
+              page={p}
+              initialPlan={p.id === id ? initialPlan : ""}
+            />
           </div>
         )}
       </section>
@@ -235,8 +238,12 @@ function Excerpt({ text, selected, restore }) {
   );
 }
 
-export function PageContents({ page }) {
-  const [plan, setPlan] = useState("");
+export function PageContents({ page, initialPlan }) {
+  const [plan, setPlan] = useState(() =>
+    page.packageTerms?.some((row) => row.plan === initialPlan)
+      ? initialPlan
+      : "",
+  );
   const [selected, select] = useState(null);
   const trigger = useRef(null);
   const rows = page.packageTerms || [];

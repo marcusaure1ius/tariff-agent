@@ -24,6 +24,7 @@ from . import (
     observations,
     placements,
     regions,
+    site_answers,
     site_history,
     site_query,
     snapshots,
@@ -318,6 +319,20 @@ def balance_result(bank, category, text, refs, edition):
         balanceLookup=category,
         example=False,
         **({"editionComparison": bank} if edition else {}),
+    )
+
+
+def wants_packages(text):
+    return site_answers.wants(text)
+
+
+def package_answer(question):
+    return site_answers.answer(
+        snapshots.read("sources", "official_pages", "checks"),
+        question,
+        banks_for(question, sources.BANKS),
+        banks_for,
+        datetime.now(store.TZ),
     )
 
 

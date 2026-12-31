@@ -48,10 +48,22 @@ export default function Ask({ question = "" }) {
       wait(false);
     }
   }
-  const lookup = result?.depositLookup || result?.balanceLookup;
-  const sourceBank = result?.depositBank || result?.balanceBank;
+  const lookup =
+    result?.depositLookup || result?.balanceLookup || result?.packageLookup;
+  const sourceBank =
+    result?.depositBank || result?.balanceBank || result?.packageBank;
   if (observedPage)
-    return <PagePanel id={observedPage} onDismiss={() => viewPage(null)} />;
+    return (
+      <PagePanel
+        id={observedPage}
+        initialPlan={
+          result?.packageLookup
+            ? result.refs?.find((x) => x.page === observedPage)?.plan
+            : ""
+        }
+        onDismiss={() => viewPage(null)}
+      />
+    );
   return (
     <Panel title="Спросить агента">
       <small>
@@ -111,6 +123,7 @@ export default function Ask({ question = "" }) {
         [
           "Сравни «Ноль за обслуживание» Альфы и «Простой» Т-Банка для ЮЛ в Москве за месяц с 500 000 ₽ поступлений и 10 внешними платежами.",
           "Сколько стоит платёж в Т-Банке?",
+          "Какие условия РКО на сайте Т-Банка по пакету «Простой»?",
           "Какие тарифы изменились?",
           "Что изменилось на сайте Сбера по депозитам?",
           "Какая ставка у Точки по «Универсальному+» на 30 дней?",
@@ -237,7 +250,9 @@ export default function Ask({ question = "" }) {
               </button>
             )}
             {db.account &&
-              (result.siteHistory || result.editionComparison) &&
+              (result.siteHistory ||
+                result.editionComparison ||
+                result.packageLookup) &&
               result.watch && (
                 <SiteDraft
                   key={result.requestId}

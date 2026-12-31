@@ -815,6 +815,116 @@ def check_site_edits():
             store.commit(initial)
 
 
+def check_site_answer():
+    """Exercise chat and site watch reads through the database after failed visits."""
+    from datetime import datetime, timedelta
+    from unittest.mock import patch
+
+    from app import market, official_pages, research_tools, site_packages
+    from app.fingerprints import digest
+
+    url = "https://tochka.com/tariffs/"
+    panel = site_packages.Panel(
+        "Тарифы РКО",
+        "Документы",
+        (("Развитие", "Платежи ИП и юрлицам", 1, 2),),
+        digest(
+            [
+                "Тарифы РКО",
+                ["", " платежей в месяц бесплатно"],
+                ["Далее ", " ₽ за каждый"],
+                "Документы",
+            ]
+        ),
+    )
+    keys = (
+        "checks",
+        "check_history",
+        "official_pages",
+        "notifications",
+        "history",
+        "news",
+        "digests",
+    )
+    query = "Сколько стоит платёж на сайте Точки по пакету «Развитие»?"
+    clock = datetime.now(store.TZ).replace(microsecond=0)
+    with store.LOCK:
+        blank = {**{k: [] for k in keys}, "checks": {}}
+        initial = blank | store.load(*keys)
+        store.commit(blank)
+    try:
+        with patch.dict(site_packages.PANELS, {("tochka", url): panel}):
+            results = []
+            for step, rate in enumerate([10, None, 20, 20]):
+                at = (clock - timedelta(hours=4 - step)).isoformat()
+                pages = []
+                if rate is not None:
+                    html = (
+                        "<h1>Тарифы РКО</h1><p>12 платежей в месяц бесплатно</p>"
+                        + f"<p>Далее {rate} ₽ за каждый</p><p>Документы</p>"
+                    )
+                    pages = [
+                        official_pages.sample(html, dict(url=url, kind="page"), url)
+                    ]
+                market.save_check(
+                    "tochka",
+                    dict(
+                        date=at,
+                        captureId=f"rko-site-{step}",
+                        attempts=[
+                            dict(
+                                url=url,
+                                kind="page",
+                                state="error" if rate is None else "ok",
+                            )
+                        ],
+                        officialPages=pages,
+                        count=0,
+                        logs=[],
+                    ),
+                )
+                result = research_tools.package_answer(query)
+                if rate is None:
+                    assert not result["refs"] and not result.get("watch")
+                    assert (
+                        "не смог загрузить" in result["text"]
+                        and "10 ₽" not in result["text"]
+                    )
+                else:
+                    assert f"Далее {rate} ₽" in result["text"]
+                    results.append(result)
+            first, new, again = results
+            assert (
+                first["refs"][0]["page"]
+                != new["refs"][0]["page"]
+                == again["refs"][0]["page"]
+            )
+            assert first["watch"] == new["watch"] == again["watch"]
+            read = research_tools.Read(
+                tool="sites",
+                question=first["watch"]["goal"],
+                independent=True,
+                banks=["tochka"],
+                product="rko",
+                query=first["watch"]["query"],
+            )
+            [notice] = research_tools.execute(read)["items"]
+            assert (
+                notice["page"] == new["refs"][0]["page"]
+                and "10 ₽" in notice["text"]
+                and "20 ₽" in notice["text"]
+            )
+            state = store.load(*keys)
+            assert (
+                len(state["official_pages"]) == 2 and len(state["notifications"]) == 1
+            )
+            assert not state["news"] and not state["history"]
+            print("RKO site chat, missing visit, recovery and watch identity OK")
+    finally:
+        with store.LOCK:
+            store.commit(initial)
+
+
 def check():
     url = os.environ["TEST_DATABASE_URL"]
     if not url.split("?")[0].endswith("/radar_ci"):
@@ -827,6 +937,7 @@ def check():
         check_price_history()
         check_page_history()
         check_site_edits()
+        check_site_answer()
         doc = str(uuid4())
         with store.LOCK:
             s = store.load()

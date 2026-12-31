@@ -23,7 +23,7 @@ const editions = {
     scope: "Учебные ставки. Уточните дату договора и пакет при открытии.",
   },
 };
-const db = { banks: { psb: ["ПСБ"], delo: ["Делобанк"] } };
+const db = { banks: { psb: ["ПСБ"], delo: ["Делобанк"], tbank: ["Т-Банк"] } };
 const list = {
   spaces: [{ id: "sample", edit: true, name: "Команда тестирования" }],
   skills: [],
@@ -35,6 +35,51 @@ if (!crypto.randomUUID) crypto.randomUUID = () => "offline-task";
 const collected = [];
 window.fetch = async (url, options) => {
   const result = (body) => ({ ok: true, json: async () => body });
+  if (
+    url === "/api/ask" &&
+    JSON.parse(options.body).text.includes("на сайте Т-Банка")
+  ) {
+    return result({
+      packageLookup: true,
+      packageBank: "tbank",
+      text: "Т-Банк · учебная копия пакета. Тест · платежи (строка 4) [1].",
+      refs: [
+        {
+          n: 1,
+          bank: "tbank",
+          title: "Пакеты РКО",
+          loc: "Страница банка",
+          url: "https://example.invalid/tariffs",
+          page: "e".repeat(32),
+          date: "2026-12-30",
+          plan: "Тест",
+        },
+      ],
+      watch: {
+        title: "Изменения на сайте · Тест · платежи",
+        banks: ["tbank"],
+        products: ["rko"],
+        sources: ["sites"],
+        query: "Тест · Платежи",
+      },
+    });
+  }
+  if (url === "/api/sources/pages/" + "e".repeat(32)) {
+    return result({
+      id: "e".repeat(32),
+      bank: "tbank",
+      first: "2026-12-30T12:00:00+03:00",
+      last: "2026-12-30T12:00:00+03:00",
+      title: "Учебные условия РКО",
+      url: "https://example.invalid/tariffs",
+      hash: "c".repeat(64),
+      text: "Другой\n75 ₽\nТест\n65 ₽",
+      packageTerms: [
+        { plan: "Другой", service: "Платежи", line: 2, lines: ["75 ₽"] },
+        { plan: "Тест", service: "Платежи", line: 4, lines: ["65 ₽"] },
+      ],
+    });
+  }
   if (url === "/api/ask")
     return result({
       balanceLookup: "savings",
