@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- radar-local-review-index-v1 -->
+<html lang="ru"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Тарифный радар · Экспертная сверка</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f8;color:#17191c;font:16px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:850px;margin:auto;padding:40px 20px}
+header{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600}header::before{content:"";width:8px;height:20px;background:#e53229}
+h1{font-size:clamp(26px,5vw,40px);line-height:1.12;margin:26px 0 12px;letter-spacing:-.025em}p{margin:.45em 0;color:#485362}
+ol{background:#fff;border:1px solid #e3e6ea;border-radius:15px;list-style:none;padding:0 22px}
+li,.caption{display:flex;align-items:baseline;justify-content:space-between;gap:18px}
+li{padding:20px 0 15px}li+li{border-top:1px solid #e3e6ea}h2{font-size:18px;margin:0 0 6px;line-height:1.35}
+a{color:#1249a4;text-underline-offset:.2em;text-decoration-thickness:1px}a:hover{color:#073a7c}a:focus-visible{outline:3px solid #285ce5;outline-offset:4px}
+li p{font-size:15px}
+strong{font-size:20px;font-variant-numeric:tabular-nums}
+.caption{margin:32px 23px -8px;color:#485362;font-size:14px;font-weight:600}
+footer{padding:6px 0 16px;font-size:15px}
+@media(max-width:480px){main{padding:24px 12px}ol{padding:0 14px}.caption{margin-inline:15px}li{gap:10px}li p{font-size:14px}h2{font-size:16px}}
+</style></head><body><main>
+<header>Тарифный радар</header>
+<h1>Экспертная сверка</h1>
+<p>Откройте форму, проверьте материалы по первоисточнику и сохраните ответы в JSON. Можно вернуться к работе по сохранённому файлу.</p>
+<div class="caption"><span>Формы · {{FORMS}}</span><span>Карточки · {{TOTAL}}</span></div>
+<ol>{{ITEMS}}</ol>
+<footer><b>Как читать счётчики</b>
+<p>Каждую карточку учитываем в своей форме. Один материал может встретиться несколько раз. Здесь виден объём сверки. Статус ответов смотрите в самой форме.</p>
+<p>Для включения ответов в независимую оценку нужна отдельная проверка состава выборки и экспортированных решений.</p></footer>
+</main></body></html>

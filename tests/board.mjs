@@ -67,6 +67,20 @@ const fixture = async (width, height, pending = false) => {
         : { state: "unsealed" },
   };
   data.github = {
+    reviews: pending
+      ? { forms: 1, cards: 1, byType: { bad: 1 } }
+      : {
+          forms: 6,
+          cards: 42,
+          byType: {
+            first: 12,
+            topics: 3,
+            ubrr: 9,
+            vtb: 7,
+            rates: 1,
+            terms: 10,
+          },
+        },
     technical: {
       revision: "a".repeat(40),
       at: "2026-12-30T11:00:00Z",
@@ -292,6 +306,17 @@ const fixture = async (width, height, pending = false) => {
       await test.locator(".pressSummary").innerText(),
       /34 сигналов из 125/,
     );
+    const reviews = test.locator(".reviewsPanel");
+    if (pending) assert.equal(await reviews.count(), 0);
+    else {
+      assert.equal(await reviews.locator("dt").count(), 6);
+      assert.match(await reviews.innerText(), /Карточек · 42/);
+      assert.match(await reviews.innerText(), /qa-reviews\.html/);
+      assert.equal(await reviews.locator("a").count(), 0);
+      assert.ok(
+        await reviews.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      );
+    }
     assert.equal(await test.locator(".thresholds details").count(), 6);
     assert.match(
       await test.locator(".thresholds .context").first().innerText(),

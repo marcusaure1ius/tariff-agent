@@ -110,7 +110,7 @@ def technical_state(snapshot):
 
 
 def local_state(name, snapshot):
-    if name not in ("technical", "monitoring", "deployment"):
+    if name not in ("technical", "monitoring", "deployment", "reviews"):
         raise ValueError("Неизвестный раздел доски")
     # Stored alongside the local GitHub snapshot. No test logs or credentials
     # are included. The read-only HTTP server needs no repository access.

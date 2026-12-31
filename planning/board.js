@@ -277,6 +277,42 @@ function independentPanel(q) {
  <div class="metricHead"><span>Показатель</span><span>Порог</span><span>Объём</span><span>Прошли</span></div>${fields.join("")}
  <p class="context">Каждый порог и минимальный объём применяются отдельно к пяти направлениям. Повторы из одной редакции уменьшают эффективный объём. Прочерк означает, что измерения пока нет.</p></section>`;
 }
+function reviewsPanel() {
+  const packet = data.github?.reviews;
+  const topics = {
+    first: "Market Watch · первая выборка",
+    topics: "Market Watch · тематическая выборка",
+    ubrr: "УБРиР · сборники РКО",
+    vtb: "ВТБ · плата за обслуживание",
+    rates: "ВБ Банк · ставки",
+    terms: "ВБ Банк · условия договоров",
+  };
+  const pairs = Object.entries(packet?.byType || {});
+  const valid = (n) => Number.isSafeInteger(n) && n > 0 && n < 1000000;
+  if (
+    !pairs.length ||
+    !valid(packet.forms) ||
+    packet.forms < pairs.length ||
+    !valid(packet.cards) ||
+    pairs.some(([key, n]) => !Object.hasOwn(topics, key) || !valid(n)) ||
+    pairs.reduce((n, entry) => n + entry[1], 0) !== packet.cards
+  )
+    return "";
+  const jump =
+    location.protocol === "file:"
+      ? '<a class="link" href="../data/qa-reviews.html" target="_blank" rel="noreferrer noopener">Открыть список форм</a>'
+      : "Сводный файл в папке проекта <code>data/qa-reviews.html</code>";
+  return `<section class="panel reviewsPanel"><h2>Экспертная сверка</h2>
+    <p class="context">Форм · ${packet.forms} &nbsp; Карточек · ${packet.cards}</p>
+    <dl>${Object.entries(topics)
+      .filter(([k]) => packet.byType[k])
+      .map(([k, t]) => `<div><dt>${t}</dt><dd>${packet.byType[k]}</dd></div>`)
+      .join("")}</dl>
+    <p>${jump}</p>
+    <p class="context">Один материал может встретиться в нескольких карточках. Ответы и документы остаются в локальных формах. Здесь показан объём работы. Он не влияет на оценку качества.</p>
+  </section>`;
+}
+
 function quality() {
   const t = data.github?.technical;
   if (!t?.quality || !/^[a-f0-9]{40}$/.test(t.revision))
@@ -284,7 +320,7 @@ function quality() {
   const q = t.quality;
   return `<div class="acceptance"><div class="qaStamp"><span>Сборка ${link("/commit/" + t.revision, t.revision.slice(0, 12))} · ${esc(date(t.at))}</span>${stageLink}</div>
  ${coveragePanel(q.coverage)}
- <div class="qaColumns"><div>${independentPanel(q)}<section class="panel decision"><h2>Решение о выпуске</h2><p>Выпуск требует всех технических проверок, независимой оценки и личного подтверждения владельца.</p><button class="link" data-id="REL-001">Критерии выпуска ${icon("arrow")}</button></section></div>${technicalPanel()}</div></div>`;
+ <div class="qaColumns"><div>${independentPanel(q)}${reviewsPanel()}<section class="panel decision"><h2>Решение о выпуске</h2><p>Выпуск требует всех технических проверок, независимой оценки и личного подтверждения владельца.</p><button class="link" data-id="REL-001">Критерии выпуска ${icon("arrow")}</button></section></div>${technicalPanel()}</div></div>`;
 }
 
 function installedPanel(state, checks) {

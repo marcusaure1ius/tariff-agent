@@ -1,6 +1,27 @@
 * {
   box-sizing: border-box;
 }
+.reviewsPanel dl {
+  margin: 14px 0;
+}
+.reviewsPanel dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 9px 0;
+  font-size: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.reviewsPanel dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.reviewsPanel code {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
 :root {
   --ink: #172638;
   --blue: #2458c7;
