@@ -702,8 +702,17 @@ def news(
     start: date | None = None,
     end: date | None = None,
     story: Annotated[str, Query(max_length=128)] = "",
+    q: Annotated[
+        str,
+        Query(
+            max_length=160,
+            description="Фраза из заголовка, описания, пояснения или названия источника",
+        ),
+    ] = "",
 ):
     if size is not None:
+        if story and q.strip():
+            raise HTTPException(422, "Откройте публикацию отдельно от поиска")
         if start and end and end < start:
             raise HTTPException(422, "Дата окончания раньше даты начала")
         return news_archive.page(
@@ -715,8 +724,9 @@ def news(
             start=start,
             end=end,
             story=story,
+            q=q,
         )
-    if after or story or product != "any" or start or end:
+    if q.strip() or after or story or product != "any" or start or end:
         raise HTTPException(422, "Укажите размер страницы")
     s = snapshots.read("news", "sources", news_bytes=True)
     rows = (

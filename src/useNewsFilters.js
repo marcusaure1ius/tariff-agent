@@ -7,6 +7,7 @@ export const adjacentEvents = {
   promo: "Акции",
 };
 const defaults = {
+  q: "",
   topic: "main",
   product: "any",
   banks: [],
@@ -57,6 +58,6 @@ export function useNewsFilters(news, today) {
   }, [news, topic, product, banks, dates]);
   const update = (patch) => set((old) => ({ ...old, ...patch }));
   const reset = () => set(defaults);
-  const showAll = () => set({ ...defaults, topic: "all" });
+  const showAll = () => set((old) => ({ ...defaults, topic: "all", q: old.q }));
   return { items, showAll, controls: { ...filters, dates, update, reset } };
 }

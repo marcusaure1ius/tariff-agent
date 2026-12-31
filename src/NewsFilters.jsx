@@ -3,7 +3,7 @@ import React, { useMemo, useState } from "react";
 import { Calendar } from "@alfalab/core-components-calendar";
 import { useIsDesktop } from "@alfalab/core-components-mq";
 import { UniversalDateInput } from "@alfalab/core-components-universal-date-input";
-import { RotateCcw } from "lucide-react";
+import { RotateCcw, Search, X } from "lucide-react";
 import { Logo, Select, useApp } from "./ui";
 
 const periods = [
@@ -28,7 +28,82 @@ function bankSelection({ selectedMultiple }) {
   );
 }
 
+function SearchArchive({ q, update, reset, active }) {
+  const [text, setText] = useState(q);
+  const field = React.useRef(null);
+  function clear() {
+    setText("");
+    update({ q: "" });
+    field.current?.focus();
+  }
+  return (
+    <>
+      <button
+        className="newsReset"
+        onClick={() => {
+          setText("");
+          reset();
+        }}
+        disabled={!active && !q && !text}
+      >
+        <RotateCcw size={15} aria-hidden /> Сбросить
+      </button>
+      <form
+        className="newsSearch"
+        role="search"
+        aria-label="Архив Market Watch"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const phrase = text.trim();
+          setText(phrase);
+          update({ q: phrase });
+        }}
+      >
+        <div>
+          <Search size={18} aria-hidden />
+          <input
+            ref={field}
+            aria-label="Поиск в архиве Market Watch"
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            maxLength={160}
+            spellCheck={false}
+            placeholder="Заголовок, описание или источник"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && (q || text)) {
+                e.preventDefault();
+                clear();
+              }
+            }}
+          />
+          {!!(text || q) && (
+            <button
+              type="button"
+              aria-label="Очистить поиск по архиву"
+              onClick={clear}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          )}
+        </div>
+        <button
+          className="searchNewsSubmit"
+          type="submit"
+          disabled={!text.trim() && !q}
+        >
+          Найти
+        </button>
+      </form>
+    </>
+  );
+}
+
 export function NewsFilters({
+  q = "",
   topic,
   product,
   banks,
@@ -167,9 +242,7 @@ export function NewsFilters({
           </button>
         ))}
       </div>
-      <button className="newsReset" onClick={reset} disabled={!active}>
-        <RotateCcw size={15} aria-hidden /> Сбросить
-      </button>
+      <SearchArchive q={q} update={update} reset={reset} active={active} />
     </div>
   );
 }

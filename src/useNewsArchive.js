@@ -12,6 +12,7 @@ function archiveQuery(controls, story) {
     return q.toString();
   }
   q.set("topic", topic);
+  if (controls.q) q.set("q", controls.q);
   if (product !== "any") q.set("product", product);
   if (banks.length) q.set("bank", banks.join(","));
   if (dates.dateFrom) q.set("start", calendarDay.format(dates.dateFrom));
@@ -37,6 +38,8 @@ export function useNewsArchive(enabled, controls, story, revision) {
     api("news?" + key + suffix, null, active.signal)
       .then((data) => {
         if (active.signal.aborted) return;
+        if (new URLSearchParams(key).has("q") && !data.search)
+          throw Error("Эта версия сервера ещё не поддерживает поиск в архиве.");
         setPage((before) => {
           if (data.reset)
             return { ...before, loading: false, refresh: true, more: null };

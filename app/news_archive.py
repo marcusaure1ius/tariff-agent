@@ -1,6 +1,8 @@
 """Market Watch read model. The start page and feed share the same evidence."""
 
-from collections import deque
+import re
+import unicodedata
+from collections import Counter, deque
 from datetime import timedelta
 from hashlib import sha256
 from heapq import nlargest
@@ -142,28 +144,51 @@ def token(n):
     return sha256(str(n.get("id") or n["url"]).encode()).hexdigest()
 
 
-def matches(n, topic, banks, product, start, end):
+def normalize(text):
+    """Literal phrase, written in different case, spacing or dash styles."""
+    if not isinstance(text, str):
+        return ""
+    folded = unicodedata.normalize("NFKC", text).casefold().replace("ё", "е")
+    return " ".join(re.sub(r'[«»“”„"‐‑‒–—−-]+', " ", folded).split())
+
+
+def search_field(row, phrase):
+    return next(
+        (
+            key
+            for key in ("title", "summary", "meaning", "source")
+            if phrase in normalize(row.get(key))
+        ),
+        None,
+    )
+
+
+def excluded(n, topic, banks, product, start, end):
+    """Report the first excluding filter. Counts are disjoint even with many filters."""
+    if banks and n.get("bank") not in banks:
+        return "bank"
+    if product not in ("", "any") and product not in (n.get("directions") or []):
+        return "product"
     if topic in EVENTS:
         if n.get("event") != topic:
-            return False
+            return "topic"
     elif topic == "main":
         if n.get("topic") not in SIGNAL_TOPICS:
-            return False
+            return "topic"
     elif topic not in ("", "all") and topic != n.get("topic"):
-        return False
-    if product not in ("", "any") and product not in (n.get("directions") or []):
-        return False
-    if banks and n.get("bank") not in banks:
-        return False
+        return "topic"
     if not start and not end:
-        return True
+        return None
     published = publications.wall_time(n.get("date"))
-    return bool(
-        not n.get("undated")
-        and published
-        and (not start or start <= published.date())
-        and (not end or published.date() <= end)
-    )
+    if n.get("undated") or not published:
+        return "undated"
+    if (start and published.date() < start) or (end and published.date() > end):
+        return "period"
+    return None
+
+
+def matches(n, topic, banks, product, start, end):
+    return not excluded(n, topic, banks, product, start, end)
 
 
 def select(
@@ -178,7 +203,11 @@ def select(
     story="",
     after="",
     context=None,
+    q="",
 ):
+    phrase = normalize(q)
+    searching = bool(q.strip())
+    reasons = Counter()
     banks = {b for b in bank.split(",") if b}
     items = []
     found = 0
@@ -196,7 +225,14 @@ def select(
     def matching():
         nonlocal found, waiting, remaining
         for n in rows:
-            if not matches(n, topic, banks, product, start, end):
+            if searching:
+                field = search_field(n, phrase) if phrase else None
+                if not field:
+                    continue
+            reason = excluded(n, topic, banks, product, start, end)
+            if reason:
+                if searching:
+                    reasons[reason] += 1
                 continue
             found += 1
             if waiting:
@@ -204,7 +240,7 @@ def select(
                 continue
             remaining += 1
             if len(items) < size:
-                items.append(n)
+                items.append(dict(n, matchedField=field) if searching else n)
             yield n
 
     extra = {}
@@ -212,6 +248,10 @@ def select(
         extra["highlights"] = briefing.top_stories(context, matching())
     else:
         deque(matching(), maxlen=0)
+    if searching:
+        extra["search"] = dict(
+            beforeFilters=found + sum(reasons.values()), excluded=dict(reasons)
+        )
     return dict(
         items=items,
         total=found,

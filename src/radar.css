@@ -1358,3 +1358,126 @@ details[id^="source-"] {
     display: none;
   }
 }
+
+.newsSearch {
+  grid-column: 1/-1;
+  flex-direction: row;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  gap: 10px;
+}
+.newsSearch > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px 4px;
+  color: var(--muted);
+  background: var(--hover, #f4f5f7);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.newsSearch > div:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 1px;
+}
+.newsSearch > div > svg {
+  flex: none;
+}
+.newsSearch input {
+  display: block;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  font-size: 15px;
+  flex: 1;
+  min-width: 0;
+  padding: 11px 0;
+  outline: none;
+}
+.newsSearch input:focus-visible {
+  outline: none;
+}
+.newsSearch > div > button {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 7px;
+}
+.newsSearch button:enabled:hover {
+  box-shadow: inset 0 0 0 2px var(--action);
+}
+.searchNewsSubmit {
+  font: inherit;
+  transition: none;
+  text-align: center;
+  padding: 10px 20px;
+  font-size: 15px;
+  background: var(--ink);
+  border-radius: 10px;
+  color: white;
+  font-weight: 500;
+}
+.searchNewsSubmit:disabled {
+  background: #e9ecf1;
+  color: #545e6b;
+}
+.newsMatchSummary {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-radius: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  background: #f4f6fa;
+}
+.newsMatchSummary p,
+.newsMatchSummary ul {
+  margin: 0;
+  padding: 0;
+}
+.newsMatchSummary ul {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 18px;
+  row-gap: 6px;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+.newsMatchSummary small,
+.newsMatchField {
+  font-size: 13px;
+  color: #505d6e;
+  line-height: 1.4;
+}
+.newsMatchSummary button {
+  min-height: 28px;
+}
+.newsMatchField {
+  display: block;
+  margin-top: 8px;
+}
+@media (max-width: 530px) {
+  .newsSearch {
+    gap: 6px;
+  }
+  .newsSearch > div {
+    gap: 4px;
+    padding-inline: 8px 0;
+  }
+  .newsSearch > div > svg {
+    display: none;
+  }
+  .newsSearch input {
+    font-size: 16px;
+  }
+  .searchNewsSubmit {
+    padding-inline: 12px;
+  }
+}

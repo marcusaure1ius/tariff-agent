@@ -188,6 +188,58 @@ function NewsDate({ item }) {
   );
 }
 
+const reasons = {
+  bank: "Банк",
+  product: "Направление",
+  topic: "Тематика",
+  undated: "Нет даты публикации",
+  period: "Вне периода",
+};
+const matchesBy = {
+  title: "в заголовке",
+  summary: "в описании",
+  meaning: "в пояснении",
+  source: "в названии источника",
+};
+
+function SearchSummary({ phrase, search, showAll }) {
+  if (!search || !phrase) return null;
+  const counts = Object.entries(reasons).filter(
+    ([key]) => search.excluded?.[key] > 0,
+  );
+  return (
+    <div className="newsMatchSummary" role="status">
+      <strong>
+        «{phrase}» · во всей ленте {search.beforeFilters}
+      </strong>
+      {!!counts.length && (
+        <>
+          <p>Что скрыли фильтры</p>
+          <ul>
+            {counts.map(([key, title]) => (
+              <li key={key}>
+                {title} · {search.excluded[key]}
+              </li>
+            ))}
+          </ul>
+          {counts.length > 1 && (
+            <small>Для каждой публикации указана первая причина.</small>
+          )}
+          <button className="link" onClick={showAll}>
+            Показать все совпадения
+          </button>
+        </>
+      )}
+      {!search.beforeFilters && (
+        <p>
+          В сохранённых публикациях такой фразы нет. Попробуйте часть заголовка
+          или проверьте, когда обновлялся источник.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function News({ compact = false }) {
   const { db, data, go } = useApp();
   const {
@@ -199,7 +251,7 @@ export function News({ compact = false }) {
     !compact && new URLSearchParams(location.hash.split("?")[1]).get("story");
   const total = data.newsCount ?? data.news.length;
   const archive = useNewsArchive(
-    !compact && total > data.news.length,
+    !compact && (total > data.news.length || !!controls.q),
     controls,
     story,
     [total, data.news[0]?.id, db.job?.finished].join("/"),
@@ -217,6 +269,7 @@ export function News({ compact = false }) {
         (n) => n.kind !== "found" && ids.has(n.id),
       );
   const filtered = !!(
+    controls.q ||
     controls.banks.length ||
     controls.dates.dateFrom ||
     controls.topic !== "main" ||
@@ -248,10 +301,17 @@ export function News({ compact = false }) {
             <span className="newsCount" role="status">
               {archive?.loading && !items.length
                 ? "Загружаем…"
-                : "Найдено " + found}
+                : (controls.q ? "По фильтрам · " : "Найдено ") + found}
             </span>
           )}
         </div>
+        {!story && !archive?.error && (
+          <SearchSummary
+            phrase={controls.q}
+            search={archive?.search}
+            showAll={showAll}
+          />
+        )}
         {archive?.refresh && (
           <div className="archiveControl">
             <span>Лента изменилась</span>
@@ -261,7 +321,7 @@ export function News({ compact = false }) {
           </div>
         )}
         {story && empty && <Empty>Публикация больше недоступна в ленте.</Empty>}
-        {!story && empty && (
+        {!story && !controls.q && empty && (
           <Empty>
             {!compact && data.news.length
               ? "По выбранным фильтрам новостей нет."
@@ -302,6 +362,14 @@ export function News({ compact = false }) {
               <External href={n.url}>{n.title}</External>
             ) : (
               <b>{n.title}</b>
+            )}
+            {!compact && controls.q && matchesBy[n.matchedField] && (
+              <small className="newsMatchField">
+                Совпадение {matchesBy[n.matchedField]}
+                {n.matchedField === "meaning" && n.meaning
+                  ? " · " + n.meaning
+                  : ""}
+              </small>
             )}
             {!compact && n.rssEdit && (
               <details className="method storyReason storyEdit">

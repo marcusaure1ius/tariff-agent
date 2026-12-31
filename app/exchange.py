@@ -70,6 +70,12 @@ class EventQuery(Period):
 
 
 class FeedQuery(Period):
+    q: str = Field(
+        default="",
+        max_length=160,
+        description="Фраза в заголовке, описании, пояснении или названии источника Market Watch.",
+        exclude_if=lambda value: not value,
+    )
     topic: Literal["main", "all", "tariff", "product", "market"] = "main"
     product: Product = ""
 
@@ -391,20 +397,19 @@ def changes(q: EventQuery) -> Changes:
 
 
 def articles(q, state):
+    phrase = news_archive.normalize(q.q)
+    if q.q.strip() and not phrase:
+        return
     for r in news_archive.reviewed(
-        state.get("news", []), sources.registry(state), skip_duplicates=False
+        state.get("news", []), sources.registry(state), skip_duplicates=bool(phrase)
     ):
-        if q.topic == "main" and r.get("topic") not in ("market", "product", "tariff"):
+        if phrase and not news_archive.search_field(r, phrase):
             continue
-        if q.topic not in ("main", "all") and q.topic != r.get("topic"):
-            continue
-        if q.product and q.product not in r.get("directions", []):
-            continue
-        if q.bank and r.get("bank") != q.bank:
+        if not news_archive.matches(
+            r, q.topic, {q.bank} if q.bank else set(), q.product, q.start, q.end
+        ):
             continue
         publication = None if r.get("undated") else r.get("date")
-        if not q.contains((publication or "")[:10]):
-            continue
         url = public(r.get("url") or "")
         if not url:
             continue

@@ -1016,6 +1016,29 @@ try {
         .filter({ hasText: "Архивное сообщение № 134" })
         .waitFor();
       assert.equal(await selectedStories.count(), 1);
+      const search = page.getByRole("textbox", {
+        name: "Поиск в архиве Market Watch",
+      });
+      await search.fill("Архивное сообщение № 125");
+      await search.press("Enter");
+      const summary = page.locator(".newsMatchSummary");
+      await summary.getByText("Направление · 1", { exact: true }).waitFor();
+      assert.equal(await selectedStories.count(), 0);
+      await summary
+        .getByRole("button", { name: "Показать все совпадения" })
+        .click();
+      await selectedStories
+        .filter({ hasText: "Архивное сообщение № 125" })
+        .waitFor();
+      assert.equal(await search.inputValue(), "Архивное сообщение № 125");
+      assert.equal(await selectedStories.count(), 1);
+      await search.fill("  изменения в ТАРИФАХ ");
+      await search.press("Enter");
+      await article.getByText("Совпадение в заголовке").waitFor();
+      await page
+        .getByRole("button", { name: "Очистить поиск по архиву" })
+        .click();
+      await selectedStories.nth(39).waitFor();
       await page.evaluate(() => {
         location.hash = "news?story=QA-archive-125";
       });
