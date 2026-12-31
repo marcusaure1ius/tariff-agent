@@ -60,5 +60,57 @@ await offlineFixture(
     assert.equal(await button("seen").count(), 0);
     assert.equal(await mode("seen").locator(".rsDiscovery").count(), 0);
     assert.match(await mode("seen").innerText(), /Уже знакомая/);
+    for (const name of ["quote-brief", "quote-report", "quote-table"]) {
+      const box = mode(name);
+      const qFilter = box.getByRole("button", {
+        name: "Только изменения расчёта",
+      });
+      await qFilter.waitFor();
+      const deltas = box.locator(".rsQuoteMovement");
+      assert.equal(await deltas.count(), name === "quote-table" ? 3 : 1);
+      await qFilter.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await qFilter.getAttribute("aria-pressed"), "true");
+      assert.equal(await deltas.count(), 3);
+      const text = (await box.innerText())
+        .replaceAll("\u00a0", " ")
+        .replace(/\s+/gu, " ");
+      for (const needle of [
+        "10,5 % → 11 %",
+        "1 064,05 ₽ → 1 115,25 ₽",
+        "Место 2 → 1",
+        "Впервые в сравнении задания",
+        "7 % – 8,05 %",
+        "1 240 CNY",
+        "0 ₽ → 785 621 203 900,15 ₽",
+      ])
+        assert.ok(text.includes(needle), needle + " in " + text);
+      assert.doesNotMatch(
+        text,
+        /Без изменений|С сайта|Уже знакомая|Изменения в тарифах/,
+      );
+      assert.equal(await box.locator("a[href*='/term/']").count(), 3);
+      if (process.env.PREVIEW && name === "quote-report")
+        await box.screenshot({
+          path: ".local/reports/quotes-" + width + ".png",
+        });
+      await fits();
+      await button(name).click();
+      assert.equal(await deltas.count(), 0);
+      assert.equal(await qFilter.getAttribute("aria-pressed"), "false");
+      assert.equal(await button(name).getAttribute("aria-pressed"), "true");
+      await button(name).click();
+      assert.equal(await deltas.count(), name === "quote-table" ? 3 : 1);
+      await fits();
+    }
+    const bulk = mode("quote-bulk");
+    await bulk.getByText(/Нет подтверждённого расчёта · Сбер/).waitFor();
+    await bulk
+      .getByRole("button", { name: "Только изменения расчёта" })
+      .click();
+    assert.equal(await bulk.locator(".rsQuoteMovement").count(), 20);
+    await bulk.getByText("Вариант 20", { exact: true }).waitFor();
+    assert.equal(await bulk.locator("a[href*='/term/']").count(), 20);
+    await fits();
   },
 );

@@ -60,6 +60,80 @@ const mock = (old = false) => ({
 window.fetch = async (url) => {
   if (!url.startsWith("/api/research/")) throw Error("Unexpected call");
   const result = mock(url.endsWith("seen"));
+  result.id = url.split("/").pop();
+  if (result.id.startsWith("quote")) {
+    const item = {
+      bank: "sber",
+      title: "Овернайт для бизнеса",
+      kind: "quote",
+      comparable: true,
+      text: "Условия зависят от суммы и даты размещения.",
+      url: "https://example.invalid/term/1",
+      date: "2026-12-30",
+      quoteChange: {
+        currency: "RUB",
+        fields: ["income", "rate", "rank"],
+        before: { income: "1064.05", rate: "10.5", rank: 2 },
+        after: { income: "1115.25", rate: "11.000", rank: 1 },
+      },
+    };
+    const opposite = {
+      ...item,
+      title: "Новый вариант",
+      url: "https://example.invalid/term/2",
+      quoteChange: {
+        currency: "CNY",
+        fields: ["offer"],
+        before: null,
+        after: { rate: null, low: "7", high: "8.05", income: "1240" },
+      },
+    };
+    const deposit = {
+      ...item,
+      title: "Резерв для налогов",
+      url: "https://example.invalid/term/3",
+      quoteChange: {
+        fields: ["reserve"],
+        currency: "RUB",
+        before: { reserve: "0.00" },
+        after: { reserve: "785621203900.15" },
+      },
+    };
+    const estimate = {
+      ...item,
+      comparable: false,
+      kind: "estimate",
+      title: "С сайта",
+      url: "https://example.invalid/term/4",
+    };
+    const unchanged = { ...item, quoteChange: null, title: "Без изменений" };
+    result.outputs.unshift({
+      tool: "placement",
+      quoteChanges: 3,
+      count: 5,
+      items: [item, opposite, deposit, estimate, unchanged],
+    });
+    if (result.id === "quote-bulk") {
+      const entries = Array.from({ length: 20 }, (_, j) => ({
+        ...item,
+        title: "Вариант " + (j + 1),
+        url: "https://example.invalid/term/" + (j + 1),
+      }));
+      result.outputs[0] = {
+        tool: "placement",
+        items: entries.slice(0, 12),
+        count: 20,
+        quoteChanges: 20,
+        quoteMore: entries.slice(12),
+        unconfirmedBanks: ["sber"],
+      };
+    }
+    result.report.title = "Сопоставимые условия для сценария";
+    result.report.highlights = [
+      { step: 1, item: 0 },
+      { step: 1, item: 4 },
+    ];
+  }
   if (url.endsWith("many")) {
     const list = result.outputs[0];
     list.items = Array.from({ length: 12 }, (_, j) =>
@@ -89,6 +163,29 @@ function Example() {
               run={{
                 status: "done",
                 studies: [{ study: mode, product: "rko", status: "done" }],
+              }}
+            />
+          </article>
+        ))}
+        {["brief", "report", "table", "bulk"].map((kind) => (
+          <article
+            className="taskSurface"
+            key={kind}
+            data-mode={"quote-" + kind}
+          >
+            <h2>Результат задания</h2>
+            <Delivered
+              team={null}
+              format={kind === "bulk" ? "report" : kind}
+              run={{
+                status: "done",
+                studies: [
+                  {
+                    study: "quote-" + kind,
+                    product: "overnight",
+                    status: "done",
+                  },
+                ],
               }}
             />
           </article>

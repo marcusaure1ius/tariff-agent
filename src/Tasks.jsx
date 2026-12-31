@@ -40,6 +40,7 @@ import {
   isNewPublication,
   PublicationMarker,
 } from "./Research";
+import { QuoteMovement, isQuoteChange } from "./QuoteMovement";
 import "./tasks.css";
 
 const states = {
@@ -95,7 +96,7 @@ function Status({ value }) {
 }
 
 export function Delivered({ run, format, team }) {
-  const [onlyNews, filterNews] = useState({});
+  const [filters, setFilters] = useState({});
   const [data, read] = useState([]);
   const [error, fail] = useState("");
   const { bankName } = useApp();
@@ -127,15 +128,34 @@ export function Delivered({ run, format, team }) {
         </p>
       )}
       {run.studies.map((s, i) => {
-        const r = data[i];
-        const all = r?.outputs.flatMap((x) => x.items) || [];
+        const r = data[i]?.id === s.study ? data[i] : null;
+        const placement = r?.outputs.find((x) => x.tool === "placement");
+        const all =
+          r?.outputs.flatMap((x) =>
+            x.tool === "placement"
+              ? x.items.concat(x.quoteMore || [])
+              : x.items,
+          ) || [];
         const fresh = all.filter(isNewPublication);
         const total = Math.max(
           fresh.length,
           r?.outputs.find((o) => o.tool === "news")?.newPublications || 0,
         );
-        const filtered = !!fresh.length && !!onlyNews[s.study];
-        const matches = filtered ? fresh : all;
+        const changes = all.filter(isQuoteChange);
+        const quoteTotal = Math.max(
+          changes.length,
+          placement?.quoteChanges || 0,
+        );
+        const selection = filters[s.study];
+        const news = !!fresh.length && selection === "news";
+        const quotes = !!changes.length && selection === "quotes";
+        const filtered = news || quotes;
+        const matches = news ? fresh : quotes ? changes : all;
+        const toggle = (type) =>
+          setFilters((before) => ({
+            ...before,
+            [s.study]: before[s.study] === type ? null : type,
+          }));
         return (
           <section key={s.study}>
             <div className="taskHeading">
@@ -148,19 +168,22 @@ export function Delivered({ run, format, team }) {
             {r?.report ? (
               <>
                 <p>{r.report.title}</p>
+                {!!placement?.unconfirmedBanks?.length && (
+                  <p className="rsNote">
+                    Нет подтверждённого расчёта ·{" "}
+                    {placement.unconfirmedBanks
+                      .map((bank) => bankName(bank))
+                      .join(", ")}
+                  </p>
+                )}
                 {!!fresh.length && (
                   <div className="taskNews">
                     <button
                       type="button"
-                      aria-pressed={filtered}
-                      onClick={() =>
-                        filterNews((prev) => ({
-                          ...prev,
-                          [s.study]: !filtered,
-                        }))
-                      }
+                      aria-pressed={news}
+                      onClick={() => toggle("news")}
                     >
-                      {filtered ? (
+                      {news ? (
                         <Check size={16} aria-hidden />
                       ) : (
                         <ListFilter size={16} aria-hidden />
@@ -168,13 +191,40 @@ export function Delivered({ run, format, team }) {
                       Только новые публикации
                     </button>
                     <span role="status">
-                      {filtered ? "Показаны новые" : "Новые в отчёте"} ·{" "}
+                      {news ? "Показаны новые" : "Новые в отчёте"} ·{" "}
                       {fresh.length}
                       {total > fresh.length ? " из " + total : ""}
                     </span>
                     <small>
                       Агент впервые нашёл эти материалы или их обновления при
                       этой проверке. Источник мог опубликовать их раньше.
+                    </small>
+                  </div>
+                )}
+                {!!changes.length && (
+                  <div className="taskNews taskQuotes">
+                    <button
+                      type="button"
+                      aria-pressed={quotes}
+                      onClick={() => toggle("quotes")}
+                    >
+                      {quotes ? (
+                        <Check size={16} aria-hidden />
+                      ) : (
+                        <ListFilter size={16} aria-hidden />
+                      )}
+                      Только изменения расчёта
+                    </button>
+                    <span role="status">
+                      Предложений с изменениями · {quoteTotal}
+                      {quoteTotal > changes.length
+                        ? " · в отчёте " + changes.length
+                        : ""}
+                    </span>
+                    <small>
+                      Сравниваем с прошлым подтверждённым расчётом задания.
+                      Доход может меняться из-за дат размещения. Условия
+                      проверьте в документе банка.
                     </small>
                   </div>
                 )}
@@ -217,6 +267,7 @@ export function Delivered({ run, format, team }) {
                               )}
                             </td>
                             <td>
+                              <QuoteMovement item={x} />
                               {x.text}
                               {x.rank && <b> · Место {x.rank}</b>}
                               {x.kind === "site" && (
@@ -256,6 +307,7 @@ export function Delivered({ run, format, team }) {
                           x.title
                         )}{" "}
                         · {x.text} <SiteCompare item={x} />
+                        <QuoteMovement item={x} />
                       </p>
                     );
                   })}

@@ -1,3 +1,4 @@
+import { QuoteMovement } from "./QuoteMovement";
 import { PortfolioReport } from "./CostDetail";
 import { useDirectory } from "./ComparisonGroups";
 import { PortfolioInput } from "./PortfolioFields";
@@ -510,6 +511,7 @@ export function Evidence({ item: x, readOnly = false }) {
           {x.filename || x.url.split("/").at(-1).split("?")[0]}
         </p>
       )}
+      <QuoteMovement item={x} />
       <p>{x.text}</p>
       {x.kind === "site" && (
         <>
@@ -651,18 +653,36 @@ function Timeline({ row }) {
                 ))}
               </details>
             )}
+            {!!data.quoteMore?.length && (
+              <details>
+                <summary>
+                  Остальные изменения расчёта · {data.quoteMore.length}
+                </summary>
+                {data.quoteMore.map((item, j) => (
+                  <Evidence key={j} item={item} />
+                ))}
+              </details>
+            )}
+            {!!data.unconfirmedBanks?.length && (
+              <p>
+                Нет подтверждённого расчёта ·{" "}
+                {data.unconfirmedBanks.map((bank) => bankName(bank)).join(", ")}
+              </p>
+            )}
             {!!data.missingBanks?.length && (
               <p>
                 Нет сопоставимых комиссий ·{" "}
                 {data.missingBanks.map(bankName).join(", ")}
               </p>
             )}
-            {data.count > data.items.length && !data.feeMore?.length && (
-              <p>
-                Показаны первые {data.items.length} из {count(data.count)}. Для
-                более точной выборки укажите банк и продукт.
-              </p>
-            )}
+            {data.count > data.items.length &&
+              !data.feeMore?.length &&
+              !data.quoteMore?.length && (
+                <p>
+                  Показаны первые {data.items.length} из {count(data.count)}.
+                  Для более точной выборки укажите банк и продукт.
+                </p>
+              )}
             {!data.items.length && !data.unavailable && (
               <p>У подходящих условий пока нет источника.</p>
             )}
