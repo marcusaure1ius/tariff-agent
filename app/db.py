@@ -329,6 +329,21 @@ class Transaction:
 LOCK = Transaction()
 
 
+def active_publications(bank, urls):
+    """Read both active editions inside the same transaction as the check."""
+    local = LOCK._local
+    if not url() or not getattr(local, "depth", 0):
+        raise RuntimeError("Publication lookup requires an active transaction")
+    rows = local.conn.execute(
+        """SELECT d
+           FROM jsonb_array_elements((SELECT payload FROM radar WHERE collection='docs')) AS doc(d)
+           WHERE d->>'bank'=%s AND d->'active'='true'::jsonb
+             AND (d->>'url'=ANY(%s) OR d->>'source'=ANY(%s))""",
+        (bank, list(urls), list(urls)),
+    )
+    return [row[0] for row in rows]
+
+
 def edition_headers(bank, series):
     """Read just the fields needed for a fast positive match under the write lock."""
     local = LOCK._local

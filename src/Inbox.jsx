@@ -18,6 +18,7 @@ import { fileTarget } from "./Evidence";
 import { ChangeEvidence } from "./ChangeNotes";
 import "./inbox.css";
 import { normalizeSearch } from "./noticeSearch";
+import { AccountEdition, matchNotice } from "./AccountEdition";
 
 export function useInbox(db, route) {
   const [view, set] = useState(null),
@@ -184,7 +185,8 @@ function Notice({ entry: r }) {
             сборником.
           </small>
         )}
-        {r.kind === "document" && (
+        {r.edition && <AccountEdition edition={r.edition} />}
+        {r.kind === "document" && !r.edition && (
           <small>О новой цене сообщим после проверки условий.</small>
         )}
         {r.examples?.map((x) => (
@@ -259,15 +261,10 @@ export default function Inbox() {
     [search, ask] = useState("");
   const [count, limit] = useState(25);
   const words = normalizeSearch(search).split(/\s+/);
-  const rows = (view?.items || []).filter((r) => {
-    if (newOnly && r.readAt) return false;
-    const hay = normalizeSearch(
-      [r.title, r.body, r.owner, db.banks[r.bank]?.[0], r.scope, r.source]
-        .filter(Boolean)
-        .join(" "),
-    );
-    return words.every((x) => hay.includes(x));
-  });
+  const rows = (view?.items || [])
+    .filter((r) => !newOnly || !r.readAt)
+    .map((r) => matchNotice(r, db.banks[r.bank]?.[0], words))
+    .filter(Boolean);
   const selected = rows.filter((r) => type === "all" || type === r.kind);
   const visible = selected.slice(0, count);
   const fresh = visible.filter((x) => !x.readAt);

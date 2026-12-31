@@ -166,6 +166,113 @@
 .inboxContent p {
   max-width: 92ch;
 }
+.accountEdition {
+  font-size: 14px;
+  line-height: 1.45;
+  max-width: 790px;
+}
+.accountEdition summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.accountEdition summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-bottom: 1.5px solid;
+  border-right: 1.5px solid;
+  transform: translateY(-2px) rotate(45deg);
+}
+.accountEdition details[open] summary::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.accountEdition summary:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.accountEdition label,
+.editionLinks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.accountEdition label {
+  margin: 10px 0 0;
+  cursor: pointer;
+}
+.accountEdition input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--action);
+}
+.accountEdition p {
+  color: var(--muted);
+}
+.editionLinks {
+  margin-top: 6px;
+  column-gap: 20px;
+}
+.editionLinks a {
+  color: var(--action);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.accountEdition table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  margin: 16px 0;
+}
+.accountEdition caption {
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.accountEdition th,
+.accountEdition td {
+  background: none;
+  text-align: right;
+  padding: 7px 10px;
+  font-size: inherit;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--rule);
+  position: static;
+}
+.accountEdition thead th {
+  color: var(--muted);
+  background: #f5f7fa;
+}
+.accountEdition th:first-child {
+  width: 45%;
+  text-align: left;
+}
+.accountEdition .isDifferent td:last-child {
+  color: #174fa5;
+  background: #f0f5ff;
+}
+@media (max-width: 520px) {
+  .accountEdition table {
+    font-size: 13px;
+  }
+  .accountEdition th,
+  .accountEdition td {
+    padding: 7px 4px;
+  }
+  .accountEdition th:first-child {
+    width: 41%;
+  }
+}
 .inboxContent details summary {
   font-weight: 500;
   color: var(--action);

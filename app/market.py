@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from . import (
+    account_editions,
     db,
     extraction,
     feed,
@@ -121,6 +122,7 @@ def save_check(key, result):
         observations.update(
             result, previous, is_feed=key in feeds(s), tables=len(unique_tables)
         )
+        account_editions.collect(s, key, result)
         alerts = list(page_alerts.revisions(s, result))
         if alerts:
             if db.url() and "notifications" not in s:

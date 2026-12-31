@@ -569,6 +569,65 @@ def check_dashboard_reads():
     print("Bounded restart, tariff evidence, cutoff, full logs, archive and inbox OK")
 
 
+def check_edition_notice():
+    """The alert and its check must share a transaction, without loading every book."""
+    from datetime import datetime
+
+    from app import account_editions, inbox, market
+
+    store.initialize()
+    first, following = account_editions.PAIRS["psb"]
+    at = datetime(2027, 1, 11, 8, tzinfo=store.TZ).isoformat()
+    with store.LOCK:
+        state = store.load("docs")
+        state["docs"] = [
+            dict(id="old", bank="psb", url=first, active=True),
+            dict(id="prior", bank="psb", url=first, active=False),
+            dict(id="other-bank", bank="delo", url=first, active=True),
+            dict(
+                id="other-url",
+                bank="psb",
+                url="https://example.invalid/d.docx",
+                active=True,
+            ),
+            dict(id="new", bank="psb", source=following, url=following, active=True),
+        ]
+        store.commit(state)
+        assert {
+            r["id"] for r in database.active_publications("psb", (first, following))
+        } == {"old", "new"}
+    check = dict(
+        date=at,
+        captureId=uuid4().hex,
+        count=0,
+        failed=[following],
+        files=[],
+        logs=[],
+        attempts=[
+            dict(
+                url=following,
+                state="error",
+                kind="file",
+                at=at,
+                channel="tariffs",
+                reason="Недоступно",
+            )
+        ],
+    )
+    for _ in range(2):
+        market.save_check("psb", dict(check))
+    saved = store.load("notifications", "check_history", "docs")
+    assert len(saved["docs"]) == 5 and len(saved["check_history"]) == 1
+    (note,) = saved["notifications"]
+    assert saved["check_history"][0]["captureId"] == note["visit"] == check["captureId"]
+    (item,) = inbox.common()
+    assert (
+        item["kind"] == "document"
+        and item["partial"]
+        and "groups" not in item["edition"]
+    )
+
+
 def check(case=test_cycle):
     url = os.environ["TEST_DATABASE_URL"]
     params = conninfo_to_dict(url)
@@ -596,3 +655,4 @@ def check(case=test_cycle):
 if __name__ == "__main__":
     check()
     check(check_legacy_receipt)
+    check(check_edition_notice)

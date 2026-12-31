@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from pydantic import Field
 
 from . import (
+    account_editions,
     identity,
     market_watch,
     news_archive,
@@ -74,6 +75,19 @@ def public_changes(s):
         )
     yield from site_changes(s)["siteChanges"]
     for note in s.get("notifications", []):
+        if note.get("kind") == account_editions.KIND and (
+            view := account_editions.project(note)
+        ):
+            yield item(
+                "document",
+                note["id"],
+                moment(note["date"]),
+                view["title"],
+                view["body"],
+                bank=note["bank"],
+                partial=view["partial"],
+                edition=view["edition"],
+            )
         if note.get("kind") == "document.revised" and note.get("id"):
             yield item(
                 "document",
