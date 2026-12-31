@@ -23,6 +23,7 @@ from . import (
     news_archive,
     news_watch,
     observations,
+    placement_watch,
     placements,
     regions,
     sber_overnight,
@@ -103,6 +104,9 @@ class Read(BaseModel):
         default=None, exclude_if=lambda v: v is None
     )
     newsWatch: news_watch.Cursor | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
+    placementWatch: placement_watch.Cursor | None = Field(
         default=None, exclude_if=lambda x: x is None
     )
     market: bool = Field(default=False, strict=True)
@@ -1038,12 +1042,18 @@ def execute(request: Read):
         comparison = placements.comparison(
             data, placements.Comparison(scenario=scenario, banks=tuple(selected))
         )
+        cited = []
         for x in comparison["rows"]:
             o = x["offer"]
             if not o["proof"] or not public_url(o["proof"][0].get("url")):
                 continue
+            cited.append(x)
             proof = o["proof"][0]
-            usable = o["comparable"] and x["result"]["availableForPlacement"]
+            usable = (
+                o["comparable"]
+                and x["result"]["availableForPlacement"]
+                and x["result"].get("income") is not None
+            )
             reason = x["insight"]["summary"]
             items.append(
                 cite(
@@ -1105,7 +1115,7 @@ def execute(request: Read):
             PRODUCTS[category]
             + f". Сопоставимых банков · {comparison['compared']} из {len(selected)}."
         )
-        return result(
+        report = result(
             items,
             title,
             "Условия для расчёта не подтверждены.",
@@ -1114,6 +1124,11 @@ def execute(request: Read):
             scenario=scenario.model_dump(mode="json"),
             example=request.scenario is None,
         )
+        if request.placementWatch and request.scenario:
+            return placement_watch.scan(
+                report, cited, items, selected, request.placementWatch, category
+            )
+        return report
     if product not in ("", "rko"):
         return result(
             [],

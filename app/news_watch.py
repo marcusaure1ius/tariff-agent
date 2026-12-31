@@ -1,11 +1,10 @@
 """Assignment-only Market Watch cursor. Publication dates can precede discovery."""
 
-import json
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from . import market_watch, news_archive, rss_updates
+from . import market_watch, news_archive, rss_updates, watch_context
 from .fingerprints import digest
 
 # Bound the worker/agent payload. Don't silently rotate old material into new hits.
@@ -57,20 +56,9 @@ class Delta(BaseModel):
 
 def context(c, study, lease):
     """Only the current running assignment may supply a baseline, never the prompt."""
-    row = c.one(
-        """SELECT a.spec,a.baseline FROM assignment_steps s
-           JOIN research r ON r.id=s.study
-           JOIN assignment_runs h ON h.id=s.run
-           JOIN assignments a ON a.id=h.task AND a.version=h.version
-           WHERE s.study=? AND r.lease=? AND r.status='running' AND h.status='running'""",
-        (study, lease),
-    )
-    if not row:
-        return None
-    condition = json.loads(row["spec"]).get("condition") or {}
+    condition, baseline = watch_context.active(c, study, lease)
     if condition.get("kind") not in {"news", "changed"}:
         return None
-    baseline = json.loads(row["baseline"]) if row["baseline"] else {}
     return Cursor(bank=condition.get("bank"), known=baseline.get("newsSeen"))
 
 

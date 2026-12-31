@@ -293,7 +293,11 @@ def compact(step, tool, output, active, now):
         sources=len(
             {
                 i["url"]
-                for i in [*output["items"], *output.get("feeMore", ())]
+                for i in [
+                    *output["items"],
+                    *output.get("feeMore", ()),
+                    *output.get("quoteMore", ()),
+                ]
                 if i["url"]
             }
         ),
@@ -328,7 +332,12 @@ def report(outputs):
     for step, res in enumerate(outputs, 1):
         tool = res["tool"]
         rows = res["items"]
-        evidence.update(i["url"] for i in res.get("feeMore", ()) if i.get("url"))
+        evidence.update(
+            i["url"]
+            for k in ("feeMore", "quoteMore")
+            for i in res.get(k, ())
+            if i.get("url")
+        )
         taken = 0
         for i, x in enumerate(rows):
             if not x["url"] and tool != "mcp":

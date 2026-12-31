@@ -9,6 +9,7 @@ from . import (
     account_editions,
     fee_watch,
     news_watch,
+    placement_watch,
     sources,
     task_alerts,
 )
@@ -302,8 +303,31 @@ def content(condition, old, steps, news):
     # be compared against the last observed value for the same series.
     current = defaultdict(list)
     available = False
+    books = dict((old or {}).get("placementSeen", {}))
+    quote_updates = set()
+    quote_count = 0
+    quote_gap = False
     for step in steps:
         if condition.kind == "news" and step["tool"] != "news":
+            continue
+        if step["tool"] == "placement" and (
+            books or "placementBook" in step or step.get("placementIncomplete")
+        ):
+            reading = (
+                placement_watch.merge(step, books)
+                if not step.get("unavailable")
+                else None
+            )
+            if reading is None:
+                quote_gap = True
+                continue
+            product, quotes, size, changed = reading
+            if size:
+                books[product] = quotes
+                available = True
+                quote_count += size
+                quote_updates.update(changed)
+            quote_gap |= bool(step.get("gaps") or step["missingQuotes"] or not size)
             continue
         if step.get("unavailable"):
             continue
@@ -343,9 +367,18 @@ def content(condition, old, steps, news):
                 current[series].append(fingerprint)
             available = True
     if not available:
+        if quote_gap:
+            return (
+                old,
+                False,
+                "Не хватает подтверждённых предложений для сравнения. Прошлое наблюдение сохранено."
+                if old
+                else "Пока нет подтверждённых предложений для сравнения.",
+                True,
+            )
         return old, False, "Пока нет данных для проверки условия.", True
     keys = list(dict.fromkeys(values))
-    new = set(keys) - set(known)
+    new = (set(keys) - set(known)) | quote_updates
     series = (old or {}).get("current", {})
     for key, observed in current.items():
         new.update(set(observed) - set(series.get(key, [])))
@@ -355,6 +388,8 @@ def content(condition, old, steps, news):
         "current": dict(list(merged.items())[:600]),
     }
     site_gap = any(s.get("gaps") and s["tool"] == "sites" for s in steps)
+    if books:
+        stamp["placementSeen"] = books
     if site_counts:
         stamp["siteCounts"] = site_counts
     initial_news = 0
@@ -368,7 +403,23 @@ def content(condition, old, steps, news):
         return (
             stamp,
             False,
-            f"Первое наблюдение. Найдено материалов · {initial_news + sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
+            f"Первое наблюдение. Найдено материалов · {initial_news + quote_count + sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
+            quote_gap,
+        )
+    if quote_gap:
+        count = len(new) + site_new
+        lead = f"Новых или изменившихся материалов · {count}. " if count else ""
+        return (
+            stamp,
+            bool(count),
+            lead + "Проверены не все предложения по накоплениям.",
+            True,
+        )
+    if quote_count and "placementSeen" not in old and not new and not site_new:
+        return (
+            stamp,
+            False,
+            "Сохранена первая полная выборка сопоставимых предложений.",
             False,
         )
     if news is not None and "newsSeen" not in old and not site_new and not new:

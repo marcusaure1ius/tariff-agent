@@ -186,11 +186,16 @@ def reconcile():
         now = identity.now()
         observation = research.encode(stamp) if stamp is not None else None
         recorded = observation
-        if stamp and "newsSeen" in stamp:
+        if stamp and ("newsSeen" in stamp or "placementSeen" in stamp):
             # Keep the full cursor once. The individual additions are already
             # recorded in the immutable research output of each run.
             history = dict(stamp)
-            history["newsTotal"] = len(history.pop("newsSeen"))
+            if "newsSeen" in history:
+                history["newsTotal"] = len(history.pop("newsSeen"))
+            if "placementSeen" in history:
+                history["placementTotals"] = {
+                    k: len(v) for k, v in history.pop("placementSeen").items()
+                }
             recorded = research.encode(history)
         c.run(
             """UPDATE assignment_runs SET status=?,finished=?,message=?,alert=?,observation=? WHERE id=?""",

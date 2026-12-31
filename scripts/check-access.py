@@ -375,7 +375,92 @@ def check_accounts(pool):
     # edition monitor as well when checking the two workers against one slot.
     paused = assignments.update(assignments.Control(id=key, version=1, action="pause"))
     assert paused["status"] == "paused"
+    check_quote_pool()
     check_late_news()
+
+
+def check_quote_pool():
+    """A result outside the visible twelve still belongs to the watched group."""
+    from unittest.mock import patch
+
+    from app import assignments, inbox, placements, research, sources, task_runner
+    from app.task_spec import Task
+
+    banks = list(sources.BANKS)
+    assert len(banks) == 20
+    task = Task(
+        title="Сравнение условий",
+        goal="Какие предложения изменились?",
+        products=["deposit"],
+        sources=["placement"],
+        banks=banks,
+        steps=1,
+        condition={"kind": "changed"},
+        when={"kind": "event", "interval": 60},
+    )
+    key = assignments.update(assignments.Save(action="confirm", task=task, team="rko"))[
+        "id"
+    ]
+
+    def fixture(data, selection):
+        assert set(selection.banks) == set(banks)
+        return {
+            "compared": len(banks),
+            "rows": [
+                {
+                    "offer": {
+                        "bank": bank,
+                        "code": "demo-" + bank,
+                        "comparable": True,
+                        "title": "Условный депозит",
+                        "proof": [{"url": "https://example.org/" + bank}],
+                    },
+                    "result": {
+                        "availableForPlacement": True,
+                        "income": "10500.50",
+                        "returned": "2027-02-01",
+                        "rate": "11.5" if turn and bank == banks[-1] else "10.0",
+                    },
+                    "insight": {"summary": "Синтетический расчёт."},
+                }
+                for bank in banks
+            ],
+        }
+
+    for turn in range(3):
+        identity_db.initialize()
+        stamp = assignments.get(key)["next"]
+        with (
+            patch.object(identity, "now", return_value=stamp),
+            patch.object(placements, "comparison", fixture),
+            ThreadPoolExecutor(2) as workers,
+        ):
+            assert sum(workers.map(lambda _: task_runner.dispatch(), range(2))) == 1
+            assert sum(workers.map(lambda _: research.once(), range(2))) == 1
+            assert sum(workers.map(lambda _: task_runner.reconcile(), range(2))) == 1
+            run = assignments.get(key)["history"][0]
+            assert run["status"] == "done" and run["alert"] == (turn == 1)
+            [reading] = research.details(run["studies"][0]["study"])["outputs"]
+            assert (
+                reading["monitoredQuotes"] == 20
+                and "placementBook" not in reading
+                and len(reading["items"]) == 12
+            )
+            if turn == 1:
+                change = reading["items"][0]
+                assert change["bank"] == banks[-1] and change["quoteChange"][
+                    "fields"
+                ] == ["rate"]
+            assert sum(r.get("task") == key for r in inbox.view()["items"]) == int(
+                turn >= 1
+            )
+    assert (
+        assignments.update(assignments.Control(id=key, version=1, action="pause"))[
+            "status"
+        ]
+        == "paused"
+    )
+    print("PostgreSQL: 20 banks, 12 visible, 3 cycles, one alert for bank 20 OK")
 
 
 def check_late_news():

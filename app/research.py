@@ -15,6 +15,7 @@ from . import (
     model_gateway,
     model_settings,
     news_watch,
+    placement_watch,
     snapshots,
     sources,
     workspaces,
@@ -49,6 +50,7 @@ def outputs(c, key, *, monitor=False):
     for row in rows:
         if not monitor:
             row.pop("newsDelta", None)
+            row.pop("placementBook", None)
         if row["tool"] == "documents":
             for item in row["items"]:
                 if item.get("kind") == "fragment" and ",StopSel=" in item["text"]:
@@ -611,6 +613,13 @@ def once():
             if request.tool == "news":
                 with repo.connect() as c:
                     request.newsWatch = news_watch.context(c, key, lease)
+            elif (
+                request.tool == "placement" and request.scenario and not request.edition
+            ):
+                with repo.connect() as c:
+                    request.placementWatch = placement_watch.context(
+                        c, key, lease, request.scenario.product
+                    )
             result = read(request)
         complete(key, lease, req, result)
     except Exception as exc:
