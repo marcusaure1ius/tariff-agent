@@ -298,3 +298,54 @@ def book_index(bank):
             (bank,),
         )
         return {"docs": [r[0] for r in rows]}
+
+
+def document(doc_id, *, compare=False, file_only=False):
+    """Read a single edition and, on request, its predecessors in one snapshot.
+
+    The full set of extracted rows can exceed the web worker's memory limit.
+    Keep the archive in PostgreSQL. Bind the id as a value, not a JSON path.
+    Preserve duplicate predecessors so that book_changes can reject ambiguity.
+    """
+    if file_only and compare:
+        raise ValueError("A file lookup cannot compare editions")
+    if not doc_id or "\x00" in doc_id:
+        return None, []
+    if not db.url():
+        docs = read("docs")["docs"]
+        doc = next((d for d in docs if d["id"] == doc_id), None)
+        if not doc:
+            return None, []
+        if file_only:
+            return {"hash": doc["hash"], "kind": doc["kind"]}, []
+        return doc, (
+            [d for d in docs if d["id"] == doc.get("previous")] if compare else []
+        )
+    # Never return all rows of even the selected book when serving its PDF.
+    # MATERIALIZED also prevents repeated scans of the toasted JSONB value.
+    with db.connect() as connection, connection.cursor() as cursor:
+        set_json_loads(decode, cursor)
+        cursor.execute(
+            """
+            WITH selected AS MATERIALIZED (
+                SELECT jsonb_path_query_first(
+                    payload, 'strict $[*] ? (@.id == $wanted)',
+                    jsonb_build_object('wanted', %s::text)
+                ) AS doc FROM radar WHERE collection='docs'
+            )
+            SELECT
+                CASE WHEN %s THEN jsonb_build_object(
+                    'hash', doc->'hash', 'kind', doc->'kind'
+                ) ELSE doc END,
+                CASE WHEN %s AND doc->>'previous' <> '' THEN (
+                    SELECT jsonb_path_query_array(
+                        payload, 'strict $[*] ? (@.id == $wanted)',
+                        jsonb_build_object('wanted', doc->'previous')
+                    ) FROM radar WHERE collection='docs'
+                ) ELSE '[]'::jsonb END
+            FROM selected WHERE doc IS NOT NULL
+            """,
+            (doc_id, file_only, compare),
+        )
+        row = cursor.fetchone()
+        return (row[0], row[1]) if row else (None, [])

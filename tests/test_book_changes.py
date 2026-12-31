@@ -60,6 +60,37 @@ def books(monkeypatch, tmp_path):
     return [current, prior]
 
 
+def test_original_uses_only_file_metadata(books, monkeypatch):
+    new, prior = books
+    monkeypatch.setattr(main.snapshots, "read", lambda *_: {"docs": books})
+    assert main.snapshots.document(new["id"], file_only=True) == (
+        {"hash": new["hash"], "kind": "pdf"},
+        [],
+    )
+    with pytest.raises(ValueError):
+        main.snapshots.document(new["id"], file_only=True, compare=True)
+    with pytest.raises(main.HTTPException) as exc:
+        main.download("absent")
+    assert exc.value.status_code == 404
+    assert main.snapshots.document("\x00") == (None, [])
+    assert main.snapshots.document(prior["id"], compare=True) == (prior, [])
+    books.append(deepcopy(prior))
+    assert len(main.snapshots.document(new["id"], compare=True)[1]) == 2
+    assert main.find(new["id"], compare=True)["textChanges"] is None
+    lookup = main.snapshots.document
+    calls = []
+
+    def trace(edition, **kwargs):
+        calls.append((edition, kwargs))
+        return lookup(edition, **kwargs)
+
+    monkeypatch.setattr(main.snapshots, "document", trace)
+    assert main.download(new["id"]).path == store.ROOT / "files" / (
+        new["hash"] + ".pdf"
+    )
+    assert calls == [(new["id"], dict(file_only=True, compare=False))]
+
+
 def test_explicit_comparison_is_a_projection_of_one_snapshot(books, monkeypatch):
     new, old = books
     original = deepcopy(books)

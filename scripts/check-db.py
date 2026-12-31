@@ -425,6 +425,47 @@ def check_journal(url):
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(ident))
 
 
+def check_document_projection():
+    from app import snapshots
+
+    first = dict(id="prior", hash="e" * 64, kind="pdf", rows=[])
+    current = dict(
+        id='edition "№1" $[*]',
+        hash="f" * 64,
+        kind="pdf",
+        previous="prior",
+        rows=[dict(id="A", amount="123.40")],
+    )
+    unrelated = dict(id="other", rows=[dict(value="абвгд" * 50000)])
+    with store.LOCK:
+        data = store.load("docs")
+        previous = data.get("docs", [])
+        data["docs"] = [first, unrelated, current]
+        store.commit(data)
+    try:
+        assert snapshots.document("unknown") == (None, [])
+        assert snapshots.document(current["id"]) == (current, [])
+        assert snapshots.document(first["id"], compare=True) == (first, [])
+        assert snapshots.document(current["id"], compare=True) == (current, [first])
+        assert snapshots.document(current["id"], file_only=True) == (
+            dict(hash=current["hash"], kind="pdf"),
+            [],
+        )
+        with store.LOCK:
+            data = store.load("docs")
+            data["docs"].append(first)
+            store.commit(data)
+        assert snapshots.document(current["id"], compare=True) == (
+            current,
+            [first, first],
+        )
+    finally:
+        with store.LOCK:
+            data = store.load("docs")
+            data["docs"] = previous
+            store.commit(data)
+
+
 def check_portfolio_projection():
     from app import sber_limits, scenarios, snapshots, sources
 
@@ -933,6 +974,7 @@ def check():
     with tempfile.TemporaryDirectory() as temp:
         store.ROOT = Path(temp)
         db.initialize()
+        check_document_projection()
         check_portfolio_projection()
         check_price_history()
         check_page_history()

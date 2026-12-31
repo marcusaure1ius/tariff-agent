@@ -1045,19 +1045,18 @@ def upload(
         raise HTTPException(422, error_text(e))
 
 
-def find(doc_id, *, compare=False):
-    docs = snapshots.read("docs").get("docs", [])
-    doc = next((d for d in docs if d["id"] == doc_id), None)
+def find(doc_id, *, compare=False, file_only=False):
+    doc, previous = snapshots.document(doc_id, compare=compare, file_only=file_only)
     if not doc:
         raise HTTPException(404)
     if compare:
-        return dict(doc, textChanges=book_changes.preview(doc, docs))
+        return dict(doc, textChanges=book_changes.preview(doc, previous))
     return doc
 
 
 @app.get("/api/file/{doc_id}")
 def download(doc_id: str):
-    d = find(doc_id)
+    d = find(doc_id, file_only=True)
     return FileResponse(store.ROOT / "files" / (d["hash"] + "." + d["kind"]))
 
 

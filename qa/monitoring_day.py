@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -246,9 +247,22 @@ def report(s, day, manifests=None):
     )
 
 
+def verify_reader():
+    """Require the agent's actual read-only data mount and database connection."""
+    from app import db
+
+    if store.ROOT != Path("/data") or not os.statvfs("/data").f_flag & os.ST_RDONLY:
+        raise ValueError("Том данных должен быть подключён только для чтения")
+    with db.connect() as connection:
+        identity = connection.execute(
+            "SELECT current_database(),current_user,current_setting('transaction_read_only')"
+        ).fetchone()
+    if identity != ("radar_test", "radar_reader", "on"):
+        raise ValueError("Для отчёта подключите роль чтения тестовой базы")
+
+
 def runtime_snapshot(build, job_id):
-    """Read one completed test sweep in a temporary read-only processor."""
-    import os
+    """Read one completed test sweep in an isolated agent container."""
     import re
 
     from psycopg.conninfo import conninfo_to_dict
@@ -266,7 +280,8 @@ def runtime_snapshot(build, job_id):
         or not db.url()
         or conninfo_to_dict(db.url()).get("dbname") != "radar_test"
     ):
-        raise ValueError("Нужен процессор указанной тестовой сборки только для чтения")
+        raise ValueError("Нужен агент указанной тестовой сборки только для чтения")
+    verify_reader()
     state = store.load("jobs", "check_history", "sources")
     (job,) = [j for j in state["jobs"] if j["id"] == job_id and j["target"] == "all"]
     banks, wires = registry(state), feeds(state)

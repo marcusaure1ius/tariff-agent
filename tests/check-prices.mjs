@@ -773,8 +773,10 @@ try {
       await page
         .getByRole("button", { name: "Сравнить условия", exact: true })
         .click();
-      assert.equal((await response).status(), 200);
+      const result = await response;
+      assert.equal(result.status(), 200);
       await page.locator(".plResult").waitFor();
+      return result.json();
     };
     if (process.argv.includes("--ubrr-table")) {
       const grid = page
@@ -896,12 +898,47 @@ try {
     }
     const chooseDay = page.getByLabel("Дата размещения", { exact: true });
     await chooseDay.fill("2026-12-29");
-    await page
-      .getByRole("button", { name: "Сравнить условия", exact: true })
-      .click();
-    await night.first().waitFor();
+    const dec29 = await calculate();
+    const overnightGap = page
+      .locator(".plGaps button")
+      .filter({ hasText: "Т-Банк" });
+    const early = dec29.rows.filter((row) => row.offer.bank === "tbank");
+    if (early.length === 0) {
+      assert(
+        dec29.gaps.some(
+          (g) => g.bank === "tbank" && g.reason.includes("30.12.2026"),
+        ),
+      );
+      await overnightGap.waitFor({ state: "attached" });
+      assert.match(await overnightGap.textContent(), /30\.12\.2026/);
+      assert.equal(await night.count(), 0);
+    } else {
+      assert.equal(early.length, 3);
+      assert(
+        early.every(
+          (row) => row.offer.estimateFrom === "2026-12-29" && row.rank === null,
+        ),
+      );
+      await night.first().waitFor();
+      assert.equal(await night.count(), 3);
+    }
     await expectFit();
     if (notices) assert.equal(await page.locator(".plNotices").count(), 0);
+    await chooseDay.fill("2026-12-30");
+    const dec30 = await calculate();
+    const packages = dec30.rows.filter((row) => row.offer.bank === "tbank");
+    assert.equal(packages.length, 3);
+    assert(
+      packages.every(
+        (row) =>
+          row.offer.status === "undated" &&
+          !row.offer.comparable &&
+          row.rank === null,
+      ),
+    );
+    await night.first().waitFor();
+    assert.equal(await night.count(), 3);
+    assert.equal(await overnightGap.count(), 0);
     await night.filter({ hasText: "Премиум" }).click();
     await page.locator(".plResult").scrollIntoViewIfNeeded();
     await shot("overnight");
@@ -1016,10 +1053,23 @@ try {
   throw e;
 } finally {
   try {
-    await page.request.post(origin + "/api/logout", {
-      headers: { "X-Tariff": "local" },
-      maxRedirects: 0,
-    });
+    let closed = false;
+    for (const delay of [0, 2000, 6000, 10000]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      const result = await page.request
+        .post(origin + "/api/logout", {
+          headers: { "X-Tariff": "local" },
+          maxRedirects: 0,
+          timeout: 6000,
+        })
+        .catch(() => null);
+      if (!result || [502, 503, 504].includes(result.status())) continue;
+      assert.equal(result.status(), 200);
+      assert.equal((await result.json()).ok, true);
+      closed = true;
+      break;
+    }
+    assert(closed, "Не удалось завершить тестовую сессию");
   } finally {
     await browser.close();
   }

@@ -1,5 +1,8 @@
 import io
 import json
+import os
+import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -10,6 +13,189 @@ from qa import restore_test as recovery
 from qa import snapshot_test as snapshot
 
 COMMIT = "abc123" * 2
+
+
+@pytest.fixture
+def export_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(snapshot, "ROOT", tmp_path)
+    private = snapshot.PROJECT + "_private"
+    config = tmp_path / ".env.test"
+    config.write_text("TEST_DB_PASSWORD=discarded-synthetic-value\n")
+    config.chmod(0o600)
+    monkeypatch.setenv("TEST_DB_PASSWORD", "wrong-context")
+    network = {"NetworkID": "f" * 64, "IPAddress": "172.22.0.16"}
+    state = dict(
+        networks={private: network},
+        inspected=network["NetworkID"] + " true",
+        image="sha256:" + "e" * 64,
+        config=config,
+        calls=[],
+    )
+
+    def docker(*args, **options):
+        if args[0] == "compose":
+            state["calls"].append((args, options))
+            if state.get("fail"):
+                raise subprocess.CalledProcessError(1, "compose", stderr=b"private")
+            options["stdout"].write(b"PGDMP" + b"x" * 10000)
+        elif args[0] == "network":
+            assert args[-1] == private
+            return state["inspected"].encode()
+        elif args[0] == "image":
+            assert args[-1] == "pgvector/pgvector:pg17"
+            return ("sha256:" + "e" * 64).encode()
+        elif args[0] == "inspect":
+            assert args[-1] == "db-id"
+            if args[-2] == "{{.Image}}":
+                return state["image"].encode()
+            return json.dumps(state["networks"]).encode()
+        elif args[:4] == ("exec", "-i", "db-id", "pg_restore"):
+            assert os.read(options["stdin"].fileno(), 5) == b"PGDMP"
+            return b"TABLE DATA public radar \nTABLE DATA radar_access accounts "
+        elif args[:5] == ("exec", "-w", "/data", "files", "python"):
+            assert args[-1] == snapshot.ARCHIVE_FILES
+            with tarfile.open(fileobj=options["stdout"], mode="w") as archive:
+                file = tarfile.TarInfo("files/example.pdf")
+                file.size = 5
+                archive.addfile(file, io.BytesIO(b"%PDF-"))
+        else:
+            raise AssertionError(args)
+
+    monkeypatch.setattr(snapshot, "docker", docker)
+    return state
+
+
+def test_database_export_has_its_own_memory_and_no_volume(export_config):
+    state = export_config
+    snapshot.export_database("db-id", io.BytesIO())
+    ((args, opts),) = state["calls"]
+    assert args[-5:] == ("run", "--rm", "--no-deps", "-T", "snapshot-client")
+    assert args[args.index("--env-file") + 1] == str(state["config"])
+    assert "TEST_DB_PASSWORD" not in opts["env"]
+    assert opts["stderr"] == subprocess.PIPE
+    assert "discarded-synthetic-value" not in repr(state["calls"])
+    spec = json.loads(opts["input"])
+    assert set(spec["services"]) == {"snapshot-client"}
+    assert spec["networks"] == {
+        "private": {"name": snapshot.PROJECT + "_private", "external": True}
+    }
+    client = spec["services"]["snapshot-client"]
+    assert client["image"] == state["image"] and client["pull_policy"] == "never"
+    assert client["read_only"] and client["networks"] == ["private"]
+    assert client["cap_drop"] == ["ALL"] and client["logging"]["driver"] == "none"
+    assert not client.get("volumes") and not client.get("ports")
+    assert client["mem_limit"] == "256m" and client["cpus"] == 0.35
+    assert client["entrypoint"] == ["pg_dump"]
+    assert client["command"][-6:] == [
+        "172.22.0.16",
+        "-U",
+        "radar_test",
+        "-d",
+        "radar_test",
+        "-Fc",
+    ]
+    assert "default_transaction_read_only=on" in client["environment"]["PGOPTIONS"]
+    assert client["environment"]["PGPASSWORD"].startswith("${TEST_DB_PASSWORD:")
+
+
+@pytest.mark.parametrize(
+    "wrong", ["network", "outside", "ip", "changed", "image", "access", "link"]
+)
+def test_isolation_required_before_any_export(export_config, wrong):
+    state = export_config
+    if wrong == "network":
+        state["networks"]["edge"] = {}
+    if wrong == "outside":
+        state["inspected"] = "f" * 64 + " false"
+    if wrong == "changed":
+        state["inspected"] = "c" * 64 + " true"
+    if wrong == "ip":
+        next(iter(state["networks"].values()))["IPAddress"] = "203.0.113.70"
+    if wrong == "image":
+        state["image"] = "sha256:" + "a" * 64
+    if wrong == "access":
+        state["config"].chmod(0o640)
+    if wrong == "link":
+        state["config"].with_suffix(".linked").hardlink_to(state["config"])
+    with pytest.raises(RuntimeError):
+        snapshot.export_database("db-id", io.BytesIO())
+    assert not state["calls"]
+
+
+def test_export_rejects_invalid_header_and_hides_private_errors(
+    export_config, tmp_path, monkeypatch
+):
+    export_config["fail"] = True
+    with pytest.raises(RuntimeError, match="^Test database export failed$") as exc:
+        snapshot.export_database("db-id", io.BytesIO())
+    assert exc.value.__suppress_context__
+    monkeypatch.setattr(
+        snapshot, "export_database", lambda db, out: out.write(b"wrong")
+    )
+    with pytest.raises(ValueError, match="custom archive"):
+        snapshot.copy_files(tmp_path, "db-id", "files")
+    assert not (tmp_path / "files.tar").exists()
+
+
+def test_restore_checks_archive_from_first_byte(tmp_path, export_config):
+    snapshot.copy_files(tmp_path, "db-id", "files")
+    assert (tmp_path / "SHA256SUMS").read_text() == "".join(
+        f"{snapshot.checksum(tmp_path / name)}  {name}\n"
+        for name in ("test.dump", "files.tar")
+    )
+
+
+def test_heartbeat_replacement_excluded_only_at_document_root(tmp_path):
+    folder = tmp_path / "files"
+    folder.mkdir()
+    for name in (".worker.lock", ".heartbeat", ".pulse-qwvj56_1"):
+        (tmp_path / name).write_bytes(b"signal")
+    for name in (".heartbeat", ".pulse-qwvj56_1", "document with spaces.pdf"):
+        (folder / name).write_bytes(b"original")
+    (tmp_path / "-new").write_bytes(b"other")
+    content = subprocess.check_output(
+        [sys.executable, "-I", "-B", "-c", snapshot.ARCHIVE_FILES], cwd=tmp_path
+    )
+    with tarfile.open(fileobj=io.BytesIO(content)) as archive:
+        names = {str(Path(member.name)) for member in archive if member.isfile()}
+    assert names == {
+        "-new",
+        "files/.heartbeat",
+        "files/.pulse-qwvj56_1",
+        "files/document with spaces.pdf",
+    }
+
+
+@pytest.mark.parametrize(
+    "change", ["signal", "new", "replacement", "content", "delete"]
+)
+def test_file_changes_during_transfer_abort_archive(tmp_path, monkeypatch, change):
+    monkeypatch.chdir(tmp_path)
+    document = tmp_path / "file"
+    document.write_bytes(b"abc")
+
+    def transfer(*args, **kwargs):
+        assert kwargs["input"] == b"./file\x00" and kwargs["check"]
+        if change == "signal":
+            (tmp_path / ".pulse-12345678").write_text("ok")
+            (tmp_path / ".pulse-12345678").replace(tmp_path / ".heartbeat")
+            (tmp_path / ".worker.lock").touch()
+        elif change == "new":
+            (tmp_path / "added").touch()
+        elif change == "replacement":
+            (tmp_path / "x").write_bytes(b"abc")
+            (tmp_path / "x").replace(document)
+        elif change == "content":
+            document.write_bytes(b"modified")
+        else:
+            document.unlink()
+
+    monkeypatch.setattr(subprocess, "run", transfer)
+    if change == "signal":
+        exec(snapshot.ARCHIVE_FILES, {})
+    else:
+        with pytest.raises(RuntimeError, match="Document tree changed"):
+            exec(snapshot.ARCHIVE_FILES, {})
 
 
 def test_history_proof_is_required_for_the_index():

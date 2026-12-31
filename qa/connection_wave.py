@@ -12,7 +12,7 @@ from time import perf_counter
 
 import httpx
 
-from qa.parallel import STAGE
+from qa.parallel import STAGE, logout
 
 
 def check(client, revision):
@@ -92,7 +92,7 @@ def check(client, revision):
             seconds=dict(zip(names[:3], elapsed[:3], strict=True)),
         )
     finally:
-        client.post("/api/logout").raise_for_status()
+        logout(client)
         assert client.get("/api/profiles").status_code == 401
 
 

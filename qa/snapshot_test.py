@@ -7,6 +7,7 @@ aggregate history fingerprint and identities of both containers.
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -177,23 +178,166 @@ def inspect_files(path):
         raise ValueError("No original documents")
 
 
+def export_database(db, stream):
+    """Keep the pg_dump client and result buffers outside the DB memory limit."""
+    args = ("inspect", "--format", "{{json .NetworkSettings.Networks}}", db)
+    private = PROJECT + "_private"
+    networks = json.loads(docker(*args))
+    if set(networks) != {private}:
+        raise RuntimeError("Expected the private test network only")
+    network = networks[private]
+    if not re.fullmatch("[a-f0-9]{64}", network.get("NetworkID", "")):
+        raise RuntimeError("Unknown test network")
+    if (
+        docker("network", "inspect", "--format", "{{.Id}} {{.Internal}}", private)
+        .decode()
+        .strip()
+        != network["NetworkID"] + " true"
+    ):
+        raise RuntimeError("Isolated database required")
+    address = ipaddress.IPv4Address(network["IPAddress"])
+    if not any(
+        address in ipaddress.ip_network(net)
+        for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    ):
+        raise RuntimeError("Invalid test database address")
+    tag = "pgvector/pgvector:pg17"
+    image = docker("image", "inspect", "--format", "{{.Id}}", tag).decode().strip()
+    if (
+        not re.fullmatch("sha256:[a-f0-9]{64}", image)
+        or image != docker("inspect", "--format", "{{.Image}}", db).decode().strip()
+    ):
+        raise RuntimeError("Different pg_dump image")
+    env_file = ROOT / ".env.test"
+    if (
+        env_file.resolve() != env_file
+        or not env_file.is_file()
+        or env_file.stat().st_mode & 0o077
+        or env_file.stat().st_uid != os.geteuid()
+        or env_file.stat().st_nlink != 1
+    ):
+        raise RuntimeError("Private test configuration required")
+    # Only the Compose process reads .env.test. Neither the password nor a
+    # rendered config is included in script arguments, output or snapshots.
+    spec = dict(
+        services={
+            "snapshot-client": {
+                "image": image,
+                "pull_policy": "never",
+                "networks": ["private"],
+                "environment": dict(
+                    PGPASSWORD="${TEST_DB_PASSWORD:?test database required}",
+                    PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=480000",
+                    PGCONNECT_TIMEOUT="10",
+                    PGAPPNAME="radar-test-snapshot",
+                ),
+                "entrypoint": ["pg_dump"],
+                "command": [
+                    "--no-password",
+                    "--lock-wait-timeout=5000",
+                    "-h",
+                    str(address),
+                    "-U",
+                    "radar_test",
+                    "-d",
+                    "radar_test",
+                    "-Fc",
+                ],
+                "user": "postgres",
+                "read_only": True,
+                "cap_drop": ["ALL"],
+                "security_opt": ["no-new-privileges:true"],
+                "pids_limit": 16,
+                "mem_limit": "256m",
+                "cpus": 0.35,
+                "logging": {"driver": "none"},
+            }
+        },
+        networks={"private": {"name": private, "external": True}},
+    )
+    env = {k: os.environ[k] for k in ("HOME", "LANG", "PATH") if k in os.environ}
+    try:
+        docker(
+            "compose",
+            "--ansi",
+            "never",
+            "--project-name",
+            PROJECT,
+            "--env-file",
+            str(env_file),
+            "-f",
+            "-",
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "snapshot-client",
+            input=json.dumps(spec).encode(),
+            env=env,
+            stdout=stream,
+            stderr=subprocess.PIPE,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise RuntimeError("Test database export failed") from None
+
+
+# Stream only the entries below /data. Its own mtime changes whenever the
+# processor atomically replaces .heartbeat. A changing file, new document or
+# renamed directory must still abort the whole snapshot, even after tar has
+# already read it. Hash the inventory on both sides of the file transfer.
+ARCHIVE_FILES = r"""
+import hashlib, os, re, stat, subprocess
+from pathlib import Path
+
+def inventory():
+    digest = hashlib.sha256()
+    entries = []
+    count = total = 0
+    def visit(path):
+        nonlocal count, total
+        for item in sorted(path.iterdir()):
+            if path == Path(".") and (item.name in (".heartbeat", ".worker.lock")
+                    or re.fullmatch(r"\.pulse-[a-z0-9_]{8}", item.name)):
+                continue
+            info = item.lstat()
+            is_dir = stat.S_ISDIR(info.st_mode)
+            if not is_dir and not stat.S_ISREG(info.st_mode):
+                raise ValueError("Only ordinary documents and directories")
+            count += 1
+            total += 0 if is_dir else info.st_size
+            if count > 250000 or total > 8 * 1024**3:
+                raise ValueError("Test archive exceeds recovery limits")
+            name = b"./" + os.fsencode(item) + b"\0"
+            if path == Path("."):
+                entries.append(name)
+            digest.update(name)
+            digest.update(str((info.st_dev, info.st_ino, info.st_mode,
+                info.st_size, info.st_mtime_ns, info.st_ctime_ns)).encode())
+            if is_dir:
+                visit(item)
+    visit(Path("."))
+    return digest.digest(), b"".join(entries)
+
+before, names = inventory()
+if not names:
+    raise ValueError("Empty document store")
+subprocess.run(["tar", "-cf", "-", "--null", "-T", "-"], input=names, check=True,
+    env={"PATH": os.defpath, "COPYFILE_DISABLE": "1", "LANG": "C.UTF-8"})
+if (before, names) != inventory():
+    raise RuntimeError("Document tree changed during test snapshot")
+"""
+
+
 def copy_files(temp, db, files):
     dump = temp / "test.dump"
     with dump.open("xb") as out:
-        docker(
-            "exec",
-            *READER,
-            db,
-            "pg_dump",
-            "--lock-wait-timeout=5000",
-            "-U",
-            "radar_test",
-            "-d",
-            "radar_test",
-            "-Fc",
-            stdout=out,
-        )
-    with dump.open("rb") as inp:
+        export_database(db, out)
+    # pg_restore receives the descriptor itself. A buffered seek can leave
+    # the OS offset past the header even though Python reports position zero.
+    with dump.open("rb", buffering=0) as inp:
+        if inp.read(5) != b"PGDMP":
+            raise ValueError("Expected a PostgreSQL custom archive")
+        inp.seek(0)
         tables = docker("exec", "-i", db, "pg_restore", "--list", stdin=inp)
         if not all(
             key in tables
@@ -207,15 +351,14 @@ def copy_files(temp, db, files):
     with archive.open("xb") as out:
         docker(
             "exec",
-            files,
-            "tar",
-            "-C",
+            "-w",
             "/data",
-            "--exclude=.heartbeat",
-            "--exclude=.worker.lock",
-            "-cf",
-            "-",
-            ".",
+            files,
+            "python",
+            "-I",
+            "-B",
+            "-c",
+            ARCHIVE_FILES,
             stdout=out,
         )
     inspect_files(archive)

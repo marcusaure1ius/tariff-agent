@@ -15,7 +15,7 @@ from mcp.client.streamable_http import streamable_http_client
 from openai import OpenAI
 from pydantic import BaseModel
 
-from qa.parallel import STAGE
+from qa.parallel import STAGE, logout
 
 BASE = STAGE + "/v1"
 FILTER = dict(
@@ -517,7 +517,7 @@ def run(browser, revision, cities=False, vtb=False, ural=False, outside=False):
             assert not failures, "Проверьте отзыв ключей в разделе «Профиль и доступ»"
             print("Временные ключи отозваны ·", len(created), flush=True)
         finally:
-            browser.post("/api/logout").raise_for_status()
+            logout(browser)
 
 
 if __name__ == "__main__":

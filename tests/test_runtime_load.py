@@ -1,4 +1,9 @@
 import json
+import os
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from test_compare_load import session
@@ -70,7 +75,50 @@ def state():
 
 
 @pytest.fixture
-def evidence(monkeypatch):
+def read_only(monkeypatch):
+    from app import db
+
+    handle = Mock()
+    handle.execute.return_value.fetchone.return_value = (
+        "radar_test",
+        "radar_reader",
+        "on",
+    )
+    monkeypatch.setattr(db, "connect", lambda: nullcontext(handle))
+    monkeypatch.setattr(monitoring_day.store, "ROOT", Path("/data"))
+    volume = SimpleNamespace(f_flag=os.ST_RDONLY)
+    real_statvfs = os.statvfs
+    monkeypatch.setattr(
+        os, "statvfs", lambda path: volume if path == "/data" else real_statvfs(path)
+    )
+    return handle, volume
+
+
+def test_writable_mount_rejected_before_reading_database(read_only):
+    handle, volume = read_only
+    volume.f_flag = 0
+    with pytest.raises(ValueError, match="Том"):
+        monitoring_day.verify_reader()
+    handle.execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        ("other", "radar_reader", "on"),
+        ("radar_test", "radar_test", "on"),
+        ("radar_test", "radar_reader", "off"),
+    ],
+)
+def test_live_connection_must_be_reader_on_test(read_only, wrong):
+    handle, _ = read_only
+    handle.execute.return_value.fetchone.return_value = wrong
+    with pytest.raises(ValueError, match="роль"):
+        monitoring_day.verify_reader()
+
+
+@pytest.fixture
+def evidence(monkeypatch, read_only):
     from app import db
 
     for name, value in [

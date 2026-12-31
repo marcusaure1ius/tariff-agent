@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from qa.check_api import FILTER
-from qa.parallel import STAGE
+from qa.parallel import STAGE, logout
 from qa.voice_benchmark import inspect_text, samples
 
 
@@ -208,7 +208,7 @@ def session(client, revision, idle):
                     == 401
                 )
         finally:
-            query("logout", {})
+            logout(client)
 
 
 if __name__ == "__main__":

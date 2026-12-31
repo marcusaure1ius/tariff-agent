@@ -17,7 +17,8 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from qa import receipts
-from qa.parallel import STAGE
+from qa.parallel import STAGE, logout
+from qa.placement_windows import check_modul, projected, reserve_window, tbank_window
 
 SBER_DOC = "36d2fccf489655a5ef297ec1f526cb5618e53a2ff206f7fb5ff29736e4867f0d"
 BSPB_RULES = "2ee9d061b73d1e3ae9eca9f3dcccf2292723ac269c1bf78aea168cd7cd822c02"
@@ -26,11 +27,6 @@ OVERNIGHT_DOC = "ca0d1ed39be0d66ca0ecb48b163c0e2459cf0ada65eb55d3cdb088fa2a3691a
 CLASSIC_DOC = "e1a317d7ed92cf5cc5a81baa53ede35530f4535a51327e22d93b2b179b610d9e"
 DAILY = "55ddc5ff9668e58308e34233badbc489b12bd3e7cac19a8e1d4bcfa997d8ee33"
 SPECIAL = "49aa2c93bdfc3e69103466b896f9763a51fda04d60bad2355e36454ccb9023f3"
-
-
-def projected(rubles, basis_points, days):
-    cents = Fraction(rubles * basis_points * days, 36500)
-    return Decimal(int(cents + Fraction(1, 2))) / 100
 
 
 def validate(page, checks, *, delo=False, extended=False, balances=False):
@@ -265,28 +261,7 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
         Decimal(savings["alternative"]["income"]) == projected(1100000, 700, 1),
     )
     for currency, points in (("RUB", 350), ("CNY", 15)):
-        code = "modul-" + currency.lower()
-        estimate = quote("deposit", code, currency=currency, days=14)
-        add(
-            "deposit",
-            currency + " · сетка на 14 дней",
-            Decimal(estimate["result"]["income"]) == projected(1000000, points, 14)
-            and len([p for p in estimate["result"]["periods"] if p["paid"] is not None])
-            == 1
-            and estimate["result"]["periods"][-1]["paid"]
-            == estimate["result"]["income"],
-        )
-        add(
-            "deposit",
-            currency + " · недатированное предложение вне рейтинга",
-            estimate["offer"]["status"] == "undated"
-            and not estimate["offer"]["comparable"]
-            and estimate["rank"] is None
-            and all(
-                e["url"].rstrip("/") == "https://sup.modulbank.ru/deposit"
-                for e in estimate["offer"]["proof"]
-            ),
-        )
+        check_modul(page, quote, add, currency, points)
     tbank_classic = "40eea26f39b8fe385c98d31f5255940bbe30a471299c296be27cc35b267f1b16"
     tbank_overnight = "19b22add5daa27f734733c856e39bb71ab59d34348fe2c6e849dba908e95b72a"
     for n, (basis, package) in enumerate(
@@ -305,15 +280,24 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
         [("17:00", 875), ("21:00", 875), ("21:00", 925)], 1
     ):
         code = "tbank-overnight-" + str(n)
-        item = quote("overnight", code, tbank_overnight, time="16:59")
+        item = quote(
+            "overnight", code, tbank_overnight, start="2027-01-12", time="16:59"
+        )
+        if n == 1:
+            tbank_window(page, item, tbank_overnight, add)
         add(
             "overnight",
             "Пакет и размещение до срока · " + code,
             Decimal(item["result"]["income"]) == projected(1000000, basis, 1)
+            and item["result"]["returned"] == "2027-01-13"
+            and item["offer"]["status"] == "undated"
+            and not item["offer"]["comparable"]
             and item["offer"]["variant"]["deadline"] == cutoff
             and item["rank"] is None,
         )
-        blocked = quote("overnight", code, tbank_overnight, time=cutoff)
+        blocked = quote(
+            "overnight", code, tbank_overnight, start="2027-01-12", time=cutoff
+        )
         add(
             "overnight",
             "Граница времени · " + code,
@@ -601,10 +585,12 @@ def validate(page, checks, *, delo=False, extended=False, balances=False):
                     amount=0,
                     share=6,
                     days=3,
-                    flows=[dict(day="2026-12-29", kind=source, amount="100000.01")],
+                    start="2027-01-12",
+                    flows=[dict(day="2027-01-12", kind=source, amount="100000.01")],
                 )
 
             sales = reserve("sales")
+            reserve_window(page, sales, code, add)
             add(
                 "tax",
                 code + " · отчисление с выручки без обещания дохода",
@@ -746,7 +732,7 @@ def main():
             )
             check_build()
         finally:
-            client.post("/api/logout").raise_for_status()
+            logout(client)
     if set(checks) != suites or (
         args.release_checks and receipts.clean_revision() != args.revision
     ):
