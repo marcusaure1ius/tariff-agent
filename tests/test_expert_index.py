@@ -127,3 +127,142 @@ def test_empty_or_occupied_path_never_overwritten(tmp_path):
 def test_index_rejects_duplicate_keys():
     with pytest.raises(ValueError):
         index.unique([("id", "1"), ("id", "2")])
+
+
+def test_private_manifest_contains_hashes_and_only_trusted_names(tmp_path):
+    import base64
+    import hashlib
+    import re
+
+    root = tmp_path.resolve()
+    row_id = "private-clause-ident"
+    key = "acde" * 16
+    batch(
+        root,
+        "terms",
+        key=key,
+        clauses=[dict(id=row_id, kind="answer")],
+        choices={"answer": ["Do not copy this", "Or this either"]},
+    )
+    index.publish(root, board_cache=False)
+    page = (root / "qa-review-check.html").read_text()
+    assert 'href="qa-review-check.html"' in (root / "qa-reviews.html").read_text()
+    for literal in (
+        row_id,
+        key,
+        "Do not copy",
+        "Не передавать",
+        str(root),
+        "wb-20260209",
+    ):
+        assert literal not in page
+    encoded, script = re.findall(r"<script[^>]*>(.*?)</script>", page, re.S)
+    hash_value = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    assert "default-src 'none'; script-src 'sha256-" + hash_value + "'" in page
+    assert all(
+        v not in script
+        for v in (
+            "localStorage",
+            "fetch(",
+            "innerHTML",
+            "sessionStorage",
+            "XMLHttpRequest",
+            "indexedDB",
+        )
+    )
+    (form,) = json.loads(encoded)
+    assert form["signature"] == hashlib.sha256(key.encode()).hexdigest()
+    assert form["groups"][1] == dict(
+        name="clauses",
+        options=[2],
+        codes=[hashlib.sha256((key + "\0" + row_id).encode()).hexdigest()],
+    )
+    assert len(set(group["codes"][0] for group in form["groups"])) == 3
+
+
+@pytest.mark.parametrize(
+    "ext", ["symlink", "file", "broken", "dir", "too_big", "index"]
+)
+def test_conflict_does_not_touch_either_file(tmp_path, ext):
+    root = tmp_path.resolve()
+    batch(root, "first")
+    target = root / "qa-review-check.html"
+    original = root / "qa-reviews.html"
+    if ext == "index":
+        original.write_text("Занято")
+    elif ext == "dir":
+        target.mkdir()
+    elif ext == "file":
+        target.write_text("Личные данные")
+    elif ext == "too_big":
+        with target.open("w") as f:
+            f.write(index.review_check.MARK)
+            f.truncate(32 * 1024**2 + 1)
+    else:
+        other = root / "reserved"
+        if ext == "symlink":
+            other.write_text(index.review_check.MARK)
+        target.symlink_to(other)
+
+    def footprint():
+        return {
+            p.name: (p.lstat().st_mode, p.lstat().st_size, p.lstat().st_mtime_ns)
+            for p in root.iterdir()
+        }
+
+    initial = footprint()
+    with pytest.raises(ValueError, match="Путь занят"):
+        index.publish(root, board_cache=False)
+    assert footprint() == initial
+
+
+def test_private_check_regenerated_without_old_forms(tmp_path):
+    root = tmp_path.resolve()
+    key = "ab" * 32
+    batch(root, "vtb", key=key)
+    index.publish(root, board_cache=False)
+    target = root / "qa-review-check.html"
+    assert index.review_check.fingerprint(key) in target.read_text()
+    batch(root, "vtb", key="ef" * 32)
+    index.publish(root, board_cache=False)
+    assert index.review_check.fingerprint(key) not in target.read_text()
+    assert index.review_check.fingerprint("ef" * 32) in target.read_text()
+
+
+def test_unwritable_second_page_leaves_no_partial_copy(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    batch(root, "terms")
+    index.publish(root, board_cache=False)
+    previous = {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()}
+    batch(root, "first")
+    new = index.tempfile.NamedTemporaryFile
+    count = 0
+
+    def fail_second(**opts):
+        nonlocal count
+        count += 1
+        if count == 2:
+            raise OSError("disk")
+        return new(**opts)
+
+    monkeypatch.setattr(index.tempfile, "NamedTemporaryFile", fail_second)
+    with pytest.raises(OSError, match="disk"):
+        index.publish(root, board_cache=False)
+    assert {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()} == previous
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"choices": "bad"},
+        {"choices": {"a": "bad"}, "clauses": [dict(id="c", kind="a")]},
+        {"clauses": [dict(id="c", kind=[])]},
+        {"documents": [dict(id="а" * 513)]},
+    ],
+)
+def test_invalid_manifest_does_not_publish_the_index(tmp_path, params):
+    root = tmp_path.resolve()
+    batch(root, "terms", **params)
+    with pytest.raises(ValueError):
+        index.publish(root, board_cache=False)
+    assert not list(root.glob("*.html"))

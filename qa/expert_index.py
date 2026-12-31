@@ -9,6 +9,8 @@ from collections import Counter
 from html import escape
 from pathlib import Path
 
+from qa import review_check
+
 BASE = Path(__file__).resolve().parent
 ROOT = BASE.parent / "data"
 MARK = "<!-- radar-local-review-index-v1 -->"
@@ -122,7 +124,7 @@ def packet(path, template, group):
     return obj
 
 
-def inspect_form(path, kind):
+def inspect_form(path, kind, *, manifest=None):
     _, _, template, group, *_ = FORMS[kind]
     data = packet(path, (BASE / template).read_bytes(), group)
     expected = {"ubrr": "rko-passages", "vtb": "rko-sheet-rows"}.get(kind)
@@ -139,16 +141,18 @@ def inspect_form(path, kind):
             if (
                 type(row) is not dict
                 or type(row.get("id")) is not str
-                or not row["id"]
+                or not 1 <= len(row["id"].encode("utf-8")) <= 1024
                 or row["id"] in ids
             ):
                 raise ValueError("Не удалось различить карточки")
             ids.add(row["id"])
         counts.append(len(rows))
+    if manifest is not None:
+        manifest.append(review_check.manifest_item(kind, FORMS[kind][-2], data, fields))
     return data["key"], counts
 
 
-def inventory(root):
+def inventory(root, *, manifest=None):
     if root.resolve() != root or not root.is_dir():
         raise ValueError("Нужна локальная папка")
     rows = []
@@ -163,7 +167,7 @@ def inventory(root):
                 raise ValueError("Ссылки в пути к формам недопустимы")
             if not file.exists():
                 continue
-            key, counts = inspect_form(file, kind)
+            key, counts = inspect_form(file, kind, manifest=manifest)
             if key in seen:
                 raise ValueError("Пакет встретился повторно")
             seen.add(key)
@@ -198,27 +202,51 @@ def render(rows):
     )
 
 
-def publish(root=ROOT, *, board_cache=True):
-    rows = inventory(root)
-    report = summary(rows)
-    if not rows:
-        raise ValueError("Нет готовых форм")
-    target = root / "qa-reviews.html"
+def check_output(target, mark, max_size):
     if (
         target.is_symlink()
         or target.exists()
         and (
             not target.is_file()
-            or target.stat().st_size > 1_000_000
-            or MARK not in target.read_text()[:120]
+            or target.stat().st_size > max_size
+            or mark not in target.read_text()[:120]
         )
     ):
         raise ValueError("Путь занят другим файлом")
-    with tempfile.NamedTemporaryFile(
-        dir=root, mode="w", encoding="utf-8", delete=False
-    ) as fp:
-        fp.write(render(rows))
-    os.replace(fp.name, target)
+
+
+def publish(root=ROOT, *, board_cache=True):
+    manifest = []
+    rows = inventory(root, manifest=manifest)
+    report = summary(rows)
+    if not rows:
+        raise ValueError("Нет готовых форм")
+    pages = [
+        (
+            "qa-review-check.html",
+            review_check.MARK,
+            32 * 1024**2,
+            review_check.render(manifest),
+        ),
+        ("qa-reviews.html", MARK, 1_000_000, render(rows)),
+    ]
+    for name, mark, limit, page in pages:
+        check_output(root / name, mark, limit)
+        if len(page.encode("utf-8")) > limit:
+            raise ValueError("Слишком много карточек для одной страницы")
+    pending = []
+    try:
+        for name, _, _, page in pages:
+            with tempfile.NamedTemporaryFile(
+                dir=root, mode="w", encoding="utf-8", delete=False
+            ) as fp:
+                pending.append((Path(fp.name), root / name))
+                fp.write(page)
+        for temp, target in pending:
+            os.replace(temp, target)
+    finally:
+        for temp, _ in pending:
+            temp.unlink(missing_ok=True)
     if board_cache:
         from planning import board
 

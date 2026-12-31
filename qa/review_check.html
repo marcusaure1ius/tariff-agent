@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- radar-local-review-check-v1 -->
+<html lang="ru"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{HASH}}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Проверить ответы · Тарифный радар</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f8;color:#172032;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:850px;margin:auto;padding:40px 24px}
+a{color:#17479c;text-underline-offset:.25em}a:hover{color:#001e5f}
+h1{font-size:clamp(1.75rem,4vw,2.6rem);line-height:1.14;letter-spacing:-.035em;margin:30px 0 12px}
+p{margin:8px 0;color:#485362;max-width:72ch}
+.controls{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0 12px}
+button{cursor:pointer;font:inherit;font-weight:600;min-height:46px;padding:10px 18px;border:1px solid #b6c1cf;border-radius:10px;background:#fff;color:inherit}
+button:hover{background:#e8eef6}button:disabled{opacity:.55;cursor:default}
+#choose{background:#163b82;color:white;border-color:transparent}#choose:hover{background:#102e67}
+button:focus-visible,a:focus-visible{outline:3px solid #366eec;outline-offset:4px}
+#files{display:none}
+small,footer{color:#526177;font-size:14px}
+#status{font-weight:600;color:#253a59;margin:26px 0 12px}
+article{background:white;border:1px solid #dce2ea;border-radius:14px;margin-bottom:12px;padding:18px 20px;overflow-wrap:anywhere}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between}
+h2{font-size:18px;letter-spacing:-.015em;line-height:1.32;margin:5px 0}
+header strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+article p,li{font-size:15px}
+ul{margin:8px 0 0;padding-left:1.35em}
+.good{color:#0a6846}.bad{color:#a22b20}.warn{color:#905100}
+footer{margin-top:30px;padding:18px 0;border-top:1px solid #d8dee8}
+@media(max-width:480px){main{padding:22px 14px}article{padding:14px}.controls{gap:8px}button{padding-inline:13px;font-size:15px}}
+</style>
+</head><body><main>
+<nav><a href="qa-reviews.html">← Все формы</a></nav>
+<h1>Проверить ответы</h1>
+<p>Выберите сохранённые файлы JSON, по одному на форму. Вы увидите пропущенные карточки и отметки для уточнения. Каждая проверка заменяет предыдущую.</p>
+<div class="controls">
+<button id="choose" type="button" disabled>Выбрать файлы</button>
+<input type="file" id="files" accept=".json,application/json" multiple aria-label="Сохранённые ответы">
+<button id="clear" type="button" disabled>Очистить</button>
+</div>
+<small>До 20 файлов, до 4 МБ для ВБ Банка и до 2 МБ для остальных форм. Проверка работает в браузере, без отправки и сохранения ответов.</small>
+<p id="status" role="status" aria-live="polite">Подготовка проверки…</p>
+<noscript>Откройте файл в браузере с поддержкой JavaScript.</noscript>
+<section aria-label="Результаты проверки" id="results"></section>
+<footer>Номера карточек указаны внутри каждого раздела по порядку в форме. Здесь проверяются версия формы, состав полей и наличие решений. Правильность ответов, даты, числа и ссылки на страницы сверяются отдельно. Результат этой проверки не учитывается при допуске релиза.</footer>
+</main>
+<script type="application/json" id="manifest">{{MANIFEST}}</script>
+<script>{{SCRIPT}}</script>
+</body></html>

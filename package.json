@@ -7,10 +7,10 @@
     "dev": "vite",
     "start": "RADAR_LOCAL_DB=1 uv run uvicorn app.main:app --port 8731 --host 127.0.0.1",
     "test": "uv run pytest -q",
-    "lint": "eslint src tests/*.mjs tests/*.jsx planning/board.js vite.config.js eslint.config.js && prettier --check \"src/**/*.{jsx,js,css}\" \"tests/*.{mjs,jsx}\" \"planning/*.{js,css}\" vite.config.js eslint.config.js",
+    "lint": "eslint src qa/review_check.js tests/*.mjs tests/*.jsx planning/board.js vite.config.js eslint.config.js && prettier --check qa/review_check.js \"src/**/*.{jsx,js,css}\" \"tests/*.{mjs,jsx}\" \"planning/*.{js,css}\" vite.config.js eslint.config.js",
     "board": "python3 planning/board.py serve",
     "board:build": "python3 planning/board.py build",
-    "test:board": "npm run board:build && node tests/board.mjs && node tests/news-review.mjs && node tests/site-terms.mjs && node tests/coverage-map.mjs && node tests/wb-review.mjs && node tests/condition-review.mjs && node tests/edition-inbox.mjs && node tests/edition-task.mjs && node tests/rko-lines.mjs && node tests/overnight-minimum.mjs && node tests/fee-bands.mjs && node tests/queue-state.mjs && node tests/tax-flows.mjs"
+    "test:board": "npm run board:build && node tests/board.mjs && node tests/news-review.mjs && node tests/site-terms.mjs && node tests/coverage-map.mjs && node tests/wb-review.mjs && node tests/condition-review.mjs && node tests/edition-inbox.mjs && node tests/edition-task.mjs && node tests/rko-lines.mjs && node tests/overnight-minimum.mjs && node tests/fee-bands.mjs && node tests/queue-state.mjs && node tests/tax-flows.mjs && node tests/review-check.mjs"
   },
   "dependencies": {
     "@alfalab/core-components-button": "^13.2.4",
