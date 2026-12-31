@@ -54,5 +54,39 @@ await offlineFixture(
     await page.getByText("0,25 %", { exact: true }).waitFor();
     assert.equal(await page.getByRole("table").count(), 0);
     await fits(page);
+    await page.keyboard.press("Escape");
+    const history = page.locator(".line.change");
+    const focus = page.locator(".findingRate");
+    for (const card of [history, focus]) {
+      assert.equal(await card.locator(".bandEdit").count(), 2);
+      assert.match(
+        await text(card),
+        /Свыше 450 000 до 1 500 000 ₽ 1 % → 1,75 % \+0,75 п\. п\./,
+      );
+      assert.match(
+        await text(card),
+        /Свыше 6 000 000 ₽ 9,4 % → 9 % −0,4 п\. п\./,
+      );
+      assert.doesNotMatch(await text(card), /По условиям|undefined|NaN/);
+      assert.ok(await card.evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+    }
+    assert.match(await text(history), /Казань, Омск/);
+    const oldLink = page.getByRole("link", { name: /Прежняя редакция/ });
+    assert.equal(
+      await oldLink.getAttribute("href"),
+      "/api/file/earlier#page=5",
+    );
+    await history.click();
+    await monthly.waitFor();
+    assert.equal(await rows.count(), 4);
+    assert.match(await text(rows.nth(1)), /1 % → 1,75 % \+0,75 п\. п\./);
+    assert.match(await text(rows.nth(3)), /9,4 % → 9 % −0,4 п\. п\./);
+    assert.equal(await text(rows.nth(0)), "До 450 000 0 %");
+    await fits(page);
+    await page.keyboard.press("Escape");
+    await focus.focus();
+    await page.keyboard.press("Enter");
+    await monthly.waitFor();
+    await fits(page);
   },
 );

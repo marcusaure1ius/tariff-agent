@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { api, useApp, Btn, External, dayLabel, date, Logo } from "./ui";
 import { fileTarget } from "./Evidence";
+import { bandSummary } from "./FeeBands";
 import { ChangeEvidence } from "./ChangeNotes";
 import "./inbox.css";
 import { normalizeSearch } from "./noticeSearch";
@@ -211,8 +212,11 @@ function Notice({ entry: r }) {
                     className="link"
                     onClick={() => show({ type: "rate", row: x })}
                   >
-                    {db.banks[x.bank]?.[0]} · {x.plan} · {x.before} → {x.amount}{" "}
-                    {x.unit}
+                    {db.banks[x.bank]?.[0]} · {x.plan} ·{" "}
+                    {bandSummary(x) ||
+                      (x.before != null && x.amount != null
+                        ? x.before + " → " + x.amount + " " + x.unit
+                        : x.kind)}
                   </button>
                 ))}
               {r.news.map((x, i) => (

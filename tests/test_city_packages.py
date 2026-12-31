@@ -494,3 +494,220 @@ def test_reading_order_does_not_define_the_pdf_column(fault):
         assert found is None
     else:
         assert found == checked_grid()
+
+
+@pytest.fixture
+def editions(tiered, grid):
+    s, old = read(tiered, id="0" * 32)
+    assert verification.approve_verified(s, old, tiered) == 40
+    tiered["Стр. 1"] = tiered["Стр. 1"].replace("01 ноября", "01 декабря")
+    tiered["Стр. 10"] = (
+        tiered["Стр. 10"].replace(" 2% ", " 3,2% ").replace(" 4% ", " 3,9% ")
+    )
+    grid[2][0][1]["percent"] = 3.2
+    grid[2][0][2]["percent"] = 3.9
+    _, new = read(
+        tiered, id="1" * 32, hash="b" * 64, start="2026-12-01", date="2026-11-20"
+    )
+    s["docs"].insert(0, new)
+    assert verification.approve_verified(s, new, tiered) == 40
+    return s
+
+
+def test_progressive_change_inbox_and_agent(editions, monkeypatch):
+    from app import inbox, research_tools
+
+    s = editions
+    assert len(s["history"]) == 2
+    (grouped,) = regions.group_events(s["history"])
+    assert {a["region"] for a in grouped["areas"]} == {"Омск", "Казань"}
+    edits = grouped["bandChanges"]
+    assert edits == [
+        dict(lower=700000, upper=1500000, before=2, after=3.2, deltaPp="1.2"),
+        dict(lower=1500000, upper=6000000, before=4, after=3.9, deltaPp="-0.1"),
+    ]
+    assert grouped["attention"] and "examples" not in grouped
+    assert len(s["notifications"]) == 2
+    assert all("None" not in n["body"] for n in s["notifications"])
+    (notice,) = list(inbox.public_changes(s))
+    assert notice["kind"] == "rate" and notice["attention"]
+    assert "700 000 ₽ до 1 500 000 ₽ включительно" in notice["body"]
+    assert "+1,2 п. п." in notice["body"] and "−0,1 п. п." in notice["body"]
+    assert "Омск" in notice["scope"] and "Казань" in notice["scope"]
+    monkeypatch.setattr(research_tools.snapshots, "read", lambda *args: s)
+
+    def ask(area=""):
+        return research_tools.execute(
+            research_tools.Read(
+                tool="changes",
+                question="Какие изменения в РКО?",
+                product="rko",
+                banks=["raif"],
+                area=area,
+            )
+        )
+
+    found = ask()
+    assert found["count"] == 1
+    (row,) = found["items"]
+    assert "2 % → 3,2 %" in row["text"] and "None" not in row["text"]
+    assert row["analysis"]["bandChanges"] == edits
+    assert (
+        row["analysis"]["before"]["doc"] == "0" * 32
+        and row["analysis"]["after"]["doc"] == "1" * 32
+    )
+    assert ask("Москва")["count"] == 0
+    assert "Омск" not in ask("Казань")["items"][0]["text"]
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["old_proof", "new_proof", "tier", "digest", "scope", "delta", "page", "doc_id"],
+)
+def test_changed_band_advice_requires_both_verified_books(editions, problem):
+    s = editions
+    event = deepcopy(s["history"][0])
+    new, old = s["docs"]
+    prev = next(r for r in old["rows"] if r["id"] == event["previousRow"])
+    row = next(r for r in new["rows"] if r["id"] == event["id"])
+    if problem == "old_proof":
+        prev["proof"]["checked"].remove("pdf_grid")
+    elif problem == "new_proof":
+        row.pop("proof")
+    elif problem == "tier":
+        row["tiers"][1]["percent"] = 3.21
+    elif problem == "digest":
+        old["hash"] = "0" * 64
+    elif problem == "scope":
+        prev["region"] = "Тула"
+    elif problem == "delta":
+        event["bandChanges"][0]["deltaPp"] = "9.9"
+    elif problem == "page":
+        old.update(kind="html", url="https://www.raiffeisen.ru/terms")
+    else:
+        new["rows"].append(deepcopy(row))
+    assert "analysis" not in change_notes.annotate(s, [event])[0]
+
+
+def test_exact_data_api_marginal_changes_and_limits(editions, monkeypatch):
+    monkeypatch.setattr(exchange.snapshots, "read", lambda *args: editions)
+    q = exchange.EventQuery(bank="raif", service="person", region="Казань")
+    (row,) = exchange.changes(q).items
+    assert row.previous is None and row.amount is None and row.unit == "%"
+    assert row.previous_document == "0" * 32 and row.evidence.document == "1" * 32
+    a, b = row.transfer_band_changes
+    assert a.above_rub == 700000 and a.through_rub == 1500000 and a.delta_pp == "1.2"
+    assert (
+        b.previous_percent == "4.0"
+        and b.current_percent == "3.9"
+        and b.delta_pp == "-0.1"
+    )
+    assert exchange.changes(exchange.EventQuery(region="Тула")).total == 0
+    for r in editions["docs"][1]["rows"]:
+        r.pop("proof", None)
+    assert exchange.changes(q).total == 0
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "bound",
+        "rate",
+        "negative",
+        "equal",
+        "zero",
+        "flag",
+        "extra",
+        "segment",
+        "cap",
+        "hash",
+        "same",
+        "doc",
+        "section",
+    ],
+)
+def test_bands_keep_the_verified_grid_and_cannot_cross_profiles(editions, bad):
+    from app import progressive_changes as subject
+
+    e = editions["history"][0]
+    row = next(r for r in editions["docs"][1]["rows"] if r["id"] == e["previousRow"])
+    before = deepcopy(dict(row, bank="raif", sourceType="book", digest="a" * 64))
+    assert subject.changes(before, e) == e["bandChanges"]
+    t = before["tiers"][1]
+    if bad == "bound":
+        t["lower"] += 1
+    elif bad == "rate":
+        t["percent"] = float("nan")
+    elif bad == "negative":
+        t["percent"] = -1
+    elif bad == "equal":
+        before["tiers"] = deepcopy(e["tiers"])
+    elif bad == "zero":
+        t["percent"] = 0
+    elif bad == "flag":
+        t["percent"] = True
+    elif bad == "extra":
+        t["fixed"] = 50
+    elif bad == "segment":
+        before["segment"] = "ИП"
+    elif bad == "cap":
+        before["packagePrice"]["capRub"] = 999
+    elif bad == "hash":
+        before["digest"] = "8" * 64
+    elif bad == "same":
+        before["digest"] = before["proof"]["digest"] = e["digest"]
+    elif bad == "doc":
+        before["sourceType"] = "upload"
+    elif bad == "section":
+        before["packagePrice"]["section"] = 1
+    assert not subject.changes(before, e)
+
+
+def test_last_band_small_change_visible_without_attention(editions):
+    from app import inbox, resolution
+
+    s = editions
+    for doc in s["docs"]:
+        for row in doc["rows"]:
+            if (
+                row["service"] == "person"
+                and row["plan"] == "Суперноль"
+                and row["region"] == "Казань"
+                and doc["id"] == "1" * 32
+            ):
+                row["tiers"][-1]["percent"] = 9.955
+                fresh = resolution.refresh_history(s, "raif", row)
+                resolution.notify(s, fresh)
+                resolution.notify(s, fresh)
+    (shown,) = [r for r in inbox.public_changes(s) if "Суперноль" in r["title"]]
+    assert "свыше 6 000 000 ₽" in shown["body"] and "−0,045 п. п." in shown["body"]
+    assert not shown["attention"] and len(s["notifications"]) == 2
+
+
+@pytest.mark.parametrize("today", ["2026-11-21", "2026-12-01"])
+def test_history_uses_validity_status_and_local_assistant_respects_scope(
+    editions, today, monkeypatch
+):
+    from app import agent, assistant, main
+
+    monkeypatch.setattr(store, "now", lambda: today + "T14:15:00+03:00")
+    grouped = regions.group_events(main.history(editions))
+    (row,) = change_notes.annotate(editions, grouped)
+    assert row["status"] == ("scheduled" if today < "2026-12-01" else "effective")
+    assert row["analysis"]["bandChanges"] == row["bandChanges"]
+    intent = agent.Intent(section="history", service="person")
+
+    def ask(tail):
+        return assistant.fallback(
+            "Какие изменения в Райффайзенбанке по переводам физлицам " + tail,
+            editions,
+            intent=intent,
+        )
+
+    assert len(ask("")["rows"]) == 1
+    answer = ask("Казань на 01.12.2026")
+    assert answer["rows"][0]["region"] == "Казань"
+    assert len(answer["rows"][0]["areas"]) == 1
+    assert answer["rows"][0]["analysis"]["bandChanges"] == row["bandChanges"]
+    assert not ask("Москва").get("rows")
+    assert not ask("Казань на 30.11.2026").get("rows")

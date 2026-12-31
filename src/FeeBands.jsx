@@ -28,12 +28,69 @@ function fee(t, currency) {
   );
 }
 
+function percent(n) {
+  return money(n, null, "%");
+}
+
+function deltaText(t) {
+  const value = Number(t.deltaPp);
+  return (value > 0 ? "+" : "−") + money(Math.abs(value), null, "п. п.");
+}
+
+function changeText(t) {
+  return percent(t.before) + " → " + percent(t.after);
+}
+
+export function bandSummary(row) {
+  if (!row.bandChanges?.length) return null;
+  return row.bandChanges
+    .map(
+      (t) =>
+        interval(t, true) + " ₽ · " + changeText(t) + " (" + deltaText(t) + ")",
+    )
+    .join(". ");
+}
+
+export function BandEdits({ row }) {
+  if (!row.bandChanges?.length) return null;
+  return (
+    <span className="bandEdits">
+      <small>Переводы за месяц</small>
+      {row.bandChanges.map((t) => (
+        <span className="bandEdit" key={t.lower}>
+          <span>{interval(t, true)} ₽</span>
+          <span>
+            <b>{changeText(t)}</b>{" "}
+            <span className="bandDelta">{deltaText(t)}</span>
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function ChangedFee({ row, tier }) {
+  const edit = row.bandChanges?.find(
+    (x) =>
+      x.lower === tier.lower &&
+      x.upper === tier.upper &&
+      x.after === tier.percent,
+  );
+  if (!edit) return fee(tier, row.currency);
+  return (
+    <>
+      <span className="changedFee">{changeText(edit)}</span>
+      <small>{deltaText(edit)}</small>
+    </>
+  );
+}
+
 export function FeeBands({ row }) {
   if (!row.tiers?.length || row.individual) return null;
   const monthly = row.packagePrice?.kind === "progressive";
   return (
     <table
-      className="feeBands"
+      className={row.bandChanges?.length ? "feeBands isComparison" : "feeBands"}
       aria-label={
         monthly
           ? "Комиссия за переводы по частям суммы"
@@ -43,7 +100,13 @@ export function FeeBands({ row }) {
       <thead>
         <tr>
           <th scope="col">{monthly ? "Переводы за месяц, ₽" : "Диапазон"}</th>
-          <th scope="col">{monthly ? "Ставка на часть суммы" : "Комиссия"}</th>
+          <th scope="col">
+            {monthly
+              ? row.bandChanges?.length
+                ? "Было → стало"
+                : "Ставка на часть суммы"
+              : "Комиссия"}
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -53,7 +116,13 @@ export function FeeBands({ row }) {
               {interval(t, monthly)}
               {t.condition && <small>{t.condition}</small>}
             </th>
-            <td>{fee(t, row.currency)}</td>
+            <td>
+              {monthly ? (
+                <ChangedFee row={row} tier={t} />
+              ) : (
+                fee(t, row.currency)
+              )}
+            </td>
           </tr>
         ))}
       </tbody>

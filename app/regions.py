@@ -459,6 +459,7 @@ def group_events(items):
                 item.get("end"),
                 item.get("before"),
                 item.get("beforeRules"),
+                item.get("bandChanges"),
                 item.get("beforeQuote"),
                 item.get("beforeLoc"),
                 fp.rule(item),

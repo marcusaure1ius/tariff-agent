@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Context } from "../src/ui";
-import { Rate } from "../src/Overview";
+import { Changes, Rate } from "../src/Overview";
+import { DailyFindings } from "../src/ChangeNotes";
 import "../src/styles.css";
 import "../src/workspace.css";
 import "../src/radar.css";
@@ -64,24 +65,76 @@ const examples = [
   { ...shared, amount: 0.25, tiers: [] },
 ];
 
+const historical = {
+  ...examples[0],
+  eventKey: "test",
+  date: "2026-12-28T09:10:00+03:00",
+  kind: "Условия",
+  attention: true,
+  before: null,
+  previous: "earlier",
+  beforeLoc: "Стр. 5",
+  impact: "Сверьте сумму переводов за месяц.",
+  areas: [
+    {
+      region: "Казань",
+      doc: "sample",
+      row: "example",
+      previous: "earlier",
+      loc: "Стр. 6",
+      beforeLoc: "Стр. 5",
+    },
+    {
+      region: "Омск",
+      doc: "sample",
+      row: "two",
+      previous: "earlier",
+      loc: "Стр. 6",
+      beforeLoc: "Стр. 5",
+    },
+  ],
+  bandChanges: [
+    { lower: 450000, upper: 1500000, before: 1, after: 1.75, deltaPp: "0.75" },
+    { lower: 6000000, upper: null, before: 9.4, after: 9, deltaPp: "-0.4" },
+  ],
+  analysis: {
+    impact: "Комиссия за часть переводов изменилась.",
+    action: "Уточните объём.",
+    scope: "ИП и ЮЛ",
+    before: { doc: "earlier", loc: "Стр. 5" },
+    after: { doc: "sample", loc: "Стр. 6" },
+  },
+};
+
 function Example() {
   const [current, set] = useState(0);
   const db = {
     banks: { demo: ["Условный банк"] },
     services: { person: ["Переводы физлицам"] },
     docs: [],
-    history: [],
+    today: "2026-12-28",
+    history: [historical],
   };
   return (
     <Context.Provider
-      value={{ db, bankName: () => "Условный банк", close: () => set(null) }}
+      value={{
+        db,
+        data: db,
+        show: ({ row }) => set(row),
+        bankName: () => "Условный банк",
+        close: () => set(null),
+      }}
     >
       {examples.map((_, i) => (
         <button key={i} onClick={() => set(i)}>
           Пример {i + 1}
         </button>
       ))}
-      {current != null && <Rate row={examples[current]} />}
+      <div className="testing">
+        <Changes compact />
+        <DailyFindings items={[historical]} />
+      </div>
+      {current != null && <Rate row={examples[current] || current} />}
     </Context.Provider>
   );
 }

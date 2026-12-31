@@ -27,6 +27,7 @@ import {
 import { RunSchedule } from "./RunSchedule";
 import { News } from "./Overview";
 import SiteChanges from "./SiteChanges";
+import { bandSummary } from "./FeeBands";
 import { DailyFindings, focusRows } from "./ChangeNotes";
 import { Sources, openSource } from "./Documents";
 import { ComparisonCoverage } from "./ComparisonCoverage";
@@ -122,7 +123,13 @@ export function Dashboard() {
                       {bankName(r.bank)} · {r.plan} ·{" "}
                       {db.services[r.service]?.[0] || r.service}
                       <small>
-                        {money(r.before, r.service, r.unit)} → {amount(r)} ·{" "}
+                        {bandSummary(r) ||
+                          (r.tiers?.length
+                            ? amount(r)
+                            : money(r.before, r.service, r.unit) +
+                              " → " +
+                              amount(r))}{" "}
+                        ·{" "}
                         {r.start
                           ? "с " + dayLabel(r.start)
                           : "дата действия уточняется"}
@@ -1043,7 +1050,7 @@ export function Archive() {
           {d.history.map((r) => (
             <p key={r.id}>
               <External href={"/api/file/" + r.doc}>
-                {r.plan} · {amount(r)}
+                {r.plan} · {bandSummary(r) || amount(r)}
               </External>
             </p>
           ))}

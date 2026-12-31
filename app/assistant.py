@@ -5,6 +5,7 @@ import re
 
 from . import (
     briefing,
+    change_notes,
     config,
     db,
     knowledge,
@@ -652,8 +653,24 @@ def fallback(q, s, *, intent=None):
     ]
     if re.search("дешев|дороже|ниже|выше", q, re.I):
         rows = [r for r in terms.compare(rows) if r["delta"] is not None]
-    answer = agent.answer(q, dict(s, rows=rows), intent=intent)
+    history = [
+        r
+        for r in s.get("history", [])
+        if terms.matches(r, region=area, segment=segment)
+        and (not when or (r.get("start") or r.get("date", "")[:10]) == when)
+    ]
+    answer = agent.answer(
+        q, dict(s, rows=rows, history=regions.group_events(history)), intent=intent
+    )
     if answer.get("rows"):
+        if any(r.get("bandChanges") for r in answer["rows"]):
+            answer["rows"] = [
+                r
+                for r in change_notes.annotate(s, answer["rows"])
+                if not r.get("bandChanges") or r.get("analysis")
+            ]
+            if not answer["rows"]:
+                return dict(text="По запросу нет подтверждённых изменений.")
         selected = [r for r in answer["rows"] if r["plan"].lower() in q.lower()]
         if selected:
             answer["rows"] = selected

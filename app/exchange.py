@@ -7,7 +7,16 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 
-from . import news_archive, regions, resolution, snapshots, sources, store, terms
+from . import (
+    news_archive,
+    progressive_changes,
+    regions,
+    resolution,
+    snapshots,
+    sources,
+    store,
+    terms,
+)
 from .model_gateway import Strict
 
 Key = Annotated[str, Field(max_length=70, pattern=r"^[\w.-]*$")]
@@ -120,6 +129,18 @@ class Tariffs(Window):
     gap_count: int
 
 
+class TransferBandChange(Strict):
+    """Сравнение процентов на часть месячной суммы в одном диапазоне."""
+
+    above_rub: int = Field(description="Нижняя граница в рублях, не входит в диапазон.")
+    through_rub: int | None = Field(
+        description="Верхняя граница включительно. null для последней ступени."
+    )
+    previous_percent: str
+    current_percent: str
+    delta_pp: str = Field(description="Изменение в процентных пунктах со знаком.")
+
+
 class Change(Strict):
     id: str
     bank: str
@@ -135,6 +156,7 @@ class Change(Strict):
     unit: str
     evidence: Evidence
     previous_document: str | None
+    transfer_band_changes: list[TransferBandChange] = Field(default_factory=list)
     conditions: dict = Field(default_factory=dict)
 
 
@@ -329,7 +351,22 @@ def changes(q: EventQuery) -> Changes:
         before = originals.get(row["previous"])
         if not before or resolution.source_type(before) not in {"book", "page"}:
             continue
+        edits = []
+        if row.get("bandChanges"):
+            edits = progressive_changes.analysis(originals, row)
+            if not edits:
+                continue
         item = Change(
+            transfer_band_changes=[
+                TransferBandChange(
+                    above_rub=e["lower"],
+                    through_rub=e["upper"],
+                    previous_percent=exact(e["before"]),
+                    current_percent=exact(e["after"]),
+                    delta_pp=e["deltaPp"],
+                )
+                for e in edits
+            ],
             id=row.get("eventKey") or row["id"],
             bank=row["bank"],
             service=row["service"],

@@ -11,6 +11,7 @@ from . import (
     identity,
     market_watch,
     news_archive,
+    progressive_changes,
     publications,
     regions,
     rss_updates,
@@ -50,13 +51,16 @@ def public_changes(s):
         title = " · ".join(filter(None, [change.get("plan"), service]))
         before = change.get("before")
         after = change.get("amount")
-        if before is None or after is None:
+        if edits := change.get("bandChanges"):
+            text = progressive_changes.describe(edits)
+        elif before is None or after is None:
             continue
+        else:
+            text = f"{before} → {after} {change.get('unit', '')}".strip()
         area = ", ".join(i["region"] for i in change.get("areas", [])) or change.get(
             "region"
         )
         scope = " · ".join(filter(None, [area, change.get("segment")]))
-        text = f"{before} → {after} {change.get('unit', '')}".strip()
         yield item(
             "rate",
             key,

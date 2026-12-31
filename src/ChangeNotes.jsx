@@ -3,6 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { External, dayLabel, useApp, money, Logo } from "./ui";
 import { fileTarget } from "./Evidence";
 import "./changeNotes.css";
+import { BandEdits } from "./FeeBands";
 
 export function ChangeEvidence({ note, showAction = true }) {
   if (!note) return null;
@@ -99,13 +100,17 @@ export function DailyFindings({ items }) {
               onClick={() => show({ type: "rate", row: r })}
             >
               {db.services[r.service]?.[0] || r.service}
-              <strong>
-                {r.amount === r.before
-                  ? r.kind
-                  : money(r.before, r.service, r.unit) +
-                    " → " +
-                    money(r.amount, r.service, r.unit)}
-              </strong>
+              {r.bandChanges?.length ? (
+                <BandEdits row={r} />
+              ) : (
+                <strong>
+                  {r.amount === r.before
+                    ? r.kind
+                    : money(r.before, r.service, r.unit) +
+                      " → " +
+                      money(r.amount, r.service, r.unit)}
+                </strong>
+              )}
             </button>
             <small>
               {[r.analysis.scope, regions].filter(Boolean).join(" · ")}

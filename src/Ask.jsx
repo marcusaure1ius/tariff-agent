@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Input } from "@alfalab/core-components-input";
 import { ArrowUp, FileSearch } from "lucide-react";
 import Dictation from "./Dictation";
+import { bandSummary } from "./FeeBands";
 import { PagePanel } from "./OfficialPages";
 import { SiteDraft, SiteCitation } from "./SiteReply";
 import { api, useApp, Btn, Logo, Panel, External, money } from "./ui";
@@ -275,8 +276,12 @@ export default function Ask({ question = "" }) {
                   <small>{db.services[r.service][0]}</small>
                 </span>
                 <b>
-                  {r.before !== undefined && money(r.before, r.service) + " → "}
-                  {money(r.amount, r.service)}
+                  {bandSummary(r) ||
+                    (r.tiers?.length
+                      ? "По диапазонам"
+                      : (r.before != null
+                          ? money(r.before, r.service, r.unit) + " → "
+                          : "") + money(r.amount, r.service, r.unit))}
                 </b>
               </button>
             ))}

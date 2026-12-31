@@ -1,4 +1,5 @@
 import { settingsStore } from "./ui";
+import { bandSummary } from "./FeeBands";
 import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
@@ -757,18 +758,19 @@ export function Alerts({ featured = [] }) {
                 " · " +
                 (db.services[r.service]?.[0] || r.group) +
                 " · " +
-                (r.before !== r.amount
-                  ? money(r.before, r.service, r.unit) +
-                    " → " +
-                    money(r.amount, r.service, r.unit)
-                  : r.kind === "Лимит"
-                    ? "Лимит " +
-                      (r.beforeRules?.limit == null
-                        ? "—"
-                        : format(r.beforeRules.limit)) +
+                (bandSummary(r) ||
+                  (r.before !== r.amount
+                    ? money(r.before, r.service, r.unit) +
                       " → " +
-                      (r.limit == null ? "—" : format(r.limit))
-                    : r.kind) +
+                      money(r.amount, r.service, r.unit)
+                    : r.kind === "Лимит"
+                      ? "Лимит " +
+                        (r.beforeRules?.limit == null
+                          ? "—"
+                          : format(r.beforeRules.limit)) +
+                        " → " +
+                        (r.limit == null ? "—" : format(r.limit))
+                      : r.kind)) +
                 (r.start ? " · с " + dayLabel(r.start) : "") +
                 (r.areas?.length > 1
                   ? " · " + r.areas.map((x) => x.region).join(", ")

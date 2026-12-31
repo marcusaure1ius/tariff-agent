@@ -1050,10 +1050,13 @@ def execute(request: Read):
                 request.fee, selected, rows, banks, date.fromisoformat(day), cite
             )
     for r in rows:
+        band_text = (
+            (r.get("analysis") or {}).get("bandSummary") if tool == "changes" else ""
+        )
         if (
             r.get("bank") not in selected
             or not r.get("approved")
-            or r.get("amount") is None
+            or (r.get("amount") is None and not band_text)
             or r.get("sourceType") == "upload"
             or not public_url(r.get("source"))
         ):
@@ -1079,7 +1082,7 @@ def execute(request: Read):
             )
             if x
         )
-        value = f"{r['amount']} {r.get('unit', '')}"
+        value = band_text or f"{r['amount']} {r.get('unit', '')}"
         if tool == "changes" and r.get("before") is not None:
             value = f"{r['before']} {r.get('unit', '')} → " + value
         scheduled = bool(r.get("start") and r["start"] > store.now()[:10])
@@ -1087,7 +1090,7 @@ def execute(request: Read):
             cite(
                 r["bank"],
                 title,
-                f"{dimension} · {value}",
+                f"{value} · {dimension}" if band_text else f"{dimension} · {value}",
                 ref,
                 "scheduled" if scheduled else "change" if tool == "changes" else "rate",
                 r.get("start") or r.get("date"),

@@ -22,7 +22,7 @@ import {
 } from "./ui";
 
 import { Evidence, fileTarget } from "./Evidence";
-import { FeeBands } from "./FeeBands";
+import { BandEdits, bandSummary, FeeBands } from "./FeeBands";
 import { MarketBrief } from "./MarketBrief";
 import { useNewsFilters, adjacentEvents } from "./useNewsFilters";
 import { useNewsArchive } from "./useNewsArchive";
@@ -128,18 +128,24 @@ export function Changes({ compact = false }) {
                 {(!compact || r.packagePrice) && " · " + r.plan}
                 {r.areas?.length > 1 && " · " + regionLabel(r)}
               </span>
-              <span className="flex numbers">
-                {money(r.before, r.service, r.unit)}
-                <ArrowRight size={14} />
-                <strong
-                  className={r.amount === r.before ? "" : up ? "plus" : "minus"}
-                >
-                  {money(r.amount, r.service, r.unit)}{" "}
-                  {r.amount != null &&
-                    r.before != null &&
-                    r.amount !== r.before && <Icon size={15} />}
-                </strong>
-              </span>
+              {r.bandChanges?.length ? (
+                <BandEdits row={r} />
+              ) : (
+                <span className="flex numbers">
+                  {money(r.before, r.service, r.unit)}
+                  <ArrowRight size={14} />
+                  <strong
+                    className={
+                      r.amount === r.before ? "" : up ? "plus" : "minus"
+                    }
+                  >
+                    {money(r.amount, r.service, r.unit)}{" "}
+                    {r.amount != null &&
+                      r.before != null &&
+                      r.amount !== r.before && <Icon size={15} />}
+                  </strong>
+                </span>
+              )}
               {r.packagePrice?.caption && (
                 <small>{r.packagePrice.caption}</small>
               )}
@@ -640,7 +646,13 @@ export function Rate({ row: r }) {
               )
               .map((x) => (
                 <p key={x.id}>
-                  {date(x.date)} · {x.before} → {x.amount} · {x.kind}
+                  {date(x.date)} ·{" "}
+                  {bandSummary(x) ||
+                    (x.before != null && x.amount != null
+                      ? money(x.before, x.service, x.unit) +
+                        " → " +
+                        money(x.amount, x.service, x.unit)
+                      : x.kind)}
                 </p>
               ))}
           </>

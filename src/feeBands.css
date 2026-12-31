@@ -35,3 +35,45 @@
   display: block;
   margin-top: 4px;
 }
+
+.bandEdits {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  line-height: 1.45;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+.bandEdit {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  align-items: baseline;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.bandEdit + .bandEdit {
+  border-top: 1px solid var(--rule);
+}
+.bandEdit b,
+.bandDelta {
+  white-space: nowrap;
+}
+.bandDelta {
+  margin-left: 5px;
+}
+.bandEdits > small,
+.bandDelta {
+  color: var(--muted);
+}
+.feeBands .changedFee {
+  overflow-wrap: anywhere;
+}
+.feeBands.isComparison tr > :last-child {
+  width: 44%;
+}
+.feeBands .changedFee + small {
+  font-weight: 500;
+}

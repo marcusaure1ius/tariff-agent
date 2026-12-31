@@ -3,7 +3,7 @@
 import re
 from decimal import Decimal, InvalidOperation
 
-from . import observations, resolution, terms, ural_packages
+from . import observations, progressive_changes, resolution, terms, ural_packages
 
 
 def display(number):
@@ -178,6 +178,14 @@ def explain(state, docs, event):
         return None
     warning = bool(observations.document_warning(state, new))
     impact, action = implication(event)
+    extra = {}
+    if event.get("bandChanges"):
+        edits = progressive_changes.analysis(docs, event)
+        if not edits:
+            return None
+        extra = dict(bandChanges=edits, bandSummary=progressive_changes.describe(edits))
+        impact = "Новые ставки применяются только к части суммы в каждом изменившемся диапазоне."
+        action = "Сверьте город обслуживания и сумму переводов с начала месяца. Отдельно проверьте исключения для зарплатных выплат."
     amendment = payment_amendment(old, new, event)
     if amendment:
         impact, action, next_["amendment"] = amendment
@@ -197,6 +205,7 @@ def explain(state, docs, event):
         impact=impact,
         action=action,
         warning=warning,
+        **extra,
     )
 
 
