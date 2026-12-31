@@ -155,11 +155,49 @@ def test_archive_and_inbox_share_the_same_revision_pair(fixture):
     detail = official_pages.details(middle, data["official_pages"])
     assert not detail["removed"] and not detail["added"]
     assert detail["packageChanges"] == compare(SWAP)
+    current = detail["packageTerms"]
+    baseline = official_pages.details(first, data["official_pages"])["packageTerms"]
+    assert [(r["plan"], r["lines"]) for r in current[:2]] == [
+        ("Старт", ["29 ₽"]),
+        ("Стандарт", ["49 ₽"]),
+    ]
+    assert [r["lines"] for r in baseline[:2]] == [["49 ₽"], ["29 ₽"]]
+    assert len(current) == len(baseline) == 3 and current[-1] == baseline[-1]
+    assert len(current[-1]["lines"]) == 2
+    assert not official_pages.details(
+        dict(first, siteReceipt=None), data["official_pages"]
+    )["packageTerms"]
     assert not official_pages.details(first, data["official_pages"])["packageChanges"]
     assert not data["history"] and not data["docs"] and not data["news"]
     assert not site_packages.same_scope(dict(first, siteReceipt=None), middle)
     assert not site_packages.same_scope(dict(first, series="other"), middle)
     assert not site_packages.same_scope(dict(first, source=URL + "/"), middle)
+
+
+def test_cited_lines_survive_omitted_banner_and_updated_title(fixture):
+    text = "Банк\n[…]\n" + BEFORE
+    page = dict(source=URL, url=URL, title="О бизнесе", clipped=True)
+    rows = site_packages.published("tbank", page, text)
+    assert [r["line"] for r in rows] == [6, 8, 10]
+    for r in rows:
+        i = r["line"] - 1
+        assert text.split("\n")[i : i + len(r["lines"])] == r["lines"]
+    for override in [
+        dict(source=URL + "other"),
+        dict(url=URL + "other"),
+        dict(title="Для физических лиц"),
+        dict(title=""),
+    ]:
+        assert not site_packages.published("tbank", page | override, text)
+    assert not site_packages.published("raif", page, text)
+    for invalid in [
+        text.replace("49 ₽", "от 49 ₽"),
+        text.replace("Старт", "[…]"),
+        text.replace("Банк", "Архивные условия"),
+        text.replace("Банк", "Банк\u2028"),
+        text + "\nУсловия",
+    ]:
+        assert not site_packages.published("tbank", page, invalid)
 
 
 def test_unbalanced_thresholds_and_zero_steps(monkeypatch):

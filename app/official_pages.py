@@ -330,6 +330,9 @@ def details(item, versions):
         changes = site_packages.edits(item["bank"], item["url"], old, current)
     return dict(
         **item,
+        packageTerms=site_packages.published(item["bank"], item, current)
+        if item.get("siteReceipt")
+        else [],
         packageChanges=changes,
         termChanges=terms,
         text=current,

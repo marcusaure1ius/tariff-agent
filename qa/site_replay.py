@@ -47,6 +47,14 @@ def edit(bank, baseline, lines):
     entries = list(inbox.public_changes(state))
     require(len(entries) == 1 and entries[0]["kind"] == "site")
     latest, previous = state["official_pages"]
+    for version in (previous, latest):
+        detail = official_pages.details(version, state["official_pages"])
+        source = detail["text"].splitlines()
+        fees = detail["packageTerms"]
+        require(len(fees) == EXAMPLES[bank][1])
+        for row in fees:
+            i = row["line"] - 1
+            require(row["lines"] == source[i : i + len(row["lines"])])
     require(
         entries[0]["page"] == latest["id"] and entries[0]["previous"] == previous["id"]
     )
@@ -69,6 +77,16 @@ def exercise(bank, profile, panel):
         note, detail = edit(bank, profile, selected)
         [row] = detail["packageChanges"]
         require(row["plan"] == plan and row["service"] == service)
+        fee = [
+            x
+            for x in detail["packageTerms"]
+            if x["plan"] == plan and x["service"] == service
+        ]
+        require(
+            len(fee) == 1
+            and fee[0]["line"] == index + 1
+            and fee[0]["lines"] == row["after"]
+        )
         require(row["before"] == lines[index : start + b + 1])
         require(row["after"] == selected[index : start + b + 1])
         require(plan in note["title"] and previous in note["body"])

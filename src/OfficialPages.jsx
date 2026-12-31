@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api, date, External, Panel, useApp } from "./ui";
 import { termLabel } from "./noticeSearch";
 import "./official-pages.css";
@@ -189,17 +189,163 @@ export function PagePanel({ id, onDismiss, selectedTerms }) {
                   ))}
               </div>
             )}
-            <h4>{p.clipped ? "Сохранённые фрагменты" : "Текст с условиями"}</h4>
-            <p>
-              При расхождении приоритет у тарифного сборника. Текст страницы сам
-              по себе не подтверждает ставку.
-            </p>
-            <pre className="termsText">{p.text}</pre>
-            <small>SHA-256 · {p.hash}</small>
+            <PageContents page={p} />
           </div>
         )}
       </section>
     </Panel>
+  );
+}
+
+const linesLabel = ({ line, lines }) =>
+  lines.length === 1
+    ? "Строка " + line
+    : "Строки " + line + "–" + (line + lines.length - 1);
+
+function Excerpt({ text, selected, restore }) {
+  const jump = useRef(null);
+  useEffect(() => {
+    if (selected && jump.current) {
+      jump.current.focus({ preventScroll: true });
+      jump.current.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+  }, [selected]);
+  if (!selected) return <pre className="termsText">{text}</pre>;
+  const start = selected.line - 1;
+  const lines = text.split("\n");
+  const end = start + selected.lines.length;
+  return (
+    <div className="pageEvidence">
+      <div>
+        <b>
+          {selected.plan} · {selected.service}
+        </b>
+        <button type="button" className="link" onClick={restore}>
+          К таблице
+        </button>
+      </div>
+      <pre className="termsText">
+        {start ? lines.slice(0, start).join("\n") + "\n" : ""}
+        <mark ref={jump} tabIndex={-1} aria-label={linesLabel(selected)}>
+          {lines.slice(start, end).join("\n")}
+        </mark>
+        {end < lines.length ? "\n" + lines.slice(end).join("\n") : ""}
+      </pre>
+    </div>
+  );
+}
+
+export function PageContents({ page }) {
+  const [plan, setPlan] = useState("");
+  const [selected, select] = useState(null);
+  const trigger = useRef(null);
+  const rows = page.packageTerms || [];
+  const plans = [...new Set(rows.map((r) => r.plan))];
+  const visible = rows.filter((r) => !plan || r.plan === plan);
+  return (
+    <>
+      {rows.length > 0 && (
+        <section
+          className="pagePackages"
+          aria-label="Условия РКО в этой редакции"
+        >
+          <h4>Условия РКО на странице</h4>
+          <p>
+            Лимиты и комиссии из сохранённой копии. Для расчёта сверьте тарифный
+            сборник, регион и дату действия.
+          </p>
+          {plans.length > 1 && (
+            <label>
+              Пакет РКО
+              <select
+                value={plan}
+                onChange={(e) => {
+                  setPlan(e.target.value);
+                  select(null);
+                }}
+              >
+                <option value="">Все пакеты</option>
+                {plans.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {plans
+            .filter((p) => !plan || plan === p)
+            .map((p) => (
+              <table key={p}>
+                <caption>{p}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Услуга</th>
+                    <th scope="col">На сайте банка</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible
+                    .filter((r) => r.plan === p)
+                    .map((r) => (
+                      <tr key={r.line}>
+                        <th scope="row">{r.service}</th>
+                        <td>
+                          {r.lines.map((line, i) => (
+                            <div key={i}>
+                              {line
+                                .split(
+                                  /(\d+(?: \d{3})*(?:[,.]\d+)?(?: ₽(?:\/мес)?|%))/g,
+                                )
+                                .map((part, j) =>
+                                  j % 2 ? (
+                                    <span className="pageQuotedValue" key={j}>
+                                      {part}
+                                    </span>
+                                  ) : (
+                                    part
+                                  ),
+                                )}
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={(e) => {
+                              trigger.current = e.currentTarget;
+                              select({ ...r });
+                            }}
+                            aria-label={
+                              linesLabel(r) + " · " + r.plan + " · " + r.service
+                            }
+                          >
+                            {linesLabel(r)}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            ))}
+        </section>
+      )}
+      <h4>{page.clipped ? "Сохранённые фрагменты" : "Текст с условиями"}</h4>
+      {!rows.length && (
+        <p>
+          При расхождении приоритет у тарифного сборника. Текст страницы сам по
+          себе не подтверждает ставку.
+        </p>
+      )}
+      <Excerpt
+        text={page.text}
+        selected={selected}
+        restore={() => {
+          select(null);
+          trigger.current?.focus();
+        }}
+      />
+      <small>SHA-256 · {page.hash}</small>
+    </>
   );
 }
 

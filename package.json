@@ -10,7 +10,7 @@
     "lint": "eslint src tests/*.mjs tests/*.jsx planning/board.js vite.config.js eslint.config.js && prettier --check \"src/**/*.{jsx,js,css}\" \"tests/*.{mjs,jsx}\" \"planning/*.{js,css}\" vite.config.js eslint.config.js",
     "board": "python3 planning/board.py serve",
     "board:build": "python3 planning/board.py build",
-    "test:board": "npm run board:build && node tests/board.mjs && node tests/news-review.mjs && node tests/site-terms.mjs && node tests/coverage-map.mjs && node tests/wb-review.mjs && node tests/condition-review.mjs && node tests/edition-inbox.mjs && node tests/edition-task.mjs"
+    "test:board": "npm run board:build && node tests/board.mjs && node tests/news-review.mjs && node tests/site-terms.mjs && node tests/coverage-map.mjs && node tests/wb-review.mjs && node tests/condition-review.mjs && node tests/edition-inbox.mjs && node tests/edition-task.mjs && node tests/rko-lines.mjs"
   },
   "dependencies": {
     "@alfalab/core-components-button": "^13.2.4",

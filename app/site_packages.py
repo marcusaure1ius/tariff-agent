@@ -148,6 +148,35 @@ def read(panel, text):
     return fields
 
 
+def published(bank, page, text):
+    """Locate prices inside one intact section of the saved text.
+
+    A clipped footer is acceptable. A gap between either heading, changed
+    wording, or a redirect to a similar page invalidates the entire panel.
+    Offsets are one-based in the retained text, never in the original DOM.
+    """
+    url = page.get("url")
+    panel = PANELS.get((bank, url))
+    if (
+        not panel
+        or page.get("source") != url
+        or not page.get("title")
+        or OUTSIDE.search(page["title"])
+        or OUTSIDE.search(text)
+        or "\r" in text
+        or text.splitlines() != text.split("\n")
+        or not (fields := read(panel, text))
+    ):
+        return []
+    start = text.splitlines().index(panel.start)
+    return [
+        dict(plan=plan, service=label, line=start + first + 1, lines=lines)
+        for (plan, label, lines, _), (_, _, first, _) in zip(
+            fields, panel.cells, strict=True
+        )
+    ]
+
+
 def edits(bank, url, old, new):
     panel = PANELS.get((bank, url))
     if not panel or OUTSIDE.search(old) or OUTSIDE.search(new):
