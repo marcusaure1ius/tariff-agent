@@ -128,7 +128,16 @@ await offlineFixture(
         );
     }
     await page.getByRole("button", { name: "Задать вопрос" }).click();
-    await panel.getByRole("button", { name: /Какая ставка у Точки/ }).click();
+    await panel.getByRole("button", { name: /Какая ставка у Точки/ }).waitFor();
+    await panel.getByRole("button", { name: /айДепозиту/ }).click();
+    await panel.getByText(/Учебная сумма · 750 000/).waitFor();
+    await panel
+      .getByRole("link", { name: /айДепозит · ставки по суммам/ })
+      .waitFor();
+    assert.equal(await panel.getByText(/Открыть копию в Радаре/).count(), 1);
+    const byName = panel.getByPlaceholder("Спросите о тарифах или новостях");
+    await byName.fill("Какая ставка у Точки по «Универсальному+» на 30 дней?");
+    await panel.getByRole("button", { name: "Спросить", exact: true }).click();
     await panel.getByText(/Модель не вызывалась/).waitFor();
     await panel.getByText(/Учебный пример · 30 дней/).waitFor();
     assert.equal(

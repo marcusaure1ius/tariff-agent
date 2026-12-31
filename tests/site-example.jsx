@@ -85,14 +85,17 @@ window.fetch = async (r, options) => {
   if (r === "/api/ask" && options.method === "POST") {
     const { text } = JSON.parse(options.body);
     const office = text.includes("Иркутске");
-    if (!office && !text.includes("Универсальному+"))
+    const byAmount = text.includes("айДепозиту") && text.includes("750 тыс.");
+    if (!office && !byAmount && !text.includes("Универсальному+"))
       throw new Error("unexpected question");
     return {
       ok: true,
       json: async () => ({
-        text: office
-          ? "Иркутск. Учебное время приёма до 20:20. [1]"
-          : "Учебный пример · 30 дней (интервал 14–44 дня). «Универсальный+» — 11,02% годовых. В расчёт дохода и рейтинг не входит. [1]",
+        text: byAmount
+          ? "Учебная сумма · 750 000 ₽ на 30 дней. Диапазон от 500 тысяч до миллиона. [1]"
+          : office
+            ? "Иркутск. Учебное время приёма до 20:20. [1]"
+            : "Учебный пример · 30 дней (интервал 14–44 дня). «Универсальный+» — 11,02% годовых. В расчёт дохода и рейтинг не входит. [1]",
         depositLookup: true,
         depositBank: "demo",
         refs: [
@@ -100,7 +103,11 @@ window.fetch = async (r, options) => {
             n: 1,
             bank: "demo",
             url: office ? "https://example.invalid/sheet.pdf" : base.url,
-            title: office ? "Срок подачи заявки" : "Ставки по срокам депозита",
+            title: byAmount
+              ? "айДепозит · ставки по суммам и срокам"
+              : office
+                ? "Срок подачи заявки"
+                : "Ставки по срокам депозита",
             date: base.first.slice(0, 10),
             loc: office ? "Стр. 1" : "На сайте банка",
             page: office ? undefined : id,

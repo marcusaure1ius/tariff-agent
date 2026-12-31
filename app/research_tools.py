@@ -29,6 +29,7 @@ from . import (
     store,
     task_page,
     task_signals,
+    ubrr_answers,
 )
 from .collect import SIGNAL_TOPICS
 from .documents import SERVICES
@@ -59,6 +60,7 @@ ALIASES = {
     "modul": r"\bмодульбанк",
     "ozon": r"\b(?:озон|ozon)",
     "wb": r"\bвб банк|\bwb[- ]?банк",
+    "ubrr": r"\b(?:убрир(?:[аеу]|ом)?|ubrr)\b",
     "vtb": r"\bвтб\b",
     "gpb": r"\bгазпромбанк|\bгпб\b",
     "rshb": r"\bроссельхозбанк|\bрсхб\b",
@@ -628,6 +630,8 @@ def execute(request: Read):
                 rows,
                 "Подача заявки на депозит по таблице банка."
                 if bank == "raif"
+                else "Условия УБРиР по суммам, срокам и продуктам."
+                if bank == "ubrr"
                 else "Ставки по срокам депозита на сайте банка.",
                 text,
                 compared=0,
@@ -673,7 +677,10 @@ def execute(request: Read):
                 )
             )
         for notice in comparison.get("notices", []):
-            proof = notice["proof"][0]
+            grid_proof = (
+                ubrr_answers.scenario_proof(notice) if request.scenario else None
+            )
+            proof = grid_proof or notice["proof"][0]
             if not public_url(proof.get("url")):
                 continue
             items.append(
@@ -688,7 +695,7 @@ def execute(request: Read):
                             if request.scenario
                             else None,
                             notice.get("eligibility"),
-                            notice["summary"],
+                            None if grid_proof else notice["summary"],
                             notice["action"],
                             "В расчёт и рейтинг не входит.",
                         )
@@ -696,7 +703,7 @@ def execute(request: Read):
                     ),
                     proof["url"],
                     "estimate",
-                    notice["observed"],
+                    proof["last"] if grid_proof else notice["observed"],
                     proof["loc"],
                     comparable=False,
                     rank=None,

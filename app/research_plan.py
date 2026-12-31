@@ -338,7 +338,7 @@ def report(outputs):
                 else "Сверьте время по выбранному городу и каналу в таблице банка. Уточните график праздничных дней."
                 if lead.get("depositLookup") == "raif"
                 else "Уточните окончательную ставку в банке перед расчётом дохода."
-                if lead.get("depositLookup") == "tochka"
+                if lead.get("depositLookup") in ("tochka", "ubrr")
                 else ACTION[lead["tool"]]
             ),
             sources=len(evidence),

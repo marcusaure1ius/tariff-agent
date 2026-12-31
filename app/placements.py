@@ -404,9 +404,18 @@ def public_terms(bank, name, notice, scenario):
 
         indication["termSelection"] = tochka_grid.selection(scenario)
     if grid := notice.get("grid"):
-        indication["selection"] = deposit_grid.selection(
-            grid, scenario.amount, scenario.days
-        )
+        if scenario.early:
+            indication["selection"] = dict(
+                note="Для досрочного возврата в этой таблице ставку не определяем."
+            )
+        elif scenario.promo:
+            indication["selection"] = dict(
+                note="Обычные ставки таблицы к акции не применяются. Сверьте отдельные правила."
+            )
+        else:
+            indication["selection"] = deposit_grid.selection(
+                grid, scenario.amount, scenario.days
+            )
     if editions := notice.get("balanceSheets"):
         from . import psb_balance
 

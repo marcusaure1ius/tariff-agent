@@ -6,12 +6,14 @@ from decimal import Decimal
 
 from . import placement_data, placement_terms, placements, regions, store, territories
 from . import tochka_grid as grid
+from . import ubrr_answers as ubrr
+from .deposit_grid import PROMOTION as UBRR_PROMO
 from .raif_register import TIMES
 
 OFFICE = re.compile(
     r"до скольк|до как[ио]|во скольк|когда|час(?:ов|а)?\b|время|при[её]м|срок\w* (?:подачи|приема|заяв)|дедлайн"
 )
-DEPOSIT = re.compile(r"депозит|вклад|универсальн")
+DEPOSIT = re.compile(r"депозит|вклад|универсальн|свои\s+в\s+прибыли")
 EXCLUDE = re.compile(
     r"https?://|новост|market\s*watch|опублик|анонс|пресс[- ]релиз|измен|обнов|поменя|динамик|истори|"
     r"отслеж|следи\b|монитор|уведом|кажд\w+ (?:день|утро|недел)|по будням|"
@@ -52,6 +54,12 @@ def intent(question, banks):
     if len(banks) != 1 or not DEPOSIT.search(q) or EXCLUDE.search(q):
         return ""
     bank = banks[0]
+    if bank == "ubrr" and (
+        ubrr.PROMO.search(q)
+        or ubrr.PLAN.search(q)
+        or re.search(r"ставк|процент|годовых", q)
+    ):
+        return bank
     if (
         bank == "raif"
         and OFFICE.search(q)
@@ -139,44 +147,24 @@ def term_line(notice, index, plans, days=None):
     return f"Точка · {band}. " + ". ".join(lines) + "."
 
 
-def terms(q, notice):
-    if re.search(
-        r"досрочн|акци|промо|пополн|частичн|снят|изъят|капитализац|нерезидент|физлиц|физическ|частн\w+ лиц|частн\w+ клиент|личн\w+ вклад|безотзыв|индивидуальн\w+ ставк",
-        q,
-    ):
-        return (
-            "В таблице приведены обычные условия при возврате в срок для ИП и компаний, которые являются резидентами РФ. Для особых условий нужен расчёт банка.",
-            None,
-        )
-    if re.search(
-        r"валют|доллар|евро|юан|тенге|фунт|дирхам|usd|eur|cny|kzt|gbp|aed|[$€¥£]", q
-    ):
-        return (
-            "Ставки в этой таблице относятся к рублям. Для другой валюты их применять нельзя.",
-            None,
-        )
-    if re.search(
-        r"прибыл|доход|заработа|начисл|рассчита|рассчит|сколько получ|выгодн|рейтинг", q
-    ):
-        return (
-            "По этой таблице нельзя подтвердить доход или место в рейтинге. Ставку нужно уточнить в заявке.",
-            None,
-        )
+def inputs(q, period_hint):
     q = re.sub(r"\bна сутки\b", "на одни сутки", q)
     if len(matches := list(DAYS.finditer(q))) != 1 or re.search(
-        r"недел|месяц|(?:на|за) год\b|(?:от|до|более|меньше|около)\s+\d|(?:-|(?<![а-я])\+)\s*\d",
+        r"недел|месяц|(?:на|за) год\b|(?:от|до|более|больше|меньше|менее|около|примерно|свыше|порядка|почти|между)\s+\d|(?:[<>≤≥~%-]|(?<![а-я])\+)\s*\d",
         q,
     ):
-        return PERIOD, None
+        return None, None, period_hint
     days = int(matches[0][1]) if matches[0][1].isdecimal() else 1
     other = DAYS.sub(" ", q)
     amounts = list(RUB.finditer(other))
     if len(amounts) > 1 or re.search(
-        r"\d|минус|миллион|миллиард|тыс|млн|млрд|₽", RUB.sub(" ", other)
+        r"\d|минус|миллион|миллиард|тыс|млн|млрд|₽|%|половин|\b(?:полтора|дважды|двое|трое|сутки|суток|день|дня|дней)\b",
+        RUB.sub(" ", other),
     ):
         return (
-            "Укажите один срок в днях и, если нужна проверка суммы, одну сумму в рублях.",
             None,
+            None,
+            "Укажите один срок в днях и, если нужна проверка суммы, одну сумму в рублях.",
         )
     amount = None
     if amounts:
@@ -194,6 +182,48 @@ def terms(q, notice):
         amount = (
             Decimal(value.replace(" ", "") + (tail or "").replace(",", ".")) * scale
         )
+    return days, amount, None
+
+
+def terms(q, notice, *, bank="tochka"):
+    product = ubrr.subject(q) if bank == "ubrr" else ""
+    if bank == "ubrr" and not product:
+        return ubrr.OTHER, None
+    if re.search(
+        r"валют|доллар|евро|юан|тенге|фунт|дирхам|usd|eur|cny|kzt|gbp|aed|chf|inr|byn|cad|jpy|uah|драм|лир[аыу]|франк|рупи|гривн|белорусск|[$€¥£₹₸₺₴]",
+        q,
+    ):
+        return (
+            "Ставки в этой таблице относятся к рублям. Для другой валюты их применять нельзя.",
+            None,
+        )
+    if product == "promo":
+        return ubrr.campaign(q, notice)
+    if re.search(
+        r"досрочн|акци|промо|пополн|частичн|снят|изъят|капитализац|нерезидент|физлиц|физическ|частн\w+ лиц|частн\w+ клиент|личн\w+ вклад|безотзыв|индивидуальн\w+ ставк",
+        q,
+    ):
+        if bank == "ubrr":
+            return (
+                "Таблица относится к обычному размещению средств бизнеса без пополнения и снятия. Для особых условий уточните ставку в банке.",
+                None,
+            )
+        return (
+            "В таблице приведены обычные условия при возврате в срок для ИП и компаний, которые являются резидентами РФ. Для особых условий нужен расчёт банка.",
+            None,
+        )
+    if re.search(
+        r"прибыл|доход|заработа|начисл|рассчита|рассчит|сколько получ|выгодн|рейтинг", q
+    ):
+        return (
+            "По этой таблице нельзя подтвердить доход или место в рейтинге. Ставку нужно уточнить в заявке.",
+            None,
+        )
+    days, amount, issue = inputs(q, ubrr.PERIOD if bank == "ubrr" else PERIOD)
+    if issue:
+        return issue, None
+    if bank == "ubrr":
+        return ubrr.quoted(notice, days, amount, placements.day_label(days))
     plans = {"Универсальный+" if m[1] else "Универсальный" for m in PLAN.finditer(q)}
     if re.search(r'«[^»]+»|"[^"]+"', q):
         for title in re.findall(r'[«"]([^»"]+)[»"]', q):
@@ -219,18 +249,18 @@ def terms(q, notice):
 
 def answer(state, bank, question, now):
     q = normal(question)
-    if bank not in ("raif", "tochka") or intent(q, [bank]) != bank:
+    if bank not in ("raif", "tochka", "ubrr") or intent(q, [bank]) != bank:
         return "Уточните банк, продукт и вопрос по условиям.", None
     if DATED.search(q):
         return TODAY, None
     row = in_scope(state, bank, now)
     notice = row.get("notice")
     if not notice:
-        name = "Точки" if bank == "tochka" else "Райффайзенбанка"
+        name = {"tochka": "Точки", "raif": "Райффайзенбанка", "ubrr": "УБРиР"}[bank]
         return f"Сейчас нет проверенной таблицы {name} для этого вопроса. " + row[
             "reason"
         ], None
-    text, url = office(q, notice) if bank == "raif" else terms(q, notice)
+    text, url = office(q, notice) if bank == "raif" else terms(q, notice, bank=bank)
     if not url:
         return text, None
     proof = next(
@@ -240,6 +270,12 @@ def answer(state, bank, question, now):
         return "Не удалось сверить строку с документом банка.", None
     at = datetime.fromisoformat(proof["last"]).astimezone(store.TZ)
     title = "Срок подачи заявки" if bank == "raif" else "Ставки по срокам депозита"
+    if bank == "ubrr":
+        title = (
+            "Условия акции «Свои в прибыли»"
+            if url == UBRR_PROMO
+            else "айДепозит · ставки по суммам и срокам"
+        )
     ref = dict(
         n=1,
         bank=bank,
@@ -254,6 +290,8 @@ def answer(state, bank, question, now):
 
 
 def scenario_line(notice):
+    if ubrr.scenario_proof(notice):
+        return ubrr.line(notice["grid"], notice["selection"])
     if notice.get("program") != "tochka-universal" or not notice.get("termTable"):
         return None
     choice = notice["termSelection"]
