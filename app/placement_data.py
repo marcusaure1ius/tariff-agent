@@ -749,6 +749,16 @@ def coverage(s, *, at=None, offers=(), evidence=None):
                 notice = placement_notices.notice(
                     bank, product, by_bank[bank], now, check=check
                 )
+                if (
+                    bank == "sber"
+                    and product == "overnight"
+                    and status == "review"
+                    and available
+                    and not notice
+                ):
+                    from .sber_overnight import PENDING
+
+                    reason = PENDING
             results.append(
                 dict(
                     bank=bank,

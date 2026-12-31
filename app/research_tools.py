@@ -607,6 +607,7 @@ def site_report(request, data, *, offer=False):
                 page=event["page"],
                 scope=event["scope"],
                 observedAt=event["at"],
+                **({"siteSection": "overnight"} if "overnightLimits" in event else {}),
             )
         )
     count = archive["siteTotal"]

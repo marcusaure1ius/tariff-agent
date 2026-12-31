@@ -57,19 +57,21 @@ def sber(notice, amount, days):
     parts = []
     if days is not None and days > 6:
         parts.append("Запрошенный срок выходит за пределы опубликованного диапазона.")
+    lower = notice["minimumPrime"]
+    upper = notice["minimumOther"]
     if amount is not None:
-        if amount < 500_000:
+        if amount < lower:
             result = "меньше обоих минимумов"
-        elif amount < 10_000_000:
+        elif amount < upper:
             result = "достигает минимума только для платной подписки СберБизнес Прайм"
-        elif amount > 10_000_000:
+        elif amount > upper:
             result = "выше обоих минимумов"
         else:
             result = "точно на границе для клиентов без платной подписки. Уточните доступность у банка"
         parts.append(f"{amount_label(amount)} — {result}.")
     parts.append(notice["summary"])
     parts.append(
-        notice["action"] if amount != 10_000_000 else "Проверьте ставку на нужный срок."
+        notice["action"] if amount != upper else "Проверьте ставку на нужный срок."
     )
     return " ".join(parts), notice["proof"]
 
@@ -182,6 +184,10 @@ def answer(q, bank, row):
         return BAD_AMOUNT, []
     notice = row.get("notice")
     if not notice or not notice.get("proof"):
+        if bank == "sber" and row.get("status") == "review":
+            from .sber_overnight import PENDING
+
+            return PENDING + " Откройте раздел с условиями банка.", []
         return UNVERIFIED, []
     if bank == "sber":
         if AUTO.search(q):

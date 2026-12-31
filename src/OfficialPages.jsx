@@ -100,6 +100,66 @@ function PublishedChanges({ page, selectedTerms = [] }) {
   );
 }
 
+export function OvernightMinimum({ value, onOpen }) {
+  if (!value) return null;
+  return (
+    <section
+      className="pagePrices overnightMinimum"
+      aria-label="Минимальная сумма овернайта"
+    >
+      <h4>Овернайт · минимальная сумма</h4>
+      <p className={value.pending ? "pageWarning" : ""}>{value.summary}</p>
+      {!value.pending && (
+        <>
+          {value.rows.map((r) => (
+            <article key={r.label}>
+              <b>{r.label}</b>
+              {r.previous ? (
+                <div className="pagePair concise">
+                  <div className="priorText">
+                    <b>Было</b>
+                    <p>{r.previous}</p>
+                  </div>
+                  <div className="currentText">
+                    <b>Стало</b>
+                    <p className="pageNumber">{r.amount}</p>
+                  </div>
+                </div>
+              ) : (
+                <p className="pageNumber">{r.amount}</p>
+              )}
+            </article>
+          ))}
+          {value.skipped && (
+            <p>
+              В промежуточной редакции сверить оба раздела не удалось.
+              Сравниваем с последней согласованной парой сумм.
+            </p>
+          )}
+          {value.previous && (
+            <button className="link" onClick={() => onOpen(value.previous)}>
+              Лимиты от {date(value.previousAt, true)} МСК
+            </button>
+          )}
+          <details>
+            <summary>Сверить две цитаты</summary>
+            {value.quotes.map((quote, i) => (
+              <div key={i}>
+                <b>
+                  {i
+                    ? "Короткий депозит без пополнения"
+                    : "Ответ банка об овернайте"}
+                </b>
+                <pre>{quote}</pre>
+              </div>
+            ))}
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function PagePanel({ id, onDismiss, selectedTerms, initialPlan }) {
   const { bankName } = useApp();
   const [history, visit] = useState([id]);
@@ -153,6 +213,10 @@ export function PagePanel({ id, onDismiss, selectedTerms, initialPlan }) {
               . Дата наблюдения может отличаться от даты вступления условий в
               силу.
             </p>
+            <OvernightMinimum
+              value={p.overnightSummary}
+              onOpen={(ref) => visit([...history, ref])}
+            />
             {p.previous && (
               <div className="versionDiff">
                 <h4>Что изменилось</h4>

@@ -85,6 +85,30 @@
   }
 }
 
+.overnightMinimum {
+  margin: 14px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #d2d6dc);
+  overflow-wrap: anywhere;
+}
+.overnightMinimum h4,
+.overnightMinimum p.pageNumber {
+  margin: 4px 0;
+}
+.overnightMinimum details {
+  margin-top: 12px;
+}
+.overnightMinimum summary {
+  cursor: pointer;
+  color: var(--action);
+  margin: 0 0 8px;
+}
+.overnightMinimum pre {
+  white-space: pre-wrap;
+  font: inherit;
+  margin: 4px 0 12px;
+}
+.overnightMinimum .pageWarning,
 .versionDiff .pageWarning {
   padding: 10px 12px;
   margin: 6px 0;

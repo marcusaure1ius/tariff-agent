@@ -6,8 +6,10 @@ from datetime import datetime
 from functools import lru_cache
 
 from . import (
+    official_pages,
     page_alerts,
     regions,
+    sber_overnight,
     site_packages,
     sources,
     store,
@@ -100,6 +102,9 @@ def deposit_match(row, phrase):
 
 
 def site_text(note, phrase):
+    if "overnightLimits" in note:
+        matched = sber_overnight.describe(note["overnightLimits"], phrase)
+        return (*matched, None) if matched else None
     if ubrr_history.target(note):
         rows = ubrr_history.validated(note.get("termChanges"))
         if phrase:
@@ -147,6 +152,9 @@ def site_changes(
             continue
         page, previous = note.get("event"), note.get("previous")
         bank, url = note.get("bank"), note.get("url")
+        overnight = "overnightLimits" in note
+        if overnight and not sber_overnight.valid(note):
+            continue
         if (
             not isinstance(bank, str)
             or bank not in sources.BANKS
@@ -159,8 +167,9 @@ def site_changes(
                 for k in (page, previous)
             )
             or page == previous
-            or note.get("id") != "site:" + page
-            or page in reviewed
+            or note.get("id")
+            != (sber_overnight.PREFIX if overnight else "site:") + page
+            or note["id"] in reviewed
             or not all(
                 isinstance(note.get(k), str) and note[k].strip()
                 for k in ("title", "body")
@@ -168,7 +177,11 @@ def site_changes(
             or not all(
                 isinstance(note.get(k) or "", str) for k in ("region", "segment")
             )
-            or (product and page_alerts.product(bank, url) != product)
+            or (
+                product
+                and ("overnight" if overnight else page_alerts.product(bank, url))
+                != product
+            )
             or (area and (not region or not note.get("region")))
             or not regions.same_area(note, region, segment)
             or not (at := moment(note.get("date")))
@@ -190,7 +203,9 @@ def site_changes(
         )
         if match[2]:
             entry["termChanges"] = match[2]
-        reviewed.add(page)
+        if overnight:
+            entry["overnightLimits"] = note["overnightLimits"]
+        reviewed.add(note["id"])
         ranked = (at, entry["id"], entry)
         if len(newest) == size:
             heapq.heappushpop(newest, ranked)
@@ -215,6 +230,10 @@ def freshness(state, banks, product, area, segment, now):
             ):
                 continue
             topic = page_alerts.product(bank, url)
+            if product == "overnight" and sber_overnight.target(
+                dict(profile, bank=bank)
+            ):
+                topic = product
             if not topic or product and topic != product:
                 continue
             if area and not (region and profile["region"]):
@@ -222,6 +241,9 @@ def freshness(state, banks, product, area, segment, now):
             if regions.same_area(profile, region, segment):
                 pages[bank, url, profile["region"], profile["segment"]] = False
     grid_pending = any(k[0] == "ubrr" and k[1] == ubrr_history.DETAIL for k in pages)
+    overnight_pending = product == "overnight" and any(
+        k[:2] == ("sber", sber_overnight.URL) for k in pages
+    )
     for p in state.get("official_pages", ()):
         if not p.get("active") or not p.get("siteReceipt"):
             continue
@@ -235,6 +257,13 @@ def freshness(state, banks, product, area, segment, now):
             and page_alerts.observed(p, check)
         ):
             pages[key] = True
+            if overnight_pending and sber_overnight.registered(p):
+                try:
+                    overnight_pending = not sber_overnight.pair(
+                        official_pages.read_text(p)
+                    )
+                except (ValueError, OSError):
+                    pass
             if ubrr_history.target(p) and p.get("gridChecked") == check.get(
                 "captureId"
             ):
@@ -247,6 +276,8 @@ def freshness(state, banks, product, area, segment, now):
             caption += f" Банков без подходящих страниц · {len(absent)}."
     else:
         caption = "Для этой выборки пока нет страниц с поддержкой сравнения. Можно указать прямую ссылку в задании."
+    if overnight_pending:
+        caption += " " + sber_overnight.PENDING
     if grid_pending:
         caption += " Не подтверждена совместная сверка каталога и таблицы айДепозита УБРиР за последний обход."
     return dict(
@@ -254,5 +285,11 @@ def freshness(state, banks, product, area, segment, now):
         fresh=fresh,
         absent=absent,
         caption=caption,
-        gaps=bool(absent or not pages or fresh != len(pages) or grid_pending),
+        gaps=bool(
+            absent
+            or not pages
+            or fresh != len(pages)
+            or grid_pending
+            or overnight_pending
+        ),
     )

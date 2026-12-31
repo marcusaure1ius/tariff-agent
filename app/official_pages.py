@@ -10,7 +10,15 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
-from . import bspb_rules, raif_register, site_packages, store, tochka_grid, ubrr_history
+from . import (
+    bspb_rules,
+    raif_register,
+    sber_overnight,
+    site_packages,
+    store,
+    tochka_grid,
+    ubrr_history,
+)
 from . import fingerprints as fp
 from .browser import valid_url
 from .collect import trusted
@@ -330,6 +338,15 @@ def details(item, versions):
         changes = site_packages.edits(item["bank"], item["url"], old, current)
     return dict(
         **item,
+        **(
+            {
+                "overnightSummary": sber_overnight.panel(
+                    item, versions, current, read_text
+                )
+            }
+            if sber_overnight.registered(item)
+            else {}
+        ),
         packageTerms=site_packages.published(item["bank"], item, current)
         if item.get("siteReceipt")
         else [],

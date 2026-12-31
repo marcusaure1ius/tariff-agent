@@ -168,7 +168,15 @@ def site_delta(step, old, known, bank):
     IDs so bursts of more than 12 changes and late arrivals do not disappear.
     """
     rows = [r for r in step["items"] if not bank or r["bank"] == bank]
-    visible = {digest(["sites", r["page"]]): r for r in rows}
+    # A single edition can change both the headline deposit and the
+    # overnight minimum. Preserve legacy keys for ordinary site events.
+    visible = {
+        digest(
+            ["sites", r["page"]]
+            + (["overnight"] if r.get("siteSection") == "overnight" else [])
+        ): r
+        for r in rows
+    }
     fresh = [r for key, r in visible.items() if key not in known]
     count = len(rows) if bank else step["count"]
     previous = (old or {}).get("siteCounts", {}).get(step["siteProduct"], count)

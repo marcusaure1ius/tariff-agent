@@ -3,7 +3,15 @@
 import re
 from decimal import Decimal
 
-from . import official_pages, roster, site_packages, sources, tochka_grid, ubrr_history
+from . import (
+    official_pages,
+    roster,
+    sber_overnight,
+    site_packages,
+    sources,
+    tochka_grid,
+    ubrr_history,
+)
 from . import placement_notices as terms
 from .source_map import PLACEMENTS, URAL_CLASSIC
 
@@ -157,6 +165,7 @@ def observed(p, check):
         len(receipts) == 1
         and receipts[0]["url"] == p["url"]
         and receipts[0].get("kind") in {"page", "terms"}
+        and receipts[0].get("channel", "tariffs") == "tariffs"
         and receipts[0].get("state") == "ok"
         and not receipts[0].get("deferredAt")
     )
@@ -177,6 +186,10 @@ def revisions(state, check):
             continue
         link = p["url"]
         p["siteReceipt"] = p.get("siteReceipt") or capture
+        if sber_overnight.target(p):
+            event = sber_overnight.event(p, versions, official_pages.read_text)
+            if event:
+                yield event
         if ubrr and not ubrr_history.pair(
             p, check, versions, observed, official_pages.read_text
         ):

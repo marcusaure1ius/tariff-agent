@@ -9,7 +9,7 @@ import json
 import re
 from decimal import Decimal
 
-from . import deposit_grid, placement_original, tochka_grid
+from . import deposit_grid, placement_original, sber_overnight, tochka_grid
 from .source_map import PLACEMENTS, SOVCOM_SAVINGS_RULES, URAL_CLASSIC, URAL_CONDITIONS
 from .source_map import TOCHKA_AUTO_RULES as AUTO_RULES
 
@@ -34,19 +34,6 @@ FLOATING = re.compile(
     r"^До " + RATE + r"% годовых Для новых клиентов по депозиту с плавающей ставкой$",
     re.M,
 )
-PRIME = re.compile(
-    r"^Открыть овернайт можно на срок от 1 до 6 дней\. Минимальная сумма:\n"
-    r"500 000 ₽ — для клиентов СберБизнеса с любой платной подпиской СберБизнес Прайм,\n"
-    r"10 млн ₽ — для всех остальных\.$",
-    re.M,
-)
-SHORT = re.compile(
-    r"^1\. Без пополнения и досрочного отзыва\n"
-    r"На срок от 7 до 1096 дней — без ограничения по сумме\.\n"
-    r"На срок от 1 до 6 дней — на сумму от 500 000 ₽ до 10 млн ₽ — с платной подпиской Бизнес Прайм; "
-    r"более 10 млн ₽ — с любым тарифом на обслуживание счёта\.$",
-    re.M,
-)
 ACTUAL = re.compile(
     r"1\.9\. Актуальная продуктовая ставка на дату размещения денег на депозите\s+"
     r"указана в интернет-банке в разделе «Авторазмещение»\."
@@ -54,7 +41,6 @@ ACTUAL = re.compile(
 SUPPORTED = {
     ("tochka", "overnight"): AUTO,
     ("sber", "deposit"): FLOATING,
-    ("sber", "overnight"): PRIME,
 }
 
 
@@ -258,28 +244,27 @@ def headline(pattern, text):
     found = unique(pattern, text)
     if not found:
         return None
-    if pattern is not PRIME:
-        raw = found[1].replace(".", ",")
-        if not 0 < Decimal(raw.replace(",", ".")) < 100:
-            return None
-        if pattern is FLOATING:
-            if (
-                len(
-                    re.findall(
-                        r"^До .+? годовых Для новых клиентов по депозиту", text, re.M
-                    )
+    raw = found[1].replace(".", ",")
+    if not 0 < Decimal(raw.replace(",", ".")) < 100:
+        return None
+    if pattern is FLOATING:
+        if (
+            len(
+                re.findall(
+                    r"^До .+? годовых Для новых клиентов по депозиту", text, re.M
                 )
-                != 1
-            ):
-                return None
-        else:
-            eligible = unique(ELIGIBLE, text)
-            if (
-                not eligible
-                or text.count("Условия размещения автоовернайта") != 1
-                or text.count("годовых Независимо от суммы размещения") != 1
-            ):
-                return None
+            )
+            != 1
+        ):
+            return None
+    else:
+        eligible = unique(ELIGIBLE, text)
+        if (
+            not eligible
+            or text.count("Условия размещения автоовернайта") != 1
+            or text.count("годовых Независимо от суммы размещения") != 1
+        ):
+            return None
     return found
 
 
@@ -353,6 +338,13 @@ def notice(bank, product, files, now, *, check=None):
             recent(files, product, deposit_grid.PROMOTION, now, "book"),
             now,
         )
+    if (bank, product) == ("sber", "overnight"):
+        page = recent(files, product, sber_overnight.URL, now, "page")
+        if page and page.bank == bank:
+            limits = sber_overnight.parse(page.blocks.get(SITE, ""))
+            if limits:
+                return limits.notice(page, SITE)
+        return None
     pattern = SUPPORTED.get((bank, product))
     if not pattern:
         return None
@@ -364,46 +356,31 @@ def notice(bank, product, files, now, *, check=None):
         return None
     proof = [page.evidence(SITE, found[0])]
     flags = {}
-    if pattern is PRIME:
-        if text.count("Открыть овернайт можно на срок") != 1:
-            return None
-        title = "Минимум зависит от подписки"
-        summary = "От 500 тыс. ₽ с платной подпиской СберБизнес Прайм. Для остальных клиентов от 10 млн ₽. Срок от 1 до 6 дней."
-        action = "Проверьте ставку на нужный срок и стоимость подписки."
-        # The FAQ and the separate description of the non-callable deposit
-        # differ at one boundary. They are not an offer for every tariff.
-        if extra := unique(SHORT, text):
-            proof.append(page.evidence(SITE, extra[0]))
-            flags["checkThreshold"] = True
-            summary += " В разделе о депозите без пополнения и досрочного отзыва для любого тарифа указано «более 10 млн ₽»."
-            action = (
-                "Для суммы ровно 10 млн ₽ без платной подписки уточните доступность у банка. "
-                + action
-            )
+    raw = found[1].replace(".", ",")
+    if pattern is FLOATING:
+        title = "Плавающая ставка для новых клиентов"
+        summary = f"Банк указывает верхнюю границу до {raw}% годовых."
+        action = (
+            "Уточните формулу ставки, срок её действия и условия для нового клиента."
+        )
     else:
-        raw = found[1].replace(".", ",")
-        if pattern is FLOATING:
-            title = "Плавающая ставка для новых клиентов"
-            summary = f"Банк указывает верхнюю границу до {raw}% годовых."
-            action = "Уточните формулу ставки, срок её действия и условия для нового клиента."
-        else:
-            eligible = unique(ELIGIBLE, text)
-            proof.append(page.evidence(SITE, eligible[0]))
-            title = "Автоматический овернайт"
-            summary = f"На сайте указано {raw}% годовых для резидентов РФ. Диапазон от 3 млн до 1 млрд ₽ зависит от свободного остатка. Есть ограничения по тарифу."
-            action = "Проверьте доступность на своём тарифе, точную ставку и лимит в интернет-банке."
-            book = recent(files, product, AUTO_RULES, now, "book")
-            if (
-                book
-                and book.bank == bank
-                and book.item["hash"] == AUTO_DIGEST
-                and not book.item.get("ocr")
-            ):
-                clause = unique(ACTUAL, book.blocks.get("Стр. 1", ""))
-                if clause and auto_original(book, check):
-                    flags["originalChecked"] = True
-                    proof.append(book.evidence("Стр. 1", clause[0]))
-                    action = "По п. 1.9 ставку на день размещения нужно проверить в интернет-банке в разделе «Авторазмещение»."
+        eligible = unique(ELIGIBLE, text)
+        proof.append(page.evidence(SITE, eligible[0]))
+        title = "Автоматический овернайт"
+        summary = f"На сайте указано {raw}% годовых для резидентов РФ. Диапазон от 3 млн до 1 млрд ₽ зависит от свободного остатка. Есть ограничения по тарифу."
+        action = "Проверьте доступность на своём тарифе, точную ставку и лимит в интернет-банке."
+        book = recent(files, product, AUTO_RULES, now, "book")
+        if (
+            book
+            and book.bank == bank
+            and book.item["hash"] == AUTO_DIGEST
+            and not book.item.get("ocr")
+        ):
+            clause = unique(ACTUAL, book.blocks.get("Стр. 1", ""))
+            if clause and auto_original(book, check):
+                flags["originalChecked"] = True
+                proof.append(book.evidence("Стр. 1", clause[0]))
+                action = "По п. 1.9 ставку на день размещения нужно проверить в интернет-банке в разделе «Авторазмещение»."
     result = dict(
         title=title,
         summary=summary,

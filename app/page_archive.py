@@ -3,7 +3,7 @@
 import re
 from datetime import datetime
 
-from . import fingerprints, official_pages, sources, ubrr_history
+from . import fingerprints, official_pages, sber_overnight, sources, ubrr_history
 
 REF = re.compile(r"[a-f0-9]{32}")
 
@@ -64,8 +64,17 @@ def check_alerts(notes, by_id):
             continue
         ref = note["event"]
         now, old = by_id[ref], by_id[note["previous"]]
-        require(ref not in events and note["id"] == "site:" + ref)
-        require(note["scope"] == "system" and now["previous"] == old["id"])
+        require(note["scope"] == "system" and note["id"] not in events)
+        if "overnightLimits" in note:
+            require(sber_overnight.valid(note))
+            pair = sber_overnight.comparison(now, by_id, official_pages.read_text)
+            require(
+                pair
+                and pair[0]["id"] == old["id"]
+                and pair[1] == note["overnightLimits"]
+            )
+        else:
+            require(note["id"] == "site:" + ref and now["previous"] == old["id"])
         require(now["hash"] != old["hash"])
         require(
             all(
@@ -87,7 +96,7 @@ def check_alerts(notes, by_id):
         if ubrr_history.target(now):
             require(now["gridReceipt"]["at"] == note["date"] and old.get("gridReceipt"))
             require(now["gridReceipt"]["capture"] != old["gridReceipt"]["capture"])
-        events.add(ref)
+        events.add(note["id"])
     return len(events)
 
 

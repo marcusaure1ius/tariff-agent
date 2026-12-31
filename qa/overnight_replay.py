@@ -49,6 +49,60 @@ def require(condition):
         raise ValueError("Проверьте свежесть, размер и режим овернайта")
 
 
+def sber_history(excerpt):
+    """Change the FAQ and the short-deposit section separately, then both."""
+    import hashlib
+
+    from app import official_pages, page_alerts, page_archive, site_history
+
+    initial = official_pages.read_text(excerpt)
+    split = initial.replace("500 000 ₽ — для клиентов", "650 000 ₽ — для клиентов")
+    next_one = split.replace("на сумму от 500 000 ₽ до", "на сумму от 650 000 ₽ до")
+    both = next_one.replace(
+        "До 13,3% годовых Для новых клиентов по депозиту",
+        "До 11,9% годовых Для новых клиентов по депозиту",
+    )
+    require(len({initial, split, next_one, both}) == 4)
+    state = store.defaults({})
+    for hour, text in enumerate([initial, split, both, both, initial]):
+        point = AT + timedelta(hours=hour)
+        stamp = point.isoformat()
+        token = store.uid()
+        page = dict(excerpt, text=text, hash=hashlib.sha256(text.encode()).hexdigest())
+        ids = official_pages.merge(state, "sber", [page], stamp, token)
+        check = dict(
+            key="sber",
+            date=stamp,
+            captureId=token,
+            pageIds=ids,
+            attempts=[
+                dict(
+                    url=excerpt["url"],
+                    kind="page",
+                    state="ok",
+                    channel="tariffs",
+                    at=stamp,
+                )
+            ],
+        )
+        state["checks"]["sber"] = check
+        state.setdefault("notifications", [])[:0] = list(
+            page_alerts.revisions(state, check)
+        )
+        fresh = site_history.freshness(
+            state, ["sber"], "overnight", "", "", int(point.timestamp())
+        )
+        require(fresh["fresh"] == 1 and fresh["gaps"] == (hour == 1))
+        for product in ["overnight", "deposit"]:
+            result = site_history.site_changes(state, product=product)
+            require(result["siteTotal"] == [0, 0, 1, 1, 2][hour])
+    require(page_archive.verify(state) == dict(editions=4, texts=3, series=1, alerts=4))
+    versions = state["official_pages"]
+    card = official_pages.details(versions[1], versions)["overnightSummary"]
+    require(card["previous"] == versions[-1]["id"] and card["skipped"])
+    return len(state["notifications"])
+
+
 def run(folders):
     rows = [dict(bank=b, url=u, sha256=h) for b, u, h in INPUTS]
     used = release.known_editions()
@@ -151,6 +205,9 @@ def run(folders):
             require(
                 match in text and "18:00 МСК" in text and "Стр. 21" in refs[1]["loc"]
             )
+        transitions = sber_history(
+            next(v for v in state["official_pages"] if v["bank"] == "sber")
+        )
         positive = checked
         for bank, url, _ in INPUTS:
             partial = deepcopy(state)
@@ -178,6 +235,7 @@ def run(folders):
         expired=positive,
         missing=checked - positive,
         reports=checked,
+        syntheticChanges=transitions,
     )
 
 
