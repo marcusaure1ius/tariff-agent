@@ -297,6 +297,7 @@ def compact(step, tool, output, active, now):
                     *output["items"],
                     *output.get("feeMore", ()),
                     *output.get("quoteMore", ()),
+                    *output.get("rateMore", ()),
                     *output.get("transitionMore", ()),
                 ]
                 if i["url"]
@@ -335,7 +336,7 @@ def report(outputs):
         rows = res["items"]
         evidence.update(
             i["url"]
-            for k in ("feeMore", "quoteMore")
+            for k in ("feeMore", "quoteMore", "rateMore")
             for i in res.get(k, ())
             if i.get("url")
         )

@@ -11,6 +11,7 @@ from . import (
     fee_watch,
     news_watch,
     placement_watch,
+    rate_watch,
     sources,
     task_alerts,
 )
@@ -308,12 +309,30 @@ def content(condition, old, steps, news):
     quote_updates = set()
     quote_count = 0
     quote_gap = False
+    prices = (old or {}).get("rateSeen")
+    price_gap = False
+    price_count = 0
     rko_events = (old or {}).get("rkoEvents")
     rko_fresh = 0
     rko_size = 0
     rko_gap = False
     for step in steps:
         if condition.kind == "news" and step["tool"] != "news":
+            continue
+        if step["tool"] == "rates" and (
+            prices is not None or "rateDelta" in step or step.get("rateIncomplete")
+        ):
+            collection = rate_watch.merge(step, prices)
+            if collection is None:
+                price_gap = True
+                continue
+            latest, size, changed, gaps = collection
+            if size:
+                prices = latest
+                quote_updates.update(changed)
+                available = True
+                price_count += size
+            price_gap |= gaps or not size
             continue
         if step["tool"] == "changes" and (
             rko_events is not None
@@ -389,6 +408,8 @@ def content(condition, old, steps, news):
                 current[series].append(fingerprint)
             available = True
     if not available:
+        if price_gap:
+            return old, False, "Не удалось сверить действующие условия РКО.", True
         if rko_gap:
             return (
                 old,
@@ -417,6 +438,8 @@ def content(condition, old, steps, news):
         "current": dict(list(merged.items())[:600]),
     }
     site_gap = any(s.get("gaps") and s["tool"] == "sites" for s in steps)
+    if prices:
+        stamp["rateSeen"] = prices
     if rko_events is not None:
         stamp["rkoEvents"] = rko_events
     if books:
@@ -434,10 +457,10 @@ def content(condition, old, steps, news):
         return (
             stamp,
             False,
-            f"Первое наблюдение. Найдено материалов · {initial_news + rko_size + quote_count + sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
-            quote_gap or rko_gap,
+            f"Первое наблюдение. Найдено материалов · {initial_news + price_count + rko_size + quote_count + sum(site_counts.values()) + len(keys) + sum(map(len, current.values()))}.",
+            quote_gap or rko_gap or price_gap,
         )
-    if quote_gap or rko_gap:
+    if quote_gap or rko_gap or price_gap:
         count = len(new) + site_new + rko_fresh
         lead = f"Новых или изменившихся материалов · {count}. " if count else ""
         return (
@@ -452,6 +475,9 @@ def content(condition, old, steps, news):
                         if quote_gap
                         else "",
                         "Часть изменений РКО требует сверки." if rko_gap else "",
+                        "Проверены не все действующие условия РКО."
+                        if price_gap
+                        else "",
                     ],
                 )
             ),
@@ -466,6 +492,13 @@ def content(condition, old, steps, news):
                 site_gap,
             )
         return stamp, True, f"Новых для задания изменений РКО · {rko_fresh}.", site_gap
+    if price_count and "rateSeen" not in old and not new and not site_new:
+        return (
+            stamp,
+            False,
+            "Сохранена первая выборка действующих условий РКО.",
+            site_gap,
+        )
     if rko_events is not None and "rkoEvents" not in old and not new and not site_new:
         return stamp, False, "История РКО сохранена для следующих проверок.", site_gap
     if quote_count and "placementSeen" not in old and not new and not site_new:

@@ -26,6 +26,7 @@ from . import (
     observations,
     placement_watch,
     placements,
+    rate_watch,
     regions,
     sber_overnight,
     site_answers,
@@ -108,6 +109,9 @@ class Read(BaseModel):
         default=None, exclude_if=lambda x: x is None
     )
     changeWatch: change_watch.Cursor | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    rateWatch: rate_watch.Cursor | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
     placementWatch: placement_watch.Cursor | None = Field(
@@ -1185,6 +1189,18 @@ def execute(request: Read):
     else:
         current = store.now()
         day = current[:10]
+        if request.rateWatch is not None and not request.fee:
+            return rate_watch.report(
+                data,
+                selected,
+                request.rateWatch,
+                service,
+                current,
+                area,
+                segment,
+                public_url,
+                cite,
+            )
         rows = store.active_rows(data, day, region=area, segment=segment)
         if request.fee:
             if request.fee.monthly_rub is not None:

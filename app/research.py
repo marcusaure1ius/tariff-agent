@@ -17,6 +17,7 @@ from . import (
     model_settings,
     news_watch,
     placement_watch,
+    rate_watch,
     snapshots,
     sources,
     workspaces,
@@ -53,6 +54,9 @@ def outputs(c, key, *, monitor=False):
             row.pop("newsDelta", None)
             row.pop("placementBook", None)
             row.pop("changeDelta", None)
+            row.pop("rateDelta", None)
+            for item in row.get("items", []) + row.get("rateMore", []):
+                item.pop("rateKey", None)
         if row["tool"] == "documents":
             for item in row["items"]:
                 if item.get("kind") == "fragment" and ",StopSel=" in item["text"]:
@@ -615,6 +619,13 @@ def once():
             if request.tool == "news":
                 with repo.connect() as c:
                     request.newsWatch = news_watch.context(c, key, lease)
+            elif (
+                request.tool == "rates"
+                and not request.fee
+                and not tools.transfer_request(request, request.product)
+            ):
+                with repo.connect() as c:
+                    request.rateWatch = rate_watch.context(c, key, lease)
             elif request.tool == "changes":
                 with repo.connect() as c:
                     request.changeWatch = change_watch.context(c, key, lease)

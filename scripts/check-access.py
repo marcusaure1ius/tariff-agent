@@ -473,6 +473,79 @@ def check_delayed_change():
         == "paused"
     )
     print("PostgreSQL: 20 RKO transitions, two source editions, one late alert OK")
+    check_active_prices(records[-1])
+
+
+def check_active_prices(book):
+    """The same 20 packages, now watched as active prices through a reissue."""
+    from copy import deepcopy
+    from unittest.mock import patch
+
+    from app import assignments, inbox, research, task_runner
+    from app.task_spec import Task
+
+    edition = deepcopy(book)
+    edition.update(
+        id=store.uid(),
+        url="https://example.org/new.xlsx",
+        date="2026-12-10",
+        hash=hashlib.sha256(b"new").hexdigest(),
+    )
+    for row in edition["rows"]:
+        row.update(id=store.uid(), start=edition["date"])
+    edition["rows"][18]["amount"] = 21
+    spec = Task(
+        title="Действующие ставки",
+        goal="Проверь условия РКО",
+        sources=["rates"],
+        products=["rko"],
+        banks=["alfa"],
+        steps=1,
+        condition={"kind": "changed"},
+        when={"kind": "event", "interval": 60},
+    )
+    key = assignments.update(assignments.Save(action="confirm", task=spec))["id"]
+    for n in range(3):
+        with store.LOCK:
+            store.commit(
+                dict(docs=[edition, book] if n else [book], checks={}, history=[])
+            )
+        identity_db.initialize()
+        stamp = assignments.get(key)["next"]
+        with (
+            patch.object(identity, "now", return_value=stamp),
+            patch.object(store, "now", return_value="2026-12-15T11:00:00+03:00"),
+            ThreadPoolExecutor(2) as workers,
+        ):
+            for fn in (task_runner.dispatch, research.once, task_runner.reconcile):
+                assert sum(workers.map(lambda _, fn=fn: fn(), range(2))) == 1
+            latest = assignments.get(key)["history"][0]
+            assert latest["status"] == "done" and latest["alert"] == (n == 1)
+            [step] = research.details(latest["studies"][0]["study"])["outputs"]
+            assert (
+                len(step["items"]) == 12
+                and step["count"] == 20
+                and "rateDelta" not in step
+            )
+            assert step["rateChanges"] == int(n == 1)
+            if n == 1:
+                hit = step["items"][0]
+                assert (
+                    "rateKey" not in hit
+                    and hit["rateChange"]["before"]["doc"] == book["id"]
+                )
+                assert hit["rateChange"]["after"]["doc"] == edition["id"]
+                assert hit["rateChange"]["after"]["location"] == "A19"
+            assert sum(i.get("task") == key for i in inbox.view()["items"]) == int(
+                n >= 1
+            )
+    assert (
+        assignments.update(assignments.Control(id=key, version=1, action="pause"))[
+            "status"
+        ]
+        == "paused"
+    )
+    print("PostgreSQL: 20 active RKO packages, two editions, one price alert OK")
 
 
 def check_quote_pool():
